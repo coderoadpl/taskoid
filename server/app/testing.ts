@@ -27,6 +27,7 @@ export const baseDeps = (): AppDeps => ({
   authPort: { getAuthenticatedUser: async () => null },
   email: { sendMail: async () => {} },
   googleEnabled: false,
+  signIn: { policy: 'open', together: false },
   audit: { list: async () => [], find: async () => null, latestFor: async () => null, caused: async () => [] },
   changes: { head: async () => '0', replay: async () => ({ head: '0', expired: false, rows: [] }) },
   syncSnapshots: { read: async () => ({ seq: '0', workspace: null, projects: [], statuses: [], sections: [], labels: [], tasks: [],

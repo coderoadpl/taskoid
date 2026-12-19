@@ -5,7 +5,10 @@ package struct ExtensionCaptureWriter: Sendable {
     package enum Failure: Error, Equatable {
         case workspaceUnavailable
         case invalidCapture
+        case storeBusy
     }
+
+    package static let contentionBudget: TimeInterval = 3
 
     fileprivate struct Workspace: Equatable, Sendable {
         let identity: StoreIdentity
@@ -21,20 +24,48 @@ package struct ExtensionCaptureWriter: Sendable {
     package var workspaceSlug: String { workspace.slug }
 
     package init?(location: StoreLocation, activeStore: ActiveStoreKey) {
-        guard location.widgetsAvailable, let key = activeStore.current,
-              let workspace = try? FileCoordination.read(location.databaseURL(for: key), { url in
-                  try Self.openQueue(at: url, readonly: true) { queue in try queue.read { try Self.workspace(in: $0, for: key) } }
-              }), activeStore.current == key else { return nil }
+        guard let writer = try? Self.resolve(location: location, activeStore: activeStore) else { return nil }
+        self = writer
+    }
+
+    private init(location: StoreLocation, activeStore: ActiveStoreKey, key: StoreKey, workspace: Workspace) {
         self.location = location
         self.activeStore = activeStore
         self.key = key
         self.workspace = workspace
     }
 
-    package func enqueue(_ entry: NewOutboxEntry) throws -> OutboxRecord {
+    @concurrent
+    package static func resolving(location: StoreLocation, activeStore: ActiveStoreKey,
+                                  budget: TimeInterval = contentionBudget) async throws -> Self {
+        try resolve(location: location, activeStore: activeStore, budget: budget)
+    }
+
+    package static func resolve(location: StoreLocation, activeStore: ActiveStoreKey,
+                                budget: TimeInterval = contentionBudget) throws -> Self {
+        guard location.widgetsAvailable, let key = activeStore.current else { throw Failure.workspaceUnavailable }
+        let workspace: Workspace
+        do {
+            workspace = try ContentionDeadline(budget).retrying { remaining in
+                try FileCoordination.read(location.databaseURL(for: key), within: remaining) { url in
+                    try openQueue(at: url, readonly: true, busyTimeout: remaining) { queue in
+                        try queue.read { try Self.workspace(in: $0, for: key) }
+                    }
+                }
+            }
+        } catch Failure.storeBusy {
+            throw Failure.storeBusy
+        } catch {
+            throw Failure.workspaceUnavailable
+        }
+        guard activeStore.current == key else { throw Failure.workspaceUnavailable }
+        return Self(location: location, activeStore: activeStore, key: key, workspace: workspace)
+    }
+
+    package func enqueue(_ entry: NewOutboxEntry, budget: TimeInterval = contentionBudget) throws -> OutboxRecord {
         guard entry.kind == .quickCapture else { throw Failure.invalidCapture }
         guard activeStore.current == key else { throw Failure.workspaceUnavailable }
-        return try Self.withQueue(at: location.databaseURL(for: key)) { queue in
+        return try Self.withQueue(at: location.databaseURL(for: key), budget: budget) { queue in
             var row: OutboxRecord?
             try queue.inTransaction(.immediate) { db in
                 guard activeStore.current == key, try Self.workspace(in: db, for: key) == workspace else {
@@ -63,15 +94,19 @@ package struct ExtensionCaptureWriter: Sendable {
         return Workspace(identity: identity, slug: slug, accessEpoch: try transaction.meta(.accessEpoch))
     }
 
-    static func withQueue<T>(at url: URL, _ body: (DatabaseQueue) throws -> T) throws -> T {
-        try FileCoordination.write(url) { try openQueue(at: $0, readonly: false, body) }
+    static func withQueue<T>(at url: URL, budget: TimeInterval = contentionBudget,
+                             _ body: (DatabaseQueue) throws -> T) throws -> T {
+        try ContentionDeadline(budget).retrying { remaining in
+            try FileCoordination.write(url, within: remaining) { try openQueue(at: $0, readonly: false, busyTimeout: remaining, body) }
+        }
     }
 
-    fileprivate static func openQueue<T>(at url: URL, readonly: Bool, _ body: (DatabaseQueue) throws -> T) throws -> T {
+    fileprivate static func openQueue<T>(at url: URL, readonly: Bool, busyTimeout: TimeInterval,
+                                         _ body: (DatabaseQueue) throws -> T) throws -> T {
         let path = url.path(percentEncoded: false)
         guard FileManager.default.fileExists(atPath: path) else { throw Failure.workspaceUnavailable }
         var configuration = StoreConfiguration.make(readonly: readonly, options: .init(observesSuspensionNotifications: false))
-        configuration.busyMode = .timeout(1)
+        configuration.busyMode = .timeout(max(busyTimeout, ContentionDeadline.minimumAttempt))
         let queue = try DatabaseQueue(path: path, configuration: configuration)
         let result = Result { try body(queue) }
         try queue.close()
@@ -95,11 +130,13 @@ package struct ActiveExtensionStore: Sendable {
 
     package func read<T>(_ body: (StoreKey, StoreTransaction) throws -> T) throws -> T {
         let key = try currentKey()
-        let result = try FileCoordination.read(location.databaseURL(for: key)) { url in
-            try ExtensionCaptureWriter.openQueue(at: url, readonly: true) { queue in
-                try queue.read { db in
-                    _ = try ExtensionCaptureWriter.workspace(in: db, for: key)
-                    return try body(key, StoreTransaction(db: db))
+        let result = try ContentionDeadline(ExtensionCaptureWriter.contentionBudget).retrying { remaining in
+            try FileCoordination.read(location.databaseURL(for: key), within: remaining) { url in
+                try ExtensionCaptureWriter.openQueue(at: url, readonly: true, busyTimeout: remaining) { queue in
+                    try queue.read { db in
+                        _ = try ExtensionCaptureWriter.workspace(in: db, for: key)
+                        return try body(key, StoreTransaction(db: db))
+                    }
                 }
             }
         }
@@ -127,5 +164,34 @@ package struct ActiveExtensionStore: Sendable {
     private func currentKey() throws -> StoreKey {
         guard location.widgetsAvailable, let key = activeStore.current else { throw ExtensionCaptureWriter.Failure.workspaceUnavailable }
         return key
+    }
+}
+
+struct ContentionDeadline {
+    static let minimumAttempt: TimeInterval = 0.05
+    private static let pause: TimeInterval = 0.05
+
+    private let deadline: Date
+
+    init(_ budget: TimeInterval) {
+        deadline = Date.now.addingTimeInterval(max(budget, 0))
+    }
+
+    var remaining: TimeInterval { max(deadline.timeIntervalSinceNow, 0) }
+
+    func retrying<T>(_ attempt: (TimeInterval) throws -> T) throws -> T {
+        while true {
+            do {
+                return try attempt(max(remaining, Self.minimumAttempt))
+            } catch where Self.isContention(error) {
+                guard remaining > Self.pause else { throw ExtensionCaptureWriter.Failure.storeBusy }
+                Thread.sleep(forTimeInterval: Self.pause)
+            }
+        }
+    }
+
+    static func isContention(_ error: any Error) -> Bool {
+        if error as? StoreError == .coordinationTimedOut { return true }
+        return [.busy, .locked].contains(StoreFailure(error))
     }
 }

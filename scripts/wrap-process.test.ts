@@ -1,9 +1,9 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
 import { workLogEventToWire, workLogToWire } from '@taskoid/contract';
 import type { WorkLog } from '@taskoid/domain';
@@ -28,6 +28,7 @@ let slowAgent: string;
 let slowServer: Server;
 let slowOrigin: string;
 const slowEvents: string[] = [];
+let slowGitBin: string;
 
 const listen = (server: Server): Promise<string> => new Promise((resolve) => {
   server.listen(0, '127.0.0.1', () => {
@@ -59,6 +60,12 @@ const SLOW_AGENT_SCRIPT = [
   "  emit({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });",
   '}',
   'setTimeout(() => process.exit(3), 50);',
+].join('\n');
+
+const SLOW_GIT_SCRIPT = [
+  '#!/bin/sh',
+  'if mkdir "$SLOW_GIT_MARKER" 2>/dev/null; then sleep 1.5; fi',
+  'PATH="$SLOW_GIT_PATH" exec git "$@"',
 ].join('\n');
 
 const sampleLog = (id: string): WorkLog => ({
@@ -113,6 +120,9 @@ beforeAll(async () => {
     }, () => { response.destroy(); });
   });
   slowOrigin = await listen(slowServer);
+  slowGitBin = join(work, 'slow-git');
+  mkdirSync(slowGitBin);
+  writeFileSync(join(slowGitBin, 'git'), SLOW_GIT_SCRIPT, { mode: 0o755 });
 }, 60_000);
 
 afterAll(async () => {
@@ -123,7 +133,7 @@ afterAll(async () => {
 
 interface WrapRun { code: number | null; stdout: string; stderr: string; elapsedMs: number; flushElapsedMs: number | null }
 
-interface SpawnTarget { origin: string; agentPath: string; lastEvent: string; lastEventCount: number }
+interface SpawnTarget { origin: string; agentPath: string; lastEvent: string; lastEventCount: number; env?: Record<string, string> }
 
 const spawnWrap = (outboxDir: string, target: SpawnTarget): Promise<WrapRun> => new Promise((resolve) => {
   const home = join(work, 'home');
@@ -133,7 +143,7 @@ const spawnWrap = (outboxDir: string, target: SpawnTarget): Promise<WrapRun> => 
   const started = performance.now();
   const child = spawn(process.execPath, [bundle, 'wrap', '--outbox-dir', outboxDir, '--', process.execPath, target.agentPath], {
     cwd,
-    env: { PATH: process.env['PATH'], HOME: home, TASKOID_ORIGIN: target.origin, TASKOID_WORKSPACE: 'acme', TMPDIR: tmpdir() },
+    env: { PATH: process.env['PATH'], HOME: home, TASKOID_ORIGIN: target.origin, TASKOID_WORKSPACE: 'acme', TMPDIR: tmpdir(), ...target.env },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   let stdout = '';
@@ -166,6 +176,20 @@ describe('taskoid wrap as a spawned process', () => {
       .toEqual(['thread.started', 'turn.started', 'turn.failed']);
     expect(run.elapsedMs).toBeLessThan(FINAL_FLUSH_MS + START_SLACK_MS);
     expect(silentRequests).toBeGreaterThan(0);
+    expect(queuedEvents(outboxDir).sort()).toEqual(['SessionEnd', 'SessionStart', 'StopFailure']);
+  }, 30_000);
+
+  it('waits for a git lookup slower than a harness hook may take, keeping SessionStart queued', async () => {
+    const outboxDir = join(work, 'outbox-slow-git');
+    const marker = join(work, 'slow-git-answered');
+    const realPath = process.env['PATH'] ?? '';
+    const run = await spawnWrap(outboxDir, {
+      origin: silentOrigin, agentPath: agent, lastEvent: 'turn.failed', lastEventCount: 1,
+      env: { PATH: `${slowGitBin}${delimiter}${realPath}`, SLOW_GIT_PATH: realPath, SLOW_GIT_MARKER: marker },
+    });
+    expect(run.code, run.stderr).toBe(3);
+    expect(run.stderr).toBe('');
+    expect(existsSync(marker)).toBe(true);
     expect(queuedEvents(outboxDir).sort()).toEqual(['SessionEnd', 'SessionStart', 'StopFailure']);
   }, 30_000);
 

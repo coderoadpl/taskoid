@@ -1,7 +1,14 @@
 import { z } from 'zod';
 import { decodePublicId } from '@taskoid/domain';
 
-import { DEV_ONLY_SECRET, serverEnvSchema, type ServerEnvParsed } from '#core/config.js';
+import {
+  DEV_ONLY_SECRET,
+  missingTogetherOidcKeys,
+  parseTogetherOidcBlock,
+  serverEnvSchema,
+  togetherOidcBlockState,
+  type ServerEnvParsed,
+} from '#core/config.js';
 import { taggedAgentsSchema } from '#core/tagged-agent.js';
 
 export { DEV_ONLY_SECRET };
@@ -48,11 +55,61 @@ export const readTailscaleSettings = (env: Env) => {
 
 export type TailscaleSettings = NonNullable<ReturnType<typeof readTailscaleSettings>>;
 
+const isDeployed = (data: Pick<ServerEnvParsed, 'VERCEL' | 'SECURE_COOKIES'>): boolean =>
+  data.VERCEL !== undefined || data.SECURE_COOKIES;
+
+const refineUpstreamSignIn = (data: ServerEnvParsed, ctx: z.RefinementCtx): void => {
+  const refuse = (key: keyof ServerEnvParsed, message: string): void => {
+    ctx.addIssue({ code: 'custom', path: [key], message });
+  };
+  const block = togetherOidcBlockState(data);
+  const togetherOnly = data.SIGN_IN_POLICY === 'together-only';
+  if (data.TASKOID_AUTH_MODE === 'tailscale-single-owner') {
+    if (togetherOnly) refuse('SIGN_IN_POLICY', 'together-only is incompatible with tailscale-single-owner mode');
+    if (block !== 'absent') refuse('TOGETHER_OIDC_ISSUER', 'The TOGETHER_OIDC_* block is incompatible with tailscale-single-owner mode');
+    return;
+  }
+  if (block === 'partial') {
+    for (const key of missingTogetherOidcKeys(data)) ctx.addIssue({ code: 'custom', path: [key], message: 'The TOGETHER_OIDC_* block is all-or-nothing' });
+  }
+  if (block === 'complete') {
+    const parsed = parseTogetherOidcBlock(data);
+    if (!parsed.success) {
+      for (const { path, message } of parsed.error.issues) ctx.addIssue({ code: 'custom', path: [...path], message });
+    } else if (isDeployed(data) && !parsed.data.TOGETHER_OIDC_ISSUER.startsWith('https://')) {
+      refuse('TOGETHER_OIDC_ISSUER', 'TOGETHER_OIDC_ISSUER must be https outside local dev');
+    }
+  }
+  if (!togetherOnly) return;
+  if (block !== 'complete') refuse('SIGN_IN_POLICY', 'together-only requires the complete TOGETHER_OIDC_* block');
+  if (data.APP_BASE_URL === undefined || !data.APP_BASE_URL.startsWith('https://')) {
+    refuse('APP_BASE_URL', 'together-only requires an https APP_BASE_URL');
+  }
+  if (!data.SECURE_COOKIES) refuse('SECURE_COOKIES', 'together-only requires SECURE_COOKIES=true');
+  if (data.TENANT_CREATION !== 'closed') refuse('TENANT_CREATION', 'together-only requires TENANT_CREATION=closed');
+};
+
+export const readTogetherSettings = (env: Env) => {
+  if (env.TASKOID_AUTH_MODE !== 'better-auth' || togetherOidcBlockState(env) === 'absent') return null;
+  const parsed = parseTogetherOidcBlock(env);
+  if (!parsed.success) throw new Error('Invalid TOGETHER_OIDC_* block');
+  return {
+    issuer: parsed.data.TOGETHER_OIDC_ISSUER,
+    clientId: parsed.data.TOGETHER_OIDC_CLIENT_ID,
+    clientSecret: parsed.data.TOGETHER_OIDC_CLIENT_SECRET,
+    ownerSubject: parsed.data.TOGETHER_OIDC_OWNER_SUBJECT,
+    ownerUserId: parsed.data.TOGETHER_OIDC_OWNER_USER_ID,
+    requiredClaims: parsed.data.TOGETHER_OIDC_REQUIRED_CLAIMS ?? {},
+    insecureIssuerAllowed: !isDeployed(env),
+  };
+};
+
 // Production hardening: outside local dev the schema refuses dev-only config.
 // "Deployed" = running on Vercel (VERCEL set) OR hardened cookies on (a
 // self-host prod turns SECURE_COOKIES on), so local dev and the smoke/e2e
 // harnesses (neither set) are never subject to these rules.
 const envSchema = serverEnvSchema.superRefine((data, ctx) => {
+  refineUpstreamSignIn(data, ctx);
   if (data.TASKOID_AUTH_MODE === 'tailscale-single-owner') {
     const settings = tailscaleSettings.safeParse(data);
     if (!settings.success) for (const { path, message } of settings.error.issues) ctx.addIssue({ code: 'custom', path: [...path], message });

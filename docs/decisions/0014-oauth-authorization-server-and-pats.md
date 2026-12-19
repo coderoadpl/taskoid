@@ -46,6 +46,8 @@ recent re-authentication (FR-125).
    Taskoid tables, and `userId` stays opaque.
 5. The foundation non-goal is amended only as far as issuing tokens to clients of
    this instance; there is still no federation and no cross-instance SSO.
+   Superseded in part by [ADR-0022](0022-together-oidc-upstream-sign-in.md) for
+   a single pinned upstream issuer.
 
 ## Consequences
 

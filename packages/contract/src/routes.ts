@@ -117,6 +117,10 @@ export const healthOutputSchema = attestationSchema.extend({
  */
 export const authConfigOutputSchema = z.object({
   googleEnabled: z.boolean(),
+  signIn: z.object({
+    policy: z.enum(['open', 'together-only']),
+    together: z.boolean(),
+  }),
 });
 
 export const meOutputSchema = z.object({

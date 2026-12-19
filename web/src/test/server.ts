@@ -18,7 +18,7 @@ export const server = setupServer(
     id: 'wsp_01kc000000e008000000000001', name: 'Acme', slug: 'acme', timezone: 'UTC', weekStart: 1, locale: 'en',
     createdAt: '2026-11-24T00:00:00.000Z',
   } })),
-  http.get('*/api/config', () => HttpResponse.json({ ok: true, data: { googleEnabled: false } })),
+  http.get('*/api/config', () => HttpResponse.json({ ok: true, data: { googleEnabled: false, signIn: { policy: 'open', together: false } } })),
   http.get('*/api/health', () =>
     HttpResponse.json({
       ok: true,

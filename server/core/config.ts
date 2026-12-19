@@ -150,6 +150,15 @@ export const serverEnvSchema = z.object({
   // and the web login page hides its button.
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
+  SIGN_IN_POLICY: z.enum(['open', 'together-only']).default('open'),
+  TOGETHER_OIDC_ISSUER: z.string().optional(),
+  TOGETHER_OIDC_CLIENT_ID: z.string().optional(),
+  TOGETHER_OIDC_CLIENT_SECRET: z.string().optional(),
+  TOGETHER_OIDC_OWNER_SUBJECT: z.string().optional(),
+  TOGETHER_OIDC_OWNER_USER_ID: z.string().optional(),
+  TOGETHER_OIDC_OWNER_WORKSPACE_ID: z.string().optional(),
+  TOGETHER_OIDC_REQUIRED_CLAIMS: z.string().optional(),
+  SESSION_COOKIE_SCOPE: z.enum(['base-domain', 'host']).default('base-domain'),
   WEB_DIST_DIR: z.string().default('dist/web'),
   ROLE: z.enum(['web', 'worker', 'all']).default('all'),
   // C4 backfill executor (§Backfills). On self-host the batch endpoint lives on
@@ -161,6 +170,70 @@ export const serverEnvSchema = z.object({
 });
 
 export type ServerEnvParsed = z.output<typeof serverEnvSchema>;
+
+const unset = (value: string | undefined): boolean => value === undefined || value === '';
+
+const upstreamIssuer = z.string().refine((value) => {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return (
+    (url.protocol === 'https:' || url.protocol === 'http:') &&
+    url.username === '' &&
+    url.password === '' &&
+    !value.includes('?') &&
+    !value.includes('#')
+  );
+}, 'Expected an http(s) URL without userinfo, query or fragment');
+
+const requiredClaims = z
+  .string()
+  .transform((value, ctx): unknown => {
+    try {
+      return JSON.parse(value);
+    } catch {
+      ctx.addIssue({ code: 'custom', message: 'Expected a JSON object' });
+      return z.NEVER;
+    }
+  })
+  .pipe(z.record(z.string().min(1), z.union([z.string(), z.number(), z.boolean()])));
+
+const TOGETHER_OIDC_REQUIRED_KEYS = [
+  'TOGETHER_OIDC_ISSUER',
+  'TOGETHER_OIDC_CLIENT_ID',
+  'TOGETHER_OIDC_CLIENT_SECRET',
+  'TOGETHER_OIDC_OWNER_SUBJECT',
+  'TOGETHER_OIDC_OWNER_USER_ID',
+  'TOGETHER_OIDC_OWNER_WORKSPACE_ID',
+] as const;
+
+const TOGETHER_OIDC_KEYS = [...TOGETHER_OIDC_REQUIRED_KEYS, 'TOGETHER_OIDC_REQUIRED_CLAIMS'] as const;
+
+type TogetherOidcSource = { readonly [Key in (typeof TOGETHER_OIDC_KEYS)[number]]?: string | undefined };
+
+const togetherOidcBlockSchema = z.object({
+  TOGETHER_OIDC_ISSUER: upstreamIssuer,
+  TOGETHER_OIDC_CLIENT_ID: z.string().regex(/^[\x21-\x7e]{1,255}$/),
+  TOGETHER_OIDC_CLIENT_SECRET: z.string().regex(/^[\x20-\x7e]{1,1024}$/),
+  TOGETHER_OIDC_OWNER_SUBJECT: z.string().regex(/^[\x20-\x7e]{1,255}$/),
+  TOGETHER_OIDC_OWNER_USER_ID: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/),
+  TOGETHER_OIDC_OWNER_WORKSPACE_ID: z.string().regex(/^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/),
+  TOGETHER_OIDC_REQUIRED_CLAIMS: requiredClaims.optional(),
+});
+
+export const togetherOidcBlockState = (source: TogetherOidcSource): 'absent' | 'partial' | 'complete' => {
+  const set = TOGETHER_OIDC_KEYS.filter((key) => !unset(source[key]));
+  if (set.length === 0) return 'absent';
+  return TOGETHER_OIDC_REQUIRED_KEYS.every((key) => !unset(source[key])) ? 'complete' : 'partial';
+};
+
+export const missingTogetherOidcKeys = (source: TogetherOidcSource): readonly string[] =>
+  TOGETHER_OIDC_REQUIRED_KEYS.filter((key) => unset(source[key]));
+
+export const parseTogetherOidcBlock = (source: TogetherOidcSource) =>
+  togetherOidcBlockSchema.safeParse({
+    ...source,
+    TOGETHER_OIDC_REQUIRED_CLAIMS: unset(source.TOGETHER_OIDC_REQUIRED_CLAIMS) ? undefined : source.TOGETHER_OIDC_REQUIRED_CLAIMS,
+  });
 
 /** Migration subset: connection string + driver selection only. */
 export const databaseEnvSchema = z.object({
@@ -174,6 +247,20 @@ export const seedEnvSchema = z.object({
   DB_DRIVER: dbDriverField,
   BETTER_AUTH_SECRET: z.string().default(DEV_ONLY_SECRET),
 });
+
+export const linkOwnerEnvSchema = serverEnvSchema
+  .pick({
+    DATABASE_URL: true,
+    DB_DRIVER: true,
+    TOGETHER_OIDC_ISSUER: true,
+    TOGETHER_OIDC_CLIENT_ID: true,
+    TOGETHER_OIDC_CLIENT_SECRET: true,
+    TOGETHER_OIDC_OWNER_SUBJECT: true,
+    TOGETHER_OIDC_OWNER_USER_ID: true,
+    TOGETHER_OIDC_OWNER_WORKSPACE_ID: true,
+    TOGETHER_OIDC_REQUIRED_CLAIMS: true,
+  })
+  .extend({ APP_BASE_URL: z.url() });
 
 /**
  * Observability subset. All optional — absent = no-op (dev/CI untouched):

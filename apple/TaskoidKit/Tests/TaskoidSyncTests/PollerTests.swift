@@ -10,6 +10,14 @@ import Testing
         #expect(await history.delays == [.seconds(30), .seconds(60), .seconds(120), .seconds(15)])
     }
 
+    @Test func readsTheCadenceAgainBeforeEverySleep() async throws {
+        let history = PollHistory(failures: 0)
+        let cadences = CadenceScript([.foreground, .withoutKeyWindow, .withoutKeyWindow, .foreground])
+        let poller = Poller(probe: { try await history.probe() }, sleep: { try await history.sleep($0) })
+        await #expect(throws: CancellationError.self) { try await poller.run { await cadences.next() } }
+        #expect(await history.delays == [.seconds(15), .seconds(60), .seconds(60), .seconds(15)])
+    }
+
     @Test func cancellationDoesNotStartAnotherProbe() async throws {
         let history = PollHistory(failures: 0)
         let sleeping = SuspensionPoint()
@@ -42,4 +50,12 @@ private actor PollHistory {
         delays.append(delay)
         if delays.count == 4 { throw CancellationError() }
     }
+}
+
+private actor CadenceScript {
+    private var remaining: [Poller.Cadence]
+
+    init(_ cadences: [Poller.Cadence]) { remaining = cadences }
+
+    func next() -> Poller.Cadence { remaining.isEmpty ? .foreground : remaining.removeFirst() }
 }

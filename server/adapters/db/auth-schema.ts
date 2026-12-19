@@ -1,4 +1,4 @@
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 import {
   pgTable,
   text,
@@ -7,6 +7,7 @@ import {
   boolean,
   integer,
   index,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 export const user = pgTable("user", {
@@ -63,7 +64,16 @@ export const account = pgTable(
       .$onUpdate(() => /* @__PURE__ */ new Date())
       .notNull(),
   },
-  (table) => [index("account_userId_idx").on(table.userId)],
+  (table) => [
+    index("account_userId_idx").on(table.userId),
+    uniqueIndex("account_provider_subject_uidx").on(
+      table.providerId,
+      table.accountId,
+    ),
+    uniqueIndex("account_together_user_uidx")
+      .on(table.providerId, table.userId)
+      .where(sql`${table.providerId} = 'together'`),
+  ],
 );
 
 export const verification = pgTable(

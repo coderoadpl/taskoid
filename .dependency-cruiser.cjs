@@ -132,6 +132,14 @@ module.exports = {
       to: { path: external('better-auth|@better-auth/[^/]+') },
     },
     {
+      name: 'oidc-client-only-in-adapters-auth',
+      severity: 'error',
+      comment:
+        'ADR-0022: the OpenID Connect relying-party library (openid-client and the oauth4webapi it wraps) lives only behind the UpstreamSignInPort in server/adapters/auth, so the protocol checks cannot be re-implemented or bypassed from core, apps or other adapters.',
+      from: { pathNot: '^server/adapters/auth/' },
+      to: { path: external('openid-client|oauth4webapi') },
+    },
+    {
       name: 'smtp-sdk-only-in-adapters-email',
       severity: 'error',
       comment:

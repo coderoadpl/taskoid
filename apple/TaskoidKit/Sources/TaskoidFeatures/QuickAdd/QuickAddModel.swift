@@ -66,6 +66,10 @@ public final class QuickAddModel {
         var errorDescription: String? { "Open Taskoid and sync a workspace before sharing to it." }
     }
 
+    struct ShareWorkspaceBusy: LocalizedError {
+        var errorDescription: String? { "Taskoid is still updating its data. Try sharing again in a moment." }
+    }
+
     public static func shareCapture(appGroup: String, loadPayload: @MainActor () async throws -> SharePayload) async throws -> QuickAddModel {
         guard !appGroup.isEmpty, let location = StoreLocation.shared(appGroup: appGroup) else { throw ShareWorkspaceUnavailable() }
         return try await shareCapture(location: location, activeStore: .init(suiteName: appGroup), loadPayload: loadPayload)
@@ -73,7 +77,14 @@ public final class QuickAddModel {
 
     static func shareCapture(location: StoreLocation, activeStore: ActiveStoreKey,
                              loadPayload: @MainActor () async throws -> SharePayload) async throws -> QuickAddModel {
-        guard let writer = ExtensionCaptureWriter(location: location, activeStore: activeStore) else { throw ShareWorkspaceUnavailable() }
+        let writer: ExtensionCaptureWriter
+        do {
+            writer = try await ExtensionCaptureWriter.resolving(location: location, activeStore: activeStore)
+        } catch ExtensionCaptureWriter.Failure.storeBusy {
+            throw ShareWorkspaceBusy()
+        } catch {
+            throw ShareWorkspaceUnavailable()
+        }
         let payload = try await loadPayload()
         try Task.checkCancellation()
         let model = QuickAddModel(extensionWriter: writer)
@@ -202,6 +213,8 @@ public final class QuickAddModel {
             await refreshUnsynced()
         } catch ExtensionCaptureWriter.Failure.workspaceUnavailable {
             markAccessLost()
+        } catch ExtensionCaptureWriter.Failure.storeBusy {
+            saveError = "Taskoid is busy updating its data. Your text is still here, so try saving again."
         } catch {
             saveError = "Could not save this capture. Your text is still here."
         }
