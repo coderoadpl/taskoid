@@ -18,7 +18,7 @@ import Testing
             calls.count.withLock { $0 += 1 }
             guard let options else { throw SyncError.network }
             return options
-        })
+        }, probeOAuth: { _ in .dormant })
         model.origin = "https://taskoid.invalid"
         return model
     }

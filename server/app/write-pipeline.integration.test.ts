@@ -68,7 +68,7 @@ afterAll(async () => {
   }
 });
 
-const outsidePipeline = new Set(['tokenCreate', 'tokenRotate', 'tokenRevoke', 'tokenSelfIssue']);
+const outsidePipeline = new Set(['tokenCreate', 'tokenRotate', 'tokenRevoke', 'tokenSelfIssue', 'oauthGrantRevoke']);
 const v1Writes = Object.entries(API_ROUTES).filter(([, route]) => route.path.startsWith('/api/v1/') && route.method !== 'GET');
 
 describe('v1 shared write pipeline with real Postgres', () => {

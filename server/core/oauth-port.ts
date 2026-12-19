@@ -27,6 +27,11 @@ export interface OAuthGrantRecord {
   revokedAt: Date | null;
 }
 
+export interface OAuthGrantView extends OAuthGrantRecord {
+  client: { clientId: string; name: string };
+  lastUsedAt: Date | null;
+}
+
 interface OAuthSecretRecord {
   id: string;
   grant: OAuthGrantRecord;
@@ -116,6 +121,9 @@ export interface OAuthRepository {
   pollDeviceCode(id: string, approvedGrantId: string | null, now: Date): Promise<OAuthDevicePoll>;
   approveDeviceCode(id: string, grant: NewGrant, now: Date): Promise<boolean>;
   denyDeviceCode(id: string, now: Date): Promise<boolean>;
+  listGrantsForUser(tenantId: string, userId: string): Promise<OAuthGrantView[]>;
+  findGrantForUser(tenantId: string, userId: string, grantId: string): Promise<OAuthGrantView | null>;
+  revokeGrantAccessTokens(grantId: string, now: Date): Promise<void>;
 }
 
 export interface OAuthCrypto {

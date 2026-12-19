@@ -61,6 +61,8 @@ const clientMethods = {
   domainsAdd: 'addDomain',
   domainsCheck: 'checkDomain',
   domainsRemove: 'removeDomain',
+  oauthGrants: 'listOAuthGrants',
+  oauthGrantRevoke: 'revokeOAuthGrant',
   tenantDiscovery: 'publicTenantDiscovery',
   tenantProfile: 'publicTenantProfile',
 } as const satisfies Record<keyof typeof registry, keyof ApiClient>;

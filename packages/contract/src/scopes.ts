@@ -70,7 +70,7 @@ export const API_TOKEN_SCOPE_BY_ROUTE: Readonly<Record<TokenRouteName, ApiTokenS
   overview: need('projects:read'), portfolio: need('projects:read'),
   agentFeed: { allOf: [AGENT_FEED_SCOPE_BY_ROUTE.agentFeed.required], anyOf: AGENT_FEED_SCOPE_BY_ROUTE.agentFeed.anyOf },
   changes: need('changes:read'), syncSnapshot: need('projects:read', 'tasks:read'), eventsStream: need('changes:read'),
-  tokens: null, tokenCreate: null, tokenRotate: null, tokenRevoke: null, tokenSelfIssue: need(PAT_ISSUE_SCOPE),
+  tokens: null, tokenCreate: null, tokenRotate: null, tokenRevoke: null, tokenSelfIssue: need(PAT_ISSUE_SCOPE), oauthGrants: null, oauthGrantRevoke: null,
 };
 
 export const TASK_BULK_SCOPE_BY_OP: Readonly<Record<TaskBulkOpName, ApiTokenScope>> = {

@@ -3,12 +3,16 @@ import { PAGE_LIMIT_MAX, taskToWire, taskListItem, projectListItemToWire, projec
 import { MutationObserver, QueryClient } from '@tanstack/query-core';
 import { describe, expect, it } from 'vitest';
 
-import { err, internal, ok, type AppError } from '@taskoid/domain';
+import { err, internal, notFound, ok, type AppError } from '@taskoid/domain';
 import { buildOpenApiDocument, toProblem } from '@taskoid/contract';
 
 import type { AuthClientPort } from './auth-port.js';
 import { ApiError, type ApiClient } from './http.js';
 import {
+  oauthGrantsInvalidates,
+  oauthGrantsQuery,
+  oauthGrantsScopes,
+  revokeOAuthGrantMutation,
   archiveProjectMutation,
   createProjectMutation,
   deleteProjectMutation,
@@ -110,6 +114,7 @@ const happyApi: ApiClient = {
   linkWorkLogTask: async () => clientError(internal('unused')), addWorkLogEvent: async () => clientError(internal('unused')), routeWorkLog: async () => clientError(internal('unused')), linkWorkLogThread: async () => clientError(internal('unused')),
   listT3HostMappings: async () => clientError(internal('unused')), mapT3Host: async () => clientError(internal('unused')), unmapT3Host: async () => clientError(internal('unused')),
   listTokens: async () => clientError(internal('unused')), createToken: async () => clientError(internal('unused')), selfIssueToken: async () => clientError(internal('unused')), rotateToken: async () => clientError(internal('unused')), revokeToken: async () => clientError(internal('unused')),
+  listOAuthGrants: async () => clientError(internal('unused')), revokeOAuthGrant: async () => clientError(internal('unused')),
   getTask: async () => clientError(internal('unused')), listLabels: async () => clientError(internal('unused')), getLabel: async () => clientError(internal('unused')), addLabel: async () => clientError(internal('unused')), updateLabel: async () => clientError(internal('unused')), deleteLabel: async () => clientError(internal('unused')),
   projects: async () => clientError(internal('unused')),
   projectGet: async () => clientError(internal('unused')),
@@ -195,6 +200,7 @@ const sadApi: ApiClient = {
   linkWorkLogTask: async () => clientError(internal('unused')), addWorkLogEvent: async () => clientError(internal('unused')), routeWorkLog: async () => clientError(internal('unused')), linkWorkLogThread: async () => clientError(internal('unused')),
   listT3HostMappings: async () => clientError(internal('unused')), mapT3Host: async () => clientError(internal('unused')), unmapT3Host: async () => clientError(internal('unused')),
   listTokens: async () => clientError(internal('unused')), createToken: async () => clientError(internal('unused')), selfIssueToken: async () => clientError(internal('unused')), rotateToken: async () => clientError(internal('unused')), revokeToken: async () => clientError(internal('unused')),
+  listOAuthGrants: async () => clientError(internal('unused')), revokeOAuthGrant: async () => clientError(internal('unused')),
   getTask: async () => clientError(internal('unused')), listLabels: async () => clientError(internal('unused')), getLabel: async () => clientError(internal('unused')), addLabel: async () => clientError(internal('unused')), updateLabel: async () => clientError(internal('unused')), deleteLabel: async () => clientError(internal('unused')),
   projects: async () => clientError(internal('unused')),
   projectGet: async () => clientError(internal('unused')),
@@ -321,6 +327,30 @@ describe('project sidebar counts', () => {
     await client.invalidateQueries(projectCountsInvalidates());
     expect(client.getQueryState(query.queryKey)?.isInvalidated).toBe(true);
     client.clear();
+  });
+});
+
+describe('OAuth grant descriptors', () => {
+  const grant = {
+    id: '00000000-0000-4000-8000-00000000a001', clientId: 'taskoid-cli', clientName: 'Taskoid CLI', scopes: ['tasks:read' as const],
+    resource: 'api' as const, status: 'revoked' as const, createdAt: '2026-12-01T00:00:00.000Z', lastUsedAt: null,
+    expiresAt: '2027-03-01T00:00:00.000Z', revokedAt: '2026-12-19T10:00:00.000Z',
+  };
+
+  it('reads a dormant OAuth server as null and keeps other failures', async () => {
+    const dormant = { ...sadApi, listOAuthGrants: async () => clientError(notFound()) };
+    await expect(newClient().fetchQuery(oauthGrantsQuery(dormant))).resolves.toBeNull();
+    await expect(newClient().fetchQuery(oauthGrantsQuery({ ...sadApi, listOAuthGrants: async () => ok({ items: [grant] }) })))
+      .resolves.toEqual({ items: [grant] });
+    await expect(newClient().fetchQuery(oauthGrantsQuery(sadApi))).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it('revokes through the grant id and invalidates the grant list', async () => {
+    const revoked: string[] = [];
+    const api = { ...sadApi, revokeOAuthGrant: async (id: string) => { revoked.push(id); return ok({ grant }); } };
+    await expect(new MutationObserver(newClient(), revokeOAuthGrantMutation(api)).mutate(grant.id)).resolves.toEqual({ grant });
+    expect(revoked).toEqual([grant.id]);
+    expect(oauthGrantsInvalidates()).toEqual({ queryKey: oauthGrantsScopes.lists() });
   });
 });
 

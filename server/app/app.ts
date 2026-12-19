@@ -98,6 +98,7 @@ import { tailscaleAuthorization } from './tailscale-owner.js';
 import { registerMcpRoute } from './mcp.js';
 import { audienceAccepted } from './oauth-audience.js';
 import { apiBearerChallenge, registerOAuthRoutes } from './oauth-routes.js';
+import { registerOAuthGrantRoutes } from './oauth-grant-routes.js';
 
 type Vars = { Variables: { identity: Identity; sessionId: string | null } };
 
@@ -226,6 +227,8 @@ export const buildApp = (deps: AppDeps) => {
     }
     await next();
   });
+
+  registerOAuthGrantRoutes(app, deps);
 
   // Tenant listing and creation sit ABOVE tenant resolution: they are not scoped
   // by the tenant the current host resolves to (§Authorization). Serving them

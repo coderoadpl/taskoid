@@ -26,6 +26,7 @@ export const emptyOAuthRepository: OAuthRepository = {
   issueTokens: async () => false, revokeGrant: async () => {}, revokeAccessToken: async () => {},
   createDeviceCode: async () => false, findDeviceCode: async () => null, findPendingDeviceCode: async () => null,
   pollDeviceCode: async () => ({ status: 'pending' }), approveDeviceCode: async () => false, denyDeviceCode: async () => false,
+  listGrantsForUser: async () => [], findGrantForUser: async () => null, revokeGrantAccessTokens: async () => {},
 };
 
 export const baseDeps = (): AppDeps => ({
