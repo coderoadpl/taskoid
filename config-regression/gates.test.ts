@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import type { Linter } from 'eslint';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { runProbe } from './probe-process.js';
+import { probeBudget, runJsonProbe } from './probe-process.js';
 
 /**
  * Behavioral config-regression probes: they prove the lint/depcruise gates still
@@ -152,24 +152,25 @@ const write = (rel: string, content: string) => {
 const findMessage = (fixtureKey: keyof typeof fixtures, ruleId: string): EslintMessage | undefined =>
   (messagesByFixture.get(fixtures[fixtureKey].rel) ?? []).find((m) => m.ruleId === ruleId);
 
-const GATES_HOOK_BUDGET_MS = 60_000;
+const ESLINT_EXIT_CODES = [0, 1];
+const eslintBin = join(demoRoot, 'node_modules', '.bin', 'eslint');
+const depBin = join(demoRoot, 'node_modules', '.bin', 'depcruise');
+
+const runGateProbe = <T>(
+  label: string, command: string, args: readonly string[],
+  options: { exitCodes?: readonly number[]; input?: string } = {},
+): Promise<T> => runJsonProbe<T>(label, command, args, { cwd: demoRoot, ...options });
 
 beforeAll(async () => {
-  const deadline = performance.now() + GATES_HOOK_BUDGET_MS - 2_000;
-  const remaining = (): number => Math.floor(deadline - performance.now());
   sweep();
 
   const allFixtures = Object.values(fixtures);
   const eslintTargets = allFixtures.map((fixture) => write(fixture.rel, fixture.content));
   for (const fixture of dcFixtures) write(fixture.rel, fixture.content);
 
-  const eslintBin = join(demoRoot, 'node_modules', '.bin', 'eslint');
-  const eslintRun = await runProbe(eslintBin, ['--format', 'json', ...eslintTargets, join(demoRoot, liveModule)], {
-    cwd: demoRoot,
-    encoding: 'utf8',
-    timeout: remaining(), maxBuffer: 32 * 1024 * 1024,
-  });
-  const eslintResults: EslintResult[] = JSON.parse(eslintRun.stdout);
+  const eslintResults = await runGateProbe<EslintResult[]>(
+    'eslint', eslintBin, ['--format', 'json', ...eslintTargets, join(demoRoot, liveModule)], { exitCodes: ESLINT_EXIT_CODES },
+  );
   for (const result of eslintResults) {
     if (result.filePath === join(demoRoot, liveModule)) messagesByFixture.set(liveModule, result.messages);
     for (const fixture of allFixtures) {
@@ -179,17 +180,11 @@ beforeAll(async () => {
     }
   }
 
-  const depBin = join(demoRoot, 'node_modules', '.bin', 'depcruise');
-  const depRun = await runProbe(depBin, ['--output-type', 'json', dcDir, featureCoreDir, layoutDir], {
-    cwd: demoRoot,
-    encoding: 'utf8',
-    timeout: remaining(), maxBuffer: 32 * 1024 * 1024,
-  });
-  const depReport: { summary: { violations: Array<{ rule: { name: string } }> } } = JSON.parse(
-    depRun.stdout,
+  const depReport = await runGateProbe<{ summary: { violations: Array<{ rule: { name: string } }> } }>(
+    'depcruise', depBin, ['--output-type', 'json', dcDir, featureCoreDir, layoutDir],
   );
   for (const violation of depReport.summary.violations) depcruiseRules.add(violation.rule.name);
-}, GATES_HOOK_BUDGET_MS);
+}, probeBudget(2));
 
 afterAll(() => {
   rmSync(join(demoRoot, coreDir), { recursive: true, force: true });
@@ -252,19 +247,14 @@ describe('ESLint gate still rejects violations', () => {
 
 describe('the one sanctioned EventSource stays the only one (ADR-0002)', () => {
   beforeAll(async () => {
-    const deadline = performance.now() + GATES_HOOK_BUDGET_MS - 2_000;
-    const eslintBin = join(demoRoot, 'node_modules', '.bin', 'eslint');
     await Promise.all(stdinProbeFiles.map(async (rel) => {
-      const run = await runProbe(eslintBin, ['--format', 'json', '--stdin', '--stdin-filename', join(demoRoot, rel)], {
-        cwd: demoRoot,
-        encoding: 'utf8',
-        timeout: Math.floor(deadline - performance.now()), maxBuffer: 32 * 1024 * 1024,
-        input: `${readFileSync(join(demoRoot, rel), 'utf8')}\n${STDIN_PROBE}`,
-      });
-      const results: EslintResult[] = JSON.parse(run.stdout);
+      const results = await runGateProbe<EslintResult[]>(
+        `eslint --stdin ${rel}`, eslintBin, ['--format', 'json', '--stdin', '--stdin-filename', join(demoRoot, rel)],
+        { exitCodes: ESLINT_EXIT_CODES, input: `${readFileSync(join(demoRoot, rel), 'utf8')}\n${STDIN_PROBE}` },
+      );
       stdinMessages.set(rel, results[0]?.messages ?? []);
     }));
-  }, GATES_HOOK_BUDGET_MS);
+  }, probeBudget(1));
 
   it('bans EventSource in web/src', () => {
     expect(findMessage('webEventSource', 'no-restricted-globals')).toBeDefined();
@@ -348,16 +338,14 @@ describe('custom plugin rules stay registered as errors', () => {
   it(
     'query-descriptors-only and sx-layout-only are errors on feature files',
     async () => {
-      const run = await runProbe(join(demoRoot, 'node_modules', '.bin', 'eslint'), [
+      const config = await runGateProbe<Linter.Config>('eslint --print-config', eslintBin, [
         '--print-config', join('web', 'src', 'features', 'todos', 'TodosPage.tsx'),
-      ], { cwd: demoRoot, encoding: 'utf8', timeout: 14_000 });
-      expect(run.status, run.stderr).toBe(0);
-      const config: Linter.Config = JSON.parse(run.stdout);
+      ], { exitCodes: [0] });
       const rules = config.rules ?? {};
       expect(severityOf(rules['agentproofarch/query-descriptors-only'])).toBe(2);
       expect(severityOf(rules['agentproofarch/sx-layout-only'])).toBe(2);
     },
-    15_000,
+    probeBudget(1),
   );
 
   it('sx-layout-baseline.json is empty (no tolerated debt to weaken behind)', () => {

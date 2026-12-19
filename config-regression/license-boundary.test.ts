@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { runProbe } from './probe-process.js';
+import { probeBudget, runJsonProbe } from './probe-process.js';
 
 // The fixture prefix differs from gates.test.ts's: both probes plant into
 // packages/domain/src in parallel and would otherwise sweep each other's files.
@@ -83,23 +83,6 @@ interface EslintResult {
 const eslintRules = new Map<string, string[]>();
 const depcruiseRules = new Map<string, string[]>();
 
-const PROBE_TIMEOUT_MS = 150_000;
-const probeOptions = {
-  cwd: demoRoot, encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024,
-  env: { ...process.env, NODE_OPTIONS: '--max-old-space-size=3072' },
-} as const;
-
-const parsedStdout = <T>(probe: string, run: { status: number; stdout: string; stderr: string }): T => {
-  try {
-    return JSON.parse(run.stdout);
-  } catch (error) {
-    throw new Error(
-      `${probe} exited ${String(run.status)} without JSON on stdout\n--- stderr ---\n${run.stderr}\n--- stdout ---\n${run.stdout.slice(-4000)}`,
-      { cause: error },
-    );
-  }
-};
-
 beforeAll(async () => {
   sweep();
   for (const fixture of fixtures) {
@@ -108,12 +91,12 @@ beforeAll(async () => {
     writeFileSync(abs, fixture.content, 'utf8');
   }
 
-  const eslintRun = await runProbe(
+  const eslintResults = await runJsonProbe<EslintResult[]>(
+    'eslint',
     join(demoRoot, 'node_modules', '.bin', 'eslint'),
     ['--format', 'json', ...fixtures.map((fixture) => join(demoRoot, fixture.rel))],
-    probeOptions,
+    { cwd: demoRoot },
   );
-  const eslintResults = parsedStdout<EslintResult[]>('eslint', eslintRun);
   for (const result of eslintResults) {
     const errors = result.messages.filter((message) => message.severity === 2);
     eslintRules.set(
@@ -122,19 +105,14 @@ beforeAll(async () => {
     );
   }
 
-  const depRun = await runProbe(
-    join(demoRoot, 'node_modules', '.bin', 'depcruise'),
-    ['--output-type', 'json', ...APACHE_PACKAGES.map(probeDir)],
-    probeOptions,
-  );
-  const depReport = parsedStdout<{
+  const depReport = await runJsonProbe<{
     summary: { violations: Array<{ from: string; rule: { name: string; severity: string } }> };
-  }>('depcruise', depRun);
+  }>('depcruise', join(demoRoot, 'node_modules', '.bin', 'depcruise'), ['--output-type', 'json', ...APACHE_PACKAGES.map(probeDir)], { cwd: demoRoot });
   for (const violation of depReport.summary.violations) {
     if (violation.rule.severity !== 'error') continue;
     depcruiseRules.set(violation.from, [...(depcruiseRules.get(violation.from) ?? []), violation.rule.name]);
   }
-}, 2 * PROBE_TIMEOUT_MS + 30_000);
+}, probeBudget(2));
 
 afterAll(() => {
   for (const pkg of APACHE_PACKAGES) rmSync(join(demoRoot, probeDir(pkg)), { recursive: true, force: true });
