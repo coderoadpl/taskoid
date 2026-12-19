@@ -18,7 +18,7 @@ struct DeepLinkRouterTests {
         let suite = "taskoid-deeplink-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let workspace = try makeWorkspace(fixture, defaults: defaults)
+        let workspace = try await makeWorkspace(fixture, defaults: defaults)
         let tasks = try #require(workspace.tasks)
         let portfolio = try #require(workspace.portfolio)
         var snapshot = try WorkspaceFixture.snapshot()
@@ -123,7 +123,7 @@ struct DeepLinkRouterTests {
         let suite = "taskoid-deeplink-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let workspace = try makeWorkspace(fixture, defaults: defaults)
+        let workspace = try await makeWorkspace(fixture, defaults: defaults)
         let tasks = try #require(workspace.tasks)
         await workspace.openDeepLink(try #require(DeepLink.view(.today).url))
 
@@ -170,7 +170,7 @@ struct DeepLinkRouterTests {
         let suite = "taskoid-deeplink-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let workspace = try makeWorkspace(fixture, defaults: defaults)
+        let workspace = try await makeWorkspace(fixture, defaults: defaults)
         let tasks = try #require(workspace.tasks)
         try await tasks.repository.synchronize(poll: false)
         let link = DeepLink.add(.init(title: "Keep literal #INB p1", project: "APP", due: "2026-12-11"))
@@ -211,7 +211,7 @@ struct DeepLinkRouterTests {
         let suite = "taskoid-deeplink-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let workspace = try makeWorkspace(fixture, defaults: defaults)
+        let workspace = try await makeWorkspace(fixture, defaults: defaults)
         try await fixture.repository.createLinkedTask(title: "Existing outbox item", projectID: nil, due: nil)
         let original = try await fixture.store.outbox.entries()
         #expect(original.count == 1)
@@ -270,7 +270,7 @@ struct DeepLinkRouterTests {
         let suite = "taskoid-deeplink-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let workspace = try makeWorkspace(fixture, defaults: defaults)
+        let workspace = try await makeWorkspace(fixture, defaults: defaults)
         let linkedTask = try #require(DeepLink.task("INB-7").url)
         let newView = try #require(DeepLink.view(.today).url)
         let reached = AsyncStream<Void>.makeStream()
@@ -335,7 +335,7 @@ struct DeepLinkRouterTests {
         let suite = "taskoid-deeplink-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let workspace = try makeWorkspace(fixture, defaults: defaults)
+        let workspace = try await makeWorkspace(fixture, defaults: defaults)
         let tasks = try #require(workspace.tasks)
         let portfolio = try #require(workspace.portfolio)
         tasks.destination = .today
@@ -353,7 +353,7 @@ struct DeepLinkRouterTests {
         let suite = "taskoid-deeplink-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let workspace = try makeWorkspace(fixture, defaults: defaults)
+        let workspace = try await makeWorkspace(fixture, defaults: defaults)
         let tasks = try #require(workspace.tasks)
         let originalLink = try #require(DeepLink.add(.init(title: "Original draft")).url)
         let replacement = try #require(DeepLink.add(.init(title: "Replacement")).url)
@@ -379,11 +379,13 @@ struct DeepLinkRouterTests {
                                    workspaceID: identity.workspaceId, slug: "acme", name: "Fixture", timezone: "UTC", weekStart: 1)
     }
 
-    private func makeWorkspace(_ fixture: WorkspaceFixture, defaults: UserDefaults) throws -> MacWorkspaceModel {
+    private func makeWorkspace(_ fixture: WorkspaceFixture, defaults: UserDefaults) async throws -> MacWorkspaceModel {
         defaults.set(try JSONEncoder().encode(connection(for: fixture)), forKey: MacWorkspaceModel.key)
-        return MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel()) { _ in
+        let workspace = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel()) { _ in
             try (PortfolioRepository(store: fixture.store, transport: fixture.transport), fixture.repository)
         }
+        await workspace.waitUntilStarted()
+        return workspace
     }
 }
 

@@ -36,14 +36,14 @@ struct MacRootView: View {
 
     init(workspace: MacWorkspaceModel) {
         self.workspace = workspace
-        _onboardingPresented = State(initialValue: workspace.portfolio == nil)
+        _onboardingPresented = State(initialValue: workspace.requiresOnboarding)
     }
 
     init(defaults: UserDefaults) {
         self.init(workspace: MacWorkspaceModel(defaults: defaults))
     }
 
-    var requiresOnboarding: Bool { workspace.portfolio == nil }
+    var requiresOnboarding: Bool { workspace.requiresOnboarding }
 
     var body: some View {
         Group {
@@ -126,15 +126,9 @@ struct MacRootView: View {
                 .id(ObjectIdentifier(model))
                 .accessibilityIdentifier("portfolio-home")
             } else {
-                ContentUnavailableView {
-                    Label("Connect to Taskoid", systemImage: "point.3.connected.trianglepath.dotted")
-                } description: {
-                    Text(workspace.startupError ?? "Pin a workspace to open its portfolio timeline.")
-                } actions: {
-                    Button("Connect to workspace") {
-                        workspace.prepareOnboarding()
-                        onboardingPresented = true
-                    }
+                WorkspaceConnectPlaceholder(workspace: workspace, prompt: "Pin a workspace to open its portfolio timeline.") {
+                    workspace.prepareOnboarding()
+                    onboardingPresented = true
                 }
                 .accessibilityIdentifier("portfolio-connect")
             }
