@@ -2,7 +2,7 @@ import {
   commentToWire, epicToWire, labelToWire, projectToWire, sectionToWire, statusToWire, syncSnapshotSchema,
   taskRelationToWire, taskToWire, workspaceToWire,
 } from '@taskoid/contract';
-import { epicProgress, err, forbidden, ok, type Capability, type EpicProgressBucket } from '@taskoid/domain';
+import { appError, epicProgress, err, forbidden, ok, type Capability, type EpicProgressBucket } from '@taskoid/domain';
 import { authorize, authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import type { SyncSnapshotReader } from '../ports.js';
@@ -23,6 +23,9 @@ export const readSyncSnapshot = async (ctx: Ctx, deps: { syncSnapshots: SyncSnap
     labels: canRead('label:read', 'labels:read'), epics: canRead('epic:read', 'epics:read'),
     tasks: taskRead, comments: taskRead && canRead('comment:read', 'comments:read'), sensitive: hasScope('sensitive:read'),
   });
+  if ('overBudget' in data) {
+    return err(appError('payload_too_large', 'The readable workspace is larger than one sync snapshot may carry on this server', data.overBudget));
+  }
   const progress = new Map<string, EpicProgressBucket[]>();
   for (const bucket of data.epicBuckets) {
     const group = progress.get(bucket.epicId);
