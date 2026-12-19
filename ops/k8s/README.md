@@ -62,7 +62,7 @@ ops/k8s/
   base/
     data/      postgres-statefulset.yaml  postgres-service.yaml  pvc.yaml
                networkpolicies.yaml  backup-cronjob.yaml  scripts/ (ConfigMap taskoid-backup-scripts)
-    migrate/   job.yaml
+    migrate/   migrate-config.yaml  job.yaml
     app/       web-config.yaml  web-deployment.yaml  web-service.yaml  ingress.yaml
     tailnet/   deployment.yaml  serve-config.yaml            (optional component)
     drill/     restore-verify-cronjob.yaml  networkpolicies.yaml  scripts/ (ConfigMap taskoid-drill-scripts)
@@ -146,9 +146,11 @@ All four run as the ServiceAccount `taskoid-reconciler`. Its Roles
 (`stage-2-rbac-network.yaml`) grant `create` on the kinds it manages and
 `get/update/patch/delete` only on **named** resources; a new object therefore
 needs a new name in the Role, and `config-regression/k8s-manifests.test.ts`
-fails until it is there. The reconciler has no rights on Secrets,
-ServiceAccounts or RBAC, cannot delete the database StatefulSet or either PVC,
-and both PVCs carry `kustomize.toolkit.fluxcd.io/prune: disabled`.
+fails until it is there. The same test fails when a ConfigMap or Secret is
+applied by more than one Kustomization, or when a pod reads one that only a
+later Kustomization in the `dependsOn` chain applies. The reconciler has no
+rights on Secrets, ServiceAccounts or RBAC, cannot delete the database
+StatefulSet or either PVC, and both PVCs carry `kustomize.toolkit.fluxcd.io/prune: disabled`.
 
 ## 6. Workloads
 
@@ -160,7 +162,11 @@ and both PVCs carry `kustomize.toolkit.fluxcd.io/prune: disabled`.
   only from pods labelled `taskoid/db-client: "true"`.
 - **`taskoid-migrate`**: a Job per release that runs the migrations and the
   owner link on the `taskoid_migrator` role. The app depends on it, so a failed
-  migration leaves the previous release serving.
+  migration leaves the previous release serving. Its settings come from its own
+  ConfigMap `taskoid-migrate-config`, never from `taskoid-web-config`: the app
+  stage reconciles only after the Job succeeds, so on a fresh cluster the web
+  configuration does not exist yet, and on an upgrade it would still be the
+  previous release's.
 - **`taskoid-tailnet`** (optional): the zero-login listener of
   [`docs/tailscale-single-owner.md`](../../docs/tailscale-single-owner.md) with
   a userspace `tailscaled` sidecar. `promote.sh --with-tailnet` renders it into

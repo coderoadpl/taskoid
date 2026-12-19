@@ -38,7 +38,7 @@ spec:
             - node server/adapters/db/migrate.js && node server/adapters/db/link-owner.js
           envFrom:
             - configMapRef:
-                name: taskoid-web-config
+                name: taskoid-migrate-config
             - secretRef:
                 name: taskoid-migrate-env
           resources:

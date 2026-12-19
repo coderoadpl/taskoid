@@ -58,9 +58,12 @@ const containerSchema = z.looseObject({
   env: z.array(z.looseObject({
     name: z.string(),
     value: z.string().optional(),
-    valueFrom: z.looseObject({ secretKeyRef: z.object({ name: z.string(), key: z.string() }).optional() }).optional(),
+    valueFrom: z.looseObject({
+      secretKeyRef: z.object({ name: z.string(), key: z.string() }).optional(),
+      configMapKeyRef: z.object({ name: z.string(), key: z.string() }).optional(),
+    }).optional(),
   })).default([]),
-  envFrom: z.array(z.looseObject({ secretRef: z.object({ name: z.string() }).optional() })).default([]),
+  envFrom: z.array(z.looseObject({ secretRef: z.object({ name: z.string() }).optional(), configMapRef: z.object({ name: z.string() }).optional() })).default([]),
   ports: z.array(z.looseObject({ hostPort: z.number().optional() })).default([]),
   resources: z.looseObject({
     requests: z.record(z.string(), z.union([z.string(), z.number()])).default({}),
@@ -100,8 +103,15 @@ const podTemplateSchema = z.looseObject({
       name: z.string(),
       hostPath: z.unknown().optional(),
       secret: z.looseObject({ secretName: z.string(), defaultMode: z.number().optional(), items: z.array(z.object({ key: z.string(), path: z.string() })).default([]) }).optional(),
+      configMap: z.looseObject({ name: z.string() }).optional(),
       persistentVolumeClaim: z.object({ claimName: z.string() }).optional(),
-      projected: z.looseObject({ sources: z.array(z.looseObject({ serviceAccountToken: z.unknown().optional() })) }).optional(),
+      projected: z.looseObject({
+        sources: z.array(z.looseObject({
+          serviceAccountToken: z.unknown().optional(),
+          secret: z.looseObject({ name: z.string() }).optional(),
+          configMap: z.looseObject({ name: z.string() }).optional(),
+        })),
+      }).optional(),
     })).default([]),
   }),
 });
@@ -358,6 +368,105 @@ const cronJob = (part: Part, name: string): z.infer<typeof cronJobSchema>['spec'
 const envOf = (container: Container | undefined): Record<string, string | undefined> =>
   Object.fromEntries((container?.env ?? []).map((variable) => [variable.name, variable.value]));
 
+const fluxSchema = z.looseObject({
+  spec: z.looseObject({
+    suspend: z.boolean().optional(),
+    prune: z.boolean().optional(),
+    wait: z.boolean().optional(),
+    force: z.boolean().optional(),
+    path: z.string(),
+    targetNamespace: z.string(),
+    serviceAccountName: z.string(),
+    sourceRef: z.object({ kind: z.string(), name: z.string() }),
+    dependsOn: z.array(z.object({ name: z.string() })).default([]),
+  }),
+});
+const fluxKustomizations = stage3.filter(({ object }) => object.kind === 'Kustomization')
+  .map(({ object, raw }) => ({ name: object.metadata.name, namespace: object.metadata.namespace, spec: fluxSchema.parse(raw).spec }));
+
+const PARTS_BY_PROMOTED_DIRECTORY: Record<string, readonly Part[]> = { data: ['data'], migrate: ['migrate'], app: ['app', 'tailnet'], drill: ['drill'] };
+
+interface FluxStage {
+  name: string;
+  namespace: string;
+  dependsOn: string[];
+  manifests: Manifest[];
+}
+
+const fluxStages: FluxStage[] = fluxKustomizations.map(({ name, spec }) => ({
+  name,
+  namespace: spec.targetNamespace,
+  dependsOn: spec.dependsOn.map((dependency) => dependency.name),
+  manifests: (PARTS_BY_PROMOTED_DIRECTORY[spec.path.split('/').at(-1) ?? ''] ?? []).flatMap(partManifests),
+}));
+
+const configReferencesOf = (pod: Pod, namespace: string): string[] => {
+  const secret = (name: string | undefined): string[] => (name === undefined ? [] : [`Secret ${namespace}/${name}`]);
+  const configMap = (name: string | undefined): string[] => (name === undefined ? [] : [`ConfigMap ${namespace}/${name}`]);
+  const { spec } = pod.template;
+  return [
+    ...spec.imagePullSecrets.flatMap((pull) => secret(pull.name)),
+    ...spec.volumes.flatMap((volume) => [
+      ...secret(volume.secret?.secretName),
+      ...configMap(volume.configMap?.name),
+      ...(volume.projected?.sources ?? []).flatMap((source) => [...secret(source.secret?.name), ...configMap(source.configMap?.name)]),
+    ]),
+    ...containersOf(pod).flatMap((container) => [
+      ...container.envFrom.flatMap((source) => [...secret(source.secretRef?.name), ...configMap(source.configMapRef?.name)]),
+      ...container.env.flatMap((variable) => [
+        ...secret(variable.valueFrom?.secretKeyRef?.name),
+        ...configMap(variable.valueFrom?.configMapKeyRef?.name),
+        ...(variable.name === 'TS_KUBE_SECRET' ? secret(variable.value) : []),
+      ]),
+    ]),
+  ];
+};
+
+const stageOrderViolations = (stages: FluxStage[], provisionedOutOfBand: ReadonlySet<string>): string[] => {
+  const byName = new Map(stages.map((stage) => [stage.name, stage]));
+  const upstreamOf = (name: string, seen: Set<string> = new Set()): Set<string> => {
+    for (const dependency of byName.get(name)?.dependsOn ?? []) {
+      if (seen.has(dependency)) continue;
+      seen.add(dependency);
+      upstreamOf(dependency, seen);
+    }
+    return seen;
+  };
+  const appliers = new Map<string, string[]>();
+  for (const stage of stages) {
+    for (const { object } of stage.manifests) {
+      if (object.kind !== 'ConfigMap' && object.kind !== 'Secret') continue;
+      const id = `${object.kind} ${stage.namespace}/${object.metadata.name}`;
+      appliers.set(id, [...(appliers.get(id) ?? []), stage.name]);
+    }
+  }
+  const found = [...appliers].filter(([, names]) => names.length > 1).map(([id, names]) => `${id} is applied by ${names.join(' and ')}`);
+  for (const stage of stages) {
+    const available = new Set([stage.name, ...upstreamOf(stage.name)]);
+    for (const pod of podsOf(stage.manifests)) {
+      for (const reference of new Set(configReferencesOf(pod, stage.namespace))) {
+        const applier = appliers.get(reference)?.[0];
+        if (applier === undefined) {
+          if (!provisionedOutOfBand.has(reference)) found.push(`${stage.name} ${pod.owner} reads ${reference}, which nothing provisions`);
+        } else if (!available.has(applier)) {
+          found.push(`${stage.name} ${pod.owner} reads ${reference}, which only ${applier} applies and ${stage.name} does not depend on it`);
+        }
+      }
+    }
+  }
+  return found;
+};
+
+const provisionedOutsideFlux = (): Set<string> => {
+  const listed = spawnSync('sh', [join(k8sRoot, 'scripts/create-secrets.sh'), '--list', '--with-tailnet'], { encoding: 'utf8' });
+  if (listed.status !== 0) throw new Error(listed.stderr);
+  return new Set([
+    ...listed.stdout.trim().split('\n').map((line) => `Secret ${line.split(' ')[0] ?? ''}`),
+    'Secret taskoid/taskoid-tailscale-state',
+    ...fluxStages.map((stage) => `ConfigMap ${stage.namespace}/kube-root-ca.crt`),
+  ]);
+};
+
 describe('ops/k8s manifests', () => {
   it('parses every YAML file into named objects', () => {
     expect(yamlFiles.length).toBeGreaterThan(25);
@@ -602,34 +711,19 @@ describe('ops/k8s manifests', () => {
   });
 
   it('wires Flux as a verified source and suspended, ordered Kustomizations', () => {
-    const fluxSchema = z.looseObject({
-      spec: z.looseObject({
-        suspend: z.boolean().optional(),
-        prune: z.boolean().optional(),
-        wait: z.boolean().optional(),
-        force: z.boolean().optional(),
-        path: z.string(),
-        targetNamespace: z.string(),
-        serviceAccountName: z.string(),
-        sourceRef: z.object({ kind: z.string(), name: z.string() }),
-        dependsOn: z.array(z.object({ name: z.string() })).default([]),
-      }),
-    });
     const source = stage3.find(({ object }) => object.kind === 'GitRepository');
     const sourceSpec = z.looseObject({
       spec: z.looseObject({ url: z.string(), secretRef: z.object({ name: z.string() }), verify: z.object({ mode: z.string(), secretRef: z.object({ name: z.string() }) }) }),
     }).parse(source?.raw).spec;
     expect(sourceSpec.url).toBe('<PRODUCTION_REPO_SSH_URL>');
     expect(sourceSpec.verify).toEqual({ mode: 'HEAD', secretRef: { name: 'taskoid-release-signers' } });
-    const kustomizations = stage3.filter(({ object }) => object.kind === 'Kustomization')
-      .map(({ object, raw }) => ({ name: object.metadata.name, namespace: object.metadata.namespace, spec: fluxSchema.parse(raw).spec }));
-    expect(kustomizations.map(({ name, spec }) => [name, spec.path, spec.targetNamespace, spec.dependsOn.map((dependency) => dependency.name)])).toEqual([
+    expect(fluxKustomizations.map(({ name, spec }) => [name, spec.path, spec.targetNamespace, spec.dependsOn.map((dependency) => dependency.name)])).toEqual([
       ['taskoid-data', './clusters/prod-1/taskoid/data', 'taskoid', []],
       ['taskoid-migrate', './clusters/prod-1/taskoid/migrate', 'taskoid', ['taskoid-data']],
       ['taskoid-app', './clusters/prod-1/taskoid/app', 'taskoid', ['taskoid-migrate']],
       ['taskoid-drill', './clusters/prod-1/taskoid/drill', 'taskoid-drill', ['taskoid-app']],
     ]);
-    for (const { name, namespace, spec } of kustomizations) {
+    for (const { name, namespace, spec } of fluxKustomizations) {
       expect(namespace, name).toBe('taskoid-gitops');
       expect([spec.suspend, spec.prune, spec.wait], name).toEqual([true, true, true]);
       expect(spec.serviceAccountName, name).toBe('taskoid-reconciler');
@@ -639,6 +733,42 @@ describe('ops/k8s manifests', () => {
     const promote = readFileSync(join(k8sRoot, 'scripts/promote.sh'), 'utf8');
     expect(promote).toContain("parts='data migrate app drill'");
     expect(promote).toContain('clusters/prod-1/taskoid');
+  });
+
+  it('applies every ConfigMap and Secret in one Kustomization, upstream of every pod that reads it', () => {
+    const promote = readFileSync(join(k8sRoot, 'scripts/promote.sh'), 'utf8');
+    expect(promote).toContain('render tailnet app/tailnet.yaml');
+    expect(fluxStages.flatMap((stage) => stage.manifests).length).toBe(sourceManifests.length);
+    const provisioned = provisionedOutsideFlux();
+    expect(stageOrderViolations(fluxStages, provisioned)).toEqual([]);
+
+    const jobFile = join(k8sRoot, 'base/migrate/job.yaml');
+    const jobSource = readFileSync(jobFile, 'utf8');
+    expect(jobSource).toContain('name: taskoid-migrate-config');
+    const readsWebConfig = toManifests(parseYaml(jobSource.replace('name: taskoid-migrate-config', 'name: taskoid-web-config')), rel(jobFile), 'taskoid');
+    const regressed = fluxStages.map((stage) => (stage.name === 'taskoid-migrate' ? { ...stage, manifests: [...partManifests('migrate').filter(({ object }) => object.kind !== 'Job'), ...readsWebConfig] } : stage));
+    expect(stageOrderViolations(regressed, provisioned)).toEqual([
+      'taskoid-migrate Job/taskoid-migrate reads ConfigMap taskoid/taskoid-web-config, which only taskoid-app applies and taskoid-migrate does not depend on it',
+    ]);
+    const migrateConfig = partManifests('migrate').filter(({ object }) => object.kind === 'ConfigMap');
+    const shared = fluxStages.map((stage) => (stage.name === 'taskoid-app' ? { ...stage, manifests: [...stage.manifests, ...migrateConfig] } : stage));
+    expect(stageOrderViolations(shared, provisioned)).toEqual(['ConfigMap taskoid/taskoid-migrate-config is applied by taskoid-migrate and taskoid-app']);
+    const unprovisioned = new Set([...provisioned].filter((id) => id !== 'Secret taskoid/taskoid-migrate-env'));
+    expect(stageOrderViolations(fluxStages, unprovisioned)).toEqual(['taskoid-migrate Job/taskoid-migrate reads Secret taskoid/taskoid-migrate-env, which nothing provisions']);
+  });
+
+  it('gives the migrate Job the web settings it needs with the same values', () => {
+    const dataOf = (part: Part, name: string): Record<string, string> => {
+      const manifest = partManifests(part).find(({ object }) => object.kind === 'ConfigMap' && object.metadata.name === name);
+      if (manifest === undefined) throw new Error(`ConfigMap/${name} is missing from base/${part}`);
+      return z.object({ data: z.record(z.string(), z.string()) }).parse(manifest.raw).data;
+    };
+    const migrate = dataOf('migrate', 'taskoid-migrate-config');
+    const web = dataOf('app', 'taskoid-web-config');
+    expect(Object.keys(migrate).sort()).toEqual([
+      'APP_BASE_URL', 'DB_DRIVER', 'TOGETHER_OIDC_CLIENT_ID', 'TOGETHER_OIDC_ISSUER', 'TOGETHER_OIDC_OWNER_SUBJECT', 'TOGETHER_OIDC_OWNER_USER_ID', 'TOGETHER_OIDC_OWNER_WORKSPACE_ID',
+    ]);
+    expect(Object.fromEntries(Object.keys(migrate).map((key) => [key, web[key]]))).toEqual(migrate);
   });
 
   it('keeps the hourly encrypted backup with a separate uploader', () => {

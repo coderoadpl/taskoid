@@ -42,7 +42,7 @@ rules:
     verbs: ["get", "update", "patch", "delete"]
   - apiGroups: [""]
     resources: ["configmaps"]
-    resourceNames: ["taskoid-web-config", "taskoid-tailnet-config", "taskoid-backup-scripts"]
+    resourceNames: ["taskoid-web-config", "taskoid-migrate-config", "taskoid-tailnet-config", "taskoid-backup-scripts"]
     verbs: ["get", "update", "patch", "delete"]
   - apiGroups: [""]
     resources: ["persistentvolumeclaims"]
