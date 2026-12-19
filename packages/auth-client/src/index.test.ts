@@ -311,3 +311,67 @@ describe('followMagicLink', () => {
     expect(result).toMatchObject({ ok: false, error: { code: 'validation' } });
   });
 });
+
+describe('signInUpstream (ADR-0022)', () => {
+  const captureRequest = (payload: unknown, status = 200): (() => { url: string; body: unknown } | null) => {
+    let captured: { url: string; body: unknown } | null = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const request = new Request(input, init);
+        captured = { url: request.url, body: await request.json() };
+        return new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } });
+      }),
+    );
+    return () => captured;
+  };
+
+  it('starts the Together sign-in and yields the issuer authorization URL', async () => {
+    const call = captureRequest({ url: 'https://together.example/authorize?state=s' });
+    const adapter = createBetterAuthClientAdapter('http://localhost:46317');
+
+    const result = await adapter.signInUpstream({ callbackURL: '/app' });
+
+    expect(result).toEqual({ ok: true, value: { url: 'https://together.example/authorize?state=s' } });
+    expect(call()).toEqual({ url: 'http://localhost:46317/api/auth/sign-in/together', body: { callbackURL: '/app' } });
+  });
+
+  it('maps a 503 start to sign_in_unavailable without carrying the server message', async () => {
+    captureRequest({ code: 'SIGN_IN_UNAVAILABLE', message: 'discovery failed: ECONNREFUSED' }, 503);
+    const adapter = createBetterAuthClientAdapter('http://localhost:46317');
+
+    const result = await adapter.signInUpstream({ callbackURL: '/app' });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('sign_in_unavailable');
+    expect(result.error.message).not.toMatch(/ECONNREFUSED|discovery/);
+  });
+
+  it('maps the rate limiter to rate_limited', async () => {
+    captureRequest({ message: 'Too many requests' }, 429);
+    const adapter = createBetterAuthClientAdapter('http://localhost:46317');
+    expect(await adapter.signInUpstream({ callbackURL: '/app' })).toMatchObject({ ok: false, error: { code: 'rate_limited' } });
+  });
+
+  it.each([{ url: 'javascript:alert(1)' }, { url: 'data:text/html,x' }, { url: '/relative' }, { url: null }, {}])(
+    'refuses an authorization URL that is not absolute http(s): %j',
+    async (payload) => {
+      captureRequest(payload);
+      const adapter = createBetterAuthClientAdapter('http://localhost:46317');
+      expect(await adapter.signInUpstream({ callbackURL: '/app' })).toMatchObject({
+        ok: false,
+        error: { code: 'sign_in_unavailable' },
+      });
+    },
+  );
+
+  it('is a web-only flow on the CLI adapter', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    const adapter = createCliAuthAdapter('http://localhost:46317', () => {});
+
+    expect(await adapter.signInUpstream({ callbackURL: '/app' })).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});

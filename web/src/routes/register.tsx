@@ -1,3 +1,4 @@
+import { OpenSignInOnly } from '../features/auth/OpenSignInOnly.js';
 import { RegisterPage } from '../features/auth/RegisterPage.js';
 
-export const RegisterRoute = () => <RegisterPage />;
+export const RegisterRoute = () => <OpenSignInOnly><RegisterPage /></OpenSignInOnly>;
