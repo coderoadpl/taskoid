@@ -621,7 +621,12 @@ describe('restore drill steps', () => {
     const seen = join(box.root, 'node.env');
     stub('node', [
       'if [ "$1" = -e ]; then',
-      `  until [ -e "${seen}" ]; do "${realSleep}" 0.01; done`,
+      '  waited=0',
+      `  until [ -e "${seen}" ]; do`,
+      '    [ "$waited" -lt 60 ] || exit 1',
+      '    waited=$((waited + 1))',
+      `    "${realSleep}" 0.05`,
+      '  done',
       '  exit "${STUB_READY_STATUS:-0}"',
       'fi',
       `printf '%s %s\\n' "\${#BETTER_AUTH_SECRET}" "$1" >"${seen}.tmp"`,
