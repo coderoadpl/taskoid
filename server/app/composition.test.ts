@@ -337,6 +337,10 @@ describe('Postgres pool lifecycle', () => {
     ['connect failed: user=x password=unquoted;host=h', 'connect failed: user=x password=[redacted];host=h'],
     ['connect failed: PASSWORD = spaced, retrying', 'connect failed: PASSWORD = [redacted], retrying'],
     ['dial postgresql://admin:hunter2@other-host/db failed', 'dial postgresql://[redacted]@other-host/db failed'],
+    ['dial postgresql://other:abc@tail@host/db failed', 'dial postgresql://[redacted]@host/db failed'],
+    ['postgresql://a:p1@x@h1/db1 and postgresql://b:p2@h2/db2', 'postgresql://[redacted]@h1/db1 and postgresql://[redacted]@h2/db2'],
+    ['dial postgresql://a:p1@h1/db@v2 failed', 'dial postgresql://[redacted]@h1/db@v2 failed'],
+    ['dial postgresql://host:5432/db failed for user@host', 'dial postgresql://host:5432/db failed for user@host'],
   ])('redacts unrelated credential diagnostics %s', (message, expected) => {
     expect(redactConnectionSecrets(message, connectionString)).toBe(expected);
   });

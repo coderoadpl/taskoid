@@ -17,7 +17,7 @@ export interface DbHandle {
 
 export type PoolErrorReporter = (error: Error) => void;
 
-const CREDENTIALS_IN_URL = /(postgres(?:ql)?:\/\/)[^@\s/]*@/gi;
+const CREDENTIALS_IN_URL = /(postgres(?:ql)?:\/\/)[^\s/]*@/gi;
 const PASSWORD_ASSIGNMENT = /(password\s*=\s*)(?:'(?:\\.|[^'])*'|"(?:\\.|[^"])*"|[^\s;,'"]+)/gi;
 const LIBPQ_PASSWORD = /(?:^|\s)password\s*=\s*(?:'((?:\\.|[^'])*)'|([^\s']+))/i;
 
