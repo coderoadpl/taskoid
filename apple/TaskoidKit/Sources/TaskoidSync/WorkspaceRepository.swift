@@ -26,18 +26,21 @@ package struct WorkspaceRepository: Sendable {
         reads = WorkspaceReads(store: store, transport: transport, activeStore: activeStore, effects: effects)
     }
 
-    package static func live(connection: WorkspaceConnection, sessionID: UUID, appGroup: String?,
-                             effects: SyncEffects = .init(), makeEffects: (GRDBTaskoidStore) -> SyncEffects = { _ in .init() },
-                             widgetsInvalidated: (@Sendable () async -> Void)? = nil,
-                             credentials: any OAuthTokenStore = KeychainOAuthTokenStore(),
-                             widgetsChanged: @escaping @Sendable () async -> Void) throws -> (PortfolioRepository, Self) {
+    package struct OpenedStore: Sendable {
+        package let store: GRDBTaskoidStore
+        let location: StoreLocation
+        let attributionHost: String
+    }
+
+    @concurrent
+    package static func openStore(connection: WorkspaceConnection, appGroup: String?) async throws -> OpenedStore {
         let location = try appGroup.map { try StoreLocation.resolve(appGroup: $0) } ?? StoreLocation.local()
         #if os(iOS)
         let legacy = location.widgetsAvailable ? try StoreLocation.local() : nil
         #else
         let legacy: StoreLocation? = nil
         #endif
-        let store = try GRDBTaskoidStore.open(location: location, identity: connection.identity, migratingFrom: legacy)
+        let store = try await GRDBTaskoidStore.openInBackground(location: location, identity: connection.identity, migratingFrom: legacy)
         #if os(macOS)
         let host = Host.current().localizedName ?? "local"
         let hostSuffix = host.utf8.map { byte in
@@ -47,6 +50,15 @@ package struct WorkspaceRepository: Sendable {
         #else
         let attributionHost = "taskoid-ios-" + store.installID.prefix(8)
         #endif
+        return OpenedStore(store: store, location: location, attributionHost: attributionHost)
+    }
+
+    package static func live(opened: OpenedStore, connection: WorkspaceConnection, sessionID: UUID, appGroup: String?,
+                             effects: SyncEffects = .init(), makeEffects: (GRDBTaskoidStore) -> SyncEffects = { _ in .init() },
+                             widgetsInvalidated: (@Sendable () async -> Void)? = nil,
+                             credentials: any OAuthTokenStore = KeychainOAuthTokenStore(),
+                             widgetsChanged: @escaping @Sendable () async -> Void) throws -> (PortfolioRepository, Self) {
+        let (store, location, attributionHost) = (opened.store, opened.location, opened.attributionHost)
         let transport = try HTTPSyncTransport(scope: connection.identity, workspaceSlug: connection.slug, sessionID: sessionID,
                                               host: attributionHost,
                                               receiptBinding: store.installID,
@@ -322,6 +334,7 @@ package struct WorkspacePending: Identifiable, Sendable {
         case (_, "rejected:forbidden"), (_, "rejected:insufficient_scope"): return "The server did not permit this change."
         case (_, "rejected:not_found"): return "The task or project is no longer available."
         case (_, "rejected:validation"): return "The server did not accept these fields."
+        case (_, "retry_exhausted"): return "The server kept failing to apply this change. Check the current task before entering it again."
         case (.blocked, _): return "The server rejected this change. Check the current task before trying again."
         case (.attempted, _): return "Sending or waiting for the original attempt to finish."
         default: return record.attempts > 0 ? "Waiting to retry the original request." : "Waiting to sync."

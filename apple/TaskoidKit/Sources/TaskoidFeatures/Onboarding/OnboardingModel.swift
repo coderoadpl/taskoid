@@ -22,15 +22,19 @@ public final class OnboardingModel {
     }
 
     private(set) var phase: Phase = .entry
+    private(set) var browserSignIn: URL?
     private let discover: @Sendable (URL) async throws -> WorkspaceConnection
+    private let signInOptions: @Sendable (URL) async throws -> SignInOptions
     private let probeOAuth: @Sendable (URL) async throws -> OAuthAvailability
     private let signInOAuth: @Sendable (OAuthEndpoints, Authenticate) async throws -> WorkspaceConnection
     private var verificationID = UUID()
 
     init(discover: @escaping @Sendable (URL) async throws -> WorkspaceConnection = { try await WorkspaceConnection.discover($0) },
+         signInOptions: @escaping @Sendable (URL) async throws -> SignInOptions = { try await SignInOptions.discover($0) },
          probeOAuth: @escaping @Sendable (URL) async throws -> OAuthAvailability = { try await OAuthDiscovery.probe(origin: $0) },
          signInOAuth: @escaping @Sendable (OAuthEndpoints, Authenticate) async throws -> WorkspaceConnection = OnboardingModel.signInWithOAuth) {
         self.discover = discover
+        self.signInOptions = signInOptions
         self.probeOAuth = probeOAuth
         self.signInOAuth = signInOAuth
     }
@@ -48,14 +52,18 @@ public final class OnboardingModel {
     func resetVerification() {
         verificationID = UUID()
         phase = .entry
+        browserSignIn = nil
     }
 
     func verify() async {
         let id = UUID()
         verificationID = id
         phase = .checking
+        browserSignIn = nil
+        var validated: URL?
         do {
             let url = try WorkspaceConnection.validateOrigin(origin)
+            validated = url
             let connection = try await discover(url)
             guard id == verificationID else { return }
             try Task.checkCancellation()
@@ -73,7 +81,18 @@ public final class OnboardingModel {
                 return
             }
             guard id == verificationID else { return }
-            phase = .failed(ConnectionFeedback.message(for: error))
+            var options = SignInOptions.dormant
+            if let validated, SignInGuidance.consultsServer(after: error) {
+                options = (try? await signInOptions(validated)) ?? .dormant
+                guard id == verificationID else { return }
+                guard !Task.isCancelled else {
+                    phase = .entry
+                    return
+                }
+            }
+            let guidance = SignInGuidance(after: error, options: options, origin: validated)
+            browserSignIn = guidance.browserSignIn
+            phase = .failed(guidance.message)
         }
     }
 
@@ -119,6 +138,12 @@ public final class OnboardingModel {
 @MainActor
 @Observable
 public final class MacWorkspaceModel {
+    public enum StartupState: Equatable, Sendable {
+        case idle, loading, ready, failed(String)
+    }
+
+    typealias Prepared = (PortfolioRepository, WorkspaceRepository?, ReminderScheduler?)
+
     static let key = "taskoid.workspace.connection.v1"
 
     public let onboarding: OnboardingModel
@@ -126,30 +151,38 @@ public final class MacWorkspaceModel {
     public private(set) var linkedCapture: LinkedCapture?
     public private(set) var portfolio: PortfolioModel?
     public private(set) var tasks: MacTasksModel?
-    public private(set) var startupError: String?
+    public private(set) var startup: StartupState = .idle
     public private(set) var signOutInProgress = false
     public private(set) var signOutError: String?
     public var connectionSettingsPresented = false
     private var connection: WorkspaceConnection?
     private let defaults: UserDefaults
     public private(set) var quickAdd: QuickAddModel?
-    private let makeWorkspace: (WorkspaceConnection) throws -> (PortfolioRepository, WorkspaceRepository?, ReminderScheduler?)
+    private let makeWorkspace: @MainActor (WorkspaceConnection) async throws -> Prepared
     private let monitorQuickAdd: Bool
     private let backgroundRefreshInvalidated: @MainActor @Sendable () -> Void
+    private let syncActivity: SyncActivity
     private let signOutCredentials: @Sendable (WorkspaceConnection) async -> Void
     private var quickAddForegroundActive = false
+    @ObservationIgnored private var pollingCadence: (@MainActor @Sendable () -> PollingCadence)?
+    @ObservationIgnored private var pollingTask: Task<Void, Never>?
+    @ObservationIgnored private var startupTask: Task<Void, Never>?
+    @ObservationIgnored private var storedConnection: WorkspaceConnection?
+    @ObservationIgnored private var syncRequestedDuringStartup = false
     private(set) var pinInProgress = false
 
     public convenience init(defaults: UserDefaults = .standard, appGroup: String? = nil, localReminders: Bool = false,
                             backgroundRefreshInvalidated: @escaping @MainActor @Sendable () -> Void = {},
+                            syncActivity: SyncActivity = .none,
                             widgetsInvalidated: (@Sendable () async -> Void)? = nil,
                             widgetsChanged: @escaping @Sendable () async -> Void = {}) {
         let center = localReminders ? UserNotificationCenterClient() : nil
         self.init(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: true,
-                  backgroundRefreshInvalidated: backgroundRefreshInvalidated, assemble: { connection in
+                  backgroundRefreshInvalidated: backgroundRefreshInvalidated, syncActivity: syncActivity, assemble: { connection in
+            let opened = try await WorkspaceRepository.openStore(connection: connection, appGroup: appGroup)
             var scheduler: ReminderScheduler?
             let (portfolio, tasks) = try WorkspaceRepository.live(
-                connection: connection, sessionID: UUID(), appGroup: appGroup,
+                opened: opened, connection: connection, sessionID: UUID(), appGroup: appGroup,
                 effects: .init(accessRevoked: { await backgroundRefreshInvalidated() }),
                 makeEffects: { store in
                     scheduler = center.map { ReminderScheduler(store: store, center: $0) }
@@ -176,22 +209,61 @@ public final class MacWorkspaceModel {
 
     init(defaults: UserDefaults, onboarding: OnboardingModel, monitorQuickAdd: Bool,
          backgroundRefreshInvalidated: @escaping @MainActor @Sendable () -> Void = {},
+         syncActivity: SyncActivity = .none,
          signOutCredentials: @escaping @Sendable (WorkspaceConnection) async -> Void = { await OAuthSession.signOut(origin: $0.origin) },
-         assemble: @escaping (WorkspaceConnection) throws -> (PortfolioRepository, WorkspaceRepository?, ReminderScheduler?)) {
+         assemble: @escaping @MainActor (WorkspaceConnection) async throws -> Prepared) {
         self.defaults = defaults
         self.signOutCredentials = signOutCredentials
         self.onboarding = onboarding
         self.makeWorkspace = assemble
         self.monitorQuickAdd = monitorQuickAdd
         self.backgroundRefreshInvalidated = backgroundRefreshInvalidated
+        self.syncActivity = syncActivity
         if let stored = defaults.data(forKey: Self.key) {
             do {
                 let connection = try JSONDecoder().decode(WorkspaceConnection.self, from: stored)
                 onboarding.origin = connection.origin.absoluteString
-                try install(connection, persist: false)
+                storedConnection = connection
+                restore(connection)
             } catch {
-                startupError = ConnectionFeedback.message(for: error)
+                startup = .failed(ConnectionFeedback.message(for: error))
             }
+        }
+    }
+
+    public var startupError: String? {
+        guard case .failed(let message) = startup else { return nil }
+        return message
+    }
+
+    public var isStarting: Bool { startup == .loading }
+    public var requiresOnboarding: Bool { portfolio == nil && startup == .idle }
+    public var canRetryStartup: Bool { startupError != nil && storedConnection != nil && connection == nil }
+
+    public func retryStartup() {
+        guard canRetryStartup, let storedConnection else { return }
+        restore(storedConnection)
+    }
+
+    public func waitUntilStarted() async {
+        await startupTask?.value
+    }
+
+    private func restore(_ stored: WorkspaceConnection) {
+        startup = .loading
+        startupTask = Task { [weak self] in
+            guard let self else { return }
+            defer { startupTask = nil }
+            do {
+                let prepared = try await makeWorkspace(stored)
+                guard startup == .loading, connection == nil else { return }
+                install(stored, prepared: prepared, now: { .now }, restoring: true)
+                if syncRequestedDuringStartup { tasks?.pollNow() }
+            } catch {
+                guard startup == .loading else { return }
+                startup = .failed(ConnectionFeedback.message(for: error))
+            }
+            syncRequestedDuringStartup = false
         }
     }
 
@@ -208,14 +280,37 @@ public final class MacWorkspaceModel {
     }
 
     public func isConnectedForBackgroundRefresh() async throws -> Bool {
+        await waitUntilStarted()
         guard let tasks = backgroundRefreshTasks else { return false }
         let allowed = try await tasks.repository.engine.isBackgroundRefreshAllowed()
         return allowed && backgroundRefreshTasks === tasks
     }
 
     public func refreshIfConnected() async throws -> Bool {
+        await waitUntilStarted()
         guard let tasks = backgroundRefreshTasks else { return false }
         return try await tasks.refreshInBackground()
+    }
+
+    public func startPolling(cadence: @escaping @MainActor @Sendable () -> PollingCadence) {
+        pollingCadence = cadence
+        restartPolling()
+    }
+
+    public func synchronizeNow() {
+        if isStarting { syncRequestedDuringStartup = true }
+        tasks?.pollNow()
+    }
+
+    public func flushPendingChanges() {
+        tasks?.flushPendingChanges()
+    }
+
+    private func restartPolling() {
+        pollingTask?.cancel()
+        pollingTask = nil
+        guard let pollingCadence, let tasks else { return }
+        pollingTask = Task { await tasks.runPolling(cadence: pollingCadence) }
     }
 
     public func setQuickAddForegroundActive(_ active: Bool) {
@@ -230,10 +325,11 @@ public final class MacWorkspaceModel {
 
     @discardableResult
     public func receiveDeepLink(_ url: URL, formPresented: Bool = false) -> Task<Void, Never>? {
-        let expectedTasks = tasks
+        let deferred = isStarting
+        let receivedTasks = tasks
         return receiveDeepLink(url, formPresented: formPresented) { [weak self] link in
             guard let self, let tasks, let portfolio else { throw DeepLinkRouter.NavigationError.connectWorkspace }
-            guard tasks === expectedTasks else { throw CancellationError() }
+            guard deferred || tasks === receivedTasks else { throw CancellationError() }
             try await tasks.openDeepLink(link, portfolio: portfolio)
             try Task.checkCancellation()
             guard self.tasks === tasks else { throw CancellationError() }
@@ -244,6 +340,8 @@ public final class MacWorkspaceModel {
                          navigate: @escaping @MainActor (DeepLink) async throws -> Void) -> Task<Void, Never>? {
         guard !signOutInProgress, signOutError == nil else { return nil }
         return deepLinkRouter.receive(url) { [weak self] link in
+            await self?.waitUntilStarted()
+            try Task.checkCancellation()
             guard let self else { throw CancellationError() }
             if case .add(let capture) = link {
                 guard !formPresented, !connectionSettingsPresented, linkedCapture == nil, tasks?.showsSheet != true else {
@@ -264,6 +362,7 @@ public final class MacWorkspaceModel {
         backgroundRefreshInvalidated()
         signOutError = nil
         defer { signOutInProgress = false }
+        await waitUntilStarted()
 
         deepLinkRouter.cancelNavigation()
         if let notice = deepLinkRouter.notice { deepLinkRouter.dismiss(notice) }
@@ -286,7 +385,9 @@ public final class MacWorkspaceModel {
         connection = nil
         portfolio = nil
         tasks = nil
-        startupError = nil
+        restartPolling()
+        startup = .idle
+        storedConnection = nil
         onboarding.origin = ""
         return true
     }
@@ -310,9 +411,10 @@ public final class MacWorkspaceModel {
         guard !signOutInProgress, !pinInProgress, signOutError == nil else { return }
         pinInProgress = true
         defer { pinInProgress = false }
+        await waitUntilStarted()
         await onboarding.pin { pinned in
             let encoded = try JSONEncoder().encode(pinned)
-            let prepared = try makeWorkspace(pinned)
+            let prepared = try await makeWorkspace(pinned)
             backgroundRefreshInvalidated()
             deepLinkRouter.cancelNavigation()
             portfolio?.stopForSignOut()
@@ -323,17 +425,18 @@ public final class MacWorkspaceModel {
         }
     }
 
-    func install(_ pinned: WorkspaceConnection, persist: Bool, now: @escaping @Sendable () -> Date = { .now }) throws {
+    func install(_ pinned: WorkspaceConnection, persist: Bool, now: @escaping @Sendable () -> Date = { .now }) async throws {
+        await waitUntilStarted()
         guard connection == nil else { throw SyncError.busy }
-        let prepared = try makeWorkspace(pinned)
+        let prepared = try await makeWorkspace(pinned)
+        guard connection == nil else { throw SyncError.busy }
         if persist { defaults.set(try JSONEncoder().encode(pinned), forKey: Self.key) }
         install(pinned, prepared: prepared, now: now)
     }
 
-    private func install(_ pinned: WorkspaceConnection, prepared: (PortfolioRepository, WorkspaceRepository?, ReminderScheduler?),
-                         now: @escaping @Sendable () -> Date) {
+    func install(_ pinned: WorkspaceConnection, prepared: Prepared, now: @escaping @Sendable () -> Date, restoring: Bool = false) {
         let (repository, taskRepository, scheduler) = prepared
-        if connection != pinned {
+        if connection != pinned && !restoring {
             deepLinkRouter.cancelNavigation()
             dismissLinkedCapture()
         }
@@ -342,7 +445,8 @@ public final class MacWorkspaceModel {
         tasks?.repository.deselectWidgets()
         taskRepository?.selectWidgets()
         tasks = taskRepository.map { repository in
-            MacTasksModel(repository: repository, timezone: pinned.timezone, now: now, reminders: scheduler, onRevoked: { @MainActor [weak timeline] in
+            MacTasksModel(repository: repository, timezone: pinned.timezone, now: now, reminders: scheduler,
+                          syncActivity: syncActivity, onRevoked: { @MainActor [weak timeline] in
                 timeline?.clearRevokedData()
                 timeline?.refresh()
             })
@@ -353,7 +457,9 @@ public final class MacWorkspaceModel {
         if let draft { quickAdd?.text = draft }
         updateQuickAddMonitor()
         connection = pinned
-        startupError = nil
+        storedConnection = pinned
+        startup = .ready
+        restartPolling()
     }
 }
 
@@ -388,11 +494,14 @@ extension MacWorkspaceModel {
         let transport = try WorkspaceUITestTransport(scope: pinned.identity, snapshot: Data(snapshot.utf8),
                                                      afterConflict: Data(conflict.utf8), overview: Data(overview.utf8))
         let now: @Sendable () -> Date = { Date(timeIntervalSince1970: 1_767_312_000) }
-        let model = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(discover: { _ in pinned })) { _ in
+        let makeWorkspace: (WorkspaceConnection) throws -> (PortfolioRepository, WorkspaceRepository?) = { _ in
             try (PortfolioRepository(store: store, transport: transport),
                  WorkspaceRepository(store: store, transport: transport, timezone: pinned.timezone, clock: .init(now: now)))
         }
-        try model.install(pinned, persist: false, now: now)
+        let model = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(discover: { _ in pinned }),
+                                      makeWorkspace: makeWorkspace)
+        let (portfolio, tasks) = try makeWorkspace(pinned)
+        model.install(pinned, prepared: (portfolio, tasks, nil), now: now)
         return (model, transport)
     }
 }
@@ -407,6 +516,8 @@ enum ConnectionFeedback {
         case .httpsRequired: return "Use an HTTPS origin. Debug builds allow HTTP only on loopback."
         case .network, .problem(.unavailable): return "The server is unreachable. Check your Tailscale connection and the server address."
         case .problem(.tailnetIdentityUnavailable): return "The server could not verify your Tailscale identity. Try again when the service is available."
+        case .problem(.signInDenied): return "This Together account is not the owner of this Taskoid server. Sign in with the owner's account."
+        case .problem(.signInUnavailable): return "Together sign-in is unavailable on this server. Its operator has to restore it before anyone can sign in."
         case .accessLost, .scopeMismatch, .httpDenial, .problem(.unauthorized), .problem(.authRequired), .problem(.forbidden),
              .problem(.insufficientScope), .problem(.workspaceNotFound):
             return "The server did not grant access to this workspace. Check the Tailscale owner and pinned connection."
@@ -426,6 +537,38 @@ enum ConnectionFeedback {
         case .invalidCallback, .stateMismatch, .issuerMismatch, .insecureEndpoint, .invalidMetadata, .unsupportedServer:
             "Taskoid could not verify the sign-in response. Try again."
         default: "Sign-in did not complete. Try again."
+        }
+    }
+}
+
+struct SignInGuidance: Equatable {
+    static let togetherOnlyMessage = "This server accepts only Together sign-in in a browser. The app connects through the server's Tailscale address; enter that address instead."
+
+    let message: String
+    let browserSignIn: URL?
+
+    init(message: String, browserSignIn: URL?) {
+        self.message = message
+        self.browserSignIn = browserSignIn
+    }
+
+    init(after error: any Error, options: SignInOptions, origin: URL?) {
+        let fallback = ConnectionFeedback.message(for: error)
+        guard Self.consultsServer(after: error), options != .dormant, let origin else {
+            self.init(message: fallback, browserSignIn: nil)
+            return
+        }
+        let browserSignIn = try? options.browserSignInURL(origin: origin)
+        self.init(message: options.policy == .togetherOnly ? Self.togetherOnlyMessage : fallback, browserSignIn: browserSignIn)
+    }
+
+    static func consultsServer(after error: any Error) -> Bool {
+        switch error as? SyncError {
+        case .accessLost, .httpDenial, .problem(.unauthorized), .problem(.authRequired), .problem(.forbidden),
+             .problem(.insufficientScope):
+            true
+        default:
+            false
         }
     }
 }

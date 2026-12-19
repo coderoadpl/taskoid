@@ -24,6 +24,15 @@ export interface SocialSignInResult {
   url: string | null;
 }
 
+export interface UpstreamSignInInput {
+  callbackURL: string;
+}
+
+/** @public */
+export interface UpstreamSignInResult {
+  url: string;
+}
+
 export interface MagicLinkRequest {
   email: string;
   /** Where the verified link lands the user; defaults to the app root. */
@@ -109,6 +118,8 @@ export interface AuthClientPort {
   resetPassword(input: PasswordResetCompletion): Promise<WriteResult<void>>;
   /** FR-26: begin a social sign-in, yielding the provider authorization URL. */
   signInSocial(input: SocialSignInInput): Promise<WriteResult<SocialSignInResult>>;
+  /** ADR-0022: begin the Together sign-in, yielding the issuer authorization URL. */
+  signInUpstream(input: UpstreamSignInInput): Promise<WriteResult<UpstreamSignInResult>>;
   /** US-028a: turn on TOTP 2FA, returning the enrolment URI + backup codes. */
   enableTwoFactor(input: { password: string }): Promise<WriteResult<TwoFactorEnableResult>>;
   /** US-028a: confirm enrolment (or step-up) with a code from the authenticator. */

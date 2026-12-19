@@ -60,7 +60,7 @@ const useSignOut = () => {
     ...actions.signOut,
     onSuccess: async () => {
       endInspectorSession();
-      await queryClient.invalidateQueries();
+      queryClient.clear();
       await navigate({ to: '/login' });
     },
   });

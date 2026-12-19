@@ -10,6 +10,7 @@ import { registerLiveRoutes } from './live-routes.js';
 import { registerWorkLogRoutes } from './work-log-routes.js';
 import { registerApiTokenRoutes } from './api-token-routes.js';
 import { apiTokenRouteGate, apiTokenScopeGate } from './api-token-auth.js';
+import { secretMatches } from './secret-match.js';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
@@ -204,7 +205,7 @@ export const buildApp = (deps: AppDeps) => {
   if (!tailscaleOwner && deps.backfillSecret) {
     const secret = deps.backfillSecret;
     app.post('/api/internal/backfills/:name', async (c) => {
-      if (c.req.header('x-internal-secret') !== secret) return respond(c.req, err(unauthorized()));
+      if (!secretMatches(c.req.header('x-internal-secret'), secret)) return respond(c.req, err(unauthorized()));
       const result = await runBackfillBatch(c.req.param('name'), parseLimit(c.req.query('limit')), {
         backfills: deps.backfills,
       });
@@ -298,7 +299,7 @@ export const buildApp = (deps: AppDeps) => {
     if (!parsed.success) return respond(c.req, err(validation('Invalid workspace settings', {
       ...parsed.error.flatten(), unknownFields: parsed.error.issues.flatMap((issue) => issue.code === 'unrecognized_keys' ? issue.keys : []),
     })));
-    const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null, apiTokenId: c.get('identity').apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await updateWorkspace(ctxOf(c.get('identity')), parsed.data, deps, request.value, (data) => storedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
@@ -372,7 +373,7 @@ export const buildApp = (deps: AppDeps) => {
   for (const [path, operation] of [[API_PATHS.taskUpdate, 'update'], [API_PATHS.taskComplete, 'complete'], [API_PATHS.taskCancel, 'cancel'], [API_PATHS.taskReopen, 'reopen']] as const) {
     app.on(operation === 'update' ? 'PATCH' : 'POST', path, async (c) => {
       const body: unknown = await c.req.json().catch(() => null);
-      const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null }, requestContext(c.req).requestId);
+      const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null, apiTokenId: c.get('identity').apiTokenId }, requestContext(c.req).requestId);
       if (!request.ok) return respond(c.req, request);
       const result = await writeTask(ctxOf(c.get('identity')), operation, c.req.param('id'), body, deps, request.value, (data) => {
         const response = storedResponse(c.req, ok(data));
@@ -391,7 +392,7 @@ export const buildApp = (deps: AppDeps) => {
       const json = await readJsonBody(c.req);
       if (!json.ok) return respond(c.req, json);
       const body = json.value;
-      const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null }, requestContext(c.req).requestId);
+      const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null, apiTokenId: c.get('identity').apiTokenId }, requestContext(c.req).requestId);
       if (!request.ok) return respond(c.req, request);
       const result = await trashTask(ctxOf(c.get('identity')), operation, c.req.param('id'), body, deps, request.value, (data) => {
         const response = storedResponse(c.req, ok(data));
@@ -408,7 +409,7 @@ export const buildApp = (deps: AppDeps) => {
     const json = await readJsonBody(c.req);
     if (!json.ok) return respond(c.req, json);
     const body = json.value;
-    const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null, apiTokenId: c.get('identity').apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await bulkTasks(ctxOf(c.get('identity')), body, deps, request.value, (data) => storedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
@@ -419,7 +420,7 @@ export const buildApp = (deps: AppDeps) => {
   app.post(API_PATHS.tasksQuick, async (c) => {
     const json = await readJsonBody(c.req);
     if (!json.ok) return respond(c.req, json);
-    const request = parseWriteRequest(c.req.raw, json.value, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, json.value, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null, apiTokenId: c.get('identity').apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await quickAddTask(ctxOf(c.get('identity')), json.value, deps, request.value, (data) => storedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
@@ -433,7 +434,7 @@ export const buildApp = (deps: AppDeps) => {
     const json = await readJsonBody(c.req);
     if (!json.ok) return respond(c.req, json);
     const body = json.value;
-    const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null, apiTokenId: c.get('identity').apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await revertAudit(ctxOf(c.get('identity')), c.req.param('id'), body, deps, request.value, (data) => storedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
@@ -444,7 +445,7 @@ export const buildApp = (deps: AppDeps) => {
 
   app.post(API_PATHS.tasks, async (c) => {
     const body: unknown = await c.req.json().catch(() => null);
-    const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: c.get('identity').userId, sessionId: c.get('sessionId'), actorId: c.get('identity').actor?.id ?? null, apiTokenId: c.get('identity').apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await addTask(ctxOf(c.get('identity')), body, deps, request.value, (data) => {
       const response = storedResponse(c.req, ok(data));

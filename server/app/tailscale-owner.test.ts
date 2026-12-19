@@ -5,8 +5,10 @@ import { API_PATHS, API_ROUTES, currentMeSchema, envelopeSchema, publicTenantDis
 import { encodePublicId } from '@taskoid/domain';
 import type { TailnetPeer, TailnetPeerLookup } from '#core/tailnet-peer-port.js';
 import type { TailscaleOwnerReader } from '#core/tailscale-owner-port.js';
+import { DEFAULT_AUTH_TRUSTED_PROXIES } from '#core/config.js';
 import { BETTER_AUTH_API_PATH_PATTERN } from '#adapters/auth/create-auth.js';
 import { buildApp } from './app.js';
+import { trustedProxyMatcher } from './auth-network.js';
 import { MCP_PATH } from './mcp-path.js';
 import { LIVE_STREAM_DEFAULTS } from './composition.js';
 import { nativePublicFetch } from './native-ingress.js';
@@ -55,7 +57,7 @@ const fixture = (enableTagged = true) => {
     reader, peers: { lookup },
   };
   const app = buildApp(deps);
-  const fetch = nativePublicFetch(app.fetch, true);
+  const fetch = nativePublicFetch(app.fetch, true, trustedProxyMatcher([DEFAULT_AUTH_TRUSTED_PROXIES]));
   const native = async (path: string, init?: RequestInit, network: { peer?: string; listener?: string; authority?: string; target?: string; omitLogin?: boolean } = {}) => {
     const authority = network.authority ?? host;
     const socket = Object.defineProperties(new Socket(), {

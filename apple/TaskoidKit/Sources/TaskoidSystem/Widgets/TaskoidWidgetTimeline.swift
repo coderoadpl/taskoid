@@ -262,18 +262,28 @@ public struct TaskoidWidgetProvider: TimelineProvider {
 
 struct WidgetReloadHistory: Sendable {
     private let directory: URL
+    private let lockTimeout: Duration
 
-    init(directory: URL) { self.directory = directory }
+    init(directory: URL, lockTimeout: Duration = .seconds(2)) {
+        self.directory = directory
+        self.lockTimeout = lockTimeout
+    }
 
     private var file: URL { directory.appending(path: "widget-reload-hashes.json") }
 
-    func withLock<T>(_ body: () throws -> T) throws -> T {
+    func withLock<T>(isolation: isolated (any Actor)? = #isolation, _ body: () throws -> T) async throws -> T {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let lockFile = directory.appending(path: "widget-reload-hashes.lock")
         let fd = open(lockFile.path(percentEncoded: false), O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
         guard fd >= 0 else { throw POSIXError(.EIO) }
         defer { close(fd) }
-        guard flock(fd, LOCK_EX) == 0 else { throw POSIXError(.EIO) }
+        let deadline = ContinuousClock.now.advanced(by: lockTimeout)
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            let failure = errno
+            guard failure == EWOULDBLOCK || failure == EINTR else { throw POSIXError(.EIO) }
+            guard ContinuousClock.now < deadline else { throw POSIXError(.ETIMEDOUT) }
+            try await Task.sleep(for: .milliseconds(10))
+        }
         return try body()
     }
 
@@ -318,13 +328,13 @@ public actor TaskoidWidgetReloadGate {
         self.reload = reload
     }
 
-    public func reloadIfChanged() {
+    public func reloadIfChanged() async {
         guard let history else {
             lastReloadedHashes = requestChanges(since: lastReloadedHashes)
             return
         }
         do {
-            try history.withLock {
+            try await history.withLock {
                 let previous = try history.read()
                 let updated = requestChanges(since: previous)
                 if previous != updated { try history.write(updated) }
@@ -335,10 +345,10 @@ public actor TaskoidWidgetReloadGate {
         }
     }
 
-    public func forceReloadAll() {
+    public func forceReloadAll() async {
         if let history {
             do {
-                try history.withLock {
+                try await history.withLock {
                     try? history.write([:])
                     for kind in TaskoidWidgetKind.allCases { reload(kind) }
                 }

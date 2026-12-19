@@ -18,7 +18,7 @@ const block = {
 
 const hardened = (): NodeJS.ProcessEnv => ({
   DB_DRIVER: 'node-postgres',
-  BETTER_AUTH_SECRET: 'a-real-production-secret-value',
+  BETTER_AUTH_SECRET: 'a-real-production-secret-value-of-48-characters',
   SECURE_COOKIES: 'true',
   APP_BASE_URL: 'https://taskoid.example',
   TENANT_CREATION: 'closed',

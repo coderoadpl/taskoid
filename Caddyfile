@@ -19,6 +19,27 @@
 	# Local play: no ACME email set, so Caddy uses its internal CA and issues a
 	# locally-trusted cert for localhost. For a real deploy add an operator email
 	# here (`email ops@example.com`) to switch on public ACME (Let's Encrypt).
+	servers {
+		# No `write` timeout: it would cut the long-lived live-update stream.
+		timeouts {
+			read_header 10s
+			read_body 30s
+			idle 2m
+		}
+		max_header_size 32KB
+	}
+}
+
+(app_proxy) {
+	request_body {
+		max_size 5MB
+	}
+	reverse_proxy app:46317 {
+		header_up X-Forwarded-For {http.request.remote.host}
+		transport http {
+			dial_timeout 5s
+		}
+	}
 }
 
 # Every HTTPS hostname clears the on-demand gate above, then reverse-proxies to
@@ -28,16 +49,18 @@ https:// {
 	tls {
 		on_demand
 	}
-	reverse_proxy app:46317 {
-		header_up X-Forwarded-For {http.request.remote.host}
-	}
+	import app_proxy
 }
 
-# Plain HTTP (and a caddy-fronted localhost demo without public DNS): proxy the
-# app directly, no on-demand gate. Caddy still auto-redirects real hostnames to
-# HTTPS; localhost stays reachable over http for a quick local smoke.
+# Plain HTTP serves only loopback hostnames (a quick local smoke without public
+# DNS); every other hostname is redirected to HTTPS, so a tenant session never
+# travels in clear text.
 http:// {
-	reverse_proxy app:46317 {
-		header_up X-Forwarded-For {http.request.remote.host}
+	@loopback host localhost 127.0.0.1 ::1
+	handle @loopback {
+		import app_proxy
+	}
+	handle {
+		redir https://{host}{uri} 308
 	}
 }

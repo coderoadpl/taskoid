@@ -29,10 +29,18 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'] },
     },
   ],
-  webServer: {
-    command: 'tsx scripts/e2e-server.ts',
-    url: `${baseURL}/api/health`,
-    reuseExistingServer: !process.env['CI'],
-    timeout: 120_000,
-  },
+  webServer: [
+    {
+      command: 'tsx scripts/e2e-server.ts',
+      url: `${baseURL}/api/health`,
+      reuseExistingServer: !process.env['CI'],
+      timeout: 120_000,
+    },
+    {
+      command: 'tsx scripts/e2e-together-server.ts',
+      url: 'http://localhost:29391/api/health',
+      reuseExistingServer: !process.env['CI'],
+      timeout: 240_000,
+    },
+  ],
 });

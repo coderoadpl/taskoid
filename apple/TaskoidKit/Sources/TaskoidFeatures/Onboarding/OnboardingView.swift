@@ -5,6 +5,7 @@ public struct OnboardingView: View {
     private let workspace: MacWorkspaceModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+    @Environment(\.openURL) private var openURL
     @State private var verifyID: UUID?
 
     public init(workspace: MacWorkspaceModel) {
@@ -30,6 +31,10 @@ public struct OnboardingView: View {
                     .accessibilityLabel("Server origin")
                 if case .failed(let reason) = model.phase {
                     Label(reason, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.orange)
+                    if let browserSignIn = model.browserSignIn {
+                        Button("Continue with Together in the browser") { openURL(browserSignIn) }
+                            .accessibilityIdentifier("together-browser-sign-in")
+                    }
                 }
             }
             if case let .verified(connection) = model.phase {

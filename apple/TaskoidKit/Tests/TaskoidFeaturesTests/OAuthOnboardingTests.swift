@@ -11,6 +11,7 @@ struct OAuthOnboardingTests {
     @Test func aDormantServerKeepsTheExistingAccessFailure() async throws {
         let probes = Mutex(0)
         let model = OnboardingModel(discover: { _ in throw SyncError.httpDenial(status: 401) },
+                                    signInOptions: { _ in .dormant },
                                     probeOAuth: { _ in probes.withLock { $0 += 1 }; return .dormant })
         model.origin = Self.origin
         await model.verify()
@@ -38,10 +39,34 @@ struct OAuthOnboardingTests {
 
     @Test func aFailedProbeFallsBackToTheAccessFailure() async throws {
         let model = OnboardingModel(discover: { _ in throw SyncError.httpDenial(status: 401) },
+                                    signInOptions: { _ in .dormant },
                                     probeOAuth: { _ in throw OAuthFailure.serverUnavailable })
         model.origin = Self.origin
         await model.verify()
         #expect(model.phase == .failed(ConnectionFeedback.message(for: SyncError.httpDenial(status: 401))))
+    }
+
+    @Test func anOAuthOfferTakesPrecedenceOverTheSignInConfig() async throws {
+        let endpoints = try Self.endpoints()
+        let reads = Mutex(0)
+        let model = OnboardingModel(discover: { _ in throw SyncError.httpDenial(status: 401) },
+                                    signInOptions: { _ in reads.withLock { $0 += 1 }; return .init(policy: .open, together: true) },
+                                    probeOAuth: { _ in .available(endpoints) })
+        model.origin = Self.origin
+        await model.verify()
+        #expect(model.phase == .signInAvailable(endpoints))
+        #expect(model.browserSignIn == nil)
+        #expect(reads.withLock { $0 } == 0)
+    }
+
+    @Test func aDormantOAuthServerStillOffersTogetherInTheBrowser() async throws {
+        let model = OnboardingModel(discover: { _ in throw SyncError.httpDenial(status: 401) },
+                                    signInOptions: { _ in .init(policy: .open, together: true) },
+                                    probeOAuth: { _ in .dormant })
+        model.origin = Self.origin
+        await model.verify()
+        #expect(model.phase == .failed(ConnectionFeedback.message(for: SyncError.httpDenial(status: 401))))
+        #expect(model.browserSignIn == URL(string: "\(Self.origin)/login"))
     }
 
     @Test func signingInVerifiesAnOAuthConnection() async throws {
@@ -113,7 +138,7 @@ struct OAuthOnboardingTests {
                                               try (PortfolioRepository(store: fixture.store, transport: fixture.transport), fixture.repository, nil)
                                           })
         let connection = try Self.connection(authorization: authorization)
-        try workspace.install(connection, persist: true, now: { WorkspaceFixture.now })
+        try await workspace.install(connection, persist: true, now: { WorkspaceFixture.now })
         #expect(await workspace.disconnect())
         #expect(signedOut.withLock { $0 } == (authorization == .oauth ? [connection.origin] : []))
         #expect(defaults.data(forKey: MacWorkspaceModel.key) == nil)

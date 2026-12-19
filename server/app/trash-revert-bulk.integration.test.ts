@@ -20,10 +20,11 @@ import * as schema from '#adapters/db/schema.js';
 import { baseDeps } from './testing.js';
 import { buildApp } from './app.js';
 
-const base = process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
-const url = new URL(base); url.pathname = '/taskoid_trash_itest';
-const admin = new pg.Client({ connectionString: base });
-const pool = new pg.Pool({ connectionString: url.toString() });
+import { testDatabase } from '../../scripts/test-database.js';
+
+const itest = testDatabase('taskoid_trash_itest');
+const url = new URL(itest.url);
+const pool = itest.guard(new pg.Pool({ connectionString: url.toString() }));
 const db = drizzle(pool, { schema });
 const deps = baseDeps();
 deps.ids = createUuidV7Generator();
@@ -63,9 +64,7 @@ const counts = async () => z.object({ tasks: z.number(), audit: z.number(), rece
   (SELECT count(*)::int FROM idempotency_records WHERE tenant_id=$1) AS receipts`, [tenantId])).rows[0]);
 
 beforeAll(async () => {
-  await admin.connect();
-  await admin.query('DROP DATABASE IF EXISTS taskoid_trash_itest WITH (FORCE)');
-  await admin.query('CREATE DATABASE taskoid_trash_itest');
+  await itest.create();
   await migrate(db, { migrationsFolder: 'server/drizzle' });
 }, 30_000);
 beforeEach(async () => {
@@ -75,7 +74,13 @@ beforeEach(async () => {
   await pool.query("INSERT INTO actors(id,tenant_id,kind,display_name,user_id) VALUES($2,$1,'human','Writer','writer')", [tenantId, actorId]);
   await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES('trash-grant',$1,'writer','owner')", [tenantId]);
 });
-afterAll(async () => { await pool.end(); await admin.query('DROP DATABASE IF EXISTS taskoid_trash_itest'); await admin.end(); });
+afterAll(async () => {
+  try {
+    await pool.end();
+  } finally {
+    await itest.drop();
+  }
+});
 
 describe('US-019 trash', () => {
   it('deleted task disappears from lists, appears in trash, restores with history intact', async () => {

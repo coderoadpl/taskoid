@@ -339,10 +339,33 @@ private struct IntentStoreFixture: Sendable {
         #expect(try await projects.suggestedEntities().map(\.name) == ["Project"])
         #expect(try await projects.entities(matching: "Private").isEmpty)
         try await fixture.store.write { try $0.setMeta(.accessRevoked, "true") }
-        #expect(try await query.entities(for: ids).isEmpty)
-        #expect(try await query.entities(matching: "week").isEmpty)
+        await #expect(throws: TaskIntentFailure.unavailable) { try await query.entities(for: ids) }
+        await #expect(throws: TaskIntentFailure.unavailable) { try await query.entities(matching: "week") }
         #expect(try await query.url(for: entity) == nil)
         #expect(try await projects.suggestedEntities().isEmpty)
+    }
+
+    @Test func reportsAMissingWorkspaceOrAnUnreadableStoreInsteadOfNoResults() async throws {
+        await #expect(throws: TaskIntentFailure.unavailable) { try await TaskQuery(store: nil).entities(matching: "week") }
+        await #expect(throws: TaskIntentFailure.unavailable) { try await TaskQuery(store: nil).entities(for: ["task"]) }
+
+        let suite = "taskoid-intent-corrupt-\(UUID())"
+        let folder = FileManager.default.temporaryDirectory.appending(path: suite)
+        defer {
+            UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let location = StoreLocation(storesDirectory: folder, widgetsAvailable: true)
+        let key = IntentStoreFixture.identity.key
+        let database = location.databaseURL(for: key)
+        try FileManager.default.createDirectory(at: database.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(repeating: 0x5A, count: 8192).write(to: database)
+        let pointer = ActiveStoreKey(suiteName: suite)
+        pointer.activate(key)
+        let query = TaskQuery(store: ActiveExtensionStore(location: location, activeStore: pointer))
+        await #expect(throws: TaskIntentFailure.storeUnreadable) { try await query.entities(matching: "week") }
+        let entity = TaskEntity(key: key, taskID: IntentStoreFixture.id(0), title: "Task")
+        await #expect(throws: TaskIntentFailure.storeUnreadable) { try await query.url(for: entity) }
     }
 }
 

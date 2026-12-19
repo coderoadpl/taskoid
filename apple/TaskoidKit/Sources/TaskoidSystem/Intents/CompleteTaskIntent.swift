@@ -28,7 +28,7 @@ public struct CompleteTaskIntent: AppIntent {
         guard let id = ScopedEntityID(task.id), DeepLink.task(id.resource).url != nil else { throw TaskIntentFailure.invalidTask }
         try await Task.detached(priority: .userInitiated) {
             let history = WidgetReloadHistory(directory: store.location.storesDirectory)
-            try history.withLock {
+            try await history.withLock {
                 let kinds = TaskoidWidgetKind.taskCompletionKinds
                 try history.invalidate(kinds)
                 _ = try ExtensionTaskCommands.complete(id: id.resource, storeKey: id.key, in: store)

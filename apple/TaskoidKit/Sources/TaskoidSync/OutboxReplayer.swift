@@ -18,6 +18,13 @@ package struct SyncClock: Sendable {
 
 struct OutboxReplayer: Sendable {
     static let replayWindowMilliseconds: Int64 = 86_400_000
+    static let serverFailureLimit = 8
+
+    private enum Outcome {
+        case sent(SyncReceipt)
+        case settled
+        case postponed
+    }
 
     let outbox: OutboxRepository
     let transport: any SyncTransport
@@ -25,45 +32,55 @@ struct OutboxReplayer: Sendable {
     let lease: OutboxLease
     let access: AccessGuard
 
+    static func due(_ candidates: [OutboxRecord], now: Date) -> [OutboxRecord] {
+        let now = now.storeMilliseconds
+        return Array(candidates.prefix { ($0.retryAt ?? now) <= now })
+    }
+
     func replay(_ candidates: [OutboxRecord], binding: String, accessEpoch: String?) async throws -> [String: SyncReceipt] {
         var receipts: [String: SyncReceipt] = [:]
-        for candidate in candidates {
+        for candidate in Self.due(candidates, now: try clock.now()) {
             try Task.checkCancellation()
             guard let id = candidate.id,
-                  let leaseClaim = try await outbox.claim(id: id, lease: lease, now: clock.now(), receiptBinding: binding,
-                                                        accessEpoch: accessEpoch, checkOpen: access.checkOpen) else {
+                  let leaseClaim = try await outbox.claim(id: id, lease: lease, now: clock.now(), accessEpoch: accessEpoch,
+                                                        checkOpen: access.checkOpen) else {
                 throw SyncError.superseded
             }
             let claim = ClaimedEntry(id: id, token: leaseClaim, outbox: outbox)
-            if let receipt = try await replay(claim, binding: binding) {
-                receipts[candidate.clientMutationId] = receipt
+            switch try await replay(claim, binding: binding) {
+            case .sent(let receipt): receipts[candidate.clientMutationId] = receipt
+            case .settled: continue
+            case .postponed: return receipts
             }
         }
         return receipts
     }
 
-    private func replay(_ claim: ClaimedEntry, binding: String) async throws -> SyncReceipt? {
+    private func replay(_ claim: ClaimedEntry, binding: String) async throws -> Outcome {
         var sendStarted = false
         do {
             let entry = try await claim.current()
-            guard try await canReplay(entry, claim: claim, binding: binding) else { return nil }
+            guard try await canReplay(entry, claim: claim, binding: binding) else { return .settled }
             guard let command = try? SyncCommand(entry) else {
                 try await claim.block(reason: "rejected:validation")
-                return nil
+                return .settled
             }
             if case .quickCapture(let capture) = command, !entry.quickCreatePrepared {
                 let quickReplay = QuickCaptureReplayer(transport: transport, access: access)
-                guard try await quickReplay.prepare(capture, claim: claim) else { return nil }
+                guard try await quickReplay.prepare(capture, claim: claim) else { return .settled }
             }
-            guard try await canReplay(claim.current(), claim: claim, binding: binding) else { return nil }
+            guard try await canReplay(claim.current(), claim: claim, binding: binding) else { return .settled }
             try Task.checkCancellation()
             try access.checkOpen()
+            guard try await outbox.markSending(id: claim.id, claim: claim.token, now: clock.now(), receiptBinding: binding) else {
+                throw SyncError.superseded
+            }
             sendStarted = true
             let receipt = try await transport.send(command, idempotencyKey: entry.clientMutationId)
             guard try await outbox.acknowledge(id: claim.id, claim: claim.token, result: WireJSON.encode(receipt)) else {
                 throw SyncError.superseded
             }
-            return receipt
+            return .sent(receipt)
         } catch is CancellationError {
             if !sendStarted {
                 _ = try? await Task.detached {
@@ -73,11 +90,14 @@ struct OutboxReplayer: Sendable {
             throw CancellationError()
         } catch SyncError.quickAddUnresolved {
             guard try await outbox.needsReview(id: claim.id, claim: claim.token) else { throw SyncError.superseded }
-            return nil
+            return .settled
         } catch let error as SyncError {
             switch error {
             case .busy, .superseded, .invalidClock: throw error
             default: break
+            }
+            if let code = Self.serverFailureCode(error) {
+                return try await postpone(claim, code: code)
             }
             if Self.retryable(error) {
                 _ = try await outbox.release(id: claim.id, claim: claim.token, lastErrorCode: Self.safeCode(error))
@@ -86,19 +106,44 @@ struct OutboxReplayer: Sendable {
             let blocked = try await outbox.block(id: claim.id, claim: claim.token, reason: "rejected:\(Self.safeCode(error))")
             if AccessGuard.deniesAccess(error) { throw error }
             guard blocked else { throw SyncError.superseded }
-            return nil
+            return .settled
         }
+    }
+
+    private func postpone(_ claim: ClaimedEntry, code: String) async throws -> Outcome {
+        let failures = try await claim.current().serverFailures + 1
+        guard failures < Self.serverFailureLimit else {
+            try await claim.block(reason: "retry_exhausted")
+            return .settled
+        }
+        let retryAt = try clock.now().addingTimeInterval(Self.backoff(afterFailures: failures))
+        guard try await outbox.postpone(id: claim.id, claim: claim.token, lastErrorCode: code, until: retryAt) else {
+            throw SyncError.superseded
+        }
+        return .postponed
+    }
+
+    static func backoff(afterFailures failures: Int) -> TimeInterval {
+        min(30 * pow(2, Double(failures - 1)), 1_800)
+    }
+
+    private static func serverFailureCode(_ error: SyncError) -> String? {
+        guard case .problem(let problem) = error, SyncCodes.retryable.contains(problem.code),
+              !SyncCodes.accessLost.contains(problem.code) else { return nil }
+        return problem.code
     }
 
     private func canReplay(_ entry: OutboxRecord, claim: ClaimedEntry, binding: String) async throws -> Bool {
         let now = try clock.now().storeMilliseconds
-        guard let first = entry.firstAttemptAt, first >= 0, first <= now, now - first < Self.replayWindowMilliseconds else {
-            try await claim.block(reason: "receipt_window_elapsed")
-            return false
-        }
-        guard entry.receiptBinding == binding else {
-            try await claim.block(reason: "receipt_binding_changed")
-            return false
+        if let sentBinding = entry.receiptBinding {
+            guard let first = entry.firstAttemptAt, first >= 0, first <= now, now - first < Self.replayWindowMilliseconds else {
+                try await claim.block(reason: "receipt_window_elapsed")
+                return false
+            }
+            guard sentBinding == binding else {
+                try await claim.block(reason: "receipt_binding_changed")
+                return false
+            }
         }
         guard let limit = entry.leaseUntil, now <= limit else { throw SyncError.superseded }
         return true
