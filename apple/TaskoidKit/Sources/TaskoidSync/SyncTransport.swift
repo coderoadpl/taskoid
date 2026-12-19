@@ -246,6 +246,35 @@ package struct HTTPSyncTransport: SyncTransport {
     }
 }
 
+extension HTTPSyncTransport: ChangeFeedTransport {
+    package func changes(since: String, limit: Int) async throws -> SyncChangePage {
+        try await request { try await client.changes(.init(since: since, limit: limit)).data }
+    }
+
+    package func task(id: String) async throws -> SyncTaskWire {
+        try await request { try await WireJSON.decode(SyncTaskWire.self, from: WireJSON.encode(client.taskGet(id: id).data.task)) }
+    }
+
+    package func epic(id: String) async throws -> SyncEpicWire {
+        try await request { try await WireJSON.decode(SyncEpicWire.self, from: WireJSON.encode(client.epicGet(id: id).data)) }
+    }
+
+    package func comments(taskID: String) async throws -> [SyncCommentWire] {
+        try await request {
+            var items: [SyncCommentWire] = []
+            var cursor: String?
+            for _ in 0..<ChangeFeed.pageLimit {
+                let page = try await client.taskComments(id: taskID, query: .init(cursor: cursor, limit: ChangeFeed.pageSize)).data
+                items += try page.items.map { try WireJSON.decode(SyncCommentWire.self, from: WireJSON.encode($0)) }
+                guard let next = page.nextCursor else { return items }
+                guard next != cursor else { throw SyncError.invalidResponse }
+                cursor = next
+            }
+            throw SyncError.invalidResponse
+        }
+    }
+}
+
 extension HTTPSyncTransport: PortfolioReadTransport {
     package func readPortfolio(_ days: PortfolioDays) async throws -> PortfolioData {
         try await PortfolioData(portfolio(.init(from: days.from, to: days.through, includeClosed: ._true)))
