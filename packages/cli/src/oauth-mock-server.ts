@@ -1,12 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 
-import { apiTokenProjectAccessSchema, toProblem } from '@taskoid/contract';
+import { apiTokenSelfIssueInputSchema, toProblem } from '@taskoid/contract';
 import {
-  API_TOKEN_MAX_DAYS_CEILING, API_TOKEN_SCOPES, apiTokenDisplayPrefix, apiTokenScopesSchema, encodePublicId, forbidden, formatApiToken, notFound,
+  API_TOKEN_SCOPES, apiTokenDisplayPrefix, encodePublicId, forbidden, formatApiToken, notFound,
   unauthorized, validation, type AppError,
 } from '@taskoid/domain';
-import { z } from 'zod';
 
 type CallbackVariant = 'normal' | 'wrong_state' | 'no_code' | 'access_denied' | 'wrong_iss' | 'wrong_path';
 type DevicePollStep = 'authorization_pending' | 'slow_down' | 'approve' | 'access_denied' | 'expired_token';
@@ -70,13 +69,6 @@ const readBody = (request: IncomingMessage): Promise<string> => new Promise((res
   request.on('end', () => {
     resolve(text);
   });
-});
-
-const selfIssueInputSchema = z.strictObject({
-  name: z.string().trim().min(1).max(120),
-  scopes: apiTokenScopesSchema.optional(),
-  projectAccess: apiTokenProjectAccessSchema.optional(),
-  expiresInDays: z.number().int().min(1).max(API_TOKEN_MAX_DAYS_CEILING).optional(),
 });
 
 const publicId = (prefix: 'prj' | 'tok'): string => encodePublicId(prefix, crypto.randomUUID()) ?? '';
@@ -283,7 +275,7 @@ export const startMockOAuthServer = async (options: MockOAuthServerOptions = {})
       problem(response, forbidden('This token does not grant the scope this route needs'), path);
       return;
     }
-    const input = selfIssueInputSchema.safeParse(parseJson(body));
+    const input = apiTokenSelfIssueInputSchema.safeParse(parseJson(body));
     if (!input.success) {
       problem(response, validation('Invalid token payload'), path);
       return;
