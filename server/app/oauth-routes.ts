@@ -11,6 +11,7 @@ import {
 
 import { clientAddress } from './auth-network.js';
 import type { AppDeps } from './composition.js';
+import { AS_METADATA_PATH, RESOURCE_METADATA_PATH } from './oauth-paths.js';
 import { respond } from './respond.js';
 
 type Vars = { Variables: { identity: Identity; sessionId: string | null } };
@@ -24,8 +25,6 @@ const TOKEN_RULE: RateLimitRule = { windowSeconds: 60, max: 60 };
 const DEVICE_AUTHORIZATION_RULE: RateLimitRule = { windowSeconds: 60, max: 10 };
 const DEVICE_VERIFICATION_RULE: RateLimitRule = { windowSeconds: 60, max: 20 };
 const CLIENT_KEY_PATTERN = /^[a-z0-9][a-z0-9._-]{2,63}$/;
-const AS_METADATA_PATH = '/.well-known/oauth-authorization-server';
-const RESOURCE_METADATA_PATH = '/.well-known/oauth-protected-resource';
 const CONSENT_FIELDS = new Set(['decision', 'workspace']);
 const NO_STORE = { 'Cache-Control': 'no-store', Pragma: 'no-cache' };
 const FORM_TYPE = 'application/x-www-form-urlencoded';

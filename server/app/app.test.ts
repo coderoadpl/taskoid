@@ -699,7 +699,7 @@ describe('buildApp routes', () => {
     expect(preflight.headers.get('access-control-allow-methods')).toBe('GET');
   });
 
-  it('serves /llms.txt as markdown with same-origin links, the agent CLI commands and MCP and tokens only as planned', async () => {
+  it('serves /llms.txt as markdown with same-origin links, the live MCP server, the sign-in options and the agent CLI commands', async () => {
     const deps = baseDeps();
     deps.authPort.getAuthenticatedUser = async () => { throw new Error('Public route must not resolve identity'); };
     const response = await buildApp(deps).request('/llms.txt', { headers: { origin: 'https://example.org' } });
@@ -712,11 +712,13 @@ describe('buildApp routes', () => {
     for (const expected of [
       '(/openapi.json)', `(${API_PATHS.openapi})`, '(/llms.txt)',
       '`taskoid schema <command>`', '`taskoid status`', '`taskoid doctor [--server]`',
+      '`POST /mcp`', '`taskoid mcp`', '`taskoid login`', '`taskoid login --device`', '`taskoid login --token`',
+      '`taskoid token create --name <name> --scope <scope...>`', '`--self-issue`', '`pat:issue`',
+      '`/.well-known/oauth-authorization-server`', '`/.well-known/oauth-protected-resource`', '`/.well-known/oauth-protected-resource/mcp`',
     ]) expect(body).toContain(expected);
     expect([...body.matchAll(/\]\(([^)]+)\)/gu)].map((match) => match[1])).toEqual(['/openapi.json', API_PATHS.openapi, '/llms.txt']);
-    expect(body.match(/^## .+$/gmu)).toEqual(['## API', '## CLI', '## Planned']);
-    const [live = ''] = body.split('## Planned');
-    expect(live).not.toMatch(/MCP|access token|github\.com/iu);
+    expect(body.match(/^## .+$/gmu)).toEqual(['## API', '## MCP', '## Authentication', '## CLI']);
+    expect(body).not.toMatch(/planned|not served|github\.com/iu);
   });
 
   it.each(['POST', 'PUT', 'PATCH', 'DELETE'])('keeps unsupported OpenAPI %s requests CORS-closed', async (method) => {
