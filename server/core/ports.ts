@@ -56,8 +56,12 @@ interface SyncSnapshotAccess {
   sensitive: boolean;
 }
 
+export interface SyncSnapshotOverBudget {
+  overBudget: { rows: number; bytes: number; maxRows: number; maxBytes: number };
+}
+
 export interface SyncSnapshotReader {
-  read(tenantId: string, access: SyncSnapshotAccess): Promise<{
+  read(tenantId: string, access: SyncSnapshotAccess): Promise<SyncSnapshotOverBudget | {
     seq: string;
     workspace: Workspace | null;
     projects: Project[];
