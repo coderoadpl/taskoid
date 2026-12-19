@@ -284,3 +284,23 @@ describe('config subsets', () => {
     expect(parsed.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT).toBeUndefined();
   });
 });
+
+describe('OAUTH_SERVER', () => {
+  const peppers = { TOKEN_PEPPERS: `1:${'p'.repeat(32)}` };
+
+  it('is off by default and accepts on with token peppers', () => {
+    const parsed = parseEnv(localDev());
+    expect(parsed.success && parsed.data.OAUTH_SERVER).toBe('off');
+    expect(parseEnv({ ...localDev(), ...peppers, OAUTH_SERVER: 'on' }).success).toBe(true);
+    expect(parseEnv({ ...deployed(), ...peppers, OAUTH_SERVER: 'on', APP_BASE_URL: 'https://taskoid.example' }).success).toBe(true);
+  });
+
+  it.each([
+    ['without token peppers', { ...localDev(), OAUTH_SERVER: 'on' }],
+    ['over plain http when deployed', { ...deployed(), ...peppers, OAUTH_SERVER: 'on', APP_BASE_URL: 'http://taskoid.example' }],
+    ['in tailscale-single-owner mode', { ...tailscaleEnv, ...peppers, OAUTH_SERVER: 'on' }],
+    ['with an unknown value', { ...localDev(), OAUTH_SERVER: 'yes' }],
+  ])('is refused %s', (_label, source) => {
+    expect(parseEnv(source).success).toBe(false);
+  });
+});

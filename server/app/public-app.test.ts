@@ -12,6 +12,7 @@ import { ok, tenantContentVersion, type Tenant } from '@taskoid/domain';
 
 import { buildApp } from './app.js';
 import type { AppDeps } from './composition.js';
+import { emptyOAuthRepository } from './testing.js';
 
 // A real Better Auth instance satisfies AppDeps.auth without a cast; its lazy pg
 // pool opens no connection and no test here hits an auth route.
@@ -43,6 +44,8 @@ const depsWith = (findBySlug: AppDeps['tenants']['findBySlug']): AppDeps => ({
     insert: async () => { throw new Error('Not used'); }, rotate: async () => { throw new Error('Not used'); }, revoke: async () => null, touch: async () => {},
   },
   apiTokenSettings: null,
+  oauth: emptyOAuthRepository,
+  oauthSettings: null,
   email: { sendMail: async () => {} },
   googleEnabled: false,
   signIn: { policy: 'open', together: false },

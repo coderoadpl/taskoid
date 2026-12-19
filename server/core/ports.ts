@@ -275,6 +275,7 @@ export interface ApiTokenGrant {
   actor: Actor;
   scopes: readonly string[];
   projectAccess: ProjectAccess;
+  audience?: 'api' | 'mcp';
 }
 
 export interface AuthenticatedUser {
