@@ -92,6 +92,18 @@ const refineUpstreamSignIn = (data: ServerEnvParsed, ctx: z.RefinementCtx): void
   if (data.TENANT_CREATION !== 'closed') refuse('TENANT_CREATION', 'together-only requires TENANT_CREATION=closed');
 };
 
+const refineOAuthServer = (data: ServerEnvParsed, ctx: z.RefinementCtx): void => {
+  if (data.OAUTH_SERVER === 'off') return;
+  const refuse = (key: keyof ServerEnvParsed, message: string): void => {
+    ctx.addIssue({ code: 'custom', path: [key], message });
+  };
+  if (data.TASKOID_AUTH_MODE === 'tailscale-single-owner') refuse('OAUTH_SERVER', 'The OAuth server is incompatible with tailscale-single-owner mode');
+  if (data.TOKEN_PEPPERS === undefined) refuse('TOKEN_PEPPERS', 'OAUTH_SERVER=on requires TOKEN_PEPPERS');
+  if (isDeployed(data) && data.APP_BASE_URL !== undefined && !data.APP_BASE_URL.startsWith('https://')) {
+    refuse('APP_BASE_URL', 'OAUTH_SERVER=on requires an https APP_BASE_URL outside local dev');
+  }
+};
+
 export const readTogetherSettings = (env: Env) => {
   if (env.TASKOID_AUTH_MODE !== 'better-auth' || togetherOidcBlockState(env) === 'absent') return null;
   const parsed = parseTogetherOidcBlock(env);
@@ -125,6 +137,7 @@ const isProductionEnv = (data: ServerEnvParsed): boolean =>
 
 const envSchema = serverEnvSchema.superRefine((data, ctx) => {
   refineUpstreamSignIn(data, ctx);
+  refineOAuthServer(data, ctx);
   if (data.TOKEN_PEPPERS !== undefined && parseTokenPeppers(data.TOKEN_PEPPERS) === null) {
     ctx.addIssue({ code: 'custom', path: ['TOKEN_PEPPERS'], message: 'TOKEN_PEPPERS must be unique comma-separated <version>:<secret of 32+ characters> entries' });
   }

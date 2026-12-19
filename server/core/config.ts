@@ -177,6 +177,7 @@ export const serverEnvSchema = z.object({
   TOKEN_PEPPERS: z.string().optional(),
   TOKEN_MAX_DAYS: z.coerce.number().int().min(1).max(365).default(90),
   TOKEN_ENV: z.enum(['live', 'test', 'self']).default('self'),
+  OAUTH_SERVER: z.enum(['off', 'on']).default('off'),
   WEB_DIST_DIR: z.string().default('dist/web'),
   ROLE: z.enum(['web', 'worker', 'all']).default('all'),
   // C4 backfill executor (§Backfills). On self-host the batch endpoint lives on

@@ -3,23 +3,23 @@ import { TrieRouter } from 'hono/router/trie-router';
 import { API_ROUTES, API_TOKEN_LISTED_ACCESS_ROUTES, API_TOKEN_LISTED_DENIED_ROUTES, API_TOKEN_SCOPE_BY_ROUTE, STREAM_API_ROUTES, tokenScopesSatisfy, type ApiTokenScopeRequirement } from '@taskoid/contract';
 import { err, forbidden, type Identity } from '@taskoid/domain';
 import { authenticateApiToken, type ApiTokenDeps } from '#core/usecases/api-tokens.js';
+import { authenticateOAuthAccessToken, type OAuthDeps } from '#core/usecases/oauth-server.js';
 import type { AuthPort } from '#core/ports.js';
 import { respond } from './respond.js';
 
-const BEARER_API_TOKEN = /^Bearer[ \t]+(taskoid_\S*)[ \t]*$/i;
+const BEARER_API_TOKEN = /^Bearer[ \t]+((?:taskoid|tkat)_\S*)[ \t]*$/i;
 
 const bearerApiToken = (headers: Headers): string | null =>
   BEARER_API_TOKEN.exec(headers.get('authorization') ?? '')?.[1] ?? null;
 
 export const createApiTokenAuthPort = (
   session: AuthPort,
-  deps: Pick<ApiTokenDeps, 'apiTokens' | 'apiTokenSettings' | 'clock'>,
+  deps: Pick<ApiTokenDeps, 'apiTokens' | 'apiTokenSettings' | 'clock'> & Pick<OAuthDeps, 'oauth' | 'oauthSettings'>,
 ): AuthPort => ({
   getAuthenticatedUser: async (headers, options) => {
     const raw = bearerApiToken(headers);
-    return raw === null
-      ? session.getAuthenticatedUser(headers, options)
-      : authenticateApiToken(raw, { dryRun: options?.dryRun ?? false }, deps);
+    if (raw === null) return session.getAuthenticatedUser(headers, options);
+    return raw.startsWith('tkat_') ? authenticateOAuthAccessToken(raw, deps) : authenticateApiToken(raw, { dryRun: options?.dryRun ?? false }, deps);
   },
 });
 
