@@ -449,6 +449,48 @@ import Testing
         #expect(try await fixture.store.outbox.entries().isEmpty)
     }
 
+    @Test func aClaimCancelledBeforeSendKeepsItsReplayWindowClosed() async throws {
+        let fixture = try SyncFixture()
+        defer { fixture.clean() }
+        let capture = QuickCapture(text: "Jutro o 10", referenceInstant: SyncFixture.now, timezone: "Europe/Warsaw", locale: .pl)
+        let queued = try await fixture.engine.enqueue(.quickCapture(capture))
+        let pause = SuspensionPoint()
+        await fixture.transport.onPreview { await pause.pause() }
+        let cancelled = Task { try await fixture.engine.sync() }
+        await pause.waitUntilPaused()
+        cancelled.cancel()
+        await pause.resume()
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+        let released = try #require(try await fixture.store.outbox.entries().first)
+        #expect(released.state == .queued && released.receiptBinding == nil)
+
+        await fixture.transport.onPreview(nil)
+        fixture.clock.advance(86_401)
+        let report = try await fixture.engine.sync()
+        #expect(report.receipts[queued.clientMutationId]?.idempotentReplayed == false)
+        #expect(await fixture.transport.sent.map(\.key) == [queued.clientMutationId])
+        #expect(try await fixture.store.outbox.entries().isEmpty)
+    }
+
+    @Test func theReplayWindowStartsWhenTheWriteIsSent() async throws {
+        let fixture = try SyncFixture()
+        defer { fixture.clean() }
+        let capture = QuickCapture(text: "Jutro o 10", referenceInstant: SyncFixture.now, timezone: "Europe/Warsaw", locale: .pl)
+        let queued = try await fixture.engine.enqueue(.quickCapture(capture))
+        let clock = fixture.clock
+        await fixture.transport.onPreview { clock.advance(60) }
+        await fixture.transport.setTimeoutAfterCommit()
+        await #expect(throws: SyncError.network) { try await fixture.engine.sync() }
+        let uncertain = try #require(try await fixture.store.outbox.entries().first)
+        #expect(uncertain.firstAttemptAt == SyncFixture.now.addingTimeInterval(60).storeMilliseconds)
+        #expect(uncertain.receiptBinding == fixture.transport.receiptBinding)
+
+        await fixture.transport.onPreview(nil)
+        fixture.clock.advance(86_399)
+        let report = try await fixture.engine.sync()
+        #expect(report.receipts[queued.clientMutationId]?.idempotentReplayed == true)
+    }
+
     @Test func quickCreateRetryDoesNotRunANewPreviewAfterCommit() async throws {
         let fixture = try SyncFixture()
         defer { fixture.clean() }

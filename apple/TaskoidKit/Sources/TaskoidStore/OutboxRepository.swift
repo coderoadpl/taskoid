@@ -129,13 +129,13 @@ package struct OutboxRepository: Sendable {
     }
 
     package func claim(
-        id: Int64, lease: OutboxLease, now: Date, receiptBinding: String, accessEpoch: String?,
+        id: Int64, lease: OutboxLease, now: Date, accessEpoch: String?,
         checkOpen: @escaping @Sendable () throws -> Void
     ) async throws -> OutboxLeaseClaim? {
         let fence = OutboxLeaseClaim.Fence(accessEpoch: accessEpoch, checkOpen: checkOpen)
         return try await writer.write { db in
             guard try fence.allows(db) else { return nil }
-            return try Self.claim(id: id, lease: lease, now: now, binding: receiptBinding, fence: fence, in: db)
+            return try Self.claim(id: id, lease: lease, now: now, binding: nil, fence: fence, in: db)
         }
     }
 
@@ -222,6 +222,17 @@ package struct OutboxRepository: Sendable {
     package func prepareQuickCreate(id: Int64, claim: OutboxLeaseClaim) async throws -> Bool {
         try await updateLeased(
             id: id, claim: claim, sql: "UPDATE outbox SET quickCreatePrepared = 1", arguments: []
+        )
+    }
+
+    package func markSending(id: Int64, claim: OutboxLeaseClaim, now: Date, receiptBinding: String) async throws -> Bool {
+        try await updateLeased(
+            id: id, claim: claim,
+            sql: """
+                UPDATE outbox SET firstAttemptAt = CASE WHEN receiptBinding IS NULL THEN ? ELSE firstAttemptAt END,
+                    receiptBinding = COALESCE(receiptBinding, ?)
+                """,
+            arguments: [now.storeMilliseconds, receiptBinding]
         )
     }
 
