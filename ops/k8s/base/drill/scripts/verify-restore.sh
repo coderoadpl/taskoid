@@ -1,0 +1,42 @@
+#!/bin/sh
+set -eu
+
+scripts="$(dirname -- "$0")"
+restore_dir="${DRILL_RESTORE_DIR:-/restore}"
+database="${RESTORE_DATABASE:?RESTORE_DATABASE is required}"
+core_tables="${DRILL_CORE_TABLES:?DRILL_CORE_TABLES is required}"
+max_dump_age_seconds="${DRILL_MAX_DUMP_AGE_SECONDS:-7200}"
+audit_window_seconds="${DRILL_AUDIT_WINDOW_SECONDS:-3600}"
+
+fail() {
+  printf 'drill: %s\n' "$*" >&2
+  exit 1
+}
+
+artifact="$(cat "${restore_dir}/artifact")"
+dump_stamp="$(printf '%s\n' "$artifact" | sed -n 's/^.*-\([0-9]\{8\}T[0-9]\{6\}\)Z-[^-]*\.dump\.gpg$/\1/p')"
+[ -n "$dump_stamp" ] || fail "cannot read the dump time from the artifact name '${artifact}'"
+
+sh "${scripts}/restore.sh" "${restore_dir}/${artifact}"
+
+counts="$(psql --dbname "$database" --no-psqlrc --quiet --tuples-only --no-align --field-separator ' ' \
+  --set ON_ERROR_STOP=1 --file "${scripts}/table-counts.sql")"
+printf '%s\n' "$counts"
+for table in $core_tables; do
+  rows="$(printf '%s\n' "$counts" | awk -v name="public.${table}" '$1 == name { print $2 }')"
+  [ -n "$rows" ] || fail "the core table ${table} is missing from the restored database"
+  [ "$rows" -gt 0 ] || fail "the core table ${table} is empty in the restored database"
+done
+
+verdict="$(psql --dbname "$database" --no-psqlrc --quiet --tuples-only --no-align --field-separator ' ' \
+  --set ON_ERROR_STOP=1 \
+  --set dump_stamp="$dump_stamp" \
+  --set max_dump_age_seconds="$max_dump_age_seconds" \
+  --set audit_window_seconds="$audit_window_seconds" \
+  --file "${scripts}/freshness.sql")"
+case "$verdict" in
+  'dump-fresh audit-fresh') ;;
+  dump-stale*) fail "the newest off-site dump (${artifact}) is older than ${max_dump_age_seconds}s" ;;
+  *) fail "the newest audit row is more than ${audit_window_seconds}s older than the dump (${artifact})" ;;
+esac
+printf 'drill: %s restored into %s and passed the row and freshness checks\n' "$artifact" "$database"
