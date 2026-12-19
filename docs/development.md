@@ -297,8 +297,8 @@ The test harnesses receive those endpoints through the environment; local defaul
 
 Two more levels run outside `check` (browser + Postgres) —
 <!--count:integration-tests-->370<!--/count--> integration tests against a real
-Postgres and <!--count:e2e-tests-->50<!--/count--> Playwright tests across
-<!--count:e2e-specs-->19<!--/count--> spec files. `task-relations.spec.ts`
+Postgres and <!--count:e2e-tests-->54<!--/count--> Playwright tests across
+<!--count:e2e-specs-->20<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and
 board, and verifies that unlinking clears relation-only blocking without
 removing an independent manual lock. `quick-add.spec.ts` runs the two US-025
@@ -331,6 +331,14 @@ completed and a blocked task and an active work log through the API, then checks
 the overview hierarchy, rollups, epic percentage, the inspector opening from
 "Needs attention" and the Open thread link at 1440 and 390 px, and the portfolio
 bar and phone cards without horizontal overflow.
+`together-sign-in.spec.ts` covers the Together sign-in (ADR-0022). Playwright
+boots a second server, `scripts/e2e-together-server.ts`, on port 29391 with its
+own `taskoid_e2e_together` database, the `TOGETHER_OIDC_*` block, the seeded
+demo owner linked through `db:link-owner`, and `scripts/mock-oidc-issuer.ts`
+listening on port 29392. The spec checks that the dormant harness shows no
+Together button, that the linked owner lands on `/app`, that another subject is
+denied and sees only its own id, and that a replayed callback URL fails even
+with the original binder cookie.
 
 ```bash
 pnpm run test:integration   # repositories, against a real Postgres
