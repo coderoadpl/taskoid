@@ -593,7 +593,7 @@ describe('migrateTodoistJson', () => {
     expect(existsSync(join(valid, '.taskoid.json'))).toBe(true);
   });
 
-  it('refuses a readable todoist.json inside an execute-only repository directory without guessing its target', () => {
+  it.skipIf(process.geteuid?.() === 0)('refuses a readable todoist.json inside an execute-only repository directory without guessing its target', () => {
     const blockedRepo = join(root, 'blocked-repo');
     initRepo(blockedRepo, 'git@github.com:acme/blocked.git');
     const source = todoist(blockedRepo, { projectId: 'a' });
