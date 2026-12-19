@@ -100,7 +100,7 @@ const codexTokens = (args: readonly string[]): { tokens: string[]; rest: string[
   return { tokens, rest: [] };
 };
 
-const invokesResume = (args: readonly string[]): boolean => {
+export const invokesResume = (args: readonly string[]): boolean => {
   const { tokens, rest } = codexTokens(args);
   const positions = tokens.flatMap((token, index) => (token.startsWith('-') ? [] : [index]));
   const [first, second] = positions.map((index) => tokens[index]);
