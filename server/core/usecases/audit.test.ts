@@ -56,3 +56,14 @@ it.each([
     projectIds: ['p1'], taskProjectIds: [], commentProjectIds: [], workLogs: expected, includeSensitive,
   });
 });
+
+it.each([
+  [{ mode: 'listed', projectIds: ['p1', 'p2'] } as const, ['p1', 'p2']],
+  [{ mode: 'all_including_future' } as const, undefined],
+  [undefined, undefined],
+])('restricts project events only for a token limited to listed projects %j', async (projectAccess, expected) => {
+  const list = vi.fn(async () => []);
+  const identity = { ...context.identity, scopes: ['audit:read'], ...(projectAccess === undefined ? {} : { projectAccess }) };
+  await listAudit({ ...context, identity }, '0', 1, { audit: { list } });
+  expect(list).toHaveBeenCalledExactlyOnceWith('t1', '0', 1, expect.objectContaining({ projectIds: expected }));
+});

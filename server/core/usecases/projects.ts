@@ -1,5 +1,5 @@
 import {
-  validationDetails, appError, decodePublicId, defaultStatuses, err, ok, projectSchema, validateProjectTree, validation,
+  allowsProject, validationDetails, appError, decodePublicId, defaultStatuses, err, ok, projectSchema, validateProjectTree, validation,
 } from '@taskoid/domain';
 import { emptyProjectInputSchema, projectCreateInputSchema, projectUpdateInputSchema, projectIdInputSchema, projectListItemToWire, projectToWire, encodeCursor, pageQuerySchema, projectsListQuerySchema } from '@taskoid/contract';
 import { authorizeTenant } from '../authorize.js';
@@ -23,7 +23,7 @@ export const listProjects = async (ctx: Ctx, input: unknown, deps: CatalogDeps) 
   });
   const items = rows.slice(0, page.data.limit);
   const last = items.at(-1);
-  return ok({ items: items.map(projectListItemToWire), nextCursor: rows.length > items.length && last ? encodeCursor(last) : null });
+  return ok({ items: items.filter((row) => allowsProject(ctx.identity.projectAccess, row.id)).map(projectListItemToWire), nextCursor: rows.length > items.length && last ? encodeCursor(last) : null });
 };
 export const getProject = async (ctx: Ctx, id: string, deps: CatalogDeps) => {
   const scope = authorizeTenant(ctx, 'project:read');
@@ -31,7 +31,7 @@ export const getProject = async (ctx: Ctx, id: string, deps: CatalogDeps) => {
   const parsed = projectIdInputSchema.safeParse(id);
   if (!parsed.success) return err(validation('Invalid project id'));
   const value = await deps.catalog.findProject(scope.value, parsed.data);
-  return value ? ok(projectToWire(value)) : err(appError('not_found', 'Project not found'));
+  return value && allowsProject(ctx.identity.projectAccess, value.id) ? ok(projectToWire(value)) : err(appError('not_found', 'Project not found'));
 };
 
 type ProjectProposalAction = 'create' | 'archive' | { fromArchivedAt: string | null; toArchivedAt: string | null };

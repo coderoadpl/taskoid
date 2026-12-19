@@ -1109,6 +1109,18 @@ describe('together-only — every other way in', () => {
   it('counts the callback among the sign-ins that owe a second factor', () => {
     expect(isAdditionalTwoFactorPath(TOGETHER_CALLBACK_PATH)).toBe(true);
   });
+
+  it('ignores a session token presented as a bearer credential', async () => {
+    const bearerSession = async (h: Harness) => {
+      const { cookies } = await signIn(h);
+      const token = decodeURIComponent(sessionCookieOf(cookies).slice(SESSION_COOKIE.length + 1));
+      const response = await h.auth.handler(new Request(`${APP}/api/auth/get-session`, { headers: { authorization: `Bearer ${token}` } }));
+      return sessionBodySchema.parse(await response.json());
+    };
+
+    expect(await bearerSession(harness())).not.toBeNull();
+    expect(await bearerSession(locked())).toBeNull();
+  });
 });
 
 describe('an instance without the block', () => {

@@ -37,6 +37,8 @@ import {
   tenantListOutputSchema,
 } from '@taskoid/contract';
 import type { AuthenticatedUser } from '#core/index.js';
+import type { ApiTokenRecord } from '#core/api-token-port.js';
+import { createApiTokenCrypto } from '#adapters/auth/api-token-crypto.js';
 import type { PageRequest, Task, WorkLog } from '@taskoid/domain';
 import { encodePublicId, ok } from '@taskoid/domain';
 
@@ -53,6 +55,7 @@ const user: AuthenticatedUser = {
   email: 'demo@taskoid.test',
   name: 'Demo',
   emailVerified: true,
+  authenticatedAt: '2026-07-15T00:00:00.000Z',
 };
 
 describe('buildApp routes', () => {
@@ -484,7 +487,24 @@ describe('buildApp routes', () => {
       writeT3HostMapping: async (plan) => ok({ response: plan.response, replayed: false }),
     };
     if (name.startsWith('workLog') && name !== 'workLogUpsert') await upsertWorkLog(fixture.ctx, 'codex', 'session-1', { host: 'mac', projectId }, deps, writeRequest, serializeTestWrite);
+    const tokenId = '018f1234-5678-7000-8000-00000000e001';
+    const tokenRecord: ApiTokenRecord = {
+      id: tokenId, tenantId: acme.id, userId: user.userId, actorId: '018f1234-5678-7000-8000-000000000001', name: 'CLI', kind: 'personal',
+      env: 'self', selector: 'a'.repeat(24), secretDigest: 'b'.repeat(64), pepperVersion: 1, scopes: ['tasks:read', 'tasks:create'],
+      projectAccess: { mode: 'all_including_future' }, agent: null, createdAt: new Date('2026-07-01T00:00:00.000Z'),
+      expiresAt: new Date('2026-09-01T00:00:00.000Z'), lastUsedAt: null, revokedAt: null, rotatedFromId: null,
+    };
+    if (name.startsWith('token')) {
+      deps.apiTokenSettings = { crypto: createApiTokenCrypto('self', { current: 1, peppers: new Map([[1, 'app-test-pepper-at-least-thirty-two-chars']]) }), maxDays: 365 };
+      deps.apiTokens = {
+        ...deps.apiTokens, listForUser: async () => [tokenRecord], findForUser: async (_tenant, _user, id) => (id === tokenId ? tokenRecord : null),
+        insert: async (token) => ok({ ...tokenRecord, ...token, agent: null, lastUsedAt: null, revokedAt: null, rotatedFromId: null, actorId: tokenRecord.actorId }),
+        rotate: async (rotation) => ok({ ...tokenRecord, ...rotation.successor, agent: null, lastUsedAt: null, revokedAt: null, rotatedFromId: tokenId, actorId: tokenRecord.actorId }),
+        revoke: async (_tenant, _user, _id, now) => ({ ...tokenRecord, revokedAt: now }),
+      };
+    }
     const catalogInputs: Record<string, unknown> = {
+      tokenCreate: { name: 'CLI', scopes: ['tasks:read'], projectAccess: { mode: 'all_including_future' } }, tokenRotate: { overlapSeconds: 60 }, tokenRevoke: { reason: 'Rotated out' },
       workLogUpsert: { host: 'mac', projectId }, workLogUpdate: { title: 'Updated' }, workLogLinkTask: { relation: 'primary' },
       workLogEvent: { eventName: 'turn.completed', sourceEventId: 'event-1' }, workLogRoute: { projectId },
       workLogLinkThread: { url: 'https://app.t3.codes/threads/env-1/thread-1' }, t3HostMappingPut: { environmentId: 'env-1' }, t3HostMappingDelete: {},
@@ -499,7 +519,7 @@ describe('buildApp routes', () => {
       sectionCreate: { projectId, name: 'New' }, sectionUpdate: { name: 'Updated' }, sectionDelete: {}, sectionArchive: {},
       epicBatch: { proposals: [{ key: 'todoist:v1:epic:one', name: 'One', projectId }] }, epicCreate: { name: 'New' }, epicUpdate: { name: 'Updated' }, epicDelete: {}, epicStart: {}, epicComplete: {}, epicCancel: {}, epicReopen: {}, epicRestore: {},
     };
-    const catalogId = name === 'workLogUpsert' ? 'session-1' : name.startsWith('t3HostMapping') ? 'mac' : name.startsWith('workLog') ? fixture.publicId('wl', workLogRows[0]?.id) : name === 'auditRevert' ? encodePublicId('aud', auditEventId) ?? '' : name === 'commentCreate' ? 'INB-1' : name.startsWith('comment') ? encodePublicId('cmt', commentId) ?? '' : name.startsWith('task') ? 'INB-1' : name.startsWith('label') ? labelId : name.startsWith('epic') ? epicId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
+    const catalogId = name.startsWith('token') ? encodePublicId('tok', tokenId) ?? '' : name === 'workLogUpsert' ? 'session-1' : name.startsWith('t3HostMapping') ? 'mac' : name.startsWith('workLog') ? fixture.publicId('wl', workLogRows[0]?.id) : name === 'auditRevert' ? encodePublicId('aud', auditEventId) ?? '' : name === 'commentCreate' ? 'INB-1' : name.startsWith('comment') ? encodePublicId('cmt', commentId) ?? '' : name.startsWith('task') ? 'INB-1' : name.startsWith('label') ? labelId : name.startsWith('epic') ? epicId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
     const operation = openApiDocument.paths[route.path.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, '{$1}')]?.[route.method.toLowerCase()];
     expect(operation?.operationId).toBe(name);
     const singleResource = ['taskGet', 'tasksCreate', 'taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore'].includes(name)

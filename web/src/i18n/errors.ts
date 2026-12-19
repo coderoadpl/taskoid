@@ -9,6 +9,7 @@ const headings: Record<ErrorCode, Message> = {
   forbidden: 'forbiddenError',
   insufficient_scope: 'forbiddenError',
   sign_in_denied: 'forbiddenError',
+  recent_auth_required: 'unauthorizedError',
   not_found: 'notFoundError',
   workspace_not_found: 'workspaceNotFoundError',
   validation: 'validationError',

@@ -290,3 +290,51 @@ describe('resolveIdentity', () => {
     expect(inaccessible).toEqual(absent);
   });
 });
+
+describe('resolveIdentity for an API token principal', () => {
+  const agent = {
+    id: '019b0000-0000-7000-8000-0000000000aa', tenantId: acme.tenant.id, kind: 'agent' as const, displayName: 'codex@ci',
+    userId: null, agentKind: 'codex' as const, hostLabel: 'ci', color: 'gray', disabledAt: null,
+  };
+  const grant = {
+    tokenId: '019b0000-0000-7000-8000-0000000000bb', tenantId: acme.tenant.id, actor: agent,
+    scopes: ['tasks:read'], projectAccess: { mode: 'listed' as const, projectIds: ['019b0000-0000-7000-8000-0000000000cc'] },
+  };
+  const tokenUser = { ...user, apiToken: grant };
+  const other: Tenant = { id: 't-other', slug: 'other', name: 'Other' };
+  const strict = (memberships: Membership[], tenants: Tenant[] = [acme.tenant, other]) => {
+    const dependencies = deps(memberships, [{ id: 'd1', tenantId: other.id, domain: 'other.example', kind: 'custom', verified: true }], [], tenants);
+    dependencies.workspaces.applyHumanActor = async () => { throw new Error('Unexpected actor write'); };
+    dependencies.workspaces.findActor = async () => { throw new Error('Unexpected actor read'); };
+    dependencies.members.update = async () => { throw new Error('Unexpected member bind'); };
+    return dependencies;
+  };
+
+  it('carries the token actor, scopes and project access on the token tenant', async () => {
+    for (const request of [{ host: 'acme.localhost', tenantHeader: null }, { host: 'localhost', tenantHeader: 'acme' }, { host: 'localhost', tenantHeader: null }]) {
+      expect(await resolveIdentity(tokenUser, request, strict([acme]))).toEqual(ok({
+        userId: user.userId, email: user.email, name: user.name, emailVerified: true, actor: agent,
+        tenantId: acme.tenant.id, tenantSlug: 'acme', tenantName: 'Acme Inc', staffRole: 'owner', memberId: null,
+        scopes: grant.scopes, projectAccess: grant.projectAccess, apiTokenId: grant.tokenId,
+      }));
+    }
+  });
+
+  it('never reaches another workspace, even one the user belongs to', async () => {
+    const both: Membership[] = [acme, { tenant: other, staffRole: 'owner' }];
+    expect(await resolveIdentity(tokenUser, { host: 'other.localhost', tenantHeader: null }, strict(both))).toMatchObject({
+      ok: false, error: { code: 'workspace_not_found' },
+    });
+    expect(await resolveIdentity(tokenUser, { host: 'localhost', tenantHeader: 'other' }, strict(both))).toMatchObject({
+      ok: false, error: { code: 'workspace_not_found' },
+    });
+    expect(await resolveIdentity(tokenUser, { host: 'other.example', tenantHeader: null }, strict(both))).toMatchObject({
+      ok: false, error: { code: 'forbidden' },
+    });
+  });
+
+  it('stops working once the owner loses access or the workspace is gone', async () => {
+    expect(await resolveIdentity(tokenUser, { host: 'localhost', tenantHeader: null }, strict([]))).toMatchObject({ ok: false, error: { code: 'unauthorized' } });
+    expect(await resolveIdentity(tokenUser, { host: 'localhost', tenantHeader: null }, strict([acme], []))).toMatchObject({ ok: false, error: { code: 'unauthorized' } });
+  });
+});

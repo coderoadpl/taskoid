@@ -23,4 +23,6 @@ export interface Identity {
   memberId: string | null;
   projectAccess?: ProjectAccess;
   scopes?: readonly string[];
+  apiTokenId?: string;
+  authenticatedAt?: string;
 }

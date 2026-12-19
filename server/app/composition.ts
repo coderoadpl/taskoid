@@ -66,6 +66,11 @@ import type {
   UserDirectory,
 } from '#core/index.js';
 
+import { createApiTokenRepository } from '#adapters/db/api-token-repository.js';
+import { createApiTokenCrypto } from '#adapters/auth/api-token-crypto.js';
+import type { ApiTokenRepository, ApiTokenSettings } from '#core/api-token-port.js';
+import { parseTokenPeppers } from '#core/config.js';
+import { createApiTokenAuthPort } from './api-token-auth.js';
 import { createTailscaleOwnerReader } from '#adapters/db/tailscale-owner-repository.js';
 import { createLocalApiPeerLookup } from '#adapters/tailscale/local-api-peer-lookup.js';
 import type { TailnetPeerLookup } from '#core/tailnet-peer-port.js';
@@ -91,6 +96,8 @@ export interface AppDeps {
   catalog: ProjectCatalog;
   workspaces: WorkspaceRepository;
   authPort: AuthPort;
+  apiTokens: ApiTokenRepository;
+  apiTokenSettings: ApiTokenSettings | null;
   todos: TodoRepository;
   tasks: TaskRepository;
   comments: CommentRepository;
@@ -324,9 +331,15 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort; pe
     },
   };
 
+  const apiTokens = createApiTokenRepository(db);
+  const tokenKeys = tailscale || env.TOKEN_PEPPERS === undefined ? null : parseTokenPeppers(env.TOKEN_PEPPERS);
+  const apiTokenSettings = tokenKeys === null ? null : { crypto: createApiTokenCrypto(env.TOKEN_ENV, tokenKeys), maxDays: env.TOKEN_MAX_DAYS };
+  const sessionPort: AuthPort = auth ? createAuthPort(auth, ensureWorkspace) : { getAuthenticatedUser: async () => null };
+
   return {
     auth, workspaces, catalog: createProjectCatalog(db), trash: createTrashRepository(db), maintenance, jobs: jobQueue, worker,
-    authPort: auth ? createAuthPort(auth, ensureWorkspace) : { getAuthenticatedUser: async () => null },
+    authPort: createApiTokenAuthPort(sessionPort, { apiTokens, apiTokenSettings, clock }),
+    apiTokens, apiTokenSettings,
     tailscaleOwner: tailscale ? {
       settings: tailscale,
       reader: createTailscaleOwnerReader(db),

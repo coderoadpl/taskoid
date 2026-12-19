@@ -164,6 +164,7 @@ describe('task comments with Postgres', () => {
     const visibleComment = await note(visibleTask.id, 'Visible body');
     const hiddenComment = await note(hiddenTask.id, 'Hidden body');
     expect((await send(path(API_PATHS.commentDelete, visibleComment.id), 'DELETE')).status).toBe(200);
+    expect((await send(path(API_PATHS.projectUpdate, visibleTask.projectId), 'PATCH', { name: 'Visible project' })).status).toBe(200);
     const projectId = decodePublicId('prj', visibleTask.projectId);
     if (!projectId) throw new Error('Expected visible project UUID');
     const admin: Identity = { userId: 'admin', name: 'Admin', email: 'admin@example.test', emailVerified: true,
@@ -184,6 +185,7 @@ describe('task comments with Postgres', () => {
       const rows = await read({ ...admin, scopes });
       expect(rows.length).toBeGreaterThan(0);
       expect(rows.every(({ entityType }) => entityType !== 'comment')).toBe(true);
+      expect(rows.some(({ entityId }) => entityId === hiddenProject.id)).toBe(false);
     }
     expect((await send(path(API_PATHS.taskDelete, visibleTask.id), 'DELETE')).status).toBe(200);
     expect((await read(allowed)).every(({ entityType }) => entityType !== 'comment')).toBe(true);

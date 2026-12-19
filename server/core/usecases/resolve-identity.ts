@@ -11,6 +11,7 @@ import {
 } from '@taskoid/domain';
 
 import type {
+  ApiTokenGrant,
   AuthenticatedUser,
   Clock,
   MemberRepository,
@@ -76,6 +77,7 @@ export const resolveIdentity = async (
     memberId: null,
   };
 
+  if (user.apiToken) return resolveTokenIdentity(base, user.apiToken, tenant.value, deps);
   if (!tenant.value) return ok(base);
 
   const staffGrant = await deps.tenantAccess.findStaffGrant(user.userId, { tenantId: tenant.value.tenant.id });
@@ -107,10 +109,41 @@ export const resolveIdentity = async (
     tenantName: tenant.value.tenant.name,
     staffRole: staffGrant?.staffRole ?? null,
     memberId: member?.id ?? null,
+    ...(user.authenticatedAt === undefined ? {} : { authenticatedAt: user.authenticatedAt }),
   });
 };
 
 type TenantSource = 'custom-domain' | 'slug';
+
+const resolveTokenIdentity = async (
+  base: Identity,
+  grant: ApiTokenGrant,
+  resolved: { tenant: Tenant; source: TenantSource } | null,
+  deps: ResolveIdentityDeps,
+): Promise<Result<Identity, AppError>> => {
+  if (resolved !== null && resolved.tenant.id !== grant.tenantId) {
+    return resolved.source === 'custom-domain'
+      ? err(forbidden('You do not have access to this tenant'))
+      : err(workspaceNotFound(workspaceNotFoundMessage(resolved.tenant.slug)));
+  }
+  const tenant = resolved?.tenant ?? (await deps.tenants.findById(grant.tenantId));
+  if (tenant === null) return err(unauthorized());
+  const staffGrant = await deps.tenantAccess.findStaffGrant(base.userId, { tenantId: tenant.id });
+  const member = await deps.tenantAccess.findMember(base.userId, tenant.id);
+  if (!staffGrant && !member) return err(unauthorized());
+  return ok({
+    ...base,
+    actor: grant.actor,
+    tenantId: tenant.id,
+    tenantSlug: tenant.slug,
+    tenantName: tenant.name,
+    staffRole: staffGrant?.staffRole ?? null,
+    memberId: member?.id ?? null,
+    scopes: grant.scopes,
+    projectAccess: grant.projectAccess,
+    apiTokenId: grant.tokenId,
+  });
+};
 
 const resolveTenant = async (
   request: TenantRequestInfo,

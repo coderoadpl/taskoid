@@ -15,7 +15,7 @@ export const registerProjectRoutes = (app: Hono<{ Variables: { identity: Identit
     let body: unknown = {};
     try { body = text === '' ? {} : JSON.parse(text); } catch { return respond(c.req, err(validation('Invalid JSON'))); }
     const identity = c.get('identity');
-    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await writeProject(ctxOf(identity), 'create', null, body, deps, request.value, (data) => storedVersionedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
@@ -29,7 +29,7 @@ export const registerProjectRoutes = (app: Hono<{ Variables: { identity: Identit
     let body: unknown = {};
     try { body = text === '' ? {} : JSON.parse(text); } catch { return respond(c.req, err(validation('Invalid JSON'))); }
     const identity = c.get('identity');
-    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await writeProject(ctxOf(identity), 'update', c.req.param('id'), body, deps, request.value, (data) => storedVersionedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
@@ -45,7 +45,7 @@ export const registerProjectRoutes = (app: Hono<{ Variables: { identity: Identit
     const parsed = emptyProjectInputSchema.safeParse(body);
     if (!parsed.success) return respond(c.req, err(validation('Expected an empty object', validationDetails(parsed.error))));
     const identity = c.get('identity');
-    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await writeProject(ctxOf(identity), 'delete', c.req.param('id'), body, deps, request.value, (data) => storedVersionedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
@@ -61,7 +61,7 @@ export const registerProjectRoutes = (app: Hono<{ Variables: { identity: Identit
     const parsed = emptyProjectInputSchema.safeParse(body);
     if (!parsed.success) return respond(c.req, err(validation('Expected an empty object', validationDetails(parsed.error))));
     const identity = c.get('identity');
-    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await writeProject(ctxOf(identity), 'archive', c.req.param('id'), body, deps, request.value, (data) => storedVersionedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
@@ -77,7 +77,7 @@ export const registerProjectRoutes = (app: Hono<{ Variables: { identity: Identit
     const parsed = emptyProjectInputSchema.safeParse(body);
     if (!parsed.success) return respond(c.req, err(validation('Expected an empty object', validationDetails(parsed.error))));
     const identity = c.get('identity');
-    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await writeProject(ctxOf(identity), 'restore', c.req.param('id'), body, deps, request.value, (data) => storedVersionedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
@@ -93,7 +93,7 @@ export const registerProjectRoutes = (app: Hono<{ Variables: { identity: Identit
     const parsed = emptyProjectInputSchema.safeParse(body);
     if (!parsed.success) return respond(c.req, err(validation('Expected an empty object', validationDetails(parsed.error))));
     const identity = c.get('identity');
-    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await writeProject(ctxOf(identity), 'unarchive', c.req.param('id'), body, deps, request.value, (data) => storedVersionedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
@@ -109,7 +109,7 @@ export const registerProjectRoutes = (app: Hono<{ Variables: { identity: Identit
     let body: unknown = {};
     try { body = text === '' ? {} : JSON.parse(text); } catch { return respond(c.req, err(validation('Invalid JSON'))); }
     const identity = c.get('identity');
-    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await writeStatus(ctxOf(identity), 'create', null, body, deps, request.value, (data) => storedVersionedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
@@ -123,7 +123,7 @@ export const registerProjectRoutes = (app: Hono<{ Variables: { identity: Identit
     let body: unknown = {};
     try { body = text === '' ? {} : JSON.parse(text); } catch { return respond(c.req, err(validation('Invalid JSON'))); }
     const identity = c.get('identity');
-    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await writeStatus(ctxOf(identity), 'update', c.req.param('id'), body, deps, request.value, (data) => storedVersionedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
@@ -137,7 +137,7 @@ export const registerProjectRoutes = (app: Hono<{ Variables: { identity: Identit
     let body: unknown = {};
     try { body = text === '' ? {} : JSON.parse(text); } catch { return respond(c.req, err(validation('Invalid JSON'))); }
     const identity = c.get('identity');
-    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await writeStatus(ctxOf(identity), 'delete', c.req.param('id'), body, deps, request.value, (data) => storedVersionedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
@@ -153,7 +153,7 @@ export const registerProjectRoutes = (app: Hono<{ Variables: { identity: Identit
     let body: unknown = {};
     try { body = text === '' ? {} : JSON.parse(text); } catch { return respond(c.req, err(validation('Invalid JSON'))); }
     const identity = c.get('identity');
-    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await writeSection(ctxOf(identity), 'create', null, body, deps, request.value, (data) => storedVersionedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
@@ -167,7 +167,7 @@ export const registerProjectRoutes = (app: Hono<{ Variables: { identity: Identit
     let body: unknown = {};
     try { body = text === '' ? {} : JSON.parse(text); } catch { return respond(c.req, err(validation('Invalid JSON'))); }
     const identity = c.get('identity');
-    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await writeSection(ctxOf(identity), 'update', c.req.param('id'), body, deps, request.value, (data) => storedVersionedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
@@ -183,7 +183,7 @@ export const registerProjectRoutes = (app: Hono<{ Variables: { identity: Identit
     const parsed = emptyProjectInputSchema.safeParse(body);
     if (!parsed.success) return respond(c.req, err(validation('Expected an empty object', validationDetails(parsed.error))));
     const identity = c.get('identity');
-    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await writeSection(ctxOf(identity), 'delete', c.req.param('id'), body, deps, request.value, (data) => storedVersionedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
@@ -199,7 +199,7 @@ export const registerProjectRoutes = (app: Hono<{ Variables: { identity: Identit
     const parsed = emptyProjectInputSchema.safeParse(body);
     if (!parsed.success) return respond(c.req, err(validation('Expected an empty object', validationDetails(parsed.error))));
     const identity = c.get('identity');
-    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await writeSection(ctxOf(identity), 'archive', c.req.param('id'), body, deps, request.value, (data) => storedVersionedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);

@@ -1,4 +1,4 @@
-import type { Actor, Comment, Epic, EpicProgressBucket, EpicState, Label, Inbox, Project, Section, Status, Workspace, WorkspaceUpdate, BoardId, Card, Member, Membership, Page, PageRequest, StaffMember, StaffRole, Tenant, TenantDomain, Task, TaskRelation, RelationTask, Todo, QuickAddDirectory } from '@taskoid/domain';
+import type { Actor, ProjectAccess, Comment, Epic, EpicProgressBucket, EpicState, Label, Inbox, Project, Section, Status, Workspace, WorkspaceUpdate, BoardId, Card, Member, Membership, Page, PageRequest, StaffMember, StaffRole, Tenant, TenantDomain, Task, TaskRelation, RelationTask, Todo, QuickAddDirectory } from '@taskoid/domain';
 
 /**
  * Ports: interfaces the core depends on, implemented in `adapters/`.
@@ -280,12 +280,22 @@ export interface UserDirectory {
 }
 
 /** Established authenticated session, before tenant resolution. */
+export interface ApiTokenGrant {
+  tokenId: string;
+  tenantId: string;
+  actor: Actor;
+  scopes: readonly string[];
+  projectAccess: ProjectAccess;
+}
+
 export interface AuthenticatedUser {
   sessionId?: string;
   userId: string;
   email: string;
   name: string;
   emailVerified: boolean;
+  authenticatedAt?: string;
+  apiToken?: ApiTokenGrant;
 }
 
 export interface AuthPort {

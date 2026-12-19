@@ -174,6 +174,9 @@ export const serverEnvSchema = z.object({
   TOGETHER_OIDC_OWNER_WORKSPACE_ID: z.string().optional(),
   TOGETHER_OIDC_REQUIRED_CLAIMS: z.string().optional(),
   SESSION_COOKIE_SCOPE: z.enum(['base-domain', 'host']).default('base-domain'),
+  TOKEN_PEPPERS: z.string().optional(),
+  TOKEN_MAX_DAYS: z.coerce.number().int().min(1).max(365).default(90),
+  TOKEN_ENV: z.enum(['live', 'test', 'self']).default('self'),
   WEB_DIST_DIR: z.string().default('dist/web'),
   ROLE: z.enum(['web', 'worker', 'all']).default('all'),
   // C4 backfill executor (§Backfills). On self-host the batch endpoint lives on
@@ -185,6 +188,20 @@ export const serverEnvSchema = z.object({
 });
 
 export type ServerEnvParsed = z.output<typeof serverEnvSchema>;
+
+const tokenPepperEntry = z.string().regex(/^[1-9][0-9]{0,3}:[\x21-\x2b\x2d-\x7e]{32,512}$/, 'Expected <version>:<at least 32 printable characters>');
+
+export const parseTokenPeppers = (raw: string): { current: number; peppers: ReadonlyMap<number, string> } | null => {
+  const peppers = new Map<number, string>();
+  for (const entry of raw.split(',')) {
+    if (!tokenPepperEntry.safeParse(entry).success) return null;
+    const separator = entry.indexOf(':');
+    const version = Number(entry.slice(0, separator));
+    if (peppers.has(version)) return null;
+    peppers.set(version, entry.slice(separator + 1));
+  }
+  return { current: Math.max(...peppers.keys()), peppers };
+};
 
 const unset = (value: string | undefined): boolean => value === undefined || value === '';
 

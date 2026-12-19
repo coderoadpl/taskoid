@@ -25,7 +25,7 @@ export const registerWorkLogRoutes = (app: WorkLogApp, deps: AppDeps) => {
       const json = await readJsonBody(c.req);
       if (!json.ok) return respond(c.req, json);
       const identity = c.get('identity');
-      const request = parseWriteRequest(c.req.raw, json.value, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+      const request = parseWriteRequest(c.req.raw, json.value, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
       if (!request.ok) return respond(c.req, request);
       const result = await run(ctx(identity), c, json.value, request.value, (data) => {
         const response = storedResponse(c.req, ok(data));
