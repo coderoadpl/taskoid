@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { togetherRedirectUri } from '#adapters/auth/together-plugin.js';
+import { createDbHandle, createPgPool, redactConnectionSecrets, stderrPoolErrorReporter } from '#adapters/db/client.js';
 import { serverEnvSchema } from '#core/config.js';
 
 import { createMockOidcIssuer } from '../../scripts/mock-oidc-issuer.js';
@@ -262,5 +263,96 @@ describe('tenantOriginSchemes', () => {
 
   it('keeps the plain-http dev subdomains trusted on localhost', () => {
     expect(tenantOriginSchemes('localhost')).toEqual(['https', 'http']);
+  });
+});
+
+describe('Postgres pool lifecycle', () => {
+  const connectionString = 'postgresql://taskoid:s3cr%40t-pass@db.internal:5432/taskoid';
+
+  it('reports an idle-client error instead of crashing on an unhandled error event', async () => {
+    const report = vi.fn();
+    const pool = createPgPool(connectionString, report);
+    const failure = Object.assign(new Error('terminating connection due to administrator command'), { code: '57P01' });
+    try {
+      expect(() => pool.emit('error', failure)).not.toThrow();
+      expect(report).toHaveBeenCalledExactlyOnceWith(failure);
+    } finally {
+      await pool.end();
+    }
+  });
+
+  it('survives a reporter that throws', async () => {
+    const pool = createPgPool(connectionString, () => {
+      throw new Error('sink down');
+    });
+    try {
+      expect(() => pool.emit('error', new Error('connection reset'))).not.toThrow();
+    } finally {
+      await pool.end();
+    }
+  });
+
+  it('writes one JSON line without the connection string or password', () => {
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      stderrPoolErrorReporter(connectionString)(Object.assign(
+        new Error(`connect to ${connectionString} failed; also postgres://other:hunter2@x/y; password s3cr@t-pass`),
+        { code: 'ECONNRESET' },
+      ));
+      const line = String(write.mock.calls[0]?.[0]);
+      expect(line.endsWith('\n')).toBe(true);
+      expect(JSON.parse(line)).toEqual({
+        level: 'error',
+        event: 'db.pool.idle_client_error',
+        code: 'ECONNRESET',
+        message: 'connect to [redacted] failed; also postgres://[redacted]@x/y; password [redacted]',
+      });
+      expect(line).not.toContain('s3cr');
+      expect(line).not.toContain('hunter2');
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it('redacts URL credentials even when the connection string does not parse', () => {
+    expect(redactConnectionSecrets('postgresql://u:p@h/d down', 'not a url')).toBe('postgresql://[redacted]@h/d down');
+  });
+
+  it('redacts the raw URL-encoded password as well as the decoded one', () => {
+    expect(redactConnectionSecrets('auth failed: password=s3cr%40t-pass; tried s3cr@t-pass and s3cr%40t-pass', connectionString))
+      .toBe('auth failed: password=[redacted]; tried [redacted] and [redacted]');
+  });
+
+  it.each([
+    ["host=db.internal user=taskoid password='it\\'s s3cr3t' dbname=taskoid", "it's s3cr3t", "it\\'s s3cr3t"],
+    ['host=db.internal user=taskoid password=plainS3cret dbname=taskoid', 'plainS3cret', 'plainS3cret'],
+  ])('redacts the password of a libpq key-value connection string %s', (libpq, unescaped, raw) => {
+    const message = redactConnectionSecrets(`bad login with ${unescaped} (${raw}) for ${libpq.slice(0, 16)}`, libpq);
+    expect(message).toBe('bad login with [redacted] ([redacted]) for host=db.internal');
+    expect(redactConnectionSecrets(`connect failed: ${libpq}`, libpq)).toBe('connect failed: [redacted]');
+  });
+
+  it.each([
+    ["connect failed: user=x password='q\\'uoted secret' host=h", "connect failed: user=x password=[redacted] host=h"],
+    ['connect failed: user=x password=unquoted;host=h', 'connect failed: user=x password=[redacted];host=h'],
+    ['connect failed: PASSWORD = spaced, retrying', 'connect failed: PASSWORD = [redacted], retrying'],
+    ['dial postgresql://admin:hunter2@other-host/db failed', 'dial postgresql://[redacted]@other-host/db failed'],
+    ['dial postgresql://other:abc@tail@host/db failed', 'dial postgresql://[redacted]@host/db failed'],
+    ['postgresql://a:p1@x@h1/db1 and postgresql://b:p2@h2/db2', 'postgresql://[redacted]@h1/db1 and postgresql://[redacted]@h2/db2'],
+    ['dial postgresql://a:p1@h1/db@v2 failed', 'dial postgresql://[redacted]@h1/db@v2 failed'],
+    ['dial postgresql://host:5432/db failed for user@host', 'dial postgresql://host:5432/db failed for user@host'],
+  ])('redacts unrelated credential diagnostics %s', (message, expected) => {
+    expect(redactConnectionSecrets(message, connectionString)).toBe(expected);
+  });
+
+  it('closes the node-postgres pool once however often close is called', async () => {
+    const handle = createDbHandle('node-postgres', connectionString, vi.fn());
+    const first = handle.close();
+    expect(handle.close()).toBe(first);
+    await expect(first).resolves.toBeUndefined();
+  });
+
+  it('has nothing to close on the neon-http driver', async () => {
+    await expect(createDbHandle('neon-http', connectionString).close()).resolves.toBeUndefined();
   });
 });
