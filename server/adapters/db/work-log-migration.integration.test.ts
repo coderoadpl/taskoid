@@ -52,9 +52,14 @@ const replayUpTo = async (data: pg.Pool, targetTag: string) => {
   }
 };
 
+const settleAll = async (work: readonly Promise<unknown>[]) => {
+  const rejected = (await Promise.allSettled(work)).find((result) => result.status === 'rejected');
+  if (rejected !== undefined) throw rejected.reason;
+};
+
 beforeAll(async () => {
-  await Promise.all(databases.map((database) => database.create()));
-  await Promise.all([
+  await settleAll(databases.map((database) => database.create()));
+  await settleAll([
     migrateNodePg(drizzleNodePg(pool), { migrationsFolder }),
     replayUpTo(populated, '0028_work_logs_api'),
     replayUpTo(audited, '0031_agent_feed_indexes'),

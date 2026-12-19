@@ -197,18 +197,26 @@ describe('helpers', () => {
   });
 });
 
+const DATABASE_STATEMENT = /\b(?:CREATE|DROP) DATABASE (?:IF EXISTS )?(?!IF EXISTS)"?(?=[a-z_]|\$\{)(?:\w|\$\{[^}\n]*\})+/gi;
+const STATIC_CONSTANT = /\bconst (\w+)\s*(?::[^=\n]+)?=\s*(?:(['"])[^'"`\n]*\2|`[^`$\n]*`)/g;
 const STATIC_DATABASE_NAME = [
-  /\b(?:CREATE|DROP) DATABASE (?:IF EXISTS )?(?!IF EXISTS)"?[a-z_]\w*/gi,
   /(?<!\b(?:testDatabase|startSeededServer)\(\s*)(['"`])\/?taskoid_\w*\1/g,
   /\btestDatabase\([^)]*\boverride\s*:/g,
 ];
 
+const isStaticExpression = (expression: string, constants: ReadonlySet<string | undefined>) =>
+  [...expression.replace(/(['"`])(?:\\.|(?!\1).)*\1/g, '').matchAll(/(?<![.\w$])[a-z_$][\w$]*/gi)]
+    .every((identifier) => constants.has(identifier[0]));
+
+const isStaticName = (name: string, constants: ReadonlySet<string | undefined>) =>
+  [...name.matchAll(/\$\{([^}\n]*)\}/g)].every((part) => isStaticExpression(part[1] ?? '', constants));
+
 const staticDatabaseNames = (source: string): string[] => {
-  const constants = new Set([...source.matchAll(/\bconst (\w+)\s*=\s*(?:(['"])[^'"`\n]*\2|`[^`$\n]*`)/g)].map((match) => match[1]));
-  const interpolated = [...source.matchAll(/\b(?:CREATE|DROP) DATABASE (?:IF EXISTS )?"?\$\{(\w+)\}/g)]
-    .filter((match) => constants.has(match[1]))
-    .map((match) => match[0]);
-  return [...STATIC_DATABASE_NAME.flatMap((pattern) => [...source.matchAll(pattern)].map((match) => match[0])), ...interpolated];
+  const constants = new Set([...source.matchAll(STATIC_CONSTANT)].map((match) => match[1]));
+  const statements = [...source.matchAll(DATABASE_STATEMENT)]
+    .map((match) => match[0])
+    .filter((statement) => isStaticName(statement, constants));
+  return [...statements, ...STATIC_DATABASE_NAME.flatMap((pattern) => [...source.matchAll(pattern)].map((match) => match[0]))];
 };
 
 describe('integration test databases', () => {
@@ -221,6 +229,9 @@ describe('integration test databases', () => {
       'await admin.query(`CREATE DATABASE ${database}`);',
       'await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);',
       "const link = (override: Partial<Target> = {}) => link({ ...override });",
+      "await admin.query(`CREATE DATABASE \"taskoid_jobs_${randomUUID().replaceAll('-', '')}\"`);",
+      'await admin.query(`DROP DATABASE IF EXISTS "taskoid_jobs_${process.pid}_${suffix}" WITH (FORCE)`);',
+      "const PREFIX: string = 'jobs';\nawait admin.query(`CREATE DATABASE \"taskoid_${PREFIX}_${randomUUID().slice(0, 8)}\"`);",
     ].join('\n'))).toEqual([]);
 
     expect(staticDatabaseNames("await admin.query('CREATE DATABASE taskoid_epics_itest');")).toEqual(['CREATE DATABASE taskoid_epics_itest']);
@@ -230,6 +241,12 @@ describe('integration test databases', () => {
       .toEqual(['CREATE DATABASE ${LOCK_DB}']);
     expect(staticDatabaseNames('const name = `fixed`;\nawait admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);'))
       .toEqual(['DROP DATABASE IF EXISTS ${name}']);
+    expect(staticDatabaseNames("const name: string = 'fixed';\nawait admin.query(`CREATE DATABASE ${name}`);"))
+      .toEqual(['CREATE DATABASE ${name}']);
+    expect(staticDatabaseNames("const LOCK: 'lock' | 'other' = 'lock';\nawait admin.query(`CREATE DATABASE \"taskoid_jobs_${LOCK}\"`);"))
+      .toEqual(['CREATE DATABASE "taskoid_jobs_${LOCK}']);
+    expect(staticDatabaseNames("const LOCK: string = 'lock';\nawait admin.query(`DROP DATABASE IF EXISTS \"taskoid_${LOCK.toUpperCase()}_${'x'}\"`);"))
+      .toEqual(['DROP DATABASE IF EXISTS "taskoid_${LOCK.toUpperCase()}_${\'x\'}']);
     expect(staticDatabaseNames("server = await startSeededServerOn('taskoid_fixed');")).toEqual(["'taskoid_fixed'"]);
     expect(staticDatabaseNames("const itest = testDatabase('taskoid_seed_itest', { override: process.env['NAME'] });"))
       .toEqual(["testDatabase('taskoid_seed_itest', { override:"]);
