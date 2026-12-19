@@ -519,8 +519,13 @@ import Testing
 
         await fixture.transport.setChanged(false)
         let queued = try await fixture.engine.enqueue(.createTask(.init(title: "Pending")))
+        await fixture.transport.setRemote(try SyncFixture.remoteTask(id: "task-2", title: "Pending"))
+        await fixture.transport.setFeed([
+            try SyncFixture.page([SyncFixture.change("9", entityId: "task-2", action: "task.create")], nextSeq: "9"),
+        ])
         #expect(try await fixture.engine.refreshInBackground())
-        #expect(await fixture.transport.operations.suffix(5) == ["me", "changes:8", "send", "snapshot", "overview"])
+        #expect(await fixture.transport.operations.suffix(6) == ["me", "changes:8", "send", "feed:8", "task:task-2", "overview"])
+        #expect(try await fixture.store.widgetSnapshot(.today).cursorSeq == "9")
         #expect(await fixture.transport.sent.map(\.key) == [queued.clientMutationId])
     }
 
