@@ -201,6 +201,20 @@ describe('runHook offline', () => {
     expect(server.requests.every((request) => request.headers['authorization'] === 'Bearer tok-2')).toBe(true);
   });
 
+  it('sends the OAuth access token and resumes a deferred destination once a CLI command has refreshed it', async () => {
+    const harness = setup();
+    const oauthProfile = (accessToken: string): CliConfig => ({ ...config, profiles: { [ORIGIN]: { token: null, tenant: 'acme', oauth: {
+      accessToken, refreshToken: 'tkrt_refresh', expiresAt: '2026-12-07T10:10:00.000Z', clientId: 'taskoid-cli', issuer: ORIGIN, resource: ORIGIN,
+      scopes: ['tasks:read'], tokenEndpoint: `${ORIGIN}/oauth/token`, revocationEndpoint: null,
+    } } } });
+    const stale = await hook(harness, 'codex', 'Interrupt', { session_id: 'oa-1' }, () => Promise.resolve(problem('unauthorized')), { config: oauthProfile('tkat_old') });
+    expect(stale).toMatchObject({ queued: true, flushed: 0, pending: 1 });
+    const server = fakeServer();
+    const after = await hook(harness, 'codex', 'Interrupt', { session_id: 'oa-2' }, server.fetchImpl, { config: oauthProfile('tkat_new') });
+    expect(after).toMatchObject({ flushed: 2, pending: 0 });
+    expect(server.requests.every((request) => request.headers['authorization'] === 'Bearer tkat_new')).toBe(true);
+  });
+
   it.each([
     ['a non-JSON 502', () => new Response('<html>bad gateway</html>', { status: 502, headers: { 'content-type': 'text/html' } })],
     ['a 429 problem', () => problem('rate_limited')],

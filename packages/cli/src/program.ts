@@ -9,7 +9,7 @@ import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { lstat, readFile, realpath } from 'node:fs/promises';
-import { resolve as resolvePath } from 'node:path';
+import { join as joinPath, resolve as resolvePath } from 'node:path';
 import { homedir, hostname } from 'node:os';
 import { Command, Option } from 'commander';
 import { z } from 'zod';
@@ -80,6 +80,9 @@ import { migrateTodoistJson, type MigrationReport } from './todoist-json-migrati
 import { CLI_VERSION } from './version.js';
 import { runWrap } from './wrap.js';
 import { ISSUED_TOKEN_WARNING, readApiTokenSecret, tokenCreateInput, tokenCreateOptionsSchema, tokenListLines, tokenProjectRefs, tokenRevokeArgsSchema, tokenRotateInput, tokenRotateOptionsSchema } from './api-token-cli.js';
+import { withFileLock, type OAuthCredentialStore, type OAuthCredentials } from './oauth-credentials.js';
+import { launchBrowser, runOAuthLogin } from './oauth-login.js';
+import { createOAuthSession, oauthFetch, revokeOAuthCredentials, type OAuthSession } from './oauth-session.js';
 import { createMcpApi, createMcpServer, findRepoConfig, resilientFetch, runStdio, type McpApi, type RepoFs } from '@taskoid/mcp';
 
 export const program = new Command('taskoid')
@@ -115,6 +118,7 @@ interface CliCtx {
   origin: string;
   originSource: CliOriginSource;
   profile: CliProfile;
+  oauth: OAuthSession | null;
   tenant: string | null;
   output: OutputMode;
   dryRun: boolean;
@@ -263,6 +267,21 @@ const resolveSettings = (config: CliConfig, globals: GlobalOptions, env: NodeJS.
   }));
 };
 
+const oauthStore = (origin: string): OAuthCredentialStore => ({
+  read: () => loadConfig({ persistMigration: false }).profiles[origin]?.oauth ?? null,
+  write: (oauth) => {
+    saveConfig(updateOriginProfile(loadConfig({ persistMigration: false }), origin, { oauth }, false));
+  },
+  withLock: (work) => withFileLock(joinPath(homedir(), '.config', 'taskoid', 'oauth-refresh.lock'), work),
+});
+
+const oauthSessionFor = (profile: CliProfile, origin: string, inner: typeof fetch): OAuthSession | null => {
+  const initial = profile.authMode === 'tailscale-single-owner' ? null : profile.oauth ?? null;
+  return initial === null ? null : createOAuthSession({ initial, store: oauthStore(origin), fetchImpl: inner });
+};
+
+const globalFetch: typeof fetch = (input, init) => fetch(input, init);
+
 const cliCtx = (requireBetterAuth = false, migrateConfig = true): CliCtx => {
   const config = loadConfig({ persistMigration: migrateConfig });
   const rawGlobals = program.opts<{ json: boolean }>();
@@ -281,9 +300,11 @@ const cliCtx = (requireBetterAuth = false, migrateConfig = true): CliCtx => {
   const idempotencyKey = globals.idempotencyKey ?? randomUUID();
   const host = hostHeaders(hostname());
   const attribution = native ? { writeAttribution: tailscaleWriteAttribution(globals, env, output, host['Taskoid-Host']) } : {};
+  const oauth = oauthSessionFor(profile, origin, globalFetch);
   const apiFor = (key: string) => createApiClient({
     baseUrl: resolved.apiUrl,
     ...attribution,
+    ...(oauth === null ? {} : { fetchImpl: oauthFetch(oauth, globalFetch) }),
     headers: () => ({
       'Idempotency-Key': key, 'Taskoid-Source': 'cli', ...(native ? {} : host),
       ...(!native && profile.token ? { authorization: `Bearer ${profile.token}` } : {}),
@@ -309,6 +330,7 @@ const cliCtx = (requireBetterAuth = false, migrateConfig = true): CliCtx => {
     origin,
     originSource,
     profile,
+    oauth,
     tenant,
     output,
     dryRun: globals.dryRun,
@@ -360,10 +382,55 @@ program.command('import').description('Import data from another tool').command('
   });
 
 const saveActiveProfile = (ctx: CliCtx, patch: Partial<CliProfile>): void => {
+  const replacesOAuth = typeof patch.token === 'string' && (ctx.profile.oauth ?? null) !== null;
   saveConfig(
-    updateOriginProfile(ctx.config, ctx.origin, patch, ctx.originSource !== 'repo'),
+    updateOriginProfile(ctx.config, ctx.origin, replacesOAuth ? { ...patch, oauth: null } : patch, ctx.originSource !== 'repo'),
   );
 };
+
+const oauthLoginOptionsSchema = z.object({
+  oauth: z.boolean().optional(),
+  browser: z.boolean(),
+  scope: z.array(z.string()).optional(),
+  timeout: z.coerce.number().int().min(10).max(3600).default(300),
+});
+
+const splitScopes = (values: readonly string[] | undefined): string[] | undefined =>
+  values?.flatMap((value) => value.split(/[\s,]+/)).filter((value) => value !== '');
+
+const loginWithOAuth = async (ctx: CliCtx, options: z.output<typeof oauthLoginOptionsSchema>): Promise<boolean> => {
+  const outcome = await runOAuthLogin(
+    { apiUrl: ctx.apiUrl, explicit: options.oauth === true, scopes: splitScopes(options.scope), openBrowser: options.browser, timeoutMs: options.timeout * 1000 },
+    { fetchImpl: globalFetch, launch: launchBrowser, notify: (line) => { console.error(line); } },
+  );
+  if (!outcome.ok) {
+    emit(outcome, ctx.output, () => '');
+    return true;
+  }
+  if (outcome.value.kind === 'dormant') return false;
+  const { credentials } = outcome.value;
+  const api = createApiClient({
+    baseUrl: ctx.apiUrl,
+    headers: () => ({ authorization: `Bearer ${credentials.accessToken}`, 'Taskoid-Source': 'cli', ...hostHeaders(hostname()) }),
+  });
+  const me = await api.me();
+  if (!me.ok) {
+    await revokeOAuthCredentials(credentials, globalFetch);
+    emit(me, ctx.output, () => '');
+    return true;
+  }
+  saveActiveProfile(ctx, { token: null, tenant: me.value.tenant?.slug ?? null, oauth: credentials });
+  emit(
+    ok({ signedIn: true, method: 'oauth', email: me.value.email, workspace: me.value.tenant?.slug ?? null, scopes: credentials.scopes, expiresAt: credentials.expiresAt }),
+    ctx.output,
+    (value) => `signed in as ${value.email} with OAuth${value.workspace === null ? '' : ` @ ${value.workspace}`}; the access token renews automatically`,
+  );
+  return true;
+};
+
+const oauthSummary = (credentials: OAuthCredentials) => ({
+  clientId: credentials.clientId, issuer: credentials.issuer, scopes: credentials.scopes, expiresAt: credentials.expiresAt,
+});
 
 const loginWithApiToken = async (ctx: CliCtx, options: { token?: string | boolean; tokenFile?: string; tokenEnv?: string }): Promise<void> => {
   const read = readApiTokenSecret({
@@ -424,21 +491,35 @@ program
 
 program
   .command('login')
-  .description('Sign in with email and password, or with an API token read from stdin, a file or an environment variable, and store the credential')
+  .description('Sign in through the browser (OAuth 2.1 with PKCE, when the server offers it), with email and password, or with an API token read from stdin, a file or an environment variable, and store the credential')
   .option('--email <email>')
   .option('--password <password>')
   .option('--token [-]', 'sign in with an API token piped on stdin; never pass the token itself as an argument')
   .option('--token-file <path>', 'read the API token from this file')
   .option('--token-env <name>', 'read the API token from this environment variable')
-  .action(async (options: { email?: string; password?: string; token?: string | boolean; tokenFile?: string; tokenEnv?: string }) => {
+  .option('--oauth', 'sign in through the browser with OAuth 2.1 and PKCE (the default when the server offers it and no other credential is given)')
+  .option('--no-browser', 'with OAuth: print the sign-in URL instead of opening a browser (SSH, headless)')
+  .option('--scope <scope...>', 'with OAuth: request only these scopes (default: every scope the server offers)')
+  .option('--timeout <seconds>', 'with OAuth: how long to wait for the browser sign-in (default 300)')
+  .action(async (options: { email?: string; password?: string; token?: string | boolean; tokenFile?: string; tokenEnv?: string; oauth?: boolean; browser: boolean; scope?: string[]; timeout?: string }) => {
     const ctx = cliCtx(true);
-    if (options.token !== undefined || options.tokenFile !== undefined || options.tokenEnv !== undefined) {
-      if (options.email !== undefined || options.password !== undefined) {
+    const usesToken = options.token !== undefined || options.tokenFile !== undefined || options.tokenEnv !== undefined;
+    const usesPassword = options.email !== undefined || options.password !== undefined;
+    if (options.oauth === true && (usesToken || usesPassword)) {
+      emit(err(validation('Use --oauth on its own, without an API token or --email/--password')), ctx.output, () => '');
+      return;
+    }
+    if (usesToken) {
+      if (usesPassword) {
         emit(err(validation('Use either an API token or --email/--password, not both')), ctx.output, () => '');
         return;
       }
       await loginWithApiToken(ctx, options);
       return;
+    }
+    if (!usesPassword) {
+      const oauthOptions = parseArgs(oauthLoginOptionsSchema, { oauth: options.oauth, browser: options.browser, scope: options.scope, timeout: options.timeout }, ctx.output);
+      if (oauthOptions === undefined || await loginWithOAuth(ctx, oauthOptions)) return;
     }
     const input = parseArgs(loginArgsSchema, options, ctx.output);
     if (input === undefined) return;
@@ -545,8 +626,21 @@ account
     );
   });
 
-program.command('logout').description('Drop the stored session or API token').action(async () => {
+program.command('logout').description('Drop the stored session, OAuth sign-in or API token').action(async () => {
   const ctx = cliCtx(true);
+  const oauthCredentials = ctx.oauth?.credentials() ?? null;
+  if (oauthCredentials !== null) {
+    let revoked = false;
+    try {
+      revoked = await revokeOAuthCredentials(oauthCredentials, globalFetch);
+    } finally {
+      saveActiveProfile(ctx, { token: null, oauth: null });
+    }
+    emit(ok({ loggedOut: true, revoked }), ctx.output, (data) => data.revoked
+      ? 'signed out; the OAuth sign-in was revoked on the server'
+      : 'signed out locally; the server did not confirm the OAuth revocation, so the grant lapses when its refresh token expires');
+    return;
+  }
   if (ctx.profile.token !== null && looksLikeApiToken(ctx.profile.token)) {
     saveActiveProfile(ctx, { token: null });
     emit(ok({ loggedOut: true }), ctx.output, () => 'signed out; the API token itself stays valid until you revoke it with `taskoid token revoke`');
@@ -620,11 +714,15 @@ apiTokens.command('revoke <id>').description('Revoke an API token at once')
 
 program.command('whoami').description('Current user and active tenant').action(async () => {
   const ctx = cliCtx();
-  emit(await ctx.api.me(), ctx.output, (me) =>
-    me.tenant
-      ? `${me.email} @ ${me.tenant.name} (${me.tenant.slug}, staff: ${me.tenant.staffRole ?? 'none'})`
-      : `${me.email} (no tenant selected)`,
-  );
+  const me = await ctx.api.me();
+  const credentials = ctx.oauth?.credentials() ?? null;
+  const result = me.ok && credentials !== null ? ok({ ...me.value, oauth: oauthSummary(credentials) }) : me;
+  emit(result, ctx.output, (value) => {
+    const line = value.tenant
+      ? `${value.email} @ ${value.tenant.name} (${value.tenant.slug}, staff: ${value.tenant.staffRole ?? 'none'})`
+      : `${value.email} (no tenant selected)`;
+    return credentials === null ? line : `${line}\nOAuth sign-in: access token valid until ${credentials.expiresAt}, renews automatically`;
+  });
 });
 
 program.command('me').description('Current workspace, actor and Inbox').action(async () => {
@@ -708,7 +806,7 @@ origin.command('list').description('List configured API origins').action(() => {
     .map(([profileOrigin, profile]) => ({
       origin: profileOrigin,
       current: profileOrigin === ctx.config.currentOrigin,
-      hasToken: profile.token !== null,
+      hasToken: profile.token !== null || (profile.oauth ?? null) !== null,
       ...(profile.authMode === undefined ? {} : { authMode: profile.authMode }),
       tenant: profile.tenant,
     }));
@@ -2032,8 +2130,10 @@ repo.command('resolve').description('Resolve the .taskoid.json mapping for a dir
 
 const cliAuthMode = (profile: CliProfile): AuthMode => profile.authMode ?? 'better-auth';
 
-const tokenExpiry = (profile: CliProfile): TokenExpiry => {
+const tokenExpiry = (profile: CliProfile, oauth: OAuthSession | null): TokenExpiry => {
   if (profile.authMode === 'tailscale-single-owner') return { kind: 'not_applicable', reason: 'Tailscale single-owner profiles carry no token' };
+  const credentials = oauth?.credentials() ?? null;
+  if (credentials !== null) return { kind: 'renewing', at: credentials.expiresAt };
   if (profile.token === null) return { kind: 'not_applicable', reason: 'no stored token: run `taskoid login`' };
   return { kind: 'not_applicable', reason: 'the server exposes no expiry for this session token' };
 };
@@ -2046,7 +2146,7 @@ program.command('doctor').description('Check the origin, workspace, server, sign
     if (input === undefined) return;
     const report = await runDoctor({
       api: ctx.api, origin: ctx.origin, originSource: ctx.originSource, workspace: ctx.tenant, resolution: resolveRepoConfig(process.cwd()),
-      authMode: cliAuthMode(ctx.profile), server: input.server, tokenExpiry: tokenExpiry(ctx.profile), now: new Date(),
+      authMode: cliAuthMode(ctx.profile), server: input.server, tokenExpiry: tokenExpiry(ctx.profile, ctx.oauth), now: new Date(),
     });
     const result = doctorResult(report);
     if (!result.ok && !ctx.output.json) console.log(doctorLines(report));
@@ -2309,9 +2409,11 @@ const mcpConnection = (globals: GlobalOptions, env: NodeJS.ProcessEnv): Result<M
   const host = hostHeaders(hostname());
   const attribution = native ? tailscaleAttribution(globals, env, host['Taskoid-Host']) : ok(undefined);
   if (!attribution.ok) return attribution;
+  const transport = resilientFetch();
+  const oauth = oauthSessionFor(profile, settings.value.origin, transport);
   return ok(createMcpApi({
     baseUrl: apiUrl,
-    fetchImpl: resilientFetch(),
+    fetchImpl: oauth === null ? transport : oauthFetch(oauth, transport),
     ...(attribution.value === undefined ? {} : { writeAttribution: attribution.value }),
     headers: () => ({
       'Taskoid-Source': 'mcp', ...(native ? {} : host),
