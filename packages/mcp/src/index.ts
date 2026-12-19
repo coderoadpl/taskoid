@@ -8,4 +8,5 @@ export { REPO_CONFIG_FILE, findRepoConfig, type EntryKind, type RepoConfigResolv
 export { MCP_METHODS, createMcpServer, type HandleOptions, type McpServer, type McpServerOptions } from './server.js';
 export { runStdio, type StdioLimits, type StdioTransport } from './stdio.js';
 export { TOOLS, type McpApi } from './tools.js';
+export { MCP_TOOL_ACCESS, toolAllowed, type McpTokenGrant } from './tool-access.js';
 export { createMcpApi, type McpApiOptions } from './api.js';
