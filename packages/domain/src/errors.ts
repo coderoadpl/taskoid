@@ -6,6 +6,7 @@ export const ERROR_CODES = [
   'insufficient_scope',
   'proposal_required',
   'sign_in_denied',
+  'recent_auth_required',
   'not_found',
   'workspace_not_found',
   'conflict',

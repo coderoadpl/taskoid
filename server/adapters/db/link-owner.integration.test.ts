@@ -285,4 +285,39 @@ describe('linkUpstreamOwner over the Postgres store', () => {
     expect(linked[0]).toMatchObject({ subject: OWNER_SUBJECT, userId: winner.userId });
     expect((await hosts()).map(({ domain }) => domain)).toEqual([winner.host]);
   });
+
+  it('lets exactly one of two racing subjects take the owner and converges on the winner', async () => {
+    const subjects = ['first-racing-subject', 'second-racing-subject'] as const;
+    const settled = await Promise.allSettled(subjects.map((subject) => link({ subject })));
+
+    const results = settled.map((outcome) => (outcome.status === 'fulfilled' ? outcome.value : null));
+    expect(results.filter((result) => result?.ok === true)).toEqual([
+      { ok: true, value: { link: 'created', host: 'created' } },
+    ]);
+    expect(results.filter((result) => result?.ok === false)).toMatchObject([
+      { ok: false, error: { code: 'conflict', details: { reason: 'owner_linked' } } },
+    ]);
+    const winner = results[0]?.ok === true ? subjects[0] : subjects[1];
+    const loser = winner === subjects[0] ? subjects[1] : subjects[0];
+    expect(await links()).toEqual([{ subject: winner, provider: PROVIDER, userId: OWNER_ID }]);
+    expect(await hosts()).toEqual([{ domain: HOST, tenantId: WORKSPACE.id, kind: 'custom', verified: true }]);
+    const afterRace = await stored();
+
+    expect(await link({ subject: winner })).toEqual({ ok: true, value: { link: 'unchanged', host: 'unchanged' } });
+    expect(await link({ subject: loser })).toMatchObject({
+      ok: false,
+      error: { code: 'conflict', details: { reason: 'owner_linked' } },
+    });
+    expect(await stored()).toBe(afterRace);
+  });
+
+  it('rolls back the host write when the owner link loses to a concurrent subject', async () => {
+    await linkTo(OWNER_ID, 'earlier-subject');
+    const before = await stored();
+
+    await store.apply({ ...target, subject: 'later-subject' }, WORKSPACE.id, { link: 'created', host: 'created' });
+
+    expect(await stored()).toBe(before);
+    expect(await hosts()).toEqual([]);
+  });
 });

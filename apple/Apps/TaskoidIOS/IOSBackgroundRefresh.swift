@@ -26,6 +26,42 @@ final class IOSStoreActivity {
     private func updateSuspension() {
         IOSWorkspaceNavigation.setStoreSuspended(inBackground && refreshCount == 0)
     }
+
+    var syncActivity: SyncActivity {
+        SyncActivity { [self] expired in
+            let task = IOSBackgroundSyncTask(activity: self)
+            task.start(expired: expired)
+            return { task.end() }
+        }
+    }
+}
+
+@MainActor
+private final class IOSBackgroundSyncTask {
+    private let activity: IOSStoreActivity
+    private var identifier = UIBackgroundTaskIdentifier.invalid
+    private var ended = false
+
+    init(activity: IOSStoreActivity) {
+        self.activity = activity
+        activity.beginRefresh()
+    }
+
+    func start(expired: @escaping SyncActivity.End) {
+        identifier = UIApplication.shared.beginBackgroundTask(withName: "Taskoid sync") { [weak self] in
+            MainActor.assumeIsolated {
+                expired()
+                self?.end()
+            }
+        }
+    }
+
+    func end() {
+        guard !ended else { return }
+        ended = true
+        activity.endRefresh()
+        if identifier != .invalid { UIApplication.shared.endBackgroundTask(identifier) }
+    }
 }
 
 struct IOSBackgroundRefreshRunner: BackgroundRefreshSyncing {

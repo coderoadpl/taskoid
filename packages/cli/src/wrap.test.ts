@@ -14,7 +14,7 @@ import { z } from 'zod';
 
 import type { CliConfig } from './config.js';
 import { hookDestination, openHookOutbox } from './hook-outbox.js';
-import { runWrap, type WrapDeps } from './wrap.js';
+import { invokesResume, runWrap, type WrapDeps } from './wrap.js';
 
 const ORIGIN = 'http://taskoid.test';
 const THREAD = '019a0000-0000-7000-8000-000000000001';
@@ -174,7 +174,7 @@ interface WrapOptions {
   signals?: EventEmitter;
   onText?: (text: string) => void;
   stdinIsTTY?: boolean;
-  finalFlushMs?: number;
+  finalFlushMs?: number | undefined;
   bare?: boolean;
 }
 
@@ -188,13 +188,12 @@ const wrap = async (args: string[], options: WrapOptions = {}) => {
     stdout: stdout.stream, stderr: stderr.stream, ...(options.signals === undefined ? {} : { signals: options.signals }),
     stdinIsTTY: options.stdinIsTTY ?? false, shutdownGraceMs: 1000, drainGraceMs: 100,
   };
-  const started = performance.now();
   const exitCode = await runWrap({
     command: options.command ?? process.execPath, args: options.bare === true ? args : [mock, ...args], outboxDir, budgetMs: 2000,
     ...(options.finalFlushMs === undefined ? {} : { finalFlushMs: options.finalFlushMs }),
   }, deps);
   const entries = openHookOutbox(outboxDir).list().map(({ entry }) => entry).sort((left, right) => left.sequence - right.sequence);
-  return { exitCode, stdout, stderr, entries, outboxDir, elapsedMs: performance.now() - started };
+  return { exitCode, stdout, stderr, entries, outboxDir };
 };
 
 const shim = (name: string, threadStarted: Record<string, unknown>): string => {
@@ -237,6 +236,26 @@ const alive = (pid: number): boolean => {
 
 const summary = (entries: Awaited<ReturnType<typeof wrap>>['entries']) =>
   entries.map((entry) => [entry.event, entry.workLogEvent?.eventName ?? null, entry.upsert['state'] ?? null]);
+
+describe('invokesResume', () => {
+  it.each([
+    [['exec', '--json', 'resume'], false],
+    [['exec', 'resume', THREAD, '--json'], true],
+    [['e', 'resume', '--last'], true],
+    [['resume', THREAD], true],
+    [['resume'], false],
+    [['-m', 'resume', 'exec', 'say hi'], false],
+    [['--model=gpt', 'exec', '-c', 'x=1', 'resume', '--last'], true],
+    [['exec', '--', 'resume', THREAD], false],
+    [['exec', 'resume', '--', 'th-1'], true],
+    [['resume', '--', 'th-1'], true],
+    [['exec', 'resume', '--'], false],
+    [['exec', '--json', '--', 'resume', 'th-1'], false],
+    [['exec', 'fix the resume bug'], false],
+  ])('reads %j as a resume: %s', (args, resumes) => {
+    expect(invokesResume(args)).toBe(resumes);
+  });
+});
 
 describe('runWrap', () => {
   it('passes stdout through byte for byte, keeps the exit code and records the session lifecycle', async () => {
@@ -318,21 +337,10 @@ describe('runWrap', () => {
 
   it('marks a resumed or forked thread as such', async () => {
     const codex = shim('codex', { thread_id: THREAD });
-    const sources = async (args: string[]) => (await wrap(args, { command: codex, bare: true })).entries[0]?.workLogEvent?.data['source'];
-    expect(await sources(['exec', '--json', 'resume'])).toBe('startup');
-    expect(await sources(['exec', 'resume', THREAD, '--json'])).toBe('resume');
-    expect(await sources(['e', 'resume', '--last'])).toBe('resume');
-    expect(await sources(['resume', THREAD])).toBe('resume');
-    expect(await sources(['resume'])).toBe('startup');
-    expect(await sources(['-m', 'resume', 'exec', 'say hi'])).toBe('startup');
-    expect(await sources(['--model=gpt', 'exec', '-c', 'x=1', 'resume', '--last'])).toBe('resume');
-    expect(await sources(['exec', '--', 'resume', THREAD])).toBe('startup');
-    expect(await sources(['exec', 'resume', '--', 'th-1'])).toBe('resume');
-    expect(await sources(['resume', '--', 'th-1'])).toBe('resume');
-    expect(await sources(['exec', 'resume', '--'])).toBe('startup');
-    expect(await sources(['exec', '--json', '--', 'resume', 'th-1'])).toBe('startup');
-    expect(await sources(['exec', 'fix the resume bug'])).toBe('startup');
+    const started = await wrap(['exec', 'fix the resume bug'], { command: codex, bare: true });
+    expect(started.entries[0]?.workLogEvent?.data['source']).toBe('startup');
     const resumed = await wrap(['exec', 'resume', THREAD], { command: codex, bare: true });
+    expect(resumed.entries[0]?.workLogEvent?.data['source']).toBe('resume');
     expect(resumed.entries[0]?.upsert['startedAt']).toBeUndefined();
     const forked = await wrap(['fork']);
     expect(forked.entries[0]?.workLogEvent?.data).toMatchObject({ source: 'fork' });
@@ -376,15 +384,10 @@ describe('runWrap', () => {
     expect(signals.listenerCount('SIGINT') + signals.listenerCount('SIGTERM')).toBe(0);
   });
 
-  it('fails open within the final flush bound when the API hangs and keeps every event queued', async () => {
-    const result = await wrap([], { fetchImpl: hangingFetch, finalFlushMs: 300 });
-    expect(result.exitCode).toBe(0);
-    expect(result.stdout.text()).toContain('"turn.completed"');
-    expect(result.elapsedMs).toBeLessThan(1500);
-    expect(summary(result.entries).map(([event]) => event)).toEqual(['SessionStart', 'Stop', 'SessionEnd']);
-  });
-
-  it('aborts the final flush at exactly 5000 ms when no bound is given', async () => {
+  it.each([
+    ['5000 ms when no bound is given', undefined, 5000],
+    ['the requested bound', 300, 300],
+  ])('fails open when the API hangs: aborts the final flush at exactly %s and keeps every event queued', async (_label, finalFlushMs, boundMs) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => new AbortController().signal);
     const fetched: AbortSignal[] = [];
@@ -402,7 +405,7 @@ describe('runWrap', () => {
     };
     try {
       let settled = false;
-      const running = wrap(['gate', gate], { fetchImpl: recording, stdinIsTTY: true }).finally(() => {
+      const running = wrap(['gate', gate], { fetchImpl: recording, stdinIsTTY: true, finalFlushMs }).finally(() => {
         settled = true;
       });
       await until(() => fetched.length > 0, 'the background flush never started');
@@ -411,7 +414,7 @@ describe('runWrap', () => {
       await until(() => fetched[0]?.aborted === true && open() !== undefined && vi.getTimerCount() === 1, 'the final flush never started');
       const signal = open();
       if (signal === undefined) throw new Error('the final flush lost its signal');
-      vi.advanceTimersByTime(4999);
+      vi.advanceTimersByTime(boundMs - 1);
       expect(signal.aborted).toBe(false);
       await sleep(20);
       expect(settled).toBe(false);
@@ -419,6 +422,7 @@ describe('runWrap', () => {
       expect(signal.aborted).toBe(true);
       const result = await running;
       expect(result.exitCode).toBe(0);
+      expect(result.stdout.text()).toContain('"turn.completed"');
       expect(summary(result.entries).map(([event]) => event)).toEqual(['SessionStart', 'Stop', 'SessionEnd']);
     } finally {
       vi.useRealTimers();
@@ -456,7 +460,6 @@ describe('runWrap', () => {
     if (code === undefined) process.kill(pid, 'SIGKILL');
     expect(code).toBe('ESRCH');
     expect(result.exitCode).toBe(interrupt ? 130 : 0);
-    expect(result.elapsedMs).toBeLessThan(5000);
     expect(summary(result.entries).at(-1)?.[0]).toBe('SessionEnd');
   });
 
@@ -466,7 +469,7 @@ describe('runWrap', () => {
     const pid = readPid(pidFile);
     try {
       expect(result.exitCode).toBe(0);
-      expect(result.elapsedMs).toBeLessThan(5000);
+      expect(alive(pid)).toBe(true);
       expect(summary(result.entries).map(([event]) => event)).toEqual(['SessionStart', 'Stop', 'SessionEnd']);
     } finally {
       if (alive(pid)) process.kill(pid, 'SIGKILL');

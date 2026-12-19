@@ -336,42 +336,61 @@ describe('Todoist import executor', () => {
   });
 
   it('applies actual typed Taskoid requests in order and has zero duplicates across receipt reloads', async () => {
+    const mock = mockTaskoid();
+    const fetchImpl = unexpectedFetch();
+    const first = memoryReceipts();
+    const result = await runTodoistImport(options({ commit: true }), { apiFor: mock.apiFor, receipts: first, fetchImpl });
+    expect(result).toMatchObject({ ok: true, value: { dryRun: false, counts: { tasks: 12, projects: 7, workLogs: 6 } } });
+    expect(mock.writes.slice(0, 7).every(({ path }) => path === API_PATHS.projectCreate)).toBe(true);
+    expect(mock.writes.filter(({ path }) => path === API_PATHS.statusCreate).map(({ body }) => body['name'])).toEqual(['Blocked', 'Blocked', 'Blocked']);
+    const receipts = memoryReceipts(first.read());
+    const data = receipts.read();
+    const taskInput = (sourceId: string) => mock.writes.find(({ key }) => key === `todoist:v1:task:${sourceId}`)?.body ?? {};
+    expect(taskInput('root')).toMatchObject({
+      sectionId: data.markers['todoist:v1:section:t-issues'], labelIds: [data.markers['todoist:v1:label:label-test']],
+      priority: 1, due: { kind: 'instant', at: '2026-12-05T09:00:00.000Z', tz: 'Europe/Warsaw' }, deadline: { kind: 'date', date: '2026-12-08' },
+      externalRefs: [{ source: 'todoist', id: 'root' }],
+    });
+    expect(taskInput('child-a')).toMatchObject({ parentId: data.markers['todoist:v1:task:root'], priority: 2 });
+    expect(taskInput('child-b')).toMatchObject({ parentId: data.markers['todoist:v1:task:root'], priority: 3, blocked: true });
+    expect(taskInput('grandchild')).toMatchObject({ parentId: data.markers['todoist:v1:task:child-a'], priority: 4, allowTerminal: true });
+    const audit = mock.writes.find(({ key }) => key === 'todoist:v1:comment:audit');
+    expect(audit?.path).toMatch(/^\/api\/v1\/tasks\/tsk_[^/]+\/imported-audit-events$/u);
+    expect(audit?.body).toMatchObject({ events: [{ sourceId: 'todoist:comment:audit', at: '2026-11-29T10:00:00Z' }] });
+    expect(mock.writes.find(({ key }) => key === 'todoist:v1:comment:discussion')?.body['body']).toContain('"kind":"discussion"');
+    expect(mock.writes.find(({ key }) => key === 'todoist:v1:worklog:together:claude-code:session-101')?.body).toMatchObject({
+      t3ThreadId: 'thread-101', resume: { executable: 'claude', args: ['--resume', 'session-101'] }, endedAt: '2026-12-01T09:30:00.000Z',
+    });
+    expect(mock.writes.find(({ key }) => key === 'todoist:v1:worklog-event:todoist:comment:condensed')?.body).toMatchObject({
+      eventName: 'imported_note', data: { sourceKey: 'todoist:comment:condensed', text: '2026-11-29/30 · topic: moved older tests\nMore history.' },
+    });
+    const before = mock.fetchImpl.mock.calls.length;
+    const retry = await runTodoistImport(options({ commit: true }), { apiFor: mock.apiFor, receipts, fetchImpl });
+    expect(retry).toMatchObject({ ok: true, value: { counts: { projects: 0, statuses: 0, tasks: 0, comments: 0, workLogs: 0, workLogEvents: 0 } } });
+    expect(mock.fetchImpl).toHaveBeenCalledTimes(before);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('keeps the receipts of a first import in a 0600 file that makes a retry from a fresh reload write nothing', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'taskoid-import-'));
     try {
       const file = todoistReceiptFile('https://mock.taskoid.test', 'test', folder);
+      const source = record.parse(JSON.parse(await readFile(fixture, 'utf8')));
+      const ofHome = (list: string, field: string) => z.array(record).parse(source[list]).filter((item) => item[field] === 'home');
+      const text = JSON.stringify({ ...source, projects: ofHome('projects', 'id'), sections: ofHome('sections', 'project_id'), tasks: ofHome('tasks', 'project_id'), comments: [] });
       const mock = mockTaskoid();
-      const fetchImpl = unexpectedFetch();
-      const result = await runTodoistImport(options({ commit: true }), { apiFor: mock.apiFor, receipts: fileTodoistImportReceipts(file), fetchImpl });
-      expect(result).toMatchObject({ ok: true, value: { dryRun: false, counts: { tasks: 12, projects: 7, workLogs: 6 } } });
+      const deps = { apiFor: mock.apiFor, fetchImpl: unexpectedFetch(), readText: async () => text };
+      const result = await runTodoistImport(options({ commit: true }), { ...deps, receipts: fileTodoistImportReceipts(file) });
+      expect(result).toMatchObject({ ok: true, value: { dryRun: false, counts: { projects: 1, tasks: 1 } } });
+      expect(mock.writes.map(({ key }) => key)).toEqual(['todoist:v1:project:home', 'todoist:v1:section:h-buy', 'todoist:v1:label:label-test', 'todoist:v1:task:h-one']);
       expect(statSync(file).mode & 0o777).toBe(0o600);
-      expect(mock.writes.slice(0, 7).every(({ path }) => path === API_PATHS.projectCreate)).toBe(true);
-      expect(mock.writes.filter(({ path }) => path === API_PATHS.statusCreate).map(({ body }) => body['name'])).toEqual(['Blocked', 'Blocked', 'Blocked']);
-      const receipts = fileTodoistImportReceipts(file);
-      const data = receipts.read();
-      const taskInput = (sourceId: string) => mock.writes.find(({ key }) => key === `todoist:v1:task:${sourceId}`)?.body ?? {};
-      expect(taskInput('root')).toMatchObject({
-        sectionId: data.markers['todoist:v1:section:t-issues'], labelIds: [data.markers['todoist:v1:label:label-test']],
-        priority: 1, due: { kind: 'instant', at: '2026-12-05T09:00:00.000Z', tz: 'Europe/Warsaw' }, deadline: { kind: 'date', date: '2026-12-08' },
-        externalRefs: [{ source: 'todoist', id: 'root' }],
-      });
-      expect(taskInput('child-a')).toMatchObject({ parentId: data.markers['todoist:v1:task:root'], priority: 2 });
-      expect(taskInput('child-b')).toMatchObject({ parentId: data.markers['todoist:v1:task:root'], priority: 3, blocked: true });
-      expect(taskInput('grandchild')).toMatchObject({ parentId: data.markers['todoist:v1:task:child-a'], priority: 4, allowTerminal: true });
-      const audit = mock.writes.find(({ key }) => key === 'todoist:v1:comment:audit');
-      expect(audit?.path).toMatch(/^\/api\/v1\/tasks\/tsk_[^/]+\/imported-audit-events$/u);
-      expect(audit?.body).toMatchObject({ events: [{ sourceId: 'todoist:comment:audit', at: '2026-11-29T10:00:00Z' }] });
-      expect(mock.writes.find(({ key }) => key === 'todoist:v1:comment:discussion')?.body['body']).toContain('"kind":"discussion"');
-      expect(mock.writes.find(({ key }) => key === 'todoist:v1:worklog:together:claude-code:session-101')?.body).toMatchObject({
-        t3ThreadId: 'thread-101', resume: { executable: 'claude', args: ['--resume', 'session-101'] }, endedAt: '2026-12-01T09:30:00.000Z',
-      });
-      expect(mock.writes.find(({ key }) => key === 'todoist:v1:worklog-event:todoist:comment:condensed')?.body).toMatchObject({
-        eventName: 'imported_note', data: { sourceKey: 'todoist:comment:condensed', text: '2026-11-29/30 · topic: moved older tests\nMore history.' },
-      });
+      const reloaded = fileTodoistImportReceipts(file);
+      expect(Object.keys(reloaded.read().markers)).toEqual(expect.arrayContaining(mock.writes.map(({ key }) => key)));
+      expect(reloaded.read().pending).toEqual({});
       const before = mock.fetchImpl.mock.calls.length;
-      const retry = await runTodoistImport(options({ commit: true }), { apiFor: mock.apiFor, receipts, fetchImpl });
-      expect(retry).toMatchObject({ ok: true, value: { counts: { projects: 0, statuses: 0, tasks: 0, comments: 0, workLogs: 0, workLogEvents: 0 } } });
+      const retry = await runTodoistImport(options({ commit: true }), { ...deps, receipts: reloaded });
+      expect(retry).toMatchObject({ ok: true, value: { counts: { projects: 0, statuses: 0, tasks: 0 } } });
       expect(mock.fetchImpl).toHaveBeenCalledTimes(before);
-      expect(fetchImpl).not.toHaveBeenCalled();
     } finally { rmSync(folder, { recursive: true, force: true }); }
   });
 
@@ -483,23 +502,21 @@ describe('Todoist import executor', () => {
     expect(mock.apiFor).not.toHaveBeenCalled();
   });
 
-  it('recovers a write whose response was lost from the live Taskoid lists instead of writing it twice', async () => {
-    for (const lost of [
-      'todoist:v1:project:camper', 'todoist:v1:section:t-issues', 'todoist:v1:comment:discussion', 'todoist:v1:task:child-a',
-      'todoist:v1:worklog:together:codex:session-099', 'todoist:v1:worklog-event:todoist:comment:current',
-    ]) {
-      const receipts = memoryReceipts();
-      const mock = mockTaskoid({ loseResponse: lost });
-      const deps = { apiFor: mock.apiFor, receipts, fetchImpl: unexpectedFetch() };
-      await expect(runTodoistImport(options({ commit: true }), deps)).resolves.toMatchObject({ ok: false, error: { code: 'unavailable' } });
-      expect(receipts.read().pending[lost]).toBeDefined();
-      expect(receipts.read().markers[lost]).toBeUndefined();
-      const retry = await runTodoistImport(options({ commit: true }), deps);
-      expect(retry).toMatchObject({ ok: true, value: { recovered: [lost] } });
-      expect(mock.writes.filter(({ key }) => key === lost)).toHaveLength(1);
-      expect(receipts.read().pending[lost]).toBeUndefined();
-      expect(receipts.read().markers[lost]).toMatch(/^(prj|sec|cmt|tsk|wl)_/u);
-    }
+  it.each([
+    'todoist:v1:project:camper', 'todoist:v1:section:t-issues', 'todoist:v1:comment:discussion', 'todoist:v1:task:child-a',
+    'todoist:v1:worklog:together:codex:session-099', 'todoist:v1:worklog-event:todoist:comment:current',
+  ])('recovers the write %s whose response was lost from the live Taskoid lists instead of writing it twice', async (lost) => {
+    const receipts = memoryReceipts();
+    const mock = mockTaskoid({ loseResponse: lost });
+    const deps = { apiFor: mock.apiFor, receipts, fetchImpl: unexpectedFetch() };
+    await expect(runTodoistImport(options({ commit: true }), deps)).resolves.toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    expect(receipts.read().pending[lost]).toBeDefined();
+    expect(receipts.read().markers[lost]).toBeUndefined();
+    const retry = await runTodoistImport(options({ commit: true }), deps);
+    expect(retry).toMatchObject({ ok: true, value: { recovered: [lost] } });
+    expect(mock.writes.filter(({ key }) => key === lost)).toHaveLength(1);
+    expect(receipts.read().pending[lost]).toBeUndefined();
+    expect(receipts.read().markers[lost]).toMatch(/^(prj|sec|cmt|tsk|wl)_/u);
   });
 
   it('falls back to reconciling the created epics when the pending batch receipt has expired', async () => {
@@ -1237,76 +1254,73 @@ describe('Todoist import executor', () => {
     expect(Object.values(receipts.read().markers).some((marker) => marker.startsWith('epc_'))).toBe(false);
   });
 
-  it('matches the batch audit principal by canonical UUID when /me returns public IDs and the audit log stores the raw user UUID', async () => {
-    const cases: { setup: MockSetup; settles: boolean }[] = [
-      { setup: { meUser: id('usr', 7), auditUser: uuid(7) }, settles: true },
-      { setup: { meUser: id('usr', 7), auditUser: uuid(7).toUpperCase() }, settles: true },
-      { setup: { meUser: uuid(7), auditUser: uuid(7) }, settles: true },
-      { setup: { meUser: id('usr', 7), auditUser: uuid(7), meActor: null, auditActor: null }, settles: true },
-      { setup: { meUser: id('usr', 7), auditUser: uuid(8) }, settles: false },
-      { setup: { meUser: id('act', 7), auditUser: uuid(7) }, settles: false },
-      { setup: { meUser: id('usr', 7), auditUser: uuid(7), meActor: id('act', 3) }, settles: false },
-      { setup: { meUser: id('usr', 7), auditUser: uuid(7), meActor: null }, settles: false },
-      { setup: { meUser: id('usr', 7), auditUser: uuid(7), auditActor: null }, settles: false },
-      { setup: { meUser: 'id_legacy', auditUser: 'id_legacy' }, settles: true },
-      { setup: { meUser: 'id_legacy', auditUser: 'id_other' }, settles: false },
-      { setup: { meUser: id('act', 7), auditUser: id('act', 7) }, settles: false },
-    ];
-    for (const { setup, settles } of cases) {
-      const receipts = memoryReceipts();
-      const mock = mockTaskoid({ loseBatchResponse: true, expireBatchReplay: true, ...setup });
-      const deps = { apiFor: mock.apiFor, fetchImpl: unexpectedFetch(), receipts };
-      await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), deps)).resolves.toMatchObject({ ok: false, error: { code: 'unavailable' } });
-      const [batch] = Object.keys(receipts.read().pendingBatches);
-      const result = await runTodoistImport(options({ commit: true, proposeEpics: true }), deps);
-      if (settles) {
-        expect(result).toMatchObject({ ok: true, value: { revertAuditId: id('aud', 400) } });
-        expect(receipts.read()).toEqual(expect.objectContaining({ pending: {}, pendingBatches: {} }));
-      } else {
-        expect(result).toMatchObject({ ok: false, error: { code: 'conflict', message: expect.stringContaining(String(batch)) } });
-        expect(Object.values(receipts.read().markers).some((marker) => marker.startsWith('epc_'))).toBe(false);
-      }
-      expect(batchWrites(mock)).toHaveLength(1);
+  const batchPrincipals: { me: string; audit: string; setup: MockSetup; settles: boolean }[] = [
+    { me: 'a public user ID', audit: 'its raw UUID', setup: { meUser: id('usr', 7), auditUser: uuid(7) }, settles: true },
+    { me: 'a public user ID', audit: 'its raw UUID in upper case', setup: { meUser: id('usr', 7), auditUser: uuid(7).toUpperCase() }, settles: true },
+    { me: 'a raw user UUID', audit: 'the same UUID', setup: { meUser: uuid(7), auditUser: uuid(7) }, settles: true },
+    { me: 'a public user ID and no actor', audit: 'its raw UUID and no actor', setup: { meUser: id('usr', 7), auditUser: uuid(7), meActor: null, auditActor: null }, settles: true },
+    { me: 'a public user ID', audit: 'the raw UUID of another user', setup: { meUser: id('usr', 7), auditUser: uuid(8) }, settles: false },
+    { me: 'a public actor ID as the user', audit: 'the raw UUID it encodes', setup: { meUser: id('act', 7), auditUser: uuid(7) }, settles: false },
+    { me: 'a public user ID and another actor', audit: 'its raw UUID', setup: { meUser: id('usr', 7), auditUser: uuid(7), meActor: id('act', 3) }, settles: false },
+    { me: 'a public user ID and no actor', audit: 'its raw UUID and an actor', setup: { meUser: id('usr', 7), auditUser: uuid(7), meActor: null }, settles: false },
+    { me: 'a public user ID and an actor', audit: 'its raw UUID and no actor', setup: { meUser: id('usr', 7), auditUser: uuid(7), auditActor: null }, settles: false },
+    { me: 'a legacy user ID', audit: 'the same legacy ID', setup: { meUser: 'id_legacy', auditUser: 'id_legacy' }, settles: true },
+    { me: 'a legacy user ID', audit: 'another legacy ID', setup: { meUser: 'id_legacy', auditUser: 'id_other' }, settles: false },
+    { me: 'a public actor ID as the user', audit: 'the same actor ID', setup: { meUser: id('act', 7), auditUser: id('act', 7) }, settles: false },
+  ];
+
+  it.each(batchPrincipals)('matches the batch audit principal by canonical UUID when /me returns $me and the audit log stores $audit', async ({ setup, settles }) => {
+    const receipts = memoryReceipts();
+    const mock = mockTaskoid({ loseBatchResponse: true, expireBatchReplay: true, ...setup });
+    const deps = { apiFor: mock.apiFor, fetchImpl: unexpectedFetch(), receipts };
+    await expect(runTodoistImport(options({ commit: true, proposeEpics: true }), deps)).resolves.toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    const [batch] = Object.keys(receipts.read().pendingBatches);
+    const result = await runTodoistImport(options({ commit: true, proposeEpics: true }), deps);
+    if (settles) {
+      expect(result).toMatchObject({ ok: true, value: { revertAuditId: id('aud', 400) } });
+      expect(receipts.read()).toEqual(expect.objectContaining({ pending: {}, pendingBatches: {} }));
+    } else {
+      expect(result).toMatchObject({ ok: false, error: { code: 'conflict', message: expect.stringContaining(String(batch)) } });
+      expect(Object.values(receipts.read().markers).some((marker) => marker.startsWith('epc_'))).toBe(false);
     }
+    expect(batchWrites(mock)).toHaveLength(1);
   });
 
-  it('settles or continues a lost multi-part work log note only when the parts already stored belong to the planned version', async () => {
+  const longNote = 'a'.repeat(2500);
+
+  it.each([
+    { note: 'a short note that was edited', before: 'Short note.', after: 'Short note, edited.', settles: true, parts: 1 },
+    { note: 'a short note that grew to two parts', before: 'Short note.', after: longNote, settles: false, parts: 1 },
+    { note: 'a two-part note that shrank to one', before: longNote, after: 'Short note.', settles: false, parts: 1 },
+    { note: 'an unchanged two-part note', before: longNote, after: longNote, settles: true, parts: 2 },
+    { note: 'a two-part note whose first part changed', before: longNote, after: `b${longNote.slice(1)}`, settles: false, parts: 1 },
+  ])('settles or continues a lost multi-part work log note only when the parts already stored belong to the planned version: $note', async ({ before, after, settles, parts }) => {
     const key = 'todoist:v1:worklog-event:todoist:comment:condensed';
     const data = record.parse(JSON.parse(await readFile(fixture, 'utf8')));
     const noted = (content: string) => {
       const text = JSON.stringify({ ...data, comments: z.array(record).parse(data['comments']).map((comment) => comment['id'] === 'condensed' ? { ...comment, content } : comment) });
       return async () => text;
     };
-    const long = 'a'.repeat(2500);
-    const cases = [
-      { name: 'a', before: 'Short note.', after: 'Short note, edited.', settles: true, parts: 1 },
-      { name: 'b', before: 'Short note.', after: long, settles: false, parts: 1 },
-      { name: 'c', before: long, after: 'Short note.', settles: false, parts: 1 },
-      { name: 'd', before: long, after: long, settles: true, parts: 2 },
-      { name: 'e', before: long, after: `b${long.slice(1)}`, settles: false, parts: 1 },
-    ];
-    for (const { name, before, after, settles, parts } of cases) {
-      const receipts = memoryReceipts();
-      const mock = mockTaskoid({ loseResponse: key });
-      const deps = { apiFor: mock.apiFor, receipts, fetchImpl: unexpectedFetch() };
-      const posts = (idempotencyKey: string) => mock.fetchImpl.mock.calls.filter(([, init]) => init?.method === 'POST' && new Headers(init.headers).get('idempotency-key') === idempotencyKey);
-      await expect(runTodoistImport(options({ commit: true }), { ...deps, readText: noted(before) }), name).resolves.toMatchObject({ ok: false, error: { code: 'unavailable' } });
-      expect(posts(key), name).toHaveLength(1);
-      const result = await runTodoistImport(options({ commit: true }), { ...deps, readText: noted(after) });
-      const logged = [...mock.storedEvents.values()].flat().filter((event) => String(event['sourceEventId']).startsWith('todoist:comment:condensed:part:'));
-      expect(posts(key), name).toHaveLength(1);
-      expect(logged.map((event) => event['sourceEventId']), name).toEqual(Array.from({ length: parts }, (_, i) => `todoist:comment:condensed:part:${i + 1}`));
-      if (settles) {
-        expect(result, name).toMatchObject({ ok: true });
-        expect(receipts.read().pending[key], name).toBeUndefined();
-        expect(receipts.read().markers[key], name).toMatch(/^wl_/u);
-        expect(posts(`${key}:part:2`), name).toHaveLength(parts - 1);
-      } else {
-        expect(result, name).toMatchObject({ ok: false, error: { code: 'conflict', message: expect.stringContaining(key) } });
-        expect(receipts.read().pending[key], name).toBeDefined();
-        expect(receipts.read().markers[key], name).toBeUndefined();
-        expect(posts(`${key}:part:2`), name).toHaveLength(0);
-      }
+    const receipts = memoryReceipts();
+    const mock = mockTaskoid({ loseResponse: key });
+    const deps = { apiFor: mock.apiFor, receipts, fetchImpl: unexpectedFetch() };
+    const posts = (idempotencyKey: string) => mock.fetchImpl.mock.calls.filter(([, init]) => init?.method === 'POST' && new Headers(init.headers).get('idempotency-key') === idempotencyKey);
+    await expect(runTodoistImport(options({ commit: true }), { ...deps, readText: noted(before) })).resolves.toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    expect(posts(key)).toHaveLength(1);
+    const result = await runTodoistImport(options({ commit: true }), { ...deps, readText: noted(after) });
+    const logged = [...mock.storedEvents.values()].flat().filter((event) => String(event['sourceEventId']).startsWith('todoist:comment:condensed:part:'));
+    expect(posts(key)).toHaveLength(1);
+    expect(logged.map((event) => event['sourceEventId'])).toEqual(Array.from({ length: parts }, (_, i) => `todoist:comment:condensed:part:${i + 1}`));
+    if (settles) {
+      expect(result).toMatchObject({ ok: true });
+      expect(receipts.read().pending[key]).toBeUndefined();
+      expect(receipts.read().markers[key]).toMatch(/^wl_/u);
+      expect(posts(`${key}:part:2`)).toHaveLength(parts - 1);
+    } else {
+      expect(result).toMatchObject({ ok: false, error: { code: 'conflict', message: expect.stringContaining(key) } });
+      expect(receipts.read().pending[key]).toBeDefined();
+      expect(receipts.read().markers[key]).toBeUndefined();
+      expect(posts(`${key}:part:2`)).toHaveLength(0);
     }
   });
 

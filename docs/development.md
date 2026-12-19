@@ -279,7 +279,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   [ADR-0020](decisions/0020-native-clients.md)), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links),
   vitest with coverage (`node`/`web`/`config`), and then the compiler/gate probes (`pnpm run test:probes`)
-  in a separate single-fork run without coverage across **<!--count:test-files-->313<!--/count--> test files**; coverage thresholds are
+  in a separate single-fork run without coverage across **<!--count:test-files-->325<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
@@ -296,9 +296,9 @@ collisions with Linux's ephemeral ports ([#75](https://github.com/coderoadpl/tas
 The test harnesses receive those endpoints through the environment; local defaults are unchanged.
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->398<!--/count--> integration tests against a real
-Postgres and <!--count:e2e-tests-->50<!--/count--> Playwright tests across
-<!--count:e2e-specs-->19<!--/count--> spec files. `task-relations.spec.ts`
+<!--count:integration-tests-->416<!--/count--> integration tests against a real
+Postgres and <!--count:e2e-tests-->54<!--/count--> Playwright tests across
+<!--count:e2e-specs-->20<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and
 board, and verifies that unlinking clears relation-only blocking without
 removing an independent manual lock. `quick-add.spec.ts` runs the two US-025
@@ -331,13 +331,21 @@ completed and a blocked task and an active work log through the API, then checks
 the overview hierarchy, rollups, epic percentage, the inspector opening from
 "Needs attention" and the Open thread link at 1440 and 390 px, and the portfolio
 bar and phone cards without horizontal overflow.
+`together-sign-in.spec.ts` covers the Together sign-in (ADR-0022). Playwright
+boots a second server, `scripts/e2e-together-server.ts`, on port 29391 with its
+own `taskoid_e2e_together` database, the `TOGETHER_OIDC_*` block, the seeded
+demo owner linked through `db:link-owner`, and `scripts/mock-oidc-issuer.ts`
+listening on port 29392. The spec checks that the dormant harness shows no
+Together button, that the linked owner lands on `/app`, that another subject is
+denied and sees only its own id, and that a replayed callback URL fails even
+with the original binder cookie.
 
 ```bash
 pnpm run test:integration   # repositories, against a real Postgres
 pnpm run e2e                # real Chromium over the real stack
 ```
 
-<!--count:config-regression-->117<!--/count--> config-regression probes guard the
+<!--count:config-regression-->162<!--/count--> config-regression probes guard the
 boundary (the license boundary between `packages/` and `server/` included), license allow-list, island-core and migration rules — most feed a violating fixture and
 assert the gate still goes red
 ([ADR-0004](foundation/decisions/0004-no-exceptions-enforcement.md)).

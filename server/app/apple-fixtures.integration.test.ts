@@ -15,6 +15,7 @@ import { startSeededServer, type SeededServer } from '../../scripts/seeded-stack
 import { buildApp } from './app.js';
 import { createDeps } from './composition.js';
 import { parseEnv } from './env.js';
+import { trustedProxyMatcher } from './auth-network.js';
 import { nativePublicFetch } from './native-ingress.js';
 
 const fixtures = new URL('../../apple/TaskoidKit/Tests/TaskoidAPITests/Fixtures/', import.meta.url);
@@ -243,7 +244,7 @@ it('records native ingress owner attribution and the unavailable identity proble
   pool = new pg.Pool({ connectionString: seeded.databaseUrl });
   const db = drizzle(pool, { schema });
   const deps = createDeps({ ...env.data, APP_BASE_URL: tailnetOrigin }, { db, peers: { lookup: async () => ({ kind: 'unavailable', reason: 'down' }) } });
-  const fetch = nativePublicFetch(buildApp(deps).fetch, true);
+  const fetch = nativePublicFetch(buildApp(deps).fetch, true, trustedProxyMatcher(env.data.AUTH_TRUSTED_PROXIES));
   const port = await new Promise<number>((resolve, reject) => {
     tailnet = serve({ hostname: '127.0.0.1', port: 0, fetch }, (address) => resolve(address.port));
     tailnet.once('error', reject);

@@ -14,6 +14,7 @@ base.pathname = `/${database}`;
 const pool = new pg.Pool({ connectionString: base.href });
 const target = '0032_account_provider_subject_unique';
 const duplicate = { code: '23505', constraint: 'account_provider_subject_uidx' };
+const secondOwnerLink = { code: '23505', constraint: 'account_together_user_uidx' };
 
 let databaseCreated = false;
 let closing = false;
@@ -83,4 +84,27 @@ it('refuses to migrate over a subject linked twice and then rejects every duplic
     pool.query(`UPDATE account SET account_id = 'pinned-subject' WHERE id = 'link-other-subject'`),
   ).rejects.toMatchObject(duplicate);
   expect(await linkIds()).toEqual(['link-other-provider', 'link-other-subject', 'link-owner']);
+});
+
+it('refuses to migrate over a user linked to two subjects and then rejects a second subject for that user', async () => {
+  await pool.query('DELETE FROM account; DROP INDEX account_together_user_uidx');
+  await link('link-first', 'together', 'first-subject', 'owner');
+  await link('link-second', 'together', 'second-subject', 'owner');
+
+  await expect(replay(target)).rejects.toMatchObject({ code: '23505' });
+  expect(await linkIds()).toEqual(['link-first', 'link-second']);
+
+  await pool.query(`DELETE FROM account WHERE id = 'link-second'`);
+  for (let run = 0; run < 2; run += 1) {
+    await replay(target);
+    await expect(link('link-second', 'together', 'second-subject', 'owner')).rejects.toMatchObject(secondOwnerLink);
+  }
+
+  await link('link-google-first', 'google', 'first-google-subject', 'owner');
+  await link('link-google-second', 'google', 'second-google-subject', 'owner');
+  await link('link-intruder', 'together', 'intruder-subject', 'intruder');
+  await expect(
+    pool.query(`UPDATE account SET user_id = 'owner' WHERE id = 'link-intruder'`),
+  ).rejects.toMatchObject(secondOwnerLink);
+  expect(await linkIds()).toEqual(['link-first', 'link-google-first', 'link-google-second', 'link-intruder']);
 });

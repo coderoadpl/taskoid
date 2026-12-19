@@ -58,6 +58,8 @@ Taskoid musi mieć dostęp do gniazda `tailscaled`. Na Linuksie domyślna ście�
 
 `APP_BASE_URL` musi być dokładnym originem Serve: HTTPS, nazwa `.ts.net`, bez końcowego `/`, bez ścieżki, query ani fragmentu. Jeśli Serve używa niestandardowego portu HTTPS, uwzględnij go w originie. `TASKOID_TAILSCALE_OWNER_LOGIN` to dokładna wartość identyfikatora konta Tailscale; może różnić się od adresu konta Taskoid. Nie ustawiaj `INTERNAL_PORT`, `INTERNAL_BACKFILL_SECRET` ani zmiennych platformy Vercel. Nie używaj konfiguracji Caddy lub Vercel ani `ROLE=worker`.
 
+Ten tryb ufa każdemu połączeniu przez loopback, a kontenery jednego poda Kubernetes współdzielą loopback. Dlatego serwer odmawia startu, gdy widzi `KUBERNETES_SERVICE_HOST`. Ustaw `TASKOID_TAILSCALE_ALLOW_KUBERNETES_LOOPBACK=true` tylko wtedy, gdy żaden inny kontener w podzie nie jest niezaufany.
+
 Na tym samym hoście ustaw **Serve**, przykładowo `tailscale serve --bg http://127.0.0.1:46317`, i sprawdź `tailscale serve status`. Proxy musi zachować nagłówek `Host` z publicznego originu Serve. Nie ustawiaj nagłówka `Tailscale-User-Login` po stronie klienta; autorytatywną wartość dostarcza Serve. Sprawdź najpierw anonimowy `GET /api/health/live` po loopback, potem uwierzytelnione `GET /api/v1/me` przez Serve z zatwierdzonego urządzenia. `GET /api/health/ready` dodatkowo potwierdza łączność z bazą. Nie uruchamiaj testów na prawdziwym tailnecie: test integracyjny w repo używa tylko `127.0.0.1` i osobnej bazy.
 
 ## Klient i audyt

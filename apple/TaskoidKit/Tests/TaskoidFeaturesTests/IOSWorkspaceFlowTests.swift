@@ -17,7 +17,7 @@ struct IOSWorkspaceFlowTests {
         snapshot.snapshot.tasks[1].id = Self.taskID
         snapshot.snapshot.tasks[1].ref = "APP-123"
         await fixture.transport.setSnapshot(snapshot)
-        let navigation = try makeNavigation(fixture)
+        let navigation = try await makeNavigation(fixture)
         let tasks = try #require(navigation.workspace.tasks)
         await navigation.syncNow()
         #expect(navigation.tab == .portfolio)
@@ -57,7 +57,7 @@ struct IOSWorkspaceFlowTests {
     @Test func switchingTabsRestoresTodayAndTheSelectedProject() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }
-        let navigation = try makeNavigation(fixture)
+        let navigation = try await makeNavigation(fixture)
         let tasks = try #require(navigation.workspace.tasks)
         await navigation.syncNow()
 
@@ -76,10 +76,10 @@ struct IOSWorkspaceFlowTests {
         #expect(navigation.selectedProject == nil && tasks.destination == .projects)
     }
 
-    @Test func keepsSelectedProjectBeforeContentsAreLoaded() throws {
+    @Test func keepsSelectedProjectBeforeContentsAreLoaded() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }
-        let navigation = try makeNavigation(fixture)
+        let navigation = try await makeNavigation(fixture)
         let tasks = try #require(navigation.workspace.tasks)
         #expect(tasks.contents == nil)
         navigation.showProject("app")
@@ -92,7 +92,7 @@ struct IOSWorkspaceFlowTests {
     func reloadClearsTheSelectedProjectWhenItDisappears(on tab: IOSWorkspaceTab) async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }
-        let navigation = try makeNavigation(fixture)
+        let navigation = try await makeNavigation(fixture)
         let tasks = try #require(navigation.workspace.tasks)
         await navigation.syncNow()
         navigation.showProject("app")
@@ -117,7 +117,7 @@ struct IOSWorkspaceFlowTests {
     @Test(arguments: [false, true]) func quickCapturePreviewsOnlineAndSavesRawOffline(offline: Bool) async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }
-        let navigation = try makeNavigation(fixture)
+        let navigation = try await makeNavigation(fixture)
         await navigation.syncNow()
         #expect(navigation.canCapture)
         if offline { await fixture.transport.setVerification(.network) }
@@ -143,7 +143,7 @@ struct IOSWorkspaceFlowTests {
     @Test func offlineRowActionsReplayCompleteAndReopenWithTheirOwnETags() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }
-        let navigation = try makeNavigation(fixture)
+        let navigation = try await makeNavigation(fixture)
         let tasks = try #require(navigation.workspace.tasks)
         await navigation.syncNow()
         await fixture.transport.setVerification(.network)
@@ -181,7 +181,7 @@ struct IOSWorkspaceFlowTests {
         let scheduler = ReminderScheduler(store: fixture.store, center: center, now: { WorkspaceFixture.now })
         let repository = try WorkspaceRepository(store: fixture.store, transport: fixture.transport, timezone: "Europe/Warsaw",
                                                  clock: .init { WorkspaceFixture.now }, effects: scheduler.syncEffects())
-        let navigation = try makeNavigation(fixture, repository: repository, scheduler: scheduler)
+        let navigation = try await makeNavigation(fixture, repository: repository, scheduler: scheduler)
         let tasks = try #require(navigation.workspace.tasks)
         await navigation.syncNow()
         #expect(await center.authorizationRequests == 0)
@@ -239,7 +239,7 @@ struct IOSWorkspaceFlowTests {
     @Test func signOutJoinsBackgroundSnapshotBeforePurgingAndDoesNotStartOverview() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }
-        let navigation = try makeNavigation(fixture)
+        let navigation = try await makeNavigation(fixture)
         let workspace = navigation.workspace
         try await fixture.repository.synchronize(poll: false)
         let originalOverviews = await fixture.transport.overviews
@@ -270,7 +270,7 @@ struct IOSWorkspaceFlowTests {
         defer { fixture.cleanup() }
         try await seedAcknowledgedCapture(fixture)
         try await fixture.store.write { try $0.setMeta(.accessRevoked, "true") }
-        let navigation = try makeNavigation(fixture, monitorQuickAdd: true)
+        let navigation = try await makeNavigation(fixture, monitorQuickAdd: true)
         let workspace = navigation.workspace
         #expect(workspace.quickAdd?.isMonitoringNetwork == false)
         #expect(try await !workspace.isConnectedForBackgroundRefresh())
@@ -291,7 +291,7 @@ struct IOSWorkspaceFlowTests {
     }
 
     private func makeNavigation(_ fixture: WorkspaceFixture, repository: WorkspaceRepository? = nil,
-                                scheduler: ReminderScheduler? = nil, monitorQuickAdd: Bool = false) throws -> IOSWorkspaceNavigation {
+                                scheduler: ReminderScheduler? = nil, monitorQuickAdd: Bool = false) async throws -> IOSWorkspaceNavigation {
         let connection = WorkspaceConnection(origin: try #require(URL(string: fixture.store.identity.origin)),
                                              principalID: fixture.store.identity.principalId, workspaceID: fixture.store.identity.workspaceId,
                                              slug: "acme", name: "Fixture", timezone: "Europe/Warsaw", weekStart: 1)
@@ -300,7 +300,7 @@ struct IOSWorkspaceFlowTests {
         let workspace = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: monitorQuickAdd, assemble: { _ in
             try (PortfolioRepository(store: fixture.store, transport: fixture.transport), repository ?? fixture.repository, scheduler)
         })
-        try workspace.install(connection, persist: false, now: { WorkspaceFixture.now })
+        try await workspace.install(connection, persist: false, now: { WorkspaceFixture.now })
         return IOSWorkspaceNavigation(workspace: workspace)
     }
 }

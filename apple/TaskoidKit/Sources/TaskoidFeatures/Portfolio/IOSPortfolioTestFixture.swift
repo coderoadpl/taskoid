@@ -25,7 +25,7 @@ extension MacWorkspaceModel {
             await transport.goOffline()
         }
         let workspace = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(discover: { _ in connection })) { _ in repository }
-        try workspace.install(connection, persist: false, now: now)
+        try await workspace.install(connection, persist: false, now: now)
         return workspace
     }
 }

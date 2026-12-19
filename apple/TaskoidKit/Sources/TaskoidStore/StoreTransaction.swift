@@ -23,6 +23,32 @@ package struct StoreTransaction {
         _ = try TaskRecord.deleteOne(db, key: id)
     }
 
+    package func task(id: String) throws -> TaskRecord? {
+        try TaskRecord.fetchOne(db, key: id)
+    }
+
+    package func hasSubtasks(of id: String) throws -> Bool {
+        try TaskRecord.filter(Column("parentId") == id).fetchCount(db) > 0
+    }
+
+    package func replaceLabels(ofTask id: String, with labels: [TaskLabelRecord]) throws {
+        try db.execute(sql: "DELETE FROM task_label WHERE taskId = ?", arguments: [id])
+        for label in labels { try label.insert(db) }
+    }
+
+    package func epics() throws -> [EpicRecord] {
+        try EpicRecord.fetchAll(db)
+    }
+
+    package func upsert(_ epic: EpicRecord) throws {
+        try epic.upsert(db)
+    }
+
+    package func replaceComments(ofTask id: String, with comments: [CommentRecord]) throws {
+        try db.execute(sql: "DELETE FROM comment WHERE taskId = ?", arguments: [id])
+        for comment in comments { try comment.insert(db) }
+    }
+
     @discardableResult
     package func enqueue(_ entry: NewOutboxEntry) throws -> OutboxRecord {
         try OutboxRepository.insert(entry, in: db)
@@ -70,6 +96,7 @@ package struct StoreTransaction {
         try setMeta(.cursorSeq, cursorSeq)
         try setMeta(.snapshotAt, snapshotAt)
         try setMeta(.awaitingSnapshotAfterCursorExpiry, nil)
+        try setMeta(.snapshotRequired, nil)
     }
 
     package func clearProjection() throws {
@@ -103,5 +130,6 @@ package struct StoreTransaction {
         try setMeta(.cursorSeq, nil)
         try setMeta(.snapshotAt, nil)
         try setMeta(.awaitingSnapshotAfterCursorExpiry, nil)
+        try setMeta(.snapshotRequired, nil)
     }
 }
