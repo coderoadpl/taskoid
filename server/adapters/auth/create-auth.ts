@@ -1,4 +1,4 @@
-import { betterAuth } from 'better-auth';
+import { betterAuth, type BetterAuthOptions, type Session } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import {
   APIError,
@@ -13,12 +13,25 @@ import { passkey } from '@better-auth/passkey';
 import { z } from 'zod';
 
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '@taskoid/domain';
-import type { AuthPort, EmailPort } from '#core/index.js';
+import type { AuthPort, EmailPort, UpstreamOwnerPolicy, UpstreamSignInPort } from '#core/index.js';
 import type { Db } from '#adapters/db/client.js';
+
+import {
+  TOGETHER_CALLBACK_PATH,
+  TOGETHER_SIGN_IN_PATH,
+  togetherSignIn,
+  type TogetherSignInEvent,
+} from './together-plugin.js';
 
 export interface GoogleSettings {
   clientId: string;
   clientSecret: string;
+}
+
+export interface TogetherSettings {
+  upstream: UpstreamSignInPort;
+  owner: UpstreamOwnerPolicy;
+  report: (event: TogetherSignInEvent) => void;
 }
 
 export interface AuthSettings {
@@ -37,6 +50,9 @@ export interface AuthSettings {
   email: EmailPort;
   /** Wired only when both env keys are present (FR-26), like SENTRY_DSN gating. */
   google?: GoogleSettings;
+  together?: TogetherSettings;
+  signInPolicy?: 'open' | 'together-only';
+  sessionCookieScope?: 'base-domain' | 'host';
 }
 
 export const BETTER_AUTH_API_PATH_PATTERN = '/api/auth/*';
@@ -67,6 +83,7 @@ export const AUTH_POLICY = {
   sessionExpiresInSeconds: 60 * 60 * 24 * 7,
   /** Activity refresh: a session used past this age is extended back to the full window. */
   sessionUpdateAgeSeconds: 60 * 60 * 24,
+  upstreamSessionMaxAgeSeconds: 60 * 60 * 24 * 30,
   twoFactorBackupCodeCount: 10,
   totpDigits: 6,
   totpPeriodSeconds: 30,
@@ -173,6 +190,7 @@ const additionalTwoFactorPaths = new Set([
   '/sign-in/social',
   '/magic-link/verify',
   '/passkey/verify-authentication',
+  TOGETHER_CALLBACK_PATH,
 ]);
 
 export const isAdditionalTwoFactorPath = (path: string | undefined): boolean =>
@@ -204,7 +222,9 @@ const redirectTwoFactorNavigation = (baseUrl: string) => ({
     after: [
       {
         matcher: (context: { path?: string }) =>
-          context.path === '/magic-link/verify' || context.path?.startsWith('/callback/') === true,
+          context.path === '/magic-link/verify' ||
+          context.path === TOGETHER_CALLBACK_PATH ||
+          context.path?.startsWith('/callback/') === true,
         handler: createAuthMiddleware(async (ctx) => {
           if (!twoFactorRedirectSchema.safeParse(ctx.context.returned).success) return;
           const location = ctx.context.responseHeaders?.get('location');
@@ -217,10 +237,70 @@ const redirectTwoFactorNavigation = (baseUrl: string) => ({
   },
 });
 
-export const createAuth = (db: Db, settings: AuthSettings) =>
+export const TOGETHER_ONLY_AUTH_PATHS = [
+  '/ok',
+  '/error',
+  '/get-session',
+  '/sign-out',
+  '/list-sessions',
+  '/revoke-session',
+  '/revoke-sessions',
+  '/revoke-other-sessions',
+  '/update-user',
+  TOGETHER_SIGN_IN_PATH,
+  TOGETHER_CALLBACK_PATH,
+] as const;
+
+const TOGETHER_ONLY_AUTH_PREFIXES = ['/two-factor/'] as const;
+
+export const isTogetherOnlyAuthPath = (path: string): boolean =>
+  TOGETHER_ONLY_AUTH_PATHS.some((allowed) => allowed === path) ||
+  TOGETHER_ONLY_AUTH_PREFIXES.some((prefix) => path.startsWith(prefix));
+
+const togetherOnlyRoutes = () => ({
+  id: 'together-only-routes',
+  onRequest: async (request: Request, ctx: { baseURL: string }) => {
+    const basePath = new URL(ctx.baseURL).pathname.replace(/\/+$/, '');
+    const { pathname } = new URL(request.url);
+    const path = pathname.startsWith(`${basePath}/`) ? pathname.slice(basePath.length) : pathname;
+    if (isTogetherOnlyAuthPath(path)) return;
+    return { response: new Response(null, { status: 404 }) };
+  },
+});
+
+export const upstreamSessionExpiry = (requested: Date, createdAt: Date | undefined, now: Date): Date => {
+  if (createdAt === undefined) return now;
+  const limit = new Date(createdAt.getTime() + AUTH_POLICY.upstreamSessionMaxAgeSeconds * 1000);
+  return requested > limit ? limit : requested;
+};
+
+const capUpstreamSessionLifetime = async (
+  update: Partial<Session>,
+  ctx: { context: { session: { session: { createdAt: Date } } | null } } | null,
+) => {
+  if (update.expiresAt === undefined) return;
+  const createdAt = ctx?.context.session?.session.createdAt;
+  return {
+    data: {
+      ...update,
+      expiresAt: upstreamSessionExpiry(
+        update.expiresAt,
+        createdAt === undefined ? undefined : new Date(createdAt),
+        new Date(),
+      ),
+    },
+  };
+};
+
+type AuthDatabase = NonNullable<BetterAuthOptions['database']>;
+
+export const composeAuth = (database: AuthDatabase, settings: AuthSettings) =>
   betterAuth({
-    database: drizzleAdapter(db, { provider: 'pg' }),
-    databaseHooks: { user: { create: { after: async (user) => { await settings.onUserCreated?.(user); } } } },
+    database,
+    databaseHooks: {
+      user: { create: { after: async (user) => { await settings.onUserCreated?.(user); } } },
+      ...(settings.together ? { session: { update: { before: capUpstreamSessionLifetime } } } : {}),
+    },
     secret: settings.secret,
     baseURL: settings.baseUrl,
     trustedOrigins: settings.trustedOrigins,
@@ -290,17 +370,30 @@ export const createAuth = (db: Db, settings: AuthSettings) =>
       // the base domain lets one passkey work across every tenant subdomain
       // (browsers scope WebAuthn to the registrable suffix, not the full origin).
       passkeyWithSensitiveManagement(settings.baseDomain),
+      ...(settings.together
+        ? [
+            togetherSignIn({
+              ...settings.together,
+              appBaseUrl: settings.baseUrl,
+              secureCookies: settings.secureCookies,
+            }),
+          ]
+        : []),
+      ...(settings.signInPolicy === 'together-only' ? [togetherOnlyRoutes()] : []),
     ],
     advanced: {
       useSecureCookies: settings.secureCookies,
       ipAddress: authIpAddressSettings(settings.rateLimitEnabled, settings.trustedProxies),
       // Browsers reject Domain=.localhost cookies, so sessions are per-subdomain
       // in local dev; on a real base domain they span all tenant subdomains.
-      ...(settings.baseDomain === 'localhost'
+      ...(settings.baseDomain === 'localhost' || settings.sessionCookieScope === 'host'
         ? {}
         : { crossSubDomainCookies: { enabled: true, domain: `.${settings.baseDomain}` } }),
     },
   });
+
+export const createAuth = (db: Db, settings: AuthSettings) =>
+  composeAuth(drizzleAdapter(db, { provider: 'pg' }), settings);
 
 export type Auth = ReturnType<typeof createAuth>;
 

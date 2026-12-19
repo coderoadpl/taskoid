@@ -5,6 +5,8 @@ export * from './jobs.js';
 export * from './usecases/audit.js';
 export * from './authorize.js';
 export * from './usecases/resolve-identity.js';
+export * from './upstream-sign-in-port.js';
+export * from './usecases/resolve-upstream-owner.js';
 export * from './usecases/todos.js';
 export * from './usecases/comments.js';
 export * from './usecases/tasks.js';

@@ -27,6 +27,7 @@
     "drizzle-orm": "^0.45.2",
     "hono": "^4.8.5",
     "nodemailer": "^9.0.3",
+    "openid-client": "6.9.1",
     "pg": "^8.16.3",
     "zod": "^4.4.3"
   },

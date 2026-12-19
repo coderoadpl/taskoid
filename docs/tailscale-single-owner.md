@@ -92,3 +92,7 @@ Aby wrócić do standardowego logowania dla danego originu, wybierz go przez `ta
 Aby wyłączyć tylko dostęp dla węzłów z tagami, usuń z konfiguracji `TASKOID_TAILSCALE_TAGGED_AGENTS` i `TASKOID_TAILSCALE_LOCALAPI_SOCKET`, jeśli była ustawiona, i uruchom Taskoid ponownie. Nie trzeba zmieniać danych.
 
 Aby wyłączyć cały tryb prywatny, wyłącz regułę Serve dla portu tej usługi i zatrzymaj prywatną instancję. Następnie przywróć ustawienia i uruchom standardowo z `TASKOID_AUTH_MODE=better-auth` (albo bez tej zmiennej). Nie przywracaj szerokiego nasłuchiwania, dopóki prywatna reguła Serve jest aktywna. Migracja i rekordy aktorów mogą zostać w bazie; historia audytu pozostaje nienaruszona.
+
+## Odejście od tego trybu
+
+Instancja właściciela, która ma być dostępna z przeglądarki bez VPN, przechodzi na logowanie przez zewnętrznego wystawcę OIDC etapami opisanymi w [ADR-0022, sekcja „Coexistence”](decisions/0022-together-oidc-upstream-sign-in.md#coexistence-with-tailscale-single-owner-and-migration). Oba tryby działają wtedy jako dwa procesy na jednej bazie, nigdy jako jeden proces z dwoma modelami zaufania: `SIGN_IN_POLICY=together-only` i blok `TOGETHER_OIDC_*` są odrzucane przy starcie razem z `TASKOID_AUTH_MODE=tailscale-single-owner`. Identyfikatory użytkownika i przestrzeni roboczej pozostają bez zmian.
