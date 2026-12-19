@@ -7,7 +7,7 @@ import { planTaskRelationRevert, readRelations, summarizeBlockers, taskBlockers,
 
 const request = { requestId: 'api', source: 'api' as const, host: null, sessionId: 'session', actorUserId: 'user', principal: 'user:user',
   idempotencyKey: null, requestHash: 'hash', dryRun: false };
-const serialize = (value: unknown) => ({ status: 200, headers: {}, body: JSON.stringify(value) });
+const serialize = (value: unknown) => ({ status: 200, headers: {}, body: JSON.stringify({ ok: true, data: value }) });
 
 const setup = () => {
   const f = taskCatalogFixture();

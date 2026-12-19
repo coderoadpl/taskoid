@@ -4,7 +4,7 @@ import { API_TOKEN_SCOPES } from '@taskoid/domain';
 import { createApiClient } from '@taskoid/client';
 
 import { createMcpServer } from './server.js';
-import { MCP_TOOL_ACCESS, toolAllowed, type McpTokenGrant } from './tool-access.js';
+import { MCP_TOOL_ACCESS, grantAllows, toolAllowed, type McpTokenGrant } from './tool-access.js';
 import { TOOLS } from './tools.js';
 
 const READ_ONLY: McpTokenGrant = {
@@ -77,12 +77,11 @@ describe('MCP per-tool token scopes', () => {
     expect(toolAllowed({ ...update, scopes: [...update.scopes, 'tasks:complete'] }, 'complete_tasks')).toBe(true);
   });
 
-  it('a project-limited token cannot use tools whose routes ignore project access', () => {
+  it('a project-limited token reaches only tools whose routes enforce project access', () => {
     const listed: McpTokenGrant = { ...EVERYTHING, projectAccess: { mode: 'listed' } };
-    expect(toolAllowed(listed, 'find_tasks')).toBe(true);
-    expect(toolAllowed(listed, 'add_comments')).toBe(true);
-    expect(toolAllowed(listed, 'create_tasks')).toBe(false);
-    expect(toolAllowed(listed, 'create_epic')).toBe(false);
+    expect([...READ_TOOLS, ...WRITE_TOOLS].filter((name) => !toolAllowed(listed, name))).toEqual([]);
+    expect(grantAllows(listed, { routes: ['tasksBulk', 'projectCreate'] })).toBe(false);
+    expect(grantAllows(EVERYTHING, { routes: ['tasksBulk', 'projectCreate'] })).toBe(true);
   });
 
   it('denies an unknown tool name to a token', () => {

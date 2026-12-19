@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, exists, getTableColumns, gt, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { auditEventSchema } from '@taskoid/domain';
-import { redactTaskChange, type AuditRepository, type WorkLogAuditAccess } from '#core/index.js';
+import { redactCommentChange, redactTaskChange, type AuditRepository, type WorkLogAuditAccess } from '#core/index.js';
 import type { Db } from './client.js';
 import { auditEvents, comments, projects, sections, statuses, tasks, workLogs } from './schema.js';
 import { workLogTainted } from './work-log-visibility.js';
@@ -72,10 +72,33 @@ const taskProjectCandidates = (tenantId: string) => sql`(
     WHERE h.tenant_id = ${tenantId} AND h.entity_type = 'task' AND h.entity_id = ${auditEvents.entityId}
       AND hc.value ->> 'field' = 'projectId' AND jsonb_typeof(hv.v) = 'string'
 ) AS candidate`;
-const sensitiveTaskEvent = (tenantId: string) => sql<boolean>`${auditEvents.entityType} = 'task' AND NOT (
-  EXISTS (SELECT 1 FROM ${taskProjectCandidates(tenantId)})
-  AND NOT EXISTS (SELECT 1 FROM ${taskProjectCandidates(tenantId)} WHERE candidate.id IS NULL OR NOT EXISTS (
+const commentTaskRefs = (tenantId: string) => sql`(
+  SELECT ${auditEvents.entityId} AS id WHERE ${auditEvents.action} = ${IMPORTED_COMMENT_ACTION}
+  UNION SELECT hv.v #>> '{}' FROM audit_events h
+    CROSS JOIN LATERAL jsonb_array_elements(h.changes) AS hc(value)
+    CROSS JOIN LATERAL (VALUES (hc.value -> 'before'), (hc.value -> 'after')) AS hv(v)
+    WHERE h.tenant_id = ${tenantId} AND h.entity_type = 'comment' AND h.entity_id = ${auditEvents.entityId}
+      AND hc.value ->> 'field' = 'taskId' AND jsonb_typeof(hv.v) = 'string'
+)`;
+const commentProjectCandidates = (tenantId: string) => sql`(
+  SELECT t.project_id AS id FROM tasks t WHERE t.tenant_id = ${tenantId}
+    AND t.id IN (SELECT c.task_id FROM comments c WHERE c.tenant_id = ${tenantId} AND c.id = ${commentEntityUuid})
+  UNION SELECT t.project_id FROM tasks t WHERE t.tenant_id = ${tenantId}
+    AND t.id IN (SELECT ${publicUuid(sql`ref.id`, 'tsk')} FROM ${commentTaskRefs(tenantId)} AS ref)
+  UNION SELECT ${publicUuid(sql`(hv.v #>> '{}')`, 'prj')} FROM audit_events h
+    CROSS JOIN LATERAL jsonb_array_elements(h.changes) AS hc(value)
+    CROSS JOIN LATERAL (VALUES (hc.value -> 'before'), (hc.value -> 'after')) AS hv(v)
+    WHERE h.tenant_id = ${tenantId} AND h.entity_type = 'task' AND h.entity_id IN (SELECT ref.id FROM ${commentTaskRefs(tenantId)} AS ref)
+      AND hc.value ->> 'field' = 'projectId' AND jsonb_typeof(hv.v) = 'string'
+) AS candidate`;
+const sensitiveAmong = (tenantId: string, candidates: SQL) => sql<boolean>`NOT (
+  EXISTS (SELECT 1 FROM ${candidates})
+  AND NOT EXISTS (SELECT 1 FROM ${candidates} WHERE candidate.id IS NULL OR NOT EXISTS (
     SELECT 1 FROM projects p WHERE p.tenant_id = ${tenantId} AND p.id = candidate.id AND p.sensitivity = 'normal')))`;
+const sensitiveTaskEvent = (tenantId: string) => sql<boolean>`${auditEvents.entityType} = 'task' AND ${sensitiveAmong(tenantId, taskProjectCandidates(tenantId))}`;
+const sensitiveCommentEvent = (tenantId: string) => sql<boolean>`${auditEvents.entityType} = 'comment' AND ${sensitiveAmong(tenantId, commentProjectCandidates(tenantId))}`;
+const redactChanges = (event: ReturnType<typeof readEvent>) =>
+  ({ ...event, changes: event.changes.map(event.entityType === 'comment' ? redactCommentChange : redactTaskChange) });
 
 const historyAllowed = (tenantId: string, access: WorkLogAuditAccess) => {
   const listed = access.projectIds === null ? sql`true`
@@ -138,14 +161,11 @@ export const createAuditRepository = (db: Db): AuditRepository => ({
           workLogAccess.includeSensitive ? undefined : and(or(isNull(workLogs.projectId), eq(projects.sensitivity, 'normal')),
             sql`NOT ${workLogTainted({ tenantId: sql`${workLogs.tenantId}`, id: sql`${workLogs.id}`, sensitiveTainted: sql`${workLogs.sensitiveTainted}` })}`))))));
     const mappingVisible = workLogAccess === null ? ne(auditEvents.entityType, 't3_host_mapping') : undefined;
-    const rows = await db.select({ ...getTableColumns(auditEvents), redact: includeSensitive ? sql<boolean>`false` : sensitiveTaskEvent(tenantId) }).from(auditEvents)
+    const rows = await db.select({ ...getTableColumns(auditEvents), redact: includeSensitive ? sql<boolean>`false` : sql<boolean>`(${sensitiveTaskEvent(tenantId)}) OR (${sensitiveCommentEvent(tenantId)})` }).from(auditEvents)
       .where(and(eq(auditEvents.tenantId, tenantId), gt(auditEvents.seq, BigInt(after)), taskVisible, projectVisible, commentVisible, workLogVisible, mappingVisible,
         projectIds === undefined ? undefined : listedProjectsVisible(db, tenantId, projectIds)))
       .orderBy(asc(auditEvents.seq)).limit(limit);
-    return rows.map(({ redact, ...row }) => {
-      const event = readEvent(row);
-      return redact ? { ...event, changes: event.changes.map(redactTaskChange) } : event;
-    });
+    return rows.map(({ redact, ...row }) => redact ? redactChanges(readEvent(row)) : readEvent(row));
   },
   find: async (tenantId, id) => {
     const rows = await db.select().from(auditEvents).where(and(eq(auditEvents.tenantId, tenantId), eq(auditEvents.id, id))).limit(1);

@@ -146,6 +146,24 @@ describe('tasks plan/apply', () => {
     expect(await addTask(token(['tasks:create', 'tasks:read'], f.project.id), input, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true, value: { response: { status: 200 } } });
     expect(f.writes).toHaveLength(writes);
   });
+  it('answers not found before a conflict when one named external ref belongs to an unlisted project', async () => {
+    const f = taskCatalogFixture();
+    await create(f, { title: 'Visible', externalRefs: [{ source: 'test', id: 'one' }] });
+    expect(await writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    const away = f.publicId('prj', f.state.projects.at(-1)?.id);
+    await create(f, { title: 'Hidden', projectId: away, externalRefs: [{ source: 'test', id: 'two' }] });
+    const hidden = f.publicId('tsk', f.state.tasks.at(-1)?.id);
+    const listed = { ...f.ctx, identity: { ...f.ctx.identity, scopes: ['tasks:create', 'tasks:read'], projectAccess: { mode: 'listed' as const, projectIds: [f.project.id] } } };
+    const input = { title: 'Probe', externalRefs: [{ source: 'test', id: 'one' }, { source: 'test', id: 'two' }] };
+    const writes = f.writes.length;
+    for (const dryRun of [false, true]) {
+      const probe = await addTask(listed, input, f.deps, { ...writeRequest, dryRun }, serializeTestWrite);
+      expect(probe).toMatchObject({ ok: false, error: { code: 'not_found' } });
+      expect(JSON.stringify(probe)).not.toContain(hidden);
+    }
+    expect(await create(f, input)).toMatchObject({ ok: false, error: { code: 'conflict' } });
+    expect(f.writes).toHaveLength(writes);
+  });
   it('redacts sensitive project tasks for a token without sensitive:read', async () => {
     const f = taskCatalogFixture();
     await create(f, { title: 'Secret', description: 'Private body', externalRefs: [{ source: 'test', id: 'inv-1' }] });

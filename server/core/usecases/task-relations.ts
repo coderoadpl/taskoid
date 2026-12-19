@@ -8,6 +8,7 @@ import type { TaskRepository } from '../ports.js';
 import { isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
 import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
 import { liveActor, taskKey } from './task-update.js';
+import { guardReplayedTaskRelationWrite, guardTaskRelationReplay } from '../task-replay.js';
 
 const missingTask = () => err(appError('not_found', 'Task not found'));
 const missingEdge = () => err(appError('not_found', 'Task relation not found'));
@@ -116,7 +117,7 @@ export const writeTaskRelation = async (ctx: Ctx, idOrRef: string, relationId: s
       : { keys: [key.value, { id: input.id }], checkGraph: input.kind === 'blocks' || input.kind === 'blocked_by' } });
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
-    if (replay.value) return ok(replay.value);
+    if (replay.value) return guardTaskRelationReplay(ctx, scope.value, deps, replay.value);
     const planned = input.kind === 'delete' ? removeRelation(ctx, key.value, input.id, snapshot)
       : addRelation(ctx, key.value, input, snapshot, { id: deps.ids.nextId(), createdByActorId: actor.value.id, createdAt: deps.clock.nowIso() });
     if (!planned.ok) return planned;
@@ -126,7 +127,7 @@ export const writeTaskRelation = async (ctx: Ctx, idOrRef: string, relationId: s
     const result = await executePlan(plan, request, () => ({ relation: taskRelationToWire(row.value) }), serialize, (write) => duplicate
       ? deps.catalog.recordReceipt(scope.value, snapshot.revision, [row.value.id], request, write.response)
       : deps.catalog.apply(write, snapshot.revision));
-    if (!isCatalogRetry(result)) return result;
+    if (!isCatalogRetry(result)) return guardReplayedTaskRelationWrite(ctx, scope.value, deps, result);
   }
   return err(appError('conflict', 'Workspace is changing; retry the request'));
 };

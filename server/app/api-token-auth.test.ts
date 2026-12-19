@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
 import type { Identity } from '@taskoid/domain';
+import { API_TOKEN_LISTED_ACCESS_ROUTES, API_TOKEN_LISTED_DENIED_ROUTES, API_TOKEN_SCOPE_BY_ROUTE } from '@taskoid/contract';
 import type { AuthPort } from '#core/ports.js';
 import { apiTokenRouteGate, apiTokenScopeGate, createApiTokenAuthPort } from './api-token-auth.js';
 import { BETTER_AUTH_API_PATH_PATTERN } from '#adapters/auth/create-auth.js';
@@ -69,10 +70,37 @@ describe('API token scope gate', () => {
     expect((await gated(scopes, true).request('/api/v1/tasks', bearer(PAT))).status).toBe(200);
     expect((await gated(scopes, true).request('/api/v1/tasks', { method: 'POST', ...bearer(PAT) })).status).toBe(200);
     expect((await gated(scopes, true).request('/api/v1/projects', bearer(PAT))).status).toBe(200);
-    expect((await gated(scopes, true).request('/api/v1/tasks/INB-1', { method: 'PATCH', ...bearer(PAT) })).status).toBe(403);
-    expect((await gated(scopes, true).request('/api/v1/statuses', bearer(PAT))).status).toBe(403);
-    expect((await gated(scopes, true).request('/api/v1/labels', bearer(PAT))).status).toBe(403);
+    expect((await gated(scopes, true).request('/api/v1/tasks/INB-1', { method: 'PATCH', ...bearer(PAT) })).status).toBe(200);
+    expect((await gated(scopes, true).request('/api/v1/statuses', bearer(PAT))).status).toBe(200);
+    expect((await gated(scopes, true).request('/api/v1/labels', bearer(PAT))).status).toBe(200);
     expect((await gated(scopes, false).request('/api/v1/tasks/INB-1', { method: 'PATCH', ...bearer(PAT) })).status).toBe(200);
+  });
+
+  it('refuses workspace-wide writes to a project-limited token and says why', async () => {
+    const scopes = ['projects:create', 'labels:write', 'worklogs:write'];
+    for (const [method, path, reason] of [
+      ['POST', '/api/v1/projects', 'a new project would fall outside the token project list'],
+      ['POST', '/api/v1/labels', 'labels are workspace-wide'], ['PATCH', '/api/v1/labels/lbl_1', 'labels are workspace-wide'],
+      ['DELETE', '/api/v1/labels/lbl_1', 'labels are workspace-wide'], ['POST', '/api/v1/labels/lbl_1/restore', 'labels are workspace-wide'],
+      ['PUT', '/api/v1/t3-host-mappings/host-1', 'T3 host mappings'], ['DELETE', '/api/v1/t3-host-mappings/host-1', 'T3 host mappings'],
+    ] as const) {
+      const refused = await gated(scopes, true).request(path, { method, ...bearer(PAT) });
+      expect(refused.status, `${method} ${path}`).toBe(403);
+      expect(await refused.json()).toMatchObject({ ok: false, code: 'forbidden', detail: expect.stringContaining(reason) });
+      expect((await gated(scopes, false).request(path, { method, ...bearer(PAT) })).status, `${method} ${path}`).toBe(200);
+    }
+    const selfIssue = await gated(['pat:issue'], true).request('/api/v1/tokens/self-issue', { method: 'POST', ...bearer(PAT) });
+    expect(selfIssue.status).toBe(403);
+    expect(await selfIssue.json()).toMatchObject({ code: 'forbidden', detail: expect.stringContaining('outside the token project list') });
+    expect((await gated(['pat:issue'], false).request('/api/v1/tokens/self-issue', { method: 'POST', ...bearer(PAT) })).status).toBe(200);
+  });
+
+  it('places every token route either on the project-limited surface or on the reasoned denial list', () => {
+    const listed = new Set<string>(API_TOKEN_LISTED_ACCESS_ROUTES);
+    const denied = new Set(Object.keys(API_TOKEN_LISTED_DENIED_ROUTES));
+    const tokenRoutes = Object.entries(API_TOKEN_SCOPE_BY_ROUTE).filter(([, requirement]) => requirement !== null).map(([name]) => name);
+    expect(tokenRoutes.filter((name) => listed.has(name) === denied.has(name))).toEqual([]);
+    expect([...listed, ...denied].filter((name) => !tokenRoutes.includes(name))).toEqual([]);
   });
 
   it('serves scope-free routes only when the token surface lists them', async () => {

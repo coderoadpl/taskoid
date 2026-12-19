@@ -85,9 +85,27 @@ export const tokenScopesSatisfy = (granted: readonly string[], requirement: ApiT
 
 export const API_TOKEN_LISTED_ACCESS_ROUTES: readonly TokenRouteName[] = [
   'currentMe', 'me', 'workspace', 'health', 'healthLive', 'healthReady', 'config', 'openapi',
-  'projects', 'projectGet', 'tasks', 'taskGet', 'tasksCreate', 'tasksQuick', 'taskImportedAuditEvents',
+  'projects', 'projectGet', 'projectUpdate', 'projectArchive', 'projectUnarchive',
+  'statuses', 'statusGet', 'statusCreate', 'statusUpdate', 'statusDelete',
+  'sections', 'sectionGet', 'sectionCreate', 'sectionUpdate', 'sectionDelete', 'sectionArchive',
+  'tasks', 'taskGet', 'tasksCreate', 'tasksQuick', 'tasksBulk', 'taskUpdate',
+  'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore', 'taskImportedAuditEvents',
   'taskRelations', 'taskRelationCreate', 'taskRelationDelete',
-  'taskComments', 'commentCreate', 'commentUpdate', 'commentDelete', 'commentRestore', 'epics', 'epicGet',
+  'taskComments', 'commentCreate', 'commentUpdate', 'commentDelete', 'commentRestore',
+  'labels', 'labelGet', 'epics', 'epicGet', 'epicBatch', 'epicCreate', 'epicUpdate', 'epicDelete', 'epicRestore',
+  'epicStart', 'epicComplete', 'epicCancel', 'epicReopen',
   'workLogs', 'workLogGet', 'workLogUpsert', 'workLogUpdate', 'workLogLinkTask', 'workLogEvent', 'workLogRoute', 'workLogLinkThread',
   't3HostMappings', 'audit', 'changes', 'syncSnapshot', 'overview', 'portfolio', 'agentFeed', 'eventsStream',
 ];
+
+const NEW_PROJECT = 'a new project would fall outside the token project list';
+const WORKSPACE_LABELS = 'labels are workspace-wide; changing one rewrites tasks in every project';
+const WORKSPACE_T3 = 'T3 host mappings route work logs for the whole workspace';
+const SELF_ISSUE = 'a self-issued API token could reach projects outside the token project list';
+
+export const API_TOKEN_LISTED_DENIED_ROUTES: Readonly<Partial<Record<TokenRouteName, string>>> = {
+  projectCreate: NEW_PROJECT,
+  labelCreate: WORKSPACE_LABELS, labelUpdate: WORKSPACE_LABELS, labelDelete: WORKSPACE_LABELS, labelRestore: WORKSPACE_LABELS,
+  t3HostMappingPut: WORKSPACE_T3, t3HostMappingDelete: WORKSPACE_T3,
+  tokenSelfIssue: SELF_ISSUE,
+};

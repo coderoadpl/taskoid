@@ -49,12 +49,13 @@ export const matchExternalRefs = (ctx: Ctx, snapshot: CatalogSnapshot, refs: rea
   const named = (ref: { source: string; id: string }) => refs.some((r) => r.source === ref.source && r.id === ref.id);
   const live = snapshot.tasks.filter((t) => t.deletedAt === null && t.externalRefs.some(named));
   const owners = new Set([...snapshot.externalRefOwners.filter(named).map((owner) => owner.taskId), ...live.map((t) => t.id)]);
+  const ownerProject = (taskId: string) => live.find((t) => t.id === taskId)?.projectId ?? snapshot.externalRefOwners.find((o) => o.taskId === taskId && o.projectId !== null)?.projectId ?? '';
+  if ([...owners].some((taskId) => !allowsProject(ctx.identity.projectAccess, ownerProject(taskId)))) return err(appError('not_found', 'Task not found'));
   if (owners.size > 1) return err(appError('conflict', 'External refs identify different tasks'));
   const [owner] = owners;
   if (owner === undefined) return ok(null);
   const existing = live.find((t) => t.id === owner);
   if (existing) return ok(existing);
-  if (snapshot.externalRefOwners.some((o) => o.taskId === owner && !allowsProject(ctx.identity.projectAccess, o.projectId ?? ''))) return err(appError('not_found', 'Task not found'));
   return err(appError('conflict', 'External reference belongs to a task in the trash; restore that task instead', { reason: 'external_ref_trashed' }));
 };
 export const disclosableMatch = (ctx: Ctx, task: Task): Result<Task, AppError> => {
