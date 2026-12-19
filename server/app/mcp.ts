@@ -12,6 +12,8 @@ import type { AppDeps } from './composition.js';
 import { streamExchange } from './mcp-sse.js';
 import { MCP_PATH } from './mcp-path.js';
 import { inheritNativeIngress } from './native-ingress.js';
+import { markMcpRequest } from './oauth-audience.js';
+import { mcpResourceMetadataUrl } from './oauth-routes.js';
 import { respond } from './respond.js';
 import { APP_VERSION } from './version.js';
 
@@ -92,6 +94,7 @@ export const registerMcpRoute = (app: Hono<Vars>, deps: AppDeps) => {
   const inProcessFetch = (outer: Request): typeof fetch => async (input, init) => {
     const request = new Request(input, init);
     inheritNativeIngress(outer, request);
+    markMcpRequest(request);
     request.signal.throwIfAborted();
     return app.fetch(request);
   };
@@ -162,7 +165,9 @@ export const registerMcpRoute = (app: Hono<Vars>, deps: AppDeps) => {
       const me = await fetchImpl(new URL(API_PATHS.me, baseUrl), { headers });
       if (me.status === 401) {
         const response = respond(c.req, err(appError('auth_required', 'Sign in or send a bearer token to use the MCP endpoint')));
-        response.headers.set('WWW-Authenticate', 'Bearer realm="taskoid"');
+        response.headers.set('WWW-Authenticate', deps.oauthSettings === null
+          ? 'Bearer realm="taskoid"'
+          : `Bearer realm="taskoid", resource_metadata="${mcpResourceMetadataUrl(deps.oauthSettings)}"`);
         return response;
       }
       if (!me.ok) return me;
