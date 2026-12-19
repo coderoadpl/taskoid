@@ -62,7 +62,7 @@ const interpolate = (text: string, env: Record<string, string | undefined>): str
   });
 
 const BLANKS = new Set([' ', '\t', '\r']);
-const SEPARATORS = new Set(['\n', ';', '&', '|', '(', ')']);
+const SEPARATORS = new Set(['\n', ';', '&', '|']);
 const DOUBLE_QUOTE_ESCAPES = new Set(['$', '`', '"', '\\', '\n']);
 
 const closingIndex = (script: string, from: number, open: string, close: string): number => {
@@ -81,8 +81,10 @@ const closingIndex = (script: string, from: number, open: string, close: string)
   return script.length;
 };
 
-const shellCommands = (script: string): string[][] => {
-  const commands: string[][] = [];
+type ShellToken = string[] | '(' | ')';
+
+const shellCommands = (script: string): ShellToken[] => {
+  const commands: ShellToken[] = [];
   let words: string[] = [];
   let word: string | undefined;
   let quote: string | undefined;
@@ -107,7 +109,7 @@ const shellCommands = (script: string): string[][] => {
     } else if ((char === '$' && next === '(') || char === '`') {
       const start = index + (char === '`' ? 1 : 2);
       const end = char === '`' ? closingIndex(script, start, '', '`') : closingIndex(script, start, '(', ')');
-      commands.push(...shellCommands(script.slice(start, end)));
+      commands.push('(', ...shellCommands(script.slice(start, end)), ')');
       word = `${word ?? ''}${script.slice(index, end + 1)}`;
       index = end;
     } else if (quote === '"') {
@@ -121,7 +123,10 @@ const shellCommands = (script: string): string[][] => {
       index = newline === -1 ? script.length : newline - 1;
     } else if (BLANKS.has(char)) endWord();
     else if (SEPARATORS.has(char)) endCommand();
-    else word = `${word ?? ''}${char}`;
+    else if (char === '(' || char === ')') {
+      endCommand();
+      commands.push(char);
+    } else word = `${word ?? ''}${char}`;
   }
   endCommand();
   return commands;
@@ -153,19 +158,46 @@ const readOptions = (words: string[], from: number, valued: Set<string>) => {
   return { options, next: index };
 };
 
-const explicitComposeFiles = (words: string[]): string[] | undefined => {
-  for (const [index, word] of words.entries()) {
-    const program = word.split('/').at(-1);
-    const docker = program === 'docker' ? readOptions(words, index + 1, DOCKER_VALUED_OPTIONS).next : -1;
-    if (program !== 'docker-compose' && words[docker] !== 'compose') continue;
-    return readOptions(words, (program === 'docker' ? docker : index) + 1, COMPOSE_VALUED_OPTIONS).options
-      .filter(({ name }) => name === '-f' || name === '--file')
-      .map(({ value }) => value);
-  }
-  return undefined;
-};
+const WRAPPER_VALUED_OPTIONS = new Map<string, Set<string>>([
+  ['sudo', new Set([
+    '-u', '--user', '-g', '--group', '-h', '--host', '-p', '--prompt', '-C', '--close-from', '-D', '--chdir',
+    '-r', '--role', '-t', '--type', '-T', '--command-timeout', '-U', '--other-user',
+  ])],
+  ['env', new Set(['-u', '--unset', '-C', '--chdir', '-S', '--split-string'])],
+  ['command', new Set()],
+  ['exec', new Set(['-a'])],
+  ['nohup', new Set()],
+  ['time', new Set()],
+]);
 
 const ASSIGNMENT = /^([A-Za-z_][A-Za-z_0-9]*)=(.*)$/su;
+
+const programName = (word: string | undefined): string | undefined => word?.split('/').at(-1);
+
+const commandPosition = (words: string[]): { index: number; assigned: string[] } => {
+  const assigned: string[] = [];
+  let index = 0;
+  for (;;) {
+    for (let word = words[index]; word !== undefined && ASSIGNMENT.test(word); word = words[index]) {
+      assigned.push(word);
+      index += 1;
+    }
+    const valued = WRAPPER_VALUED_OPTIONS.get(programName(words[index]) ?? '');
+    if (valued === undefined) return { index, assigned };
+    index = readOptions(words, index + 1, valued).next;
+    if (words[index] === '--') index += 1;
+  }
+};
+
+const explicitComposeFiles = (words: string[], index: number): string[] | undefined => {
+  const program = programName(words[index]);
+  const docker = program === 'docker' ? readOptions(words, index + 1, DOCKER_VALUED_OPTIONS).next : -1;
+  if (program !== 'docker-compose' && words[docker] !== 'compose') return undefined;
+  return readOptions(words, (program === 'docker' ? docker : index) + 1, COMPOSE_VALUED_OPTIONS).options
+    .filter(({ name }) => name === '-f' || name === '--file')
+    .map(({ value }) => value);
+};
+
 const DEFAULT_COMPOSE_FILES = ['compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml'];
 
 const isRepoFile = (path: string): boolean => {
@@ -181,15 +213,37 @@ const assignments = (words: string[], env: Record<string, string | undefined>): 
 
 type ComposeCall = { files: string[]; env: Record<string, string | undefined> };
 
+type ShellScope = { env: Record<string, string | undefined>; exported: Set<string> };
+
 const composeCalls = (script: string, stepEnv: Record<string, string | undefined>): ComposeCall[] => {
-  const shellEnv = { ...stepEnv };
+  let scope: ShellScope = { env: { ...stepEnv }, exported: new Set(Object.keys(stepEnv)) };
+  const outerScopes: ShellScope[] = [];
   const calls: ComposeCall[] = [];
   for (const words of shellCommands(script)) {
-    if (words[0] === 'export') Object.assign(shellEnv, assignments(words.slice(1), shellEnv));
-    const prefix = words.findIndex((word) => !ASSIGNMENT.test(word));
-    const explicit = prefix === -1 ? undefined : explicitComposeFiles(words.slice(prefix));
+    if (words === '(') {
+      outerScopes.push(scope);
+      scope = { env: { ...scope.env }, exported: new Set(scope.exported) };
+      continue;
+    }
+    if (words === ')') {
+      scope = outerScopes.pop() ?? scope;
+      continue;
+    }
+    const shellEnv = scope.env;
+    if (words.every((word) => ASSIGNMENT.test(word))) {
+      for (const [key, value] of Object.entries(assignments(words, shellEnv))) {
+        if (scope.exported.has(key)) shellEnv[key] = value;
+      }
+      continue;
+    }
+    const { index, assigned } = commandPosition(words);
+    if (words[0] === 'export') {
+      for (const word of words.slice(1)) scope.exported.add(ASSIGNMENT.exec(word)?.[1] ?? word);
+      Object.assign(shellEnv, assignments(words.slice(1), shellEnv));
+    }
+    const explicit = explicitComposeFiles(words, index);
     if (explicit === undefined) continue;
-    const env = { ...shellEnv, ...assignments(words.slice(0, prefix), shellEnv) };
+    const env = { ...shellEnv, ...assignments(assigned, shellEnv) };
     const configured = env['COMPOSE_FILE'] ?? '';
     const separator = env['COMPOSE_PATH_SEPARATOR'] ?? '';
     const files = explicit.length > 0 ? explicit.map((path) => interpolate(path, env))
@@ -320,7 +374,7 @@ describe('the Compose guard on a violating workflow', () => {
     ]);
   });
 
-  it.each(['http://[::1]:46317', 'https://[::1]:46317', '[::1]:46317', 'http://[0:0:0:0:0:0:0:1]:46317'])(
+  it.each(['http://[::]:46317', 'http://[::1]:46317', 'https://[::1]:46317', '[::1]:46317', 'http://[0:0:0:0:0:0:0:1]:46317'])(
     'flags the IPv6 loopback probe %s',
     (probe) => {
       const workflow = parseWorkflow(JSON.stringify({
@@ -356,6 +410,8 @@ describe('the Compose guard resolving files per invocation', () => {
     'docker compose --profile backup -f docker-compose.dev.yml up -d',
     'COMPOSE_FILE=docker-compose.dev.yml docker compose up -d',
     'export COMPOSE_FILE=docker-compose.dev.yml\ndocker compose up -d',
+    'COMPOSE_FILE=docker-compose.dev.yml\ndocker compose up -d',
+    'env COMPOSE_FILE=docker-compose.dev.yml docker compose up -d',
   ])('checks the stack %j loads, not the COMPOSE_FILE production one', (run) => {
     expect(composeViolations('fixture.yml', job(run, 'docker-compose.prod.yml'), 'smoke')).toEqual(devPublications);
   });
@@ -405,7 +461,47 @@ describe('the Compose guard resolving files per invocation', () => {
     'docker run --rm alpine compose',
     'grep docker compose.log',
     '# docker compose up -d',
+    'echo docker compose up -d',
   ])('ignores %j, which never runs Compose', (run) => {
-    expect(composeJobs(job(run, 'docker-compose.dev.yml'))).toEqual([]);
+    const workflow = job(run, 'docker-compose.dev.yml');
+    expect(composeJobs(workflow)).toEqual([]);
+    expect(composeViolations('fixture.yml', workflow, 'smoke')).toEqual([]);
+  });
+
+  it.each([
+    'sudo -u root docker compose up -d',
+    'sudo -E -- docker compose up -d',
+    'env -i COMPOSE_PROFILES=backup docker compose up -d',
+    'command docker compose up -d',
+    'exec docker compose up -d',
+    'nohup docker compose up -d',
+    'time -p docker compose up -d',
+  ])('discovers the Compose run behind the wrapper in %j', (run) => {
+    expect(composeViolations('fixture.yml', job(run, 'docker-compose.dev.yml'), 'smoke')).toEqual(devPublications);
+  });
+});
+
+describe('the Compose guard keeping subshell scope', () => {
+  const job = (run: string) => parseWorkflow(JSON.stringify({
+    env: { APP_PORT: 46317 },
+    jobs: { smoke: { steps: [{ run }] } },
+  }));
+
+  it.each([
+    '(export APP_PORT=29317)\ndocker compose -f docker-compose.prod.yml up -d',
+    '(APP_PORT=29317)\ndocker compose -f docker-compose.prod.yml up -d',
+    ': "$(export APP_PORT=29317)"\ndocker compose -f docker-compose.prod.yml up -d',
+    'env APP_PORT=29317\ndocker compose -f docker-compose.prod.yml up -d',
+  ])('does not let %j leak into the outer shell', (run) => {
+    expect(composeViolations('fixture.yml', job(run), 'smoke')).toEqual([
+      'fixture.yml: smoke publishes docker-compose.prod.yml app on 46317:46317',
+    ]);
+  });
+
+  it.each([
+    '(export APP_PORT=29317; docker compose -f docker-compose.prod.yml up -d)',
+    'APP_PORT=29317\ndocker compose -f docker-compose.prod.yml up -d',
+  ])('applies %j to the Compose run in the same shell', (run) => {
+    expect(composeViolations('fixture.yml', job(run), 'smoke')).toEqual([]);
   });
 });
