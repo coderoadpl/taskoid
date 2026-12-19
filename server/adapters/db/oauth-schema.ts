@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, check, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { tenants } from './app-schema.js';
 import { user } from './auth-schema.js';
 import { actors } from './workspace-schema.js';
@@ -11,6 +11,7 @@ export const oauthClients = pgTable('oauth_clients', {
   redirectUris: text('redirect_uris').array().notNull(),
   scopes: text('scopes').array().notNull(),
   resources: text('resources').array().notNull(),
+  deviceGrant: boolean('device_grant').notNull().default(false),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
   disabledAt: timestamp('disabled_at', { withTimezone: true }),
 }, (t) => [
@@ -90,4 +91,35 @@ export const oauthAccessTokens = pgTable('oauth_access_tokens', {
   check('oauth_access_tokens_pepper_version_check', sql`${t.pepperVersion} > 0`),
   check('oauth_access_tokens_scopes_check', sql`cardinality(${t.scopes}) > 0`),
   check('oauth_access_tokens_lifetime_check', sql`${t.expiresAt} > ${t.createdAt}`),
+]);
+
+export const oauthDeviceCodes = pgTable('oauth_device_codes', {
+  id: uuid('id').primaryKey(),
+  clientId: uuid('client_id').notNull().references(() => oauthClients.id, { onDelete: 'cascade' }),
+  selector: text('selector').notNull(),
+  secretDigest: text('secret_digest').notNull(),
+  pepperVersion: integer('pepper_version').notNull(),
+  userCodeDigest: text('user_code_digest').notNull(),
+  scopes: text('scopes').array().notNull(),
+  resource: text('resource').notNull(),
+  intervalSeconds: integer('interval_seconds').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  lastPolledAt: timestamp('last_polled_at', { withTimezone: true }),
+  grantId: uuid('grant_id').references(() => oauthGrants.id, { onDelete: 'cascade' }),
+  deniedAt: timestamp('denied_at', { withTimezone: true }),
+  consumedAt: timestamp('consumed_at', { withTimezone: true }),
+}, (t) => [
+  uniqueIndex('oauth_device_codes_selector_uidx').on(t.selector),
+  uniqueIndex('oauth_device_codes_user_code_uidx').on(t.userCodeDigest),
+  index('oauth_device_codes_expires_idx').on(t.expiresAt),
+  check('oauth_device_codes_selector_check', sql`${t.selector} ~ '^[0-9a-f]{24}$'`),
+  check('oauth_device_codes_digest_check', sql`${t.secretDigest} ~ '^[0-9a-f]{64}$'`),
+  check('oauth_device_codes_user_code_digest_check', sql`${t.userCodeDigest} ~ '^[0-9a-f]{64}$'`),
+  check('oauth_device_codes_pepper_version_check', sql`${t.pepperVersion} > 0`),
+  check('oauth_device_codes_scopes_check', sql`cardinality(${t.scopes}) > 0`),
+  check('oauth_device_codes_resource_check', sql`${t.resource} IN ('api', 'mcp')`),
+  check('oauth_device_codes_interval_check', sql`${t.intervalSeconds} BETWEEN 1 AND 300`),
+  check('oauth_device_codes_lifetime_check', sql`${t.expiresAt} > ${t.createdAt}`),
+  check('oauth_device_codes_outcome_check', sql`${t.grantId} IS NULL OR ${t.deniedAt} IS NULL`),
 ]);

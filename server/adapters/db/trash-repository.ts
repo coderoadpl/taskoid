@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { encodePublicId } from '@taskoid/domain';
 import type { MaintenancePort, TrashRepository } from '#core/index.js';
 import type { Db } from './client.js';
+import { purgeExpiredOAuth } from './oauth-repository.js';
 
 const PREFIX = { task: 'tsk', project: 'prj', label: 'lbl', epic: 'epc', comment: 'cmt' } as const;
 const trashRowSchema = z.object({
@@ -87,4 +88,5 @@ export const createMaintenanceRepository = (db: Db): MaintenancePort => ({
   purgeIdempotencyRecords: async () => {
     await db.execute(sql`SELECT purge_idempotency_records()`);
   },
+  purgeExpiredOAuth: (cutoff) => purgeExpiredOAuth(db, cutoff),
 });

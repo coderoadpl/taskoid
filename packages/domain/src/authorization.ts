@@ -53,6 +53,7 @@ export const CAPABILITIES = [
   'domain:write',
   'tenant:create',
   'token:manage',
+  'token:self-issue',
 ] as const;
 
 export type Capability = (typeof CAPABILITIES)[number];
@@ -181,6 +182,7 @@ export const grantsFor = (
   'domain:write': ['owner'],
   'tenant:create': TENANT_CREATION_GRANTS[tenantCreationMode],
   'token:manage': ['owner', 'admin', 'member'],
+  'token:self-issue': ['owner', 'admin', 'member'],
 });
 
 /**

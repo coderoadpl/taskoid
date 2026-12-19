@@ -102,6 +102,7 @@ export interface JobsPort {
 export interface MaintenancePort {
   purgeTrash(cutoffIso: string): Promise<{ tasks: number; projects: number; labels: number; epics: number; comments: number }>;
   purgeIdempotencyRecords(): Promise<void>;
+  purgeExpiredOAuth(cutoff: { expiredBefore: string; grantsCreatedBefore: string }): Promise<{ grants: number; secrets: number }>;
 }
 
 export interface CommentRepository {

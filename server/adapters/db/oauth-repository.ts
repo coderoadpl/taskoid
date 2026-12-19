@@ -1,11 +1,17 @@
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { actorSchema, apiTokenScopeSchema } from '@taskoid/domain';
-import { OAUTH_RESOURCES, type NewOAuthSecret, type OAuthGrantRecord, type OAuthRepository } from '#core/oauth-port.js';
+import { actorSchema, oauthScopeSchema } from '@taskoid/domain';
+import {
+  OAUTH_RESOURCES, type NewOAuthSecret, type OAuthClient, type OAuthDeviceRecord, type OAuthGrantRecord, type OAuthRepository,
+} from '#core/oauth-port.js';
 import type { Db } from './client.js';
-import { actors, oauthAccessTokens, oauthAuthorizationCodes, oauthClients, oauthGrants, oauthRefreshTokens, user } from './schema.js';
+import {
+  actors, oauthAccessTokens, oauthAuthorizationCodes, oauthClients, oauthDeviceCodes, oauthGrants, oauthRefreshTokens, user,
+} from './schema.js';
 
-const scopesSchema = z.array(apiTokenScopeSchema).min(1);
+const scopesSchema = z.array(oauthScopeSchema).min(1);
+const MAX_POLL_INTERVAL_SECONDS = 300;
+const SLOW_DOWN_STEP_SECONDS = 5;
 const resourceSchema = z.enum(OAUTH_RESOURCES);
 
 const toGrant = (row: typeof oauthGrants.$inferSelect): OAuthGrantRecord => ({
@@ -27,20 +33,42 @@ const secretOf = (row: { id: string; selector: string; secretDigest: string; pep
 const secretValues = (secret: NewOAuthSecret) => sql`${secret.id}::uuid, ${secret.selector}, ${secret.secretDigest}, ${secret.pepperVersion}::int,
   ${secret.createdAt.toISOString()}::timestamptz, ${secret.expiresAt.toISOString()}::timestamptz`;
 
+const toClient = (row: typeof oauthClients.$inferSelect): OAuthClient => ({
+  id: row.id,
+  clientId: row.clientId,
+  name: row.name,
+  redirectUris: row.redirectUris,
+  scopes: scopesSchema.parse(row.scopes),
+  resources: z.array(resourceSchema).parse(row.resources),
+  deviceGrant: row.deviceGrant,
+  disabledAt: row.disabledAt,
+});
+
+const toDevice = (row: {
+  device: typeof oauthDeviceCodes.$inferSelect; client: typeof oauthClients.$inferSelect; grant: typeof oauthGrants.$inferSelect | null;
+}): OAuthDeviceRecord => ({
+  ...secretOf(row.device),
+  client: toClient(row.client),
+  scopes: scopesSchema.parse(row.device.scopes),
+  resource: resourceSchema.parse(row.device.resource),
+  intervalSeconds: row.device.intervalSeconds,
+  grant: row.grant === null ? null : toGrant(row.grant),
+  deniedAt: row.device.deniedAt,
+  consumedAt: row.device.consumedAt,
+});
+
+const rowCount = (result: unknown): number => z.object({ rows: z.array(z.unknown()) }).parse(result).rows.length;
+
+const pendingDevice = (now: Date) => and(
+  isNull(oauthDeviceCodes.grantId), isNull(oauthDeviceCodes.deniedAt), isNull(oauthDeviceCodes.consumedAt), gt(oauthDeviceCodes.expiresAt, now),
+);
+
 const textArray = (values: readonly string[]) => sql`ARRAY[${sql.join(values.map((value) => sql`${value}`), sql`, `)}]::text[]`;
 
 export const createOAuthRepository = (db: Db): OAuthRepository => ({
   findClient: async (clientId) => {
     const [row] = await db.select().from(oauthClients).where(eq(oauthClients.clientId, clientId)).limit(1);
-    return row ? {
-      id: row.id,
-      clientId: row.clientId,
-      name: row.name,
-      redirectUris: row.redirectUris,
-      scopes: scopesSchema.parse(row.scopes),
-      resources: z.array(resourceSchema).parse(row.resources),
-      disabledAt: row.disabledAt,
-    } : null;
+    return row ? toClient(row) : null;
   },
   createGrant: async ({ grant, code }) => {
     await db.execute(sql`
@@ -94,6 +122,13 @@ export const createOAuthRepository = (db: Db): OAuthRepository => ({
     } : null;
   },
   issueTokens: async ({ grantId, access, refresh }) => {
+    if (refresh === null) {
+      const result = await db.execute(sql`
+        INSERT INTO oauth_access_tokens (id, selector, secret_digest, pepper_version, created_at, expires_at, scopes, grant_id)
+        SELECT ${secretValues(access)}, ${textArray(access.scopes)}, id FROM oauth_grants WHERE id = ${grantId}::uuid AND revoked_at IS NULL
+        RETURNING id`);
+      return rowCount(result) === 1;
+    }
     const result = await db.execute(sql`
       WITH live AS (SELECT id FROM oauth_grants WHERE id = ${grantId}::uuid AND revoked_at IS NULL),
       access AS (
@@ -104,7 +139,7 @@ export const createOAuthRepository = (db: Db): OAuthRepository => ({
       INSERT INTO oauth_refresh_tokens (id, selector, secret_digest, pepper_version, created_at, expires_at, scopes, grant_id)
       SELECT ${secretValues(refresh)}, ${textArray(refresh.scopes)}, live.id FROM live
       RETURNING id`);
-    return z.object({ rows: z.array(z.object({ id: z.uuid() })) }).parse(result).rows.length === 1;
+    return rowCount(result) === 1;
   },
   revokeGrant: async (grantId, now, reason) => {
     await db.update(oauthGrants).set({ revokedAt: now, revokedReason: reason })
@@ -114,4 +149,90 @@ export const createOAuthRepository = (db: Db): OAuthRepository => ({
     await db.update(oauthAccessTokens).set({ revokedAt: now })
       .where(and(eq(oauthAccessTokens.id, id), isNull(oauthAccessTokens.revokedAt)));
   },
+  createDeviceCode: async (code) => {
+    const result = await db.execute(sql`
+      INSERT INTO oauth_device_codes (id, selector, secret_digest, pepper_version, created_at, expires_at, client_id, user_code_digest, scopes, resource,
+        interval_seconds)
+      VALUES (${secretValues(code)}, ${code.clientId}::uuid, ${code.userCodeDigest}, ${textArray(code.scopes)}, ${code.resource}, ${code.intervalSeconds}::int)
+      ON CONFLICT (user_code_digest) DO NOTHING
+      RETURNING id`);
+    return rowCount(result) === 1;
+  },
+  findDeviceCode: async (selector) => {
+    const [row] = await db.select({ device: oauthDeviceCodes, client: oauthClients, grant: oauthGrants }).from(oauthDeviceCodes)
+      .innerJoin(oauthClients, eq(oauthClients.id, oauthDeviceCodes.clientId))
+      .leftJoin(oauthGrants, eq(oauthGrants.id, oauthDeviceCodes.grantId))
+      .where(eq(oauthDeviceCodes.selector, selector)).limit(1);
+    return row ? toDevice(row) : null;
+  },
+  findPendingDeviceCode: async (userCodeDigest, now) => {
+    const [row] = await db.select({ device: oauthDeviceCodes, client: oauthClients, grant: oauthGrants }).from(oauthDeviceCodes)
+      .innerJoin(oauthClients, eq(oauthClients.id, oauthDeviceCodes.clientId))
+      .leftJoin(oauthGrants, eq(oauthGrants.id, oauthDeviceCodes.grantId))
+      .where(and(eq(oauthDeviceCodes.userCodeDigest, userCodeDigest), pendingDevice(now))).limit(1);
+    return row ? toDevice(row) : null;
+  },
+  pollDeviceCode: async (id, now) => {
+    const at = now.toISOString();
+    const result = await db.execute(sql`
+      WITH previous AS (
+        SELECT id, last_polled_at IS NOT NULL AND ${at}::timestamptz < last_polled_at + make_interval(secs => interval_seconds) AS too_fast
+        FROM oauth_device_codes WHERE id = ${id}::uuid FOR UPDATE
+      )
+      UPDATE oauth_device_codes SET last_polled_at = ${at}::timestamptz,
+        interval_seconds = CASE WHEN previous.too_fast
+          THEN LEAST(oauth_device_codes.interval_seconds + ${SLOW_DOWN_STEP_SECONDS}::int, ${MAX_POLL_INTERVAL_SECONDS}::int)
+          ELSE oauth_device_codes.interval_seconds END
+      FROM previous WHERE oauth_device_codes.id = previous.id
+      RETURNING previous.too_fast`);
+    const [row] = z.object({ rows: z.array(z.object({ too_fast: z.boolean() })) }).parse(result).rows;
+    return { tooFast: row?.too_fast ?? false };
+  },
+  approveDeviceCode: async (id, grant, now) => {
+    const result = await db.execute(sql`
+      WITH target AS (
+        SELECT id FROM oauth_device_codes
+        WHERE id = ${id}::uuid AND grant_id IS NULL AND denied_at IS NULL AND consumed_at IS NULL AND expires_at > ${now.toISOString()}::timestamptz
+        FOR UPDATE
+      ),
+      created AS (
+        INSERT INTO oauth_grants (id, client_id, tenant_id, user_id, actor_id, scopes, resource, created_at)
+        SELECT ${grant.id}::uuid, ${grant.clientId}::uuid, ${grant.tenantId}, ${grant.userId}, ${grant.actorId}::uuid, ${textArray(grant.scopes)},
+          ${grant.resource}, ${grant.createdAt.toISOString()}::timestamptz FROM target
+        RETURNING id
+      )
+      UPDATE oauth_device_codes SET grant_id = created.id FROM created WHERE oauth_device_codes.id = ${id}::uuid
+      RETURNING oauth_device_codes.id`);
+    return rowCount(result) === 1;
+  },
+  denyDeviceCode: async (id, now) => {
+    const rows = await db.update(oauthDeviceCodes).set({ deniedAt: now })
+      .where(and(eq(oauthDeviceCodes.id, id), pendingDevice(now))).returning({ id: oauthDeviceCodes.id });
+    return rows.length === 1;
+  },
+  consumeDeviceCode: async (id, now) => {
+    const rows = await db.update(oauthDeviceCodes).set({ consumedAt: now })
+      .where(and(eq(oauthDeviceCodes.id, id), isNotNull(oauthDeviceCodes.grantId), isNull(oauthDeviceCodes.consumedAt)))
+      .returning({ id: oauthDeviceCodes.id });
+    return rows.length === 1;
+  },
 });
+
+const purgedSchema = z.object({ rows: z.array(z.object({ grants: z.number(), secrets: z.number() })) });
+
+export const purgeExpiredOAuth = async (db: Db, cutoff: { expiredBefore: string; grantsCreatedBefore: string }) => {
+  const expired = sql`${cutoff.expiredBefore}::timestamptz`;
+  const result = await db.execute(sql`WITH grants AS (
+      DELETE FROM oauth_grants WHERE revoked_at < ${expired} OR created_at < ${cutoff.grantsCreatedBefore}::timestamptz RETURNING id
+    ), codes AS (
+      DELETE FROM oauth_authorization_codes WHERE expires_at < ${expired} RETURNING id
+    ), devices AS (
+      DELETE FROM oauth_device_codes WHERE expires_at < ${expired} RETURNING id
+    ), access AS (
+      DELETE FROM oauth_access_tokens WHERE expires_at < ${expired} RETURNING id
+    ), refresh AS (
+      DELETE FROM oauth_refresh_tokens WHERE expires_at < ${expired} RETURNING id
+    ) SELECT (SELECT count(*)::integer FROM grants) AS grants,
+      (SELECT (SELECT count(*) FROM codes) + (SELECT count(*) FROM devices) + (SELECT count(*) FROM access) + (SELECT count(*) FROM refresh))::integer AS secrets`);
+  return purgedSchema.parse(result).rows[0] ?? { grants: 0, secrets: 0 };
+};

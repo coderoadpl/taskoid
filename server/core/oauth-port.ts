@@ -1,16 +1,17 @@
-import type { Actor, ApiTokenScope } from '@taskoid/domain';
+import type { Actor, OAuthScope } from '@taskoid/domain';
 
 export const OAUTH_RESOURCES = ['api', 'mcp'] as const;
 export type OAuthResource = (typeof OAUTH_RESOURCES)[number];
-export type OAuthSecretKind = 'code' | 'refresh' | 'access';
+export type OAuthSecretKind = 'code' | 'refresh' | 'access' | 'device' | 'user_code';
 
 export interface OAuthClient {
   id: string;
   clientId: string;
   name: string;
   redirectUris: readonly string[];
-  scopes: readonly ApiTokenScope[];
+  scopes: readonly OAuthScope[];
   resources: readonly OAuthResource[];
+  deviceGrant: boolean;
   disabledAt: Date | null;
 }
 
@@ -20,13 +21,13 @@ export interface OAuthGrantRecord {
   tenantId: string;
   userId: string;
   actorId: string;
-  scopes: readonly ApiTokenScope[];
+  scopes: readonly OAuthScope[];
   resource: OAuthResource;
   createdAt: Date;
   revokedAt: Date | null;
 }
 
-export interface OAuthSecretRecord {
+interface OAuthSecretRecord {
   id: string;
   grant: OAuthGrantRecord;
   selector: string;
@@ -42,14 +43,24 @@ export interface OAuthCodeRecord extends OAuthSecretRecord {
 }
 
 export interface OAuthRefreshRecord extends OAuthSecretRecord {
-  scopes: readonly ApiTokenScope[];
+  scopes: readonly OAuthScope[];
 }
 
 export interface OAuthAccessPrincipal extends OAuthSecretRecord {
-  scopes: readonly ApiTokenScope[];
+  scopes: readonly OAuthScope[];
   revokedAt: Date | null;
   actor: Actor;
   user: { id: string; email: string; name: string; emailVerified: boolean };
+}
+
+export interface OAuthDeviceRecord extends Omit<OAuthSecretRecord, 'grant'> {
+  client: OAuthClient;
+  scopes: readonly OAuthScope[];
+  resource: OAuthResource;
+  intervalSeconds: number;
+  grant: OAuthGrantRecord | null;
+  deniedAt: Date | null;
+  consumedAt: Date | null;
 }
 
 export interface NewOAuthSecret {
@@ -61,15 +72,25 @@ export interface NewOAuthSecret {
   expiresAt: Date;
 }
 
+interface NewOAuthDeviceCode extends NewOAuthSecret {
+  clientId: string;
+  userCodeDigest: string;
+  scopes: readonly OAuthScope[];
+  resource: OAuthResource;
+  intervalSeconds: number;
+}
+
+type NewGrant = Omit<OAuthGrantRecord, 'revokedAt'>;
+
 interface NewOAuthGrant {
-  grant: Omit<OAuthGrantRecord, 'revokedAt'>;
+  grant: NewGrant;
   code: NewOAuthSecret & { redirectUri: string; codeChallenge: string };
 }
 
 interface OAuthTokenPair {
   grantId: string;
-  access: NewOAuthSecret & { scopes: readonly ApiTokenScope[] };
-  refresh: NewOAuthSecret & { scopes: readonly ApiTokenScope[] };
+  access: NewOAuthSecret & { scopes: readonly OAuthScope[] };
+  refresh: (NewOAuthSecret & { scopes: readonly OAuthScope[] }) | null;
 }
 
 export interface OAuthRepository {
@@ -83,15 +104,32 @@ export interface OAuthRepository {
   issueTokens(pair: OAuthTokenPair): Promise<boolean>;
   revokeGrant(grantId: string, now: Date, reason: string): Promise<void>;
   revokeAccessToken(id: string, now: Date): Promise<void>;
+  createDeviceCode(code: NewOAuthDeviceCode): Promise<boolean>;
+  findDeviceCode(selector: string): Promise<OAuthDeviceRecord | null>;
+  findPendingDeviceCode(userCodeDigest: string, now: Date): Promise<OAuthDeviceRecord | null>;
+  pollDeviceCode(id: string, now: Date): Promise<{ tooFast: boolean }>;
+  approveDeviceCode(id: string, grant: NewGrant, now: Date): Promise<boolean>;
+  denyDeviceCode(id: string, now: Date): Promise<boolean>;
+  consumeDeviceCode(id: string, now: Date): Promise<boolean>;
 }
 
 export interface OAuthCrypto {
   readonly currentPepperVersion: number;
   newSelector(): string;
   newSecret(): string;
+  newUserCode(): string;
   digest(kind: OAuthSecretKind, pepperVersion: number, selector: string, secret: string): string | null;
   equals(left: string, right: string): boolean;
   s256(verifier: string): string;
+}
+
+export interface RateLimitRule {
+  windowSeconds: number;
+  max: number;
+}
+
+export interface RateLimiter {
+  hit(key: string, rule: RateLimitRule, now: Date): Promise<{ allowed: boolean; retryAfterSeconds: number }>;
 }
 
 export interface OAuthSettings {

@@ -1,19 +1,27 @@
-import { API_TOKEN_SCOPES, apiTokenScopeSchema, err, forbidden, ok, unavailable, type ApiTokenScope, type AppError, type Result } from '@taskoid/domain';
+import {
+  appError, err, forbidden, OAUTH_SCOPES, oauthScopeSchema, ok, PAT_ISSUE_SCOPE, unavailable, type AppError, type OAuthScope, type Result,
+} from '@taskoid/domain';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import type {
-  NewOAuthSecret, OAuthClient, OAuthCrypto, OAuthGrantRecord, OAuthRepository, OAuthResource, OAuthSecretKind, OAuthSecretRecord, OAuthSettings,
+  NewOAuthSecret, OAuthAccessPrincipal, OAuthClient, OAuthCrypto, OAuthDeviceRecord, OAuthGrantRecord, OAuthRepository, OAuthResource, OAuthSecretKind,
+  OAuthSettings,
 } from '../oauth-port.js';
 import type { AuthenticatedUser, Clock, IdGenerator } from '../ports.js';
 
 const OAUTH_CODE_TTL_SECONDS = 60;
 const OAUTH_ACCESS_TTL_SECONDS = 600;
 const OAUTH_REFRESH_TTL_SECONDS = 30 * 86_400;
-const OAUTH_GRANT_MAX_SECONDS = 90 * 86_400;
+export const OAUTH_GRANT_MAX_SECONDS = 90 * 86_400;
+const DEVICE_CODE_TTL_SECONDS = 600;
+const DEVICE_POLL_INTERVAL_SECONDS = 5;
+const DEVICE_GRANT_TYPE = 'urn:ietf:params:oauth:grant-type:device_code';
+export const OAUTH_DEVICE_PATH = '/oauth/device';
 
 type OAuthErrorCode =
   | 'invalid_request' | 'invalid_client' | 'invalid_grant' | 'unauthorized_client' | 'unsupported_grant_type'
-  | 'invalid_scope' | 'invalid_target' | 'unsupported_response_type' | 'access_denied';
+  | 'invalid_scope' | 'invalid_target' | 'unsupported_response_type' | 'access_denied'
+  | 'authorization_pending' | 'slow_down' | 'expired_token';
 
 export interface OAuthError { error: OAuthErrorCode; description: string }
 
@@ -29,7 +37,7 @@ export interface AuthorizationRequest {
   redirectUri: string;
   state: string;
   codeChallenge: string;
-  scopes: readonly ApiTokenScope[];
+  scopes: readonly OAuthScope[];
   resource: OAuthResource;
 }
 
@@ -42,12 +50,23 @@ export interface OAuthTokenResponse {
   access_token: string;
   token_type: 'Bearer';
   expires_in: number;
-  refresh_token: string;
+  refresh_token?: string;
   scope: string;
 }
 
-const SECRET_PREFIX = { code: 'tkac', refresh: 'tkrt', access: 'tkat' } as const satisfies Record<OAuthSecretKind, string>;
-const SECRET_PATTERN = /^(tkac|tkrt|tkat)_([0-9a-f]{24})_([A-Za-z0-9_-]{43})$/;
+export interface DeviceAuthorizationResponse {
+  device_code: string;
+  user_code: string;
+  verification_uri: string;
+  verification_uri_complete: string;
+  expires_in: number;
+  interval: number;
+}
+
+type TokenKind = Exclude<OAuthSecretKind, 'user_code'>;
+const SECRET_PREFIX = { code: 'tkac', refresh: 'tkrt', access: 'tkat', device: 'tkdc' } as const satisfies Record<TokenKind, string>;
+const SECRET_PATTERN = /^(tkac|tkrt|tkat|tkdc)_([0-9a-f]{24})_([A-Za-z0-9_-]{43})$/;
+const USER_CODE_PATTERN = /^[BCDFGHJKLMNPQRSTVWXZ]{8}$/;
 const CHALLENGE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const VERIFIER_PATTERN = /^[A-Za-z0-9._~-]{43,128}$/;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '[::1]']);
@@ -98,12 +117,15 @@ const authorizationRedirect = (redirectUri: string, issuer: string, fields: Reco
   return target.href;
 };
 
-const parseScopes = (raw: string | undefined, allowed: readonly ApiTokenScope[]): ApiTokenScope[] | null => {
+const parseScopes = (raw: string | undefined, allowed: readonly OAuthScope[]): OAuthScope[] | null => {
   if (raw === undefined) return null;
   const requested = [...new Set(raw.split(' ').filter((scope) => scope !== ''))];
-  const scopes = requested.map((scope) => apiTokenScopeSchema.safeParse(scope)).flatMap((parsed) => (parsed.success ? [parsed.data] : []));
+  const scopes = requested.map((scope) => oauthScopeSchema.safeParse(scope)).flatMap((parsed) => (parsed.success ? [parsed.data] : []));
   return scopes.length === 0 || scopes.length !== requested.length || scopes.some((scope) => !allowed.includes(scope)) ? null : scopes;
 };
+
+const scopesFitResource = (scopes: readonly OAuthScope[], resource: OAuthResource): boolean =>
+  resource === 'api' || !scopes.includes(PAT_ISSUE_SCOPE);
 
 const activeClient = async (clientId: string | undefined, deps: Pick<OAuthDeps, 'oauth'>): Promise<OAuthClient | null> => {
   if (clientId === undefined) return null;
@@ -141,17 +163,18 @@ export const validateAuthorizationRequest = async (
   if (resourceUri === undefined) return fail('invalid_target', 'A resource indicator is required');
   const resource = resourceOf(settings.issuer, resourceUri);
   if (resource === null || !client.resources.includes(resource)) return fail('invalid_target', 'The resource is not served by this authorization server');
+  if (!scopesFitResource(scopes, resource)) return fail('invalid_scope', 'The pat:issue scope is only granted for the API resource');
   return { kind: 'valid', request: { client, redirectUri, state, codeChallenge, scopes, resource } };
 };
 
-const formatSecret = (kind: OAuthSecretKind, selector: string, secret: string): string => `${SECRET_PREFIX[kind]}_${selector}_${secret}`;
+const formatSecret = (kind: TokenKind, selector: string, secret: string): string => `${SECRET_PREFIX[kind]}_${selector}_${secret}`;
 
-const parseSecret = (kind: OAuthSecretKind, raw: string | undefined): { selector: string; secret: string } | null => {
+const parseSecret = (kind: TokenKind, raw: string | undefined): { selector: string; secret: string } | null => {
   const match = raw === undefined ? null : SECRET_PATTERN.exec(raw);
   return match?.[1] === SECRET_PREFIX[kind] && match[2] !== undefined && match[3] !== undefined ? { selector: match[2], secret: match[3] } : null;
 };
 
-const mint = (crypto: OAuthCrypto, kind: OAuthSecretKind, id: string, createdAt: Date, ttlMs: number) => {
+const mint = (crypto: OAuthCrypto, kind: TokenKind, id: string, createdAt: Date, ttlMs: number) => {
   const selector = crypto.newSelector();
   const secret = crypto.newSecret();
   const secretDigest = crypto.digest(kind, crypto.currentPepperVersion, selector, secret);
@@ -162,7 +185,7 @@ const mint = (crypto: OAuthCrypto, kind: OAuthSecretKind, id: string, createdAt:
   return { record, raw: formatSecret(kind, selector, secret) };
 };
 
-const verified = <T extends OAuthSecretRecord>(crypto: OAuthCrypto, kind: OAuthSecretKind, secret: string, row: T | null, selector: string): T | null => {
+const verified = <T extends { pepperVersion: number; secretDigest: string }>(crypto: OAuthCrypto, kind: TokenKind, secret: string, row: T | null, selector: string): T | null => {
   if (row === null) {
     crypto.equals(DUMMY_DIGEST, crypto.digest(kind, crypto.currentPepperVersion, selector, secret) ?? DUMMY_DIGEST);
     return null;
@@ -220,19 +243,20 @@ const resourceMatches = (params: ReadonlyMap<string, string>, grant: OAuthGrantR
 
 const issuePair = async (
   grant: OAuthGrantRecord,
-  scopes: readonly ApiTokenScope[],
+  scopes: readonly OAuthScope[],
   now: Date,
   settings: OAuthSettings,
   deps: OAuthDeps,
 ): Promise<Result<OAuthTokenResponse, OAuthError>> => {
   const access = mint(settings.crypto, 'access', deps.ids.nextId(), now, OAUTH_ACCESS_TTL_SECONDS * 1000);
   const refreshTtlMs = Math.min(OAUTH_REFRESH_TTL_SECONDS * 1000, grant.createdAt.getTime() + OAUTH_GRANT_MAX_SECONDS * 1000 - now.getTime());
-  const refresh = mint(settings.crypto, 'refresh', deps.ids.nextId(), now, refreshTtlMs);
+  const refresh = grant.scopes.includes(PAT_ISSUE_SCOPE) ? null : mint(settings.crypto, 'refresh', deps.ids.nextId(), now, refreshTtlMs);
   const issued = await deps.oauth.issueTokens({
-    grantId: grant.id, access: { ...access.record, scopes }, refresh: { ...refresh.record, scopes },
+    grantId: grant.id, access: { ...access.record, scopes }, refresh: refresh === null ? null : { ...refresh.record, scopes },
   });
   if (!issued) return err(oauthError('invalid_grant', 'The grant has been revoked'));
-  return ok({ access_token: access.raw, token_type: 'Bearer', expires_in: OAUTH_ACCESS_TTL_SECONDS, refresh_token: refresh.raw, scope: scopes.join(' ') });
+  const response: OAuthTokenResponse = { access_token: access.raw, token_type: 'Bearer', expires_in: OAUTH_ACCESS_TTL_SECONDS, scope: scopes.join(' ') };
+  return ok(refresh === null ? response : { ...response, refresh_token: refresh.raw });
 };
 
 const exchangeCode = async (
@@ -283,6 +307,35 @@ const exchangeRefresh = async (
   return issuePair(token.grant, scopes, now, settings, deps);
 };
 
+const exchangeDeviceCode = async (
+  params: ReadonlyMap<string, string>,
+  client: OAuthClient,
+  settings: OAuthSettings,
+  deps: OAuthDeps,
+): Promise<Result<OAuthTokenResponse, OAuthError>> => {
+  const invalid = err(oauthError('invalid_grant', 'The device code is invalid or already used'));
+  const parts = parseSecret('device', params.get('device_code'));
+  if (parts === null) return invalid;
+  const device = verified(settings.crypto, 'device', parts.secret, await deps.oauth.findDeviceCode(parts.selector), parts.selector);
+  if (device === null || device.client.id !== client.id) return invalid;
+  const now = new Date(deps.clock.nowIso());
+  if (device.consumedAt !== null) {
+    if (device.grant !== null) await deps.oauth.revokeGrant(device.grant.id, now, 'device_code_replay');
+    return invalid;
+  }
+  if (device.expiresAt <= now) return err(oauthError('expired_token', 'The device code has expired'));
+  if (device.deniedAt !== null) return err(oauthError('access_denied', 'The resource owner denied the request'));
+  if ((await deps.oauth.pollDeviceCode(device.id, now)).tooFast) return err(oauthError('slow_down', 'Polling faster than the interval'));
+  if (device.grant === null) return err(oauthError('authorization_pending', 'The resource owner has not approved the request yet'));
+  if (!(await deps.oauth.consumeDeviceCode(device.id, now))) {
+    await deps.oauth.revokeGrant(device.grant.id, now, 'device_code_replay');
+    return invalid;
+  }
+  if (!grantLive(device.grant, client, now)) return invalid;
+  if (!resourceMatches(params, device.grant, settings.issuer)) return err(oauthError('invalid_target', 'The resource does not match the authorization'));
+  return issuePair(device.grant, device.grant.scopes, now, settings, deps);
+};
+
 export const exchangeOAuthToken = async (
   entries: Iterable<[string, string]>,
   authorization: string | null,
@@ -297,7 +350,9 @@ export const exchangeOAuthToken = async (
   const grantType = read.value.get('grant_type');
   if (grantType === 'authorization_code') return exchangeCode(read.value, client.value, settings, deps);
   if (grantType === 'refresh_token') return exchangeRefresh(read.value, client.value, settings, deps);
-  return err(oauthError('unsupported_grant_type', 'Only authorization_code and refresh_token grants are supported'));
+  if (grantType === DEVICE_GRANT_TYPE && client.value.deviceGrant) return exchangeDeviceCode(read.value, client.value, settings, deps);
+  if (grantType === DEVICE_GRANT_TYPE) return err(oauthError('unauthorized_client', 'This client may not use the device authorization grant'));
+  return err(oauthError('unsupported_grant_type', 'Only authorization_code, refresh_token and device_code grants are supported'));
 };
 
 export const revokeOAuthToken = async (
@@ -328,16 +383,24 @@ export const revokeOAuthToken = async (
   return ok(null);
 };
 
-export const authenticateOAuthAccessToken = async (
+export const findLiveOAuthAccessToken = async (
   raw: string,
   deps: Pick<OAuthDeps, 'oauth' | 'oauthSettings' | 'clock'>,
-): Promise<AuthenticatedUser | null> => {
+): Promise<OAuthAccessPrincipal | null> => {
   const settings = deps.oauthSettings;
   const parts = parseSecret('access', raw);
   if (settings === null || parts === null) return null;
   const row = verified(settings.crypto, 'access', parts.secret, await deps.oauth.findAccessPrincipal(parts.selector), parts.selector);
   const now = new Date(deps.clock.nowIso());
-  if (row === null || row.revokedAt !== null || row.grant.revokedAt !== null || row.expiresAt <= now || row.actor.disabledAt !== null) return null;
+  return row === null || row.revokedAt !== null || row.grant.revokedAt !== null || row.expiresAt <= now || row.actor.disabledAt !== null ? null : row;
+};
+
+export const authenticateOAuthAccessToken = async (
+  raw: string,
+  deps: Pick<OAuthDeps, 'oauth' | 'oauthSettings' | 'clock'>,
+): Promise<AuthenticatedUser | null> => {
+  const row = await findLiveOAuthAccessToken(raw, deps);
+  if (row === null) return null;
   return {
     userId: row.user.id,
     email: row.user.email,
@@ -359,20 +422,120 @@ export const oauthAuthorizationServerMetadata = (settings: OAuthSettings) => ({
   authorization_endpoint: `${settings.issuer}/oauth/authorize`,
   token_endpoint: `${settings.issuer}/oauth/token`,
   revocation_endpoint: `${settings.issuer}/oauth/revoke`,
+  device_authorization_endpoint: `${settings.issuer}/oauth/device_authorization`,
   response_types_supported: ['code'],
   response_modes_supported: ['query'],
-  grant_types_supported: ['authorization_code', 'refresh_token'],
+  grant_types_supported: ['authorization_code', 'refresh_token', DEVICE_GRANT_TYPE],
   code_challenge_methods_supported: ['S256'],
   token_endpoint_auth_methods_supported: ['none'],
   revocation_endpoint_auth_methods_supported: ['none'],
-  scopes_supported: [...API_TOKEN_SCOPES],
+  scopes_supported: [...OAUTH_SCOPES],
   authorization_response_iss_parameter_supported: true,
 });
 
 export const oauthProtectedResourceMetadata = (settings: OAuthSettings, resource: OAuthResource) => ({
   resource: oauthResourceUri(settings.issuer, resource),
   authorization_servers: [settings.issuer],
-  scopes_supported: [...API_TOKEN_SCOPES],
+  scopes_supported: resource === 'api' ? [...OAUTH_SCOPES] : OAUTH_SCOPES.filter((scope) => scope !== PAT_ISSUE_SCOPE),
   bearer_methods_supported: ['header'],
   resource_name: resource === 'api' ? 'Taskoid API' : 'Taskoid MCP',
 });
+
+const normalizeUserCode = (raw: string | undefined): string | null => {
+  const normalized = raw?.toUpperCase().replaceAll(/[\s-]/g, '') ?? '';
+  return USER_CODE_PATTERN.test(normalized) ? normalized : null;
+};
+
+const userCodeDigest = (crypto: OAuthCrypto, normalized: string): string => {
+  const digest = crypto.digest('user_code', crypto.currentPepperVersion, 'device', normalized);
+  if (digest === null) throw new Error('The current token pepper is missing');
+  return digest;
+};
+
+const formatUserCode = (normalized: string): string => `${normalized.slice(0, 4)}-${normalized.slice(4)}`;
+
+const USER_CODE_ATTEMPTS = 3;
+
+const storeDeviceCode = async (
+  record: NewOAuthSecret,
+  client: OAuthClient,
+  scopes: readonly OAuthScope[],
+  resource: OAuthResource,
+  settings: OAuthSettings,
+  deps: OAuthDeps,
+): Promise<string | null> => {
+  for (let attempt = 0; attempt < USER_CODE_ATTEMPTS; attempt += 1) {
+    const userCode = settings.crypto.newUserCode();
+    const stored = await deps.oauth.createDeviceCode({
+      ...record, clientId: client.id, userCodeDigest: userCodeDigest(settings.crypto, userCode), scopes, resource,
+      intervalSeconds: DEVICE_POLL_INTERVAL_SECONDS,
+    });
+    if (stored) return userCode;
+  }
+  return null;
+};
+
+export const startDeviceAuthorization = async (
+  entries: Iterable<[string, string]>,
+  authorization: string | null,
+  deps: OAuthDeps,
+): Promise<Result<DeviceAuthorizationResponse, OAuthError>> => {
+  const settings = deps.oauthSettings;
+  if (settings === null) return err(oauthError('invalid_request', 'The OAuth server is not enabled'));
+  const read = readOAuthParams(entries);
+  if (!read.ok) return read;
+  const client = await publicClient(read.value, authorization, deps);
+  if (!client.ok) return client;
+  if (!client.value.deviceGrant) return err(oauthError('unauthorized_client', 'This client may not use the device authorization grant'));
+  const scopes = parseScopes(read.value.get('scope'), client.value.scopes);
+  if (scopes === null) return err(oauthError('invalid_scope', 'The requested scope is unknown or not allowed for this client'));
+  const resourceUri = read.value.get('resource');
+  const resource = resourceUri === undefined ? null : resourceOf(settings.issuer, resourceUri);
+  if (resource === null || !client.value.resources.includes(resource)) return err(oauthError('invalid_target', 'A resource served by this authorization server is required'));
+  if (!scopesFitResource(scopes, resource)) return err(oauthError('invalid_scope', 'The pat:issue scope is only granted for the API resource'));
+  const now = new Date(deps.clock.nowIso());
+  const device = mint(settings.crypto, 'device', deps.ids.nextId(), now, DEVICE_CODE_TTL_SECONDS * 1000);
+  const userCode = await storeDeviceCode(device.record, client.value, scopes, resource, settings, deps);
+  if (userCode === null) return err(oauthError('invalid_request', 'Could not allocate a user code, try again'));
+  const verificationUri = `${settings.issuer}${OAUTH_DEVICE_PATH}`;
+  return ok({
+    device_code: device.raw,
+    user_code: formatUserCode(userCode),
+    verification_uri: verificationUri,
+    verification_uri_complete: `${verificationUri}?user_code=${formatUserCode(userCode)}`,
+    expires_in: DEVICE_CODE_TTL_SECONDS,
+    interval: DEVICE_POLL_INTERVAL_SECONDS,
+  });
+};
+
+export const findPendingDeviceAuthorization = async (
+  rawUserCode: string | undefined,
+  deps: Pick<OAuthDeps, 'oauth' | 'oauthSettings' | 'clock'>,
+): Promise<{ device: OAuthDeviceRecord; userCode: string } | null> => {
+  const settings = deps.oauthSettings;
+  const normalized = normalizeUserCode(rawUserCode);
+  if (settings === null || normalized === null) return null;
+  const device = await deps.oauth.findPendingDeviceCode(userCodeDigest(settings.crypto, normalized), new Date(deps.clock.nowIso()));
+  return device === null || device.client.disabledAt !== null || !device.client.deviceGrant ? null : { device, userCode: formatUserCode(normalized) };
+};
+
+export const approveDeviceAuthorization = async (
+  ctx: Ctx,
+  device: OAuthDeviceRecord,
+  deps: OAuthDeps,
+): Promise<Result<null, AppError>> => {
+  const tenant = authorizeTenant(ctx, 'token:manage');
+  if (!tenant.ok) return tenant;
+  if (deps.oauthSettings === null) return err(unavailable('The OAuth server is not enabled on this instance'));
+  const actor = ctx.identity.actor;
+  if (actor === undefined || actor === null || actor.kind !== 'human') return err(forbidden('Authorizing a device requires a human session'));
+  const now = new Date(deps.clock.nowIso());
+  const approved = await deps.oauth.approveDeviceCode(device.id, {
+    id: deps.ids.nextId(), clientId: device.client.id, tenantId: tenant.value, userId: ctx.identity.userId, actorId: actor.id,
+    scopes: device.scopes, resource: device.resource, createdAt: now,
+  }, now);
+  return approved ? ok(null) : err(appError('conflict', 'The device code is no longer pending'));
+};
+
+export const denyDeviceAuthorization = async (device: OAuthDeviceRecord, deps: Pick<OAuthDeps, 'oauth' | 'clock'>): Promise<boolean> =>
+  deps.oauth.denyDeviceCode(device.id, new Date(deps.clock.nowIso()));

@@ -3,8 +3,10 @@ import type { z } from 'zod';
 import { API_ROUTES } from '@taskoid/contract';
 import { err, ok, validation, type Identity } from '@taskoid/domain';
 import { createApiToken, listApiTokens, revokeApiToken, rotateApiToken } from '#core/usecases/api-tokens.js';
+import { selfIssueApiToken } from '#core/usecases/self-issue-token.js';
+import { bearerApiToken } from './api-token-auth.js';
 import type { AppDeps } from './composition.js';
-import { respond } from './respond.js';
+import { requestContext, respond } from './respond.js';
 
 type App = Hono<{ Variables: { identity: Identity; sessionId: string | null } }>;
 
@@ -22,7 +24,7 @@ const readBody = async <T>(request: Request, schema: z.ZodType<T>): Promise<{ ok
 
 export const registerApiTokenRoutes = (app: App, deps: AppDeps) => {
   const ctx = (identity: Identity) => ({ identity, tenantCreationMode: deps.tenantCreationMode });
-  const { tokens, tokenCreate, tokenRotate, tokenRevoke } = API_ROUTES;
+  const { tokens, tokenCreate, tokenRotate, tokenRevoke, tokenSelfIssue } = API_ROUTES;
 
   app.get(tokens.path, async (c) => {
     const result = await listApiTokens(ctx(c.get('identity')), deps);
@@ -48,5 +50,12 @@ export const registerApiTokenRoutes = (app: App, deps: AppDeps) => {
     if (!input.ok) return respond(c.req, err(validation('Invalid token revocation payload')));
     const result = await revokeApiToken(ctx(c.get('identity')), c.req.param('id'), input.value, deps);
     return respond(c.req, result.ok ? ok(tokenRevoke.contract.output.parse(result.value)) : result);
+  });
+
+  app.post(tokenSelfIssue.path, async (c) => {
+    const input = await readBody(c.req.raw, tokenSelfIssue.contract.input);
+    if (!input.ok) return respond(c.req, err(validation('Invalid token payload')));
+    const result = await selfIssueApiToken(ctx(c.get('identity')), { accessToken: bearerApiToken(c.req.raw.headers), requestId: requestContext(c.req).requestId }, input.value, deps);
+    return respond(c.req, result.ok ? ok(tokenSelfIssue.contract.output.parse(result.value)) : result);
   });
 };

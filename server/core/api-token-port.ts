@@ -56,6 +56,13 @@ interface ApiTokenRotation {
   now: Date;
 }
 
+export interface ApiTokenSelfIssue {
+  grantId: string;
+  accessTokenId: string;
+  token: NewApiToken & { actor: { kind: 'existing'; actorId: string } };
+  audit: { id: string; entityId: string; requestId: string; changes: readonly { field: string; before: unknown; after: unknown }[] };
+}
+
 export interface ApiTokenRepository {
   findPrincipal(selector: string): Promise<ApiTokenPrincipalRow | null>;
   listForUser(tenantId: string, userId: string): Promise<ApiTokenRecord[]>;
@@ -65,6 +72,7 @@ export interface ApiTokenRepository {
   rotate(rotation: ApiTokenRotation): Promise<Result<ApiTokenRecord, AppError>>;
   revoke(tenantId: string, userId: string, id: string, now: Date, reason: string): Promise<ApiTokenRecord | null>;
   touch(id: string, now: Date, staleBefore: Date): Promise<void>;
+  selfIssue(issue: ApiTokenSelfIssue): Promise<Result<ApiTokenRecord, AppError>>;
 }
 
 export interface ApiTokenCrypto {

@@ -246,6 +246,13 @@
       "when": 1797667748584,
       "tag": "0034_oauth_server",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797672319917,
+      "tag": "0035_oauth_device_codes",
+      "breakpoints": true
     }
   ]
 }

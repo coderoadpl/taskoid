@@ -5,8 +5,9 @@ import {
   OAUTH_TEST_ISSUER, OAUTH_TEST_TENANT, OAUTH_TEST_USER, createOAuthFixture, fakeOAuthCrypto, oauthTestActor, oauthTestClient,
 } from '../testing/oauth.js';
 import {
-  approveOAuthAuthorization, authenticateOAuthAccessToken, deniedAuthorizationLocation, exchangeOAuthToken, oauthAuthorizationServerMetadata,
-  oauthProtectedResourceMetadata, redirectUriAllowed, revokeOAuthToken, validateAuthorizationRequest, type AuthorizationRequest,
+  approveDeviceAuthorization, approveOAuthAuthorization, authenticateOAuthAccessToken, deniedAuthorizationLocation, denyDeviceAuthorization,
+  exchangeOAuthToken, findLiveOAuthAccessToken, findPendingDeviceAuthorization, oauthAuthorizationServerMetadata, oauthProtectedResourceMetadata,
+  redirectUriAllowed, revokeOAuthToken, startDeviceAuthorization, validateAuthorizationRequest, type AuthorizationRequest,
 } from './oauth-server.js';
 
 const VERIFIER = 'v'.repeat(43) + '-verifier._~';
@@ -51,8 +52,8 @@ const exchanged = async (overrides: Record<string, string | null> = {}) => {
   return { ...setupResult, tokens: tokens.value };
 };
 
-const refreshParams = (refreshToken: string, overrides: Record<string, string> = {}): [string, string][] =>
-  Object.entries({ grant_type: 'refresh_token', client_id: 'taskoid-cli', refresh_token: refreshToken, ...overrides });
+const refreshParams = (refreshToken: string | undefined, overrides: Record<string, string> = {}): [string, string][] =>
+  Object.entries({ grant_type: 'refresh_token', client_id: 'taskoid-cli', refresh_token: refreshToken ?? '', ...overrides });
 
 describe('validateAuthorizationRequest', () => {
   const validate = async (overrides: Record<string, string | null>, extra: [string, string][] = []) => {
@@ -327,7 +328,7 @@ describe('exchangeOAuthToken: refresh_token', () => {
 describe('revokeOAuthToken', () => {
   it('revokes the grant family through its refresh token', async () => {
     const result = await exchanged();
-    expect((await revokeOAuthToken([['client_id', 'taskoid-cli'], ['token', result.tokens.refresh_token]], null, result.deps)).ok).toBe(true);
+    expect((await revokeOAuthToken([['client_id', 'taskoid-cli'], ['token', result.tokens.refresh_token ?? '']], null, result.deps)).ok).toBe(true);
     expect(await authenticateOAuthAccessToken(result.tokens.access_token, result.deps)).toBeNull();
   });
 
@@ -342,7 +343,7 @@ describe('revokeOAuthToken', () => {
   it('ignores tokens of another client or unknown tokens and validates the request', async () => {
     const result = await exchanged();
     expect((await revokeOAuthToken([['client_id', 'other-app'], ['token', result.tokens.access_token]], null, result.deps)).ok).toBe(true);
-    expect((await revokeOAuthToken([['client_id', 'other-app'], ['token', result.tokens.refresh_token]], null, result.deps)).ok).toBe(true);
+    expect((await revokeOAuthToken([['client_id', 'other-app'], ['token', result.tokens.refresh_token ?? '']], null, result.deps)).ok).toBe(true);
     expect(await authenticateOAuthAccessToken(result.tokens.access_token, result.deps)).not.toBeNull();
     expect((await revokeOAuthToken([['client_id', 'taskoid-cli'], ['token', 'garbage']], null, result.deps)).ok).toBe(true);
     const missing = await revokeOAuthToken([['client_id', 'taskoid-cli']], null, result.deps);
@@ -386,8 +387,174 @@ describe('metadata', () => {
       token_endpoint: `${OAUTH_TEST_ISSUER}/oauth/token`,
       code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'],
+      device_authorization_endpoint: `${OAUTH_TEST_ISSUER}/oauth/device_authorization`,
     });
+    expect(oauthAuthorizationServerMetadata(settings).grant_types_supported).toContain('urn:ietf:params:oauth:grant-type:device_code');
+    expect(oauthAuthorizationServerMetadata(settings).scopes_supported).toContain('pat:issue');
+    expect(oauthProtectedResourceMetadata(settings, 'mcp').scopes_supported).not.toContain('pat:issue');
     expect(oauthProtectedResourceMetadata(settings, 'api').resource).toBe(OAUTH_TEST_ISSUER);
     expect(oauthProtectedResourceMetadata(settings, 'mcp')).toMatchObject({ resource: `${OAUTH_TEST_ISSUER}/mcp`, resource_name: 'Taskoid MCP' });
+  });
+});
+
+const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
+
+const deviceParams = (overrides: Record<string, string | null> = {}): [string, string][] =>
+  Object.entries({ client_id: 'taskoid-cli', scope: 'tasks:read pat:issue', resource: OAUTH_TEST_ISSUER, ...overrides })
+    .flatMap(([name, value]) => (value === null ? [] : [[name, value]]));
+
+const devicePoll = (deviceCode: string, overrides: Record<string, string | null> = {}): [string, string][] =>
+  Object.entries({ grant_type: DEVICE_GRANT, client_id: 'taskoid-cli', device_code: deviceCode, ...overrides })
+    .flatMap(([name, value]) => (value === null ? [] : [[name, value]]));
+
+const startDevice = async (overrides: Record<string, string | null> = {}) => {
+  const fixture = createOAuthFixture();
+  const started = await startDeviceAuthorization(deviceParams(overrides), null, fixture.deps);
+  if (!started.ok) throw new Error(started.error.error);
+  return { ...fixture, started: started.value };
+};
+
+const approvedDevice = async (overrides: Record<string, string | null> = {}) => {
+  const result = await startDevice(overrides);
+  const pending = await findPendingDeviceAuthorization(result.started.user_code, result.deps);
+  if (pending === null) throw new Error('Expected a pending device code');
+  const approved = await approveDeviceAuthorization(ctxOf(), pending.device, result.deps);
+  if (!approved.ok) throw new Error(approved.error.message);
+  return { ...result, pending };
+};
+
+describe('startDeviceAuthorization (SEC-45)', () => {
+  it('returns RFC 8628 fields and stores only digests of both codes', async () => {
+    const { started, deviceCodes } = await startDevice();
+    expect(started).toMatchObject({
+      user_code: expect.stringMatching(/^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/),
+      verification_uri: `${OAUTH_TEST_ISSUER}/oauth/device`,
+      expires_in: 600,
+      interval: 5,
+    });
+    expect(started.device_code).toMatch(/^tkdc_[0-9a-f]{24}_[A-Za-z0-9_-]{43}$/);
+    expect(started.verification_uri_complete).toBe(`${OAUTH_TEST_ISSUER}/oauth/device?user_code=${started.user_code}`);
+    const [row] = [...deviceCodes.values()];
+    expect(row).toMatchObject({ scopes: ['tasks:read', 'pat:issue'], resource: 'api', intervalSeconds: 5 });
+    const stored = JSON.stringify(row);
+    expect(stored).not.toContain(started.device_code.slice(-43));
+    expect(stored).not.toContain(started.user_code.replace('-', ''));
+  });
+
+  it.each([
+    [{ client_id: 'other-app' }, 'unauthorized_client'],
+    [{ client_id: 'retired-app' }, 'invalid_client'],
+    [{ client_id: null }, 'invalid_client'],
+    [{ scope: 'tasks:read admin:everything' }, 'invalid_scope'],
+    [{ resource: null }, 'invalid_target'],
+    [{ resource: 'https://evil.example' }, 'invalid_target'],
+    [{ resource: `${OAUTH_TEST_ISSUER}/mcp` }, 'invalid_scope'],
+  ])('refuses %o', async (overrides, error) => {
+    const fixture = createOAuthFixture();
+    const result = await startDeviceAuthorization(deviceParams(overrides), null, fixture.deps);
+    expect(result).toMatchObject({ ok: false, error: { error } });
+  });
+
+  it('refuses a confidential client, a dormant server and an exhausted user code space', async () => {
+    const fixture = createOAuthFixture();
+    expect(await startDeviceAuthorization(deviceParams(), 'Basic abc', fixture.deps)).toMatchObject({ ok: false, error: { error: 'invalid_client' } });
+    expect(await startDeviceAuthorization(deviceParams(), null, { ...fixture.deps, oauthSettings: null })).toMatchObject({ ok: false });
+    const crowded = createOAuthFixture();
+    const sameCode = { ...crowded.deps, oauthSettings: { ...crowded.settings, crypto: { ...crowded.settings.crypto, newUserCode: () => 'BCDFGHJK' } } };
+    expect((await startDeviceAuthorization(deviceParams(), null, sameCode)).ok).toBe(true);
+    expect(await startDeviceAuthorization(deviceParams(), null, sameCode)).toMatchObject({ ok: false, error: { error: 'invalid_request' } });
+  });
+});
+
+describe('device verification (SEC-45)', () => {
+  it('finds a pending code from any spelling of the user code', async () => {
+    const { started, deps } = await startDevice();
+    const compact = started.user_code.replace('-', '');
+    expect(await findPendingDeviceAuthorization(` ${compact.toLowerCase().slice(0, 4)} ${compact.slice(4)} `, deps)).toMatchObject({ userCode: started.user_code });
+    expect(await findPendingDeviceAuthorization('BCDF-GHJA', deps)).toBeNull();
+    expect(await findPendingDeviceAuthorization(undefined, deps)).toBeNull();
+    expect(await findPendingDeviceAuthorization(started.user_code, { ...deps, oauthSettings: null })).toBeNull();
+  });
+
+  it('requires token management and a human actor to approve, and approves once', async () => {
+    const { started, deps } = await startDevice();
+    const pending = await findPendingDeviceAuthorization(started.user_code, deps);
+    if (pending === null) throw new Error('Expected a pending device code');
+    expect(await approveDeviceAuthorization(ctxOf({ memberId: null }), pending.device, deps)).toMatchObject({ ok: false });
+    expect(await approveDeviceAuthorization(ctxOf({ actor: { ...oauthTestActor, kind: 'agent' } }), pending.device, deps))
+      .toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(await approveDeviceAuthorization(ctxOf(), pending.device, deps)).toEqual({ ok: true, value: null });
+    expect(await approveDeviceAuthorization(ctxOf(), pending.device, deps)).toMatchObject({ ok: false, error: { code: 'conflict' } });
+    expect(await findPendingDeviceAuthorization(started.user_code, deps)).toBeNull();
+  });
+
+  it('expires the user code with the device code', async () => {
+    const { started, deps, setNow } = await startDevice();
+    setNow('2026-12-19T10:10:00.000Z');
+    expect(await findPendingDeviceAuthorization(started.user_code, deps)).toBeNull();
+  });
+});
+
+describe('exchangeOAuthToken: device_code (SEC-45)', () => {
+  it('answers authorization_pending, then slow_down when polled faster than the interval', async () => {
+    const { started, deps, setNow, deviceCodes } = await startDevice();
+    expect(await exchangeOAuthToken(devicePoll(started.device_code), null, deps)).toMatchObject({ ok: false, error: { error: 'authorization_pending' } });
+    setNow('2026-12-19T10:00:02.000Z');
+    expect(await exchangeOAuthToken(devicePoll(started.device_code), null, deps)).toMatchObject({ ok: false, error: { error: 'slow_down' } });
+    expect([...deviceCodes.values()][0]?.intervalSeconds).toBe(10);
+    setNow('2026-12-19T10:00:13.000Z');
+    expect(await exchangeOAuthToken(devicePoll(started.device_code), null, deps)).toMatchObject({ ok: false, error: { error: 'authorization_pending' } });
+  });
+
+  it('issues a scoped access token bound to the resource, without a refresh token for pat:issue', async () => {
+    const { started, deps } = await approvedDevice();
+    const result = await exchangeOAuthToken(devicePoll(started.device_code), null, deps);
+    if (!result.ok) throw new Error(result.error.error);
+    expect(result.value).toMatchObject({ token_type: 'Bearer', expires_in: 600, scope: 'tasks:read pat:issue' });
+    expect(result.value.refresh_token).toBeUndefined();
+    expect(await findLiveOAuthAccessToken(result.value.access_token, deps)).toMatchObject({ scopes: ['tasks:read', 'pat:issue'], grant: { resource: 'api' } });
+  });
+
+  it('issues a refresh token when pat:issue is not requested', async () => {
+    const { started, deps } = await approvedDevice({ scope: 'tasks:read', resource: `${OAUTH_TEST_ISSUER}/mcp` });
+    const result = await exchangeOAuthToken(devicePoll(started.device_code, { resource: `${OAUTH_TEST_ISSUER}/mcp` }), null, deps);
+    if (!result.ok) throw new Error(result.error.error);
+    expect(result.value.refresh_token).toMatch(/^tkrt_[0-9a-f]{24}_[A-Za-z0-9_-]{43}$/);
+    expect(await authenticateOAuthAccessToken(result.value.access_token, deps)).toMatchObject({ apiToken: { audience: 'mcp', scopes: ['tasks:read'] } });
+  });
+
+  it('fails closed on replay and revokes the issued grant', async () => {
+    const { started, deps } = await approvedDevice();
+    const first = await exchangeOAuthToken(devicePoll(started.device_code), null, deps);
+    if (!first.ok) throw new Error(first.error.error);
+    expect(await exchangeOAuthToken(devicePoll(started.device_code), null, deps)).toMatchObject({ ok: false, error: { error: 'invalid_grant' } });
+    expect(await findLiveOAuthAccessToken(first.value.access_token, deps)).toBeNull();
+  });
+
+  it('reports access_denied after a denial and expired_token after expiry', async () => {
+    const denied = await startDevice();
+    const pending = await findPendingDeviceAuthorization(denied.started.user_code, denied.deps);
+    if (pending === null) throw new Error('Expected a pending device code');
+    expect(await denyDeviceAuthorization(pending.device, denied.deps)).toBe(true);
+    expect(await denyDeviceAuthorization(pending.device, denied.deps)).toBe(false);
+    expect(await exchangeOAuthToken(devicePoll(denied.started.device_code), null, denied.deps)).toMatchObject({ ok: false, error: { error: 'access_denied' } });
+    const expired = await approvedDevice();
+    expired.setNow('2026-12-19T10:10:00.000Z');
+    expect(await exchangeOAuthToken(devicePoll(expired.started.device_code), null, expired.deps)).toMatchObject({ ok: false, error: { error: 'expired_token' } });
+  });
+
+  it.each([
+    [{ device_code: 'tkdc_bad' }, 'invalid_grant'],
+    [{ client_id: 'other-app' }, 'unauthorized_client'],
+    [{ resource: `${OAUTH_TEST_ISSUER}/mcp` }, 'invalid_target'],
+  ])('refuses %o', async (overrides, error) => {
+    const { started, deps } = await approvedDevice();
+    expect(await exchangeOAuthToken(devicePoll(started.device_code, overrides), null, deps)).toMatchObject({ ok: false, error: { error } });
+  });
+
+  it('refuses a forged secret behind a real selector', async () => {
+    const { started, deps } = await approvedDevice();
+    const forged = started.device_code.replace(/[A-Za-z0-9_-]{43}$/, 'f'.repeat(43));
+    expect(await exchangeOAuthToken(devicePoll(forged), null, deps)).toMatchObject({ ok: false, error: { error: 'invalid_grant' } });
   });
 });

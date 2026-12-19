@@ -112,6 +112,7 @@ const fixture = () => {
       if (row !== undefined) tokens.set(id, { ...row, lastUsedAt: at });
       return Promise.resolve();
     }),
+    selfIssue: () => Promise.resolve(err(appError('conflict', 'Not used'))),
   };
   const crypto = fakeCrypto();
   const deps: ApiTokenDeps = {
