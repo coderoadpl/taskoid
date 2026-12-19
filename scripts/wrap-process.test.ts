@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { buildCliBundle } from './cli-binary.js';
+import { RECORD_HOST_STALL } from './host-stall.js';
 
 const FINAL_FLUSH_MS = 5000;
 const START_SLACK_MS = 2500;
@@ -67,6 +68,29 @@ const SLOW_GIT_SCRIPT = [
   'if mkdir "$SLOW_GIT_MARKER" 2>/dev/null; then sleep 1.5; fi',
   'PATH="$SLOW_GIT_PATH" exec git "$@"',
 ].join('\n');
+
+const recordWrapClock = (file: string): string => `
+${RECORD_HOST_STALL}
+let agent = null;
+let agentExit = null;
+require('node:diagnostics_channel').subscribe('child_process', ({ process: child }) => {
+  if (agent !== null) return;
+  agent = child;
+  child.once('exit', () => { agentExit = { atMs: performance.now(), stalledMs: hostStall.stalledMs() }; });
+});
+process.on('exit', () => {
+  const exitedAtMs = performance.now();
+  require('node:fs').writeFileSync(${JSON.stringify(file)}, JSON.stringify({ agentExit, exitedAtMs, stalledMs: hostStall.stalledMs() }));
+});
+`;
+
+const REQUESTS_NEVER_TIME_OUT = `
+AbortSignal.timeout = () => new AbortController().signal;
+`;
+
+const wrapClockSchema = z.object({
+  agentExit: z.object({ atMs: z.number(), stalledMs: z.number() }).nullable(), exitedAtMs: z.number(), stalledMs: z.number(),
+});
 
 const sampleLog = (id: string): WorkLog => ({
   id, tenantId: 'acme', projectId: null, actorId: null, tokenId: null, installationId: null, agentKind: 'codex', provider: null,
@@ -131,33 +155,40 @@ afterAll(async () => {
   rmSync(work, { recursive: true, force: true });
 });
 
-interface WrapRun { code: number | null; stdout: string; stderr: string; elapsedMs: number; flushElapsedMs: number | null }
+interface WrapRun {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  elapsedMs: number;
+  flush: { wallMs: number; elapsedMs: number } | null;
+}
 
-interface SpawnTarget { origin: string; agentPath: string; lastEvent: string; lastEventCount: number; env?: Record<string, string> }
+interface SpawnTarget { origin: string; agentPath: string; prelude?: string; env?: Record<string, string> }
 
 const spawnWrap = (outboxDir: string, target: SpawnTarget): Promise<WrapRun> => new Promise((resolve) => {
   const home = join(work, 'home');
   const cwd = join(work, 'cwd');
   mkdirSync(home, { recursive: true });
   mkdirSync(cwd, { recursive: true });
-  const started = performance.now();
-  const child = spawn(process.execPath, [bundle, 'wrap', '--outbox-dir', outboxDir, '--', process.execPath, target.agentPath], {
+  const clockFile = `${outboxDir}-clock.json`;
+  const prelude = `${outboxDir}-prelude.cjs`;
+  writeFileSync(prelude, `${recordWrapClock(clockFile)}${target.prelude ?? ''}`);
+  const child = spawn(process.execPath, ['--require', prelude, bundle, 'wrap', '--outbox-dir', outboxDir, '--', process.execPath, target.agentPath], {
     cwd,
     env: { PATH: process.env['PATH'], HOME: home, TASKOID_ORIGIN: target.origin, TASKOID_WORKSPACE: 'acme', TMPDIR: tmpdir(), ...target.env },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   let stdout = '';
   let stderr = '';
-  let agentDoneAt: number | null = null;
-  child.stdout.on('data', (chunk: Buffer) => {
-    stdout += chunk.toString('utf8');
-    if (agentDoneAt === null && stdout.split(`"type":"${target.lastEvent}"`).length - 1 >= target.lastEventCount) agentDoneAt = performance.now();
-  });
+  child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
   child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
   child.stdin.end();
   child.on('close', (code) => {
-    const closedAt = performance.now();
-    resolve({ code, stdout, stderr, elapsedMs: closedAt - started, flushElapsedMs: agentDoneAt === null ? null : closedAt - agentDoneAt });
+    const { agentExit, exitedAtMs, stalledMs } = wrapClockSchema.parse(JSON.parse(readFileSync(clockFile, 'utf8')));
+    resolve({
+      code, stdout, stderr, elapsedMs: exitedAtMs - stalledMs,
+      flush: agentExit === null ? null : { wallMs: exitedAtMs - agentExit.atMs, elapsedMs: exitedAtMs - agentExit.atMs - (stalledMs - agentExit.stalledMs) },
+    });
   });
 });
 
@@ -169,7 +200,7 @@ const queuedEvents = (outboxDir: string): string[] => {
 describe('taskoid wrap as a spawned process', () => {
   it('exits with the agent exit code inside the final flush bound while the server never answers, keeping every event queued', async () => {
     const outboxDir = join(work, 'outbox');
-    const run = await spawnWrap(outboxDir, { origin: silentOrigin, agentPath: agent, lastEvent: 'turn.failed', lastEventCount: 1 });
+    const run = await spawnWrap(outboxDir, { origin: silentOrigin, agentPath: agent });
     expect(run.code, run.stderr).toBe(3);
     expect(run.stderr).toBe('');
     expect(run.stdout.split('\n').filter((line) => line !== '').map((line) => z.object({ type: z.string() }).loose().parse(JSON.parse(line)).type))
@@ -184,7 +215,7 @@ describe('taskoid wrap as a spawned process', () => {
     const marker = join(work, 'slow-git-answered');
     const realPath = process.env['PATH'] ?? '';
     const run = await spawnWrap(outboxDir, {
-      origin: silentOrigin, agentPath: agent, lastEvent: 'turn.failed', lastEventCount: 1,
+      origin: silentOrigin, agentPath: agent,
       env: { PATH: `${slowGitBin}${delimiter}${realPath}`, SLOW_GIT_PATH: realPath, SLOW_GIT_MARKER: marker },
     });
     expect(run.code, run.stderr).toBe(3);
@@ -195,12 +226,12 @@ describe('taskoid wrap as a spawned process', () => {
 
   it('stops flushing a slow server at the final flush bound after the agent is done, keeping the rest queued', async () => {
     const outboxDir = join(work, 'outbox-slow');
-    const run = await spawnWrap(outboxDir, { origin: slowOrigin, agentPath: slowAgent, lastEvent: 'turn.completed', lastEventCount: SLOW_TURNS });
+    const run = await spawnWrap(outboxDir, { origin: slowOrigin, agentPath: slowAgent, prelude: REQUESTS_NEVER_TIME_OUT });
     expect(run.code, run.stderr).toBe(3);
     expect(run.stderr).toBe('');
-    expect(run.flushElapsedMs).not.toBeNull();
-    expect(run.flushElapsedMs ?? 0).toBeGreaterThanOrEqual(FINAL_FLUSH_MS - 500);
-    expect(run.flushElapsedMs ?? Infinity).toBeLessThan(FINAL_FLUSH_MS + START_SLACK_MS);
+    expect(run.flush).not.toBeNull();
+    expect(run.flush?.wallMs ?? 0).toBeGreaterThanOrEqual(FINAL_FLUSH_MS - 500);
+    expect(run.flush?.elapsedMs ?? Infinity).toBeLessThan(FINAL_FLUSH_MS + START_SLACK_MS);
     const queued = queuedEvents(outboxDir);
     expect(slowEvents.length).toBeGreaterThan(0);
     expect(queued.length).toBeGreaterThan(0);
