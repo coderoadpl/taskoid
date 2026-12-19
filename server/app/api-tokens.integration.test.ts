@@ -522,4 +522,124 @@ describe('API token authorization boundaries', () => {
     expect(await (await call(owner, `/api/v1/tasks/${task.ref}/comments`, { bearer: cleared.secret })).text()).toContain('sensitive comment');
     expect(await taskOf(await call(owner, `/api/v1/tasks/${task.ref}`))).toMatchObject({ description: 'IBAN body' });
   });
+
+  it('redacts sensitive previews and audit changes and refuses sensitive comment writes without sensitive:read', async () => {
+    const owner = required(alice, 'alice');
+    const project = await projectId(owner, 'SPV');
+    const task = await addTask(owner, { title: 'Payroll', description: 'Salary body', blocked: true, blockedReason: 'Bank reason', projectId: project, externalRefs: [{ source: 'erp', id: 'pay-1' }] });
+    const commented = await call(owner, `/api/v1/tasks/${task.ref}/comments`, { method: 'POST', body: { body: 'payroll comment' } });
+    expect(commented.status).toBe(200);
+    const comment = z.object({ data: z.object({ comment: z.object({ id: z.string() }).loose() }) }).parse(await commented.json()).data.comment;
+    await pool.query("UPDATE projects SET sensitivity = 'sensitive' WHERE id = $1", [decodePublicId('prj', project)]);
+    const blind = await mint(owner, { name: 'Blind writer', projectAccess: { mode: 'all_including_future' },
+      scopes: ['tasks:read', 'tasks:update', 'audit:read', 'comments:read', 'comments:create', 'comments:update', 'comments:delete'] });
+    const cleared = await mint(owner, { name: 'Cleared writer', scopes: ['tasks:read', 'tasks:update', 'audit:read', 'sensitive:read'], projectAccess: { mode: 'all_including_future' } });
+    const edit = { description: 'New salary', blockedReason: 'New reason', externalRefs: [{ source: 'erp', id: 'pay-2' }] };
+    const secrets = ['Salary body', 'Bank reason', 'pay-1', 'New salary', 'New reason', 'pay-2'];
+    const patchPreview = (bearer: string) => call(owner, `/api/v1/tasks/${task.ref}?dryRun=true`, { method: 'PATCH', bearer, body: edit });
+    const bulkPreview = (bearer: string) => call(owner, '/api/v1/tasks/bulk?dryRun=true', { method: 'POST', bearer, body: { ops: [{ clientItemId: 'edit', op: 'update', id: task.ref, input: edit }] } });
+
+    for (const preview of [patchPreview, bulkPreview]) {
+      const hidden = await preview(blind.secret);
+      expect(hidden.status).toBe(200);
+      const text = await hidden.text();
+      expect(text).toContain('[sensitive]');
+      for (const secret of secrets) expect(text).not.toContain(secret);
+      for (const bearer of [cleared.secret, owner.session]) {
+        const seen = await (await preview(bearer)).text();
+        for (const secret of secrets) expect(seen).toContain(secret);
+      }
+    }
+
+    expect((await call(owner, `/api/v1/tasks/${task.ref}`, { method: 'PATCH', body: edit })).status).toBe(200);
+    const blindAudit = await auditEvents(owner, blind.secret);
+    const blindTask = blindAudit.filter((event) => event.entityId === task.id).map((event) => event.changes).join();
+    expect(blindTask).toContain('[sensitive]');
+    expect(blindTask).toContain('Payroll');
+    for (const secret of [...secrets, 'payroll comment']) expect(JSON.stringify(blindAudit)).not.toContain(secret);
+    for (const bearer of [cleared.secret, owner.session]) {
+      const seen = (await auditEvents(owner, bearer)).filter((event) => event.entityId === task.id).map((event) => event.changes).join();
+      for (const secret of secrets) expect(seen).toContain(secret);
+    }
+    const stored = await pool.query('SELECT changes::text AS changes FROM audit_events WHERE entity_id = $1', [task.id]);
+    const raw = stored.rows.map((row: unknown) => z.object({ changes: z.string() }).parse(row).changes).join();
+    for (const secret of secrets) expect(raw).toContain(secret);
+
+    const writes: [string, string, Record<string, unknown>][] = [
+      ['POST', `/api/v1/tasks/${task.ref}/comments`, { body: 'probe comment' }],
+      ['PATCH', `/api/v1/comments/${comment.id}`, { body: 'probe edit' }],
+      ['DELETE', `/api/v1/comments/${comment.id}`, {}],
+    ];
+    for (const query of ['', '?dryRun=true']) {
+      for (const [method, path, body] of writes) {
+        const refused = await call(owner, `${path}${query}`, { method, bearer: blind.secret, body });
+        expect(refused.status).toBe(403);
+        expect(await refused.text()).not.toContain('payroll comment');
+      }
+    }
+    const kept = await (await call(owner, `/api/v1/tasks/${task.ref}/comments`)).text();
+    expect(kept).toContain('payroll comment');
+    expect(kept).not.toContain('probe');
+  });
+
+  it('re-checks an idempotent replay against the current token projects and sensitivity without writing again', async () => {
+    const owner = required(alice, 'alice');
+    const inside = await projectId(owner, 'RIN');
+    const away = await projectId(owner, 'ROU');
+    const capture = await mint(owner, { name: 'Replay capture', scopes: ['tasks:create', 'tasks:read'], projectAccess: { mode: 'listed', projectIds: [inside] } });
+    const bulker = await mint(owner, { name: 'Replay bulk', scopes: ['tasks:create', 'tasks:read', 'tasks:update'], projectAccess: { mode: 'all_including_future' } });
+    const keyed = (bearer: string, key: string, path: string, body: unknown) => required(app, 'app').request(`${APP}${path}`, {
+      method: 'POST', body: JSON.stringify(body),
+      headers: { authorization: `Bearer ${bearer}`, 'x-tenant': owner.slug, origin: APP, 'content-type': 'application/json', 'Idempotency-Key': key },
+    });
+    const single = { title: 'Replayed single', description: 'replay body', projectId: inside, externalRefs: [{ source: 'erp', id: 'rep-1' }] };
+    const singleKey = randomUUID();
+    const first = await keyed(capture.secret, singleKey, '/api/v1/tasks', single);
+    expect(first.status).toBe(200);
+    const created = await taskOf(first);
+    const bulk = { ops: [{ clientItemId: 'a', op: 'create', input: { title: 'Replayed bulk', description: 'bulk body', projectId: inside } }] };
+    const bulkKey = randomUUID();
+    expect((await keyed(bulker.secret, bulkKey, '/api/v1/tasks/bulk', bulk)).status).toBe(200);
+    expect(await (await keyed(bulker.secret, bulkKey, '/api/v1/tasks/bulk', bulk)).text()).toContain('bulk body');
+
+    await pool.query("UPDATE projects SET sensitivity = 'sensitive' WHERE id = $1", [decodePublicId('prj', inside)]);
+    const redacted = await keyed(capture.secret, singleKey, '/api/v1/tasks', single);
+    expect(redacted.status).toBe(200);
+    expect(redacted.headers.get('Idempotent-Replayed')).toBe('true');
+    expect(await taskOf(redacted)).toMatchObject({ id: created.id, title: 'Replayed single', description: '[sensitive]', externalRefs: [] });
+    const bulkRedacted = await keyed(bulker.secret, bulkKey, '/api/v1/tasks/bulk', bulk);
+    expect(bulkRedacted.status).toBe(200);
+    expect(bulkRedacted.headers.get('Idempotent-Replayed')).toBe('true');
+    const bulkText = await bulkRedacted.text();
+    expect(bulkText).toContain('Replayed bulk');
+    expect(bulkText).toContain('[sensitive]');
+    expect(bulkText).not.toContain('bulk body');
+
+    expect((await call(owner, `/api/v1/tasks/${created.id}`, { method: 'PATCH', body: { projectId: away } })).status).toBe(200);
+    const gone = await keyed(capture.secret, singleKey, '/api/v1/tasks', single);
+    expect(gone.status).toBe(404);
+    expect(gone.headers.get('Idempotent-Replayed')).toBeNull();
+    expect(await gone.text()).not.toContain('replay body');
+    const count = await pool.query('SELECT count(*)::int AS n FROM tasks WHERE title = ANY($1)', [['Replayed single', 'Replayed bulk']]);
+    expect(count.rows).toEqual([{ n: 2 }]);
+  });
+
+  it('answers not found for a trashed external reference outside the token projects', async () => {
+    const owner = required(alice, 'alice');
+    const inside = await projectId(owner, 'TIN');
+    const outside = await projectId(owner, 'TOU');
+    const gone = await addTask(owner, { title: 'Trashed owner', projectId: outside, externalRefs: [{ source: 'erp', id: 'gone-1' }] });
+    expect((await call(owner, `/api/v1/tasks/${gone.id}`, { method: 'DELETE', body: {} })).status).toBe(200);
+    const capture = await mint(owner, { name: 'Trash probe', scopes: ['tasks:create', 'tasks:read'], projectAccess: { mode: 'listed', projectIds: [inside] } });
+    const probe = { title: 'Probe', projectId: inside, externalRefs: [{ source: 'erp', id: 'gone-1' }] };
+    for (const query of ['', '?dryRun=true']) {
+      const refused = await call(owner, `/api/v1/tasks${query}`, { method: 'POST', bearer: capture.secret, body: probe });
+      expect(refused.status).toBe(404);
+      expect(await refused.text()).not.toMatch(/external_ref_trashed|trash/u);
+    }
+    const ownerProbe = await call(owner, '/api/v1/tasks', { method: 'POST', body: probe });
+    expect(ownerProbe.status).toBe(409);
+    expect(await problemOf(ownerProbe)).toMatchObject({ code: 'conflict', details: { reason: 'external_ref_trashed' } });
+    expect((await pool.query("SELECT count(*)::int AS n FROM tasks WHERE title = 'Probe' AND project_id = $1", [decodePublicId('prj', inside)])).rows).toEqual([{ n: 0 }]);
+  });
 });

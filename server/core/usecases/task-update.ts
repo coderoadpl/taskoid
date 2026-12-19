@@ -2,13 +2,14 @@ import { allowsProject, appError, decodePublicId, encodePublicId, generateKeyBet
 import { ifMatchSchema, taskIdInputSchema, taskIntentInputSchema, taskToWire, taskUpdateInputSchema, type TaskUpdateInput, type taskWarningSchema } from '@taskoid/contract';
 import type { z } from 'zod';
 import { authorizeTenant } from '../authorize.js';
-import { catalogTaskView } from '../sensitive.js';
+import { catalogTaskView, redactedTaskChanges } from '../sensitive.js';
 import type { Ctx } from '../context.js';
 import { catalogRank, isCatalogRetry, planCatalog, taskCascadeSchema, type CascadeTask, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
 import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
 import type { JobRequest } from '../jobs.js';
 import { rootOf, taskDescendants, validateTaskTree } from './task-tree.js';
 import { checkEpicLink, subtaskEpicError } from './epic-links.js';
+import { guardReplayedTaskWrite, guardTaskReplay } from '../task-replay.js';
 
 export type Operation = 'update' | 'complete' | 'cancel' | 'reopen';
 export const chooseStatus = (snapshot: CatalogSnapshot, projectId: string, category: Task['statusCategory'], preferDefault: boolean) => snapshot.statuses
@@ -200,15 +201,16 @@ export const writeTask = async (ctx: Ctx, operation: Operation, idOrRef: string,
     const snapshot = await deps.catalog.snapshot(scope.value, taskSelection(operation, idOrRef, parsed.data));
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
-    if (replay.value) return ok(replay.value);
+    if (replay.value) return guardTaskReplay(ctx, scope.value, deps, replay.value);
     const planned = planTaskChange(ctx, operation, idOrRef, parsed.data, snapshot, deps.clock.nowIso(), condition.data);
     if (!planned.ok) return planned;
-    const plan = planCatalog(scope.value, planned.value.rows, planned.value.before, planned.value.action, deps);
+    const plan = { ...planCatalog(scope.value, planned.value.rows, planned.value.before, planned.value.action, deps),
+      redacted: redactedTaskChanges(ctx, snapshot.projects, [...planned.value.rows, ...planned.value.before]) };
     const warnings = wipWarnings(snapshot, snapshot.tasks.find((t) => t.id === planned.value.task.id)?.statusId, planned.value.task);
     const recorded = recordingEvent(plan, request, catalogTaskView(ctx, snapshot.projects));
     const output = (row: CatalogRow) => ({ ...recorded(row), ...(warnings.length === 0 ? {} : { warnings }) });
     const result = await executePlan(plan, request, output, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
-    if (!isCatalogRetry(result)) return result;
+    if (!isCatalogRetry(result)) return guardReplayedTaskWrite(ctx, scope.value, deps, result);
   }
   return err(appError('conflict', 'Workspace is changing; retry the request'));
 };

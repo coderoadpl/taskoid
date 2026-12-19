@@ -1,6 +1,6 @@
-import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, getTableColumns, gt, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { auditEventSchema } from '@taskoid/domain';
-import type { AuditRepository, WorkLogAuditAccess } from '#core/index.js';
+import { redactTaskChange, type AuditRepository, type WorkLogAuditAccess } from '#core/index.js';
 import type { Db } from './client.js';
 import { auditEvents, comments, projects, sections, statuses, tasks, workLogs } from './schema.js';
 import { workLogTainted } from './work-log-visibility.js';
@@ -63,6 +63,19 @@ const listedProjectsVisible = (db: Db, tenantId: string, ids: readonly string[])
     and(eq(auditEvents.entityType, 'task_relation'), relationEndpointsAllowed(tenantId, ids)));
 };
 
+const taskProjectCandidates = (tenantId: string) => sql`(
+  SELECT t.project_id AS id FROM tasks t WHERE t.tenant_id = ${tenantId} AND t.id = ${taskEntityUuid}
+  UNION SELECT ${publicUuid(sql`(hv.v #>> '{}')`, 'prj')} FROM audit_events h
+    CROSS JOIN LATERAL jsonb_array_elements(h.changes) AS hc(value)
+    CROSS JOIN LATERAL (VALUES (hc.value -> 'before'), (hc.value -> 'after')) AS hv(v)
+    WHERE h.tenant_id = ${tenantId} AND h.entity_type = 'task' AND h.entity_id = ${auditEvents.entityId}
+      AND hc.value ->> 'field' = 'projectId' AND jsonb_typeof(hv.v) = 'string'
+) AS candidate`;
+const sensitiveTaskEvent = (tenantId: string) => sql<boolean>`${auditEvents.entityType} = 'task' AND NOT (
+  EXISTS (SELECT 1 FROM ${taskProjectCandidates(tenantId)})
+  AND NOT EXISTS (SELECT 1 FROM ${taskProjectCandidates(tenantId)} WHERE candidate.id IS NULL OR NOT EXISTS (
+    SELECT 1 FROM projects p WHERE p.tenant_id = ${tenantId} AND p.id = candidate.id AND p.sensitivity = 'normal')))`;
+
 const historyAllowed = (tenantId: string, access: WorkLogAuditAccess) => {
   const listed = access.projectIds === null ? sql`true`
     : sql`c.project::text IN (${sql.join(access.projectIds.map((id) => sql`${id}`), sql`, `)})`;
@@ -112,11 +125,14 @@ export const createAuditRepository = (db: Db): AuditRepository => ({
           workLogAccess.includeSensitive ? undefined : and(or(isNull(workLogs.projectId), eq(projects.sensitivity, 'normal')),
             sql`NOT ${workLogTainted({ tenantId: sql`${workLogs.tenantId}`, id: sql`${workLogs.id}`, sensitiveTainted: sql`${workLogs.sensitiveTainted}` })}`))))));
     const mappingVisible = workLogAccess === null ? ne(auditEvents.entityType, 't3_host_mapping') : undefined;
-    const rows = await db.select().from(auditEvents)
+    const rows = await db.select({ ...getTableColumns(auditEvents), redact: includeSensitive ? sql<boolean>`false` : sensitiveTaskEvent(tenantId) }).from(auditEvents)
       .where(and(eq(auditEvents.tenantId, tenantId), gt(auditEvents.seq, BigInt(after)), commentVisible, workLogVisible, mappingVisible,
         listedProjectIds === null ? undefined : listedProjectsVisible(db, tenantId, listedProjectIds)))
       .orderBy(asc(auditEvents.seq)).limit(limit);
-    return rows.map(readEvent);
+    return rows.map(({ redact, ...row }) => {
+      const event = readEvent(row);
+      return redact ? { ...event, changes: event.changes.map(redactTaskChange) } : event;
+    });
   },
   find: async (tenantId, id) => {
     const rows = await db.select().from(auditEvents).where(and(eq(auditEvents.tenantId, tenantId), eq(auditEvents.id, id))).limit(1);

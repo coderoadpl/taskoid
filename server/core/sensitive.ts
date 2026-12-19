@@ -1,8 +1,7 @@
-import type { Task } from '@taskoid/domain';
+import { encodePublicId, type Task } from '@taskoid/domain';
 import type { Ctx } from './context.js';
-import type { ProjectCatalog } from './project-catalog.js';
-
-const REDACTED = '[sensitive]';
+import type { CatalogRow, ProjectCatalog } from './project-catalog.js';
+import { REDACTED } from './task-redaction.js';
 
 export const readsSensitive = (ctx: Ctx): boolean => ctx.identity.scopes?.includes('sensitive:read') !== false;
 
@@ -12,8 +11,19 @@ const redactTask = (task: Task): Task =>
 const taskView = (ctx: Ctx, isSensitive: (projectId: string) => boolean) => (task: Task): Task =>
   readsSensitive(ctx) || !isSensitive(task.projectId) ? task : redactTask(task);
 
-export const catalogTaskView = (ctx: Ctx, projects: readonly { id: string; sensitivity: 'normal' | 'sensitive' }[]) =>
-  taskView(ctx, (projectId) => projects.find((project) => project.id === projectId)?.sensitivity !== 'normal');
+type ProjectSensitivity = readonly { id: string; sensitivity: 'normal' | 'sensitive' }[];
+
+const isSensitiveIn = (projects: ProjectSensitivity) => (projectId: string) =>
+  projects.find((project) => project.id === projectId)?.sensitivity !== 'normal';
+
+export const catalogTaskView = (ctx: Ctx, projects: ProjectSensitivity) => taskView(ctx, isSensitiveIn(projects));
+
+export const catalogHidesSensitive = (ctx: Ctx, projects: ProjectSensitivity, projectId: string) =>
+  !readsSensitive(ctx) && isSensitiveIn(projects)(projectId);
+
+export const redactedTaskChanges = (ctx: Ctx, projects: ProjectSensitivity, rows: readonly CatalogRow[]): string[] =>
+  readsSensitive(ctx) ? [] : [...new Set(rows.flatMap((row) =>
+    row.kind === 'task' && isSensitiveIn(projects)(row.value.projectId) ? [encodePublicId('tsk', row.value.id) ?? ''] : []))];
 
 export const projectTaskView = async (ctx: Ctx, tenantId: string, projectIds: readonly string[], catalog: Pick<ProjectCatalog, 'findProject'>) => {
   if (readsSensitive(ctx)) return (task: Task) => task;

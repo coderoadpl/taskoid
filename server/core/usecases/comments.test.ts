@@ -25,6 +25,7 @@ const setup = () => {
   f.state.comment = record;
   const project = projectSchema.parse({ id: task.projectId, tenantId: 'tenant', name: 'Work', key: 'WRK', description: '', color: 'gray', icon: null,
     sensitivity: 'normal', parentId: null, estimateScheme: 'count', isInbox: false, archivedAt: null, deletedAt: null, createdAt: at, updatedAt: at, version: 1 });
+  f.state.projects = [project];
   const read = { comments: { listByTask: vi.fn(async () => ({ items: [record], next: { createdAt: at, id: record.id } })) }, tasks: { find: vi.fn(async () => ({ task, labels: [] })) },
     catalog: { findProject: vi.fn(async (): Promise<typeof project | null> => project) } };
   const member = { ...f.ctx.identity, staffRole: null, memberId: 'member-id' };
@@ -114,6 +115,26 @@ describe('task comments use cases', () => {
     expect(await f.call('create', f.task.ref, body)).toMatchObject(missing);
     expect(await f.call('update', f.id, body)).toMatchObject(missing);
     expect(await f.call('delete', f.id, {})).toMatchObject(missing);
+  });
+
+  it('refuses every comment change on a sensitive project to a token without sensitive:read, before any body or version', async () => {
+    const f = setup();
+    f.state.projects = [{ ...f.project, sensitivity: 'sensitive' }];
+    const token = { ...f.member, scopes: ['tasks:read', 'comments:create', 'comments:update', 'comments:delete'] };
+    const refused = { ok: false, error: { code: 'forbidden', message: 'The token cannot change comments on a sensitive project' } };
+    for (const options of [{ dryRun: true }, { dryRun: false }, { ifMatch: '"4"' }]) {
+      expect(await f.call('create', f.task.ref, { body: 'Body' }, token, options)).toStrictEqual(refused);
+      expect(await f.call('update', f.id, { body: 'Body' }, token, options)).toStrictEqual(refused);
+      expect(await f.call('delete', f.id, {}, token, options)).toStrictEqual(refused);
+      expect(await f.call('restore', f.id, {}, token, options)).toStrictEqual(refused);
+    }
+    f.state.projects = [];
+    expect(await f.call('delete', f.id, {}, token, { dryRun: true })).toStrictEqual(refused);
+    f.state.projects = [{ ...f.project, sensitivity: 'sensitive' }];
+    expect(await f.call('update', f.id, { body: 'Body' }, { ...token, scopes: [...token.scopes, 'sensitive:read'] }, { dryRun: true }))
+      .toMatchObject({ ok: true, value: { dryRun: true, changes: expect.arrayContaining([expect.objectContaining({ field: 'body', before: '**Notes**', after: 'Body' })]) } });
+    expect(await f.call('delete', f.id, {}, f.ctx.identity, { dryRun: true })).toMatchObject({ ok: true, value: { dryRun: true } });
+    expect(f.writes).toHaveLength(0);
   });
 
   it('requires a human owner with a session to change another actor’s comment', async () => {

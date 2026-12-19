@@ -25,11 +25,13 @@ describe('imported comment audit visibility', () => {
     expect(restricted.params).toContain('task.imported_audit');
     expect(restricted.params).toContain('normal');
     expect(restricted.query).toMatch(/"projects"\."sensitivity" = \$\d+/u);
+    expect(restricted.query).toContain("p.sensitivity = 'normal'");
 
     const sensitive = neon({}, []);
     await createAuditRepository(sensitive.db).list('tenant', '0', 10, undefined, null, true, null);
     expect(sensitive.sent().params).toContain('task.imported_audit');
     expect(sensitive.sent().query).not.toMatch(/"projects"\."sensitivity" = \$\d+/u);
+    expect(sensitive.sent().query).not.toContain("p.sensitivity = 'normal'");
 
     const noComments = neon({}, []);
     await createAuditRepository(noComments.db).list('tenant', '0', 10, [], null, true, null);

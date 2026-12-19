@@ -1,26 +1,14 @@
-import { z } from 'zod';
-import { allowsProject, appError, decodePublicId, err, forbidden, isOneOffBlocker, notFound, ok, parseQuickAdd, quickAddMetadata, resolveQuickAdd, validation, validationDetails } from '@taskoid/domain';
+import { allowsProject, appError, decodePublicId, err, isOneOffBlocker, notFound, ok, parseQuickAdd, quickAddMetadata, resolveQuickAdd, validation, validationDetails } from '@taskoid/domain';
 import { quickAddInputSchema, quickAddPreviewToWire, type QuickAddOutput, type QuickAddPreview } from '@taskoid/contract';
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import type { WorkspaceRepository } from '../ports.js';
-import type { AppliedWrite, StoredResponse, WriteRequest } from '../write.js';
+import type { StoredResponse, WriteRequest } from '../write.js';
 import { addTask, type TaskDeps } from './tasks.js';
+import { guardTaskReplay } from '../task-replay.js';
 
 interface QuickAddDeps extends TaskDeps { workspaces: Pick<WorkspaceRepository, 'find'> }
 type Created = Extract<QuickAddOutput, { mode: 'create' }>;
-const replayedTaskSchema = z.object({ ok: z.literal(true), data: z.object({ task: z.object({ projectId: z.string() }) }) });
-const replayedProjectId = (body: string) => {
-  let json: unknown;
-  try { json = JSON.parse(body); } catch { return null; }
-  const parsed = replayedTaskSchema.safeParse(json);
-  return parsed.success ? decodePublicId('prj', parsed.data.data.task.projectId) : null;
-};
-const reachableReplay = (ctx: Ctx, replay: AppliedWrite) => {
-  const projectId = replayedProjectId(replay.response.body);
-  if (projectId !== null && !allowsProject(ctx.identity.projectAccess, projectId)) return err(forbidden('The replayed task is in a project this token can no longer reach'));
-  return ok(replay);
-};
 
 export const quickAddTask = async (ctx: Ctx, input: unknown, deps: QuickAddDeps, request: WriteRequest, serialize: (data: Created) => StoredResponse) => {
   const scope = authorizeTenant(ctx, 'task:write');
@@ -34,7 +22,7 @@ export const quickAddTask = async (ctx: Ctx, input: unknown, deps: QuickAddDeps,
   if (body.mode === 'create') {
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
-    if (replay.value) return reachableReplay(ctx, replay.value);
+    if (replay.value) return guardTaskReplay(ctx, scope.value, deps, replay.value);
   }
   const workspace = await deps.workspaces.find(scope.value);
   const parse = parseQuickAdd(body.text, {
@@ -61,6 +49,6 @@ export const quickAddTask = async (ctx: Ctx, input: unknown, deps: QuickAddDeps,
     ...(body.epicId === undefined ? {} : { epicId: body.epicId }),
   }, deps, request, (data) => serialize({ mode: 'create', task: data.task, preview }), quickAddMetadata(parse));
   if (!created.ok) return created;
-  if (!('dryRun' in created.value)) return created.value.replayed ? reachableReplay(ctx, created.value) : created;
+  if (!('dryRun' in created.value)) return created;
   return ok({ ...created.value, result: { mode: 'create' as const, task: created.value.result.task, preview } });
 };

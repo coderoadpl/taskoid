@@ -1,13 +1,14 @@
 import { allowsProject, appError, err, generateKeyBetween, ok, taskSchema, validation, validationDetails, type AppError, type Result, type Task } from '@taskoid/domain';
 import { emptyProjectInputSchema, type taskToWire } from '@taskoid/contract';
 import { authorizeTenant } from '../authorize.js';
-import { catalogTaskView } from '../sensitive.js';
+import { catalogTaskView, redactedTaskChanges } from '../sensitive.js';
 import type { Ctx } from '../context.js';
 import { trashPurgeJob } from '../jobs.js';
 import { isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
 import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
 import { checkTaskVersion, chooseStatus, liveActor, matchesTask, recordingEvent, taskKey, type TaskPlan } from './task-update.js';
 import { rootOf, taskDescendants, validateTaskTree } from './task-tree.js';
+import { guardReplayedTaskWrite, guardTaskReplay } from '../task-replay.js';
 
 export const planTaskDelete = (ctx: Ctx, idOrRef: string, snapshot: CatalogSnapshot, at: string, ifMatch: string | undefined, deletionId: string): Result<TaskPlan, AppError> => {
   const scope = authorizeTenant(ctx, 'task:delete', 'tasks:delete');
@@ -99,13 +100,14 @@ export const trashTask = async (ctx: Ctx, operation: TrashOperation, idOrRef: st
     const snapshot = await deps.catalog.snapshot(scope.value, { taskBulk: operation === 'delete' ? { live: [idOrRef], trashed: [], externalRefs: [] } : { live: [idOrRef], trashed: [idOrRef], externalRefs: [] } });
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
-    if (replay.value) return ok(replay.value);
+    if (replay.value) return guardTaskReplay(ctx, scope.value, deps, replay.value);
     const at = deps.clock.nowIso();
     const planned = operation === 'delete' ? planTaskDelete(ctx, idOrRef, snapshot, at, request.ifMatch, deps.ids.nextId()) : planTaskRestore(ctx, idOrRef, snapshot, at, request.ifMatch);
     if (!planned.ok) return planned;
-    const plan = { ...planCatalog(scope.value, planned.value.rows, planned.value.before, planned.value.action, deps), jobs: planned.value.jobs };
+    const plan = { ...planCatalog(scope.value, planned.value.rows, planned.value.before, planned.value.action, deps), jobs: planned.value.jobs,
+      redacted: redactedTaskChanges(ctx, snapshot.projects, [...planned.value.rows, ...planned.value.before]) };
     const result = await executePlan(plan, request, recordingEvent(plan, request, catalogTaskView(ctx, snapshot.projects)), serialize, (write) => deps.catalog.apply(write, snapshot.revision));
-    if (!isCatalogRetry(result)) return result;
+    if (!isCatalogRetry(result)) return guardReplayedTaskWrite(ctx, scope.value, deps, result);
   }
   return err(appError('conflict', 'Workspace is changing; retry the request'));
 };

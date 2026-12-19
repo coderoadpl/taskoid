@@ -181,6 +181,26 @@ describe('task update plan/apply', () => {
     expect(replay.value.response).toEqual(first.value.response); expect(f.writes).toHaveLength(2);
     expect(await f.write({ title: 'Updated' }, 'update', f.id, { ...request, requestHash: 'other' })).toMatchObject({ ok: false, error: { code: 'idempotency_key_reused' } });
   });
+  it('redacts both sides of sensitive fields in a PATCH preview for a token without sensitive:read', async () => {
+    const f = await setup();
+    const id = await f.add({ title: 'Secret', description: 'Old body', blocked: true, blockedReason: 'Old reason', externalRefs: [{ source: 'gh', id: 'old-ref' }] });
+    f.project.sensitivity = 'sensitive';
+    const token = (scopes: string[]) => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes, projectAccess: { mode: 'all_including_future' as const } } });
+    const input = { description: 'New body', blockedReason: 'New reason', externalRefs: [{ source: 'gh', id: 'new-ref' }] };
+    const preview = (ctx: typeof f.ctx) => writeTask(ctx, 'update', id, input, f.deps, { ...writeRequest, dryRun: true }, serializeTestWrite);
+    const secrets = ['Old body', 'Old reason', 'old-ref', 'New body', 'New reason', 'new-ref'];
+    const blind = await preview(token(['tasks:update']));
+    expect(blind).toMatchObject({ ok: true, value: { dryRun: true, changes: expect.arrayContaining([
+      expect.objectContaining({ field: 'description', before: '[sensitive]', after: '[sensitive]' }),
+      expect.objectContaining({ field: 'blockedReason', before: '[sensitive]', after: '[sensitive]' }),
+      expect.objectContaining({ field: 'externalRefs', before: [], after: [] })]) } });
+    for (const secret of secrets) expect(JSON.stringify(blind)).not.toContain(secret);
+    for (const ctx of [token(['tasks:update', 'sensitive:read']), f.ctx]) {
+      const seen = JSON.stringify(await preview(ctx));
+      for (const secret of secrets) expect(seen).toContain(secret);
+    }
+    expect(f.state.tasks.find((task) => task.title === 'Secret')?.description).toBe('Old body');
+  });
   it('replans collisions and stale snapshots but propagates other failures', async () => {
     const f = await setup(); const apply = vi.spyOn(f.deps.catalog, 'apply');
     apply.mockResolvedValueOnce(err(appError('conflict', 'collision', { reason: 'rank_collision' })));

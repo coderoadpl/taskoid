@@ -112,11 +112,12 @@ export const listApiTokens = async (ctx: Ctx, deps: ApiTokenDeps): Promise<Resul
 };
 
 const RECENT_AUTH_MAX_AGE_SECONDS = 300;
+const RECENT_AUTH_MAX_FUTURE_SKEW_MS = 60_000;
 
 const recentlyAuthenticated = (ctx: Ctx, deps: Pick<ApiTokenDeps, 'clock'>): Result<null, AppError> => {
   const signedInAt = ctx.identity.authenticatedAt === undefined ? Number.NaN : Date.parse(ctx.identity.authenticatedAt);
   const ageMs = Date.parse(deps.clock.nowIso()) - signedInAt;
-  return ageMs <= RECENT_AUTH_MAX_AGE_SECONDS * 1000
+  return ageMs >= -RECENT_AUTH_MAX_FUTURE_SKEW_MS && ageMs <= RECENT_AUTH_MAX_AGE_SECONDS * 1000
     ? ok(null)
     : err(appError('recent_auth_required', 'Sign in again to manage API tokens', { maxAgeSeconds: RECENT_AUTH_MAX_AGE_SECONDS }));
 };

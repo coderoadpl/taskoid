@@ -7,7 +7,7 @@ import type { Ctx } from '../context.js';
 import { daysBefore, TRASH_RETENTION_DAYS, trashPurgeJob } from '../jobs.js';
 import type { CommentRepository, TaskRepository } from '../ports.js';
 import { checkCatalogCondition, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogSnapshot, type ProjectCatalog } from '../project-catalog.js';
-import { hidesSensitiveProject } from '../sensitive.js';
+import { catalogHidesSensitive, hidesSensitiveProject } from '../sensitive.js';
 import { executePlan, type AppliedWrite, type StoredResponse, type WriteRequest } from '../write.js';
 import { liveActor, taskKey } from './task-update.js';
 
@@ -40,6 +40,7 @@ const canChange = (ctx: Ctx, snapshot: CatalogSnapshot, capability: Capability,
   const task = snapshot.commentTask;
   if (!task || !canReadTask(ctx, task.projectId)) return change === undefined ? missingTask() : missingComment();
   if (!mayOnProject(ctx, capability, task.projectId)) return err(appError('forbidden', 'The token cannot perform this comment action'));
+  if (catalogHidesSensitive(ctx, snapshot.projects, task.projectId)) return err(appError('forbidden', 'The token cannot change comments on a sensitive project'));
   if (change && change.authorId !== change.actor.id && !(change.sessionId && isHumanWorkspaceOwner(change.actor, ctx.identity.staffRole))) {
     return err(appError('forbidden', 'Only the comment author or a human workspace owner with an active session may change it'));
   }

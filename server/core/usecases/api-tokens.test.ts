@@ -263,6 +263,17 @@ describe('API token management', () => {
     expect(await rotateApiToken(ctxOf(), issued.token.id, {}, f.deps)).toMatchObject({ ok: true });
   });
 
+  it('rejects a sign-in time more than a minute in the future', async () => {
+    const f = fixture();
+    const input = { name: 'CLI', scopes: ['tasks:read' as const], projectAccess: { mode: 'all_including_future' as const } };
+    expect(await createApiToken(ctxOf({ authenticatedAt: '2026-12-19T10:01:00.000Z' }), input, f.deps)).toMatchObject({ ok: true });
+    expect(await createApiToken(ctxOf({ authenticatedAt: '2026-12-19T10:01:00.001Z' }), input, f.deps))
+      .toMatchObject({ ok: false, error: { code: 'recent_auth_required' } });
+    const issued = await mint(f);
+    expect(await rotateApiToken(ctxOf({ authenticatedAt: '2027-12-19T10:00:00.000Z' }), issued.token.id, {}, f.deps))
+      .toMatchObject({ ok: false, error: { code: 'recent_auth_required' } });
+  });
+
   it('revokes idempotently', async () => {
     const f = fixture();
     const issued = await mint(f);

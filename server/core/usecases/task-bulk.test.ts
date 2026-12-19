@@ -174,6 +174,46 @@ describe('task bulk', () => {
     expect(f.writes).toHaveLength(writes);
   });
 
+  it('redacts sensitive fields in a bulk preview for a token without sensitive:read', async () => {
+    const f = await setup();
+    const task = await f.add({ description: 'Old body', blocked: true, blockedReason: 'Old reason', externalRefs: [{ source: 'gh', id: 'old-ref' }] });
+    f.project.sensitivity = 'sensitive';
+    const token = (scopes: string[]) => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes, projectAccess: { mode: 'all_including_future' as const } } });
+    const ops = { ops: [
+      { clientItemId: 'edit', op: 'update', id: task.id, input: { description: 'New body', blockedReason: 'New reason', externalRefs: [{ source: 'gh', id: 'new-ref' }] } },
+      { clientItemId: 'add', op: 'create', input: { title: 'Fresh', description: 'Fresh body' } },
+    ] };
+    const preview = (ctx: typeof f.ctx) => f.bulk(ops, { ...writeRequest, dryRun: true }, ctx);
+    const secrets = ['Old body', 'Old reason', 'old-ref', 'New body', 'New reason', 'new-ref', 'Fresh body'];
+    const blind = await preview(token(['tasks:create', 'tasks:update']));
+    expect(blind).toMatchObject({ ok: true, value: { dryRun: true, changes: expect.arrayContaining([
+      expect.objectContaining({ id: task.id, field: 'description', before: '[sensitive]', after: '[sensitive]' }),
+      expect.objectContaining({ id: task.id, field: 'externalRefs', before: [], after: [] }),
+      expect.objectContaining({ field: 'title', after: 'Fresh' })]) } });
+    for (const secret of secrets) expect(JSON.stringify(blind)).not.toContain(secret);
+    for (const ctx of [token(['tasks:create', 'tasks:update', 'sensitive:read']), f.ctx]) {
+      const seen = JSON.stringify(await preview(ctx));
+      for (const secret of secrets) expect(seen).toContain(secret);
+    }
+  });
+
+  it('refuses a bulk replay once one of its tasks left the token projects, without applying it again', async () => {
+    const f = await setup();
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite));
+    const away = f.state.projects.at(-1)?.id ?? '';
+    const token = { ...f.ctx, identity: { ...f.ctx.identity, scopes: ['tasks:create', 'tasks:read'], projectAccess: { mode: 'listed' as const, projectIds: [f.project.id] } } };
+    const request = { ...writeRequest, principal: 'token:t1', idempotencyKey: 'bulk-replay' };
+    const ops = { ops: [{ clientItemId: 'a', op: 'create', input: { title: 'One' } }, { clientItemId: 'b', op: 'create', input: { title: 'Two' } }] };
+    await f.expectOk(f.bulk(ops, request, token));
+    expect(await f.bulk(ops, request, token)).toMatchObject({ ok: true, value: { replayed: true } });
+    const moved = f.publicId('tsk', f.state.tasks.find((task) => task.title === 'Two')?.id);
+    await f.expectOk(f.bulk({ ops: [{ clientItemId: 'move', op: 'update', id: moved, input: { projectId: f.publicId('prj', away) } }] }));
+    const writes = f.writes.length;
+    expect(await f.bulk(ops, request, token)).toEqual({ ok: false, error: { code: 'not_found', message: 'Task not found' } });
+    expect(f.state.tasks).toHaveLength(2);
+    expect(f.writes).toHaveLength(writes);
+  });
+
   it('previews without writing and validates the envelope and agent limits', async () => {
     const f = await setup();
     const before = structuredClone(f.state);

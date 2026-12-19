@@ -92,8 +92,11 @@ describe('ADR-0005 soft-delete probe', () => {
     const unfiltered = adapterSources.flatMap(({ file, source }) =>
       unfilteredReads(source).map((problem) => `${file} ${problem.replace(/ @ line \d+:/, ':')}`));
     // Restore and audit revert resolve the parent and before-state from the same trashed comment row;
-    // a work log keeps its project's sensitivity after that project is trashed, so those checks fail closed.
+    // a work log keeps its project's sensitivity after that project is trashed, and a task's audit history keeps
+    // the sensitivity of every project the task was ever in after the task or project is trashed, so those checks fail closed.
     expect(unfiltered).toEqual([
+      'audit-repository.ts tasks: FROM tasks t WHERE t.tenant_id = ${tenantId} AND t.id = ${taskEntityUuid} UNION SELECT ${publicUuid(sql',
+      'audit-repository.ts projects: FROM projects p WHERE p.tenant_id = ${tenantId} AND p.id = candidate.id AND p.sensitivity = \'normal\')))',
       'audit-repository.ts projects: FROM projects p WHERE p.tenant_id = ${tenantId} AND p.id = c.project AND p.sensitivity = \'normal\')',
       'comment-storage.ts comments: FROM comments WHERE tenant_id = ${tenantId} AND id = ${id ?? null}::uuid)',
       'comment-storage.ts comments: FROM comments WHERE tenant_id = ${tenantId} AND id = ${id ?? null}::uuid) AS comment',

@@ -5,7 +5,7 @@ import {
 } from '@taskoid/contract';
 import { z } from 'zod';
 import { authorizeTenant } from '../authorize.js';
-import { catalogTaskView } from '../sensitive.js';
+import { catalogTaskView, redactedTaskChanges } from '../sensitive.js';
 import type { Ctx } from '../context.js';
 import type { JobRequest } from '../jobs.js';
 import { isCatalogRetry, planCatalog, taskCascadeSchema, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
@@ -13,6 +13,7 @@ import { executePlan, type StoredResponse, type WriteRequest } from '../write.js
 import { disclosableMatch, matchExternalRefs, planTask } from './tasks.js';
 import { planTaskDelete, planTaskRestore } from './task-trash.js';
 import { matchesTask, planTaskChange, taskKey, type TaskPlan } from './task-update.js';
+import { guardReplayedTaskWrite, guardTaskReplay } from '../task-replay.js';
 
 const AGENT_BULK_LIMIT = 25;
 type BulkOp = z.output<typeof taskBulkOpSchema>;
@@ -43,12 +44,12 @@ export const advanceSnapshot = (snapshot: CatalogSnapshot, rows: readonly Catalo
   return { ...snapshot, tasks: all, refNumbers, lastTaskRanks,
     taskTree: [...snapshot.taskTree.filter((task) => !changed.has(task.id)), ...touched.filter((task) => task.deletedAt === null).map(treeEntry)],
     cascadeTasks: all.filter((task) => task.deletedAt === null).map((task) => taskCascadeSchema.parse(task)),
-    externalRefOwners: [...snapshot.externalRefOwners.filter((owner) => !changed.has(owner.taskId)), ...touched.flatMap((task) => task.externalRefs.map((ref) => ({ taskId: task.id, source: ref.source, id: ref.id })))],
+    externalRefOwners: [...snapshot.externalRefOwners.filter((owner) => !changed.has(owner.taskId)), ...touched.flatMap((task) => task.externalRefs.map((ref) => ({ taskId: task.id, projectId: task.projectId, source: ref.source, id: ref.id })))],
   };
 };
 
 const planCreate = (ctx: Ctx, input: BulkOp & { op: 'create' }, snapshot: CatalogSnapshot, deps: CatalogDeps, at: string): Result<TaskPlan | { existing: Task }, AppError> => {
-  const match = matchExternalRefs(snapshot, input.input.externalRefs);
+  const match = matchExternalRefs(ctx, snapshot, input.input.externalRefs);
   if (!match.ok) return match;
   if (match.value) {
     const existing = disclosableMatch(ctx, match.value);
@@ -116,7 +117,7 @@ export const bulkTasks = async (ctx: Ctx, input: unknown, deps: CatalogDeps, req
     const initial = await deps.catalog.snapshot(scope.value, bulkSelection(valid));
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
-    if (replay.value) return ok(replay.value);
+    if (replay.value) return guardTaskReplay(ctx, scope.value, deps, replay.value);
     const at = deps.clock.nowIso();
     let working: CatalogSnapshot = { ...initial, cascadeTasks: initial.tasks.filter((t) => t.deletedAt === null).map((t) => taskCascadeSchema.parse(t)) };
     const originals = new Map<string, CatalogRow>();
@@ -187,11 +188,12 @@ export const bulkTasks = async (ctx: Ctx, input: unknown, deps: CatalogDeps, req
       if (request.idempotencyKey === null) return ok({ response, replayed: false });
       const receipt = await deps.catalog.recordReceipt(scope.value, initial.revision, output.results.flatMap((r) => r.ok ? [r.task.id] : []), request, response);
       if (isCatalogRetry(receipt)) continue;
-      return receipt;
+      return guardReplayedTaskWrite(ctx, scope.value, deps, receipt);
     }
-    const plan = { ...planCatalog(scope.value, rows, [...originals.values()], 'update', deps), jobs };
+    const redacted = redactedTaskChanges(ctx, working.projects, [...rows, ...originals.values()]);
+    const plan = { ...planCatalog(scope.value, rows, [...originals.values()], 'update', deps), jobs, redacted };
     const result = await executePlan(plan, request, () => output, serialize, (write) => deps.catalog.apply(write, initial.revision));
-    if (!isCatalogRetry(result)) return result;
+    if (!isCatalogRetry(result)) return guardReplayedTaskWrite(ctx, scope.value, deps, result);
   }
   return err(appError('conflict', 'Workspace is changing; retry the request'));
 };
