@@ -104,7 +104,7 @@ const runGitAsync = (cwd: string, args: readonly string[], timeout: number, sign
     settle({ ok: false, message, notARepository: false });
   };
   const abort = () => { stop(`git ${args[0] ?? ''} was cancelled`); };
-  const timer = setTimeout(() => { stop(`git ${args[0] ?? ''} timed out after ${String(timeout)} ms`); }, timeout);
+  const timer = Number.isFinite(timeout) ? setTimeout(() => { stop(`git ${args[0] ?? ''} timed out after ${String(timeout)} ms`); }, timeout) : undefined;
   signal?.addEventListener('abort', abort, { once: true });
   child.stdout.on('data', (chunk: Buffer) => { stdout.push(chunk); });
   child.stderr.on('data', (chunk: Buffer) => { stderr.push(chunk); });
