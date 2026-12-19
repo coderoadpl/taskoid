@@ -270,7 +270,7 @@ const resolveSettings = (config: CliConfig, globals: GlobalOptions, env: NodeJS.
 const oauthStore = (origin: string): OAuthCredentialStore => ({
   read: () => loadConfig({ persistMigration: false }).profiles[origin]?.oauth ?? null,
   write: (oauth) => {
-    saveConfig(updateOriginProfile(loadConfig({ persistMigration: false }), origin, { oauth }, false));
+    saveConfig(updateOriginProfile(loadConfig({ persistMigration: false }), origin, oauth === null ? { oauth: null, token: null } : { oauth }, false));
   },
   withLock: (work) => withFileLock(joinPath(homedir(), '.config', 'taskoid', 'oauth-refresh.lock'), work),
 });
@@ -631,12 +631,7 @@ program.command('logout').description('Drop the stored session, OAuth sign-in or
   const ctx = cliCtx(true);
   const oauthSession = ctx.oauth;
   if (oauthSession !== null && oauthSession.credentials() !== null) {
-    let revoked = false;
-    try {
-      revoked = await oauthSession.signOut();
-    } finally {
-      saveActiveProfile(ctx, { token: null, oauth: null });
-    }
+    const revoked = await oauthSession.signOut();
     emit(ok({ loggedOut: true, revoked }), ctx.output, (data) => data.revoked
       ? 'signed out; the OAuth sign-in was revoked on the server'
       : 'signed out locally; the server did not confirm the OAuth revocation, so the grant lapses when its refresh token expires');

@@ -38,11 +38,12 @@ beforeEach(() => {
 const configDir = () => join(home, '.config', 'taskoid');
 const configPath = () => join(configDir(), 'config.json');
 
-const cli = (args: string[], onStderr: (text: string) => void = () => undefined) =>
+const cli = (args: string[], onStderr: (text: string) => void = () => undefined, options: { origin?: string; preload?: string } = {}) =>
   new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
-    const child = spawn(process.execPath, ['--import', tsxLoader, join(rootDir, 'packages/cli/src/main.ts'), ...args], {
+    const preload = options.preload === undefined ? [] : ['--import', pathToFileURL(options.preload).href];
+    const child = spawn(process.execPath, ['--import', tsxLoader, ...preload, join(rootDir, 'packages/cli/src/main.ts'), ...args], {
       cwd: home,
-      env: { ...process.env, HOME: home, TASKOID_ORIGIN: server.origin, TASKOID_API_URL: undefined, TASKOID_WORKSPACE: undefined, TASKOID_TENANT: undefined },
+      env: { ...process.env, HOME: home, TASKOID_ORIGIN: options.origin ?? server.origin, TASKOID_API_URL: undefined, TASKOID_WORKSPACE: undefined, TASKOID_TENANT: undefined },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -217,6 +218,67 @@ describe('an OAuth profile', { timeout: 60_000 }, () => {
     expect(run.code).toBe(0);
     expect(envelope(run.stdout)).toEqual({ ok: true, data: { loggedOut: true, revoked: false } });
     expect(storedProfile()).toMatchObject({ token: null, oauth: null });
+  });
+
+  it('concurrent logouts on two origins clear both profiles and never restore the other one', async () => {
+    const other = await startMockOAuthServer();
+    cleanups.push(() => other.close());
+    await boot();
+    server.revokeStatus = 500;
+    const grantFor = (target: MockOAuthServer): OAuthCredentials => ({
+      ...target.issueGrant(),
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+      clientId: 'taskoid-cli',
+      issuer: target.origin,
+      resource: target.origin,
+      scopes: ['tasks:read'],
+      tokenEndpoint: `${target.origin}/oauth/token`,
+      revocationEndpoint: `${target.origin}/oauth/revoke`,
+    });
+    const otherGrant = grantFor(other);
+    mkdirSync(configDir(), { recursive: true });
+    writeFileSync(configPath(), JSON.stringify({
+      version: 2,
+      currentOrigin: server.origin,
+      profiles: {
+        [server.origin]: { token: null, tenant: 'acme', oauth: grantFor(server) },
+        [other.origin]: { token: null, tenant: 'beta', oauth: otherGrant },
+      },
+    }), { mode: 0o600 });
+    const lockPath = join(configDir(), 'oauth-refresh.lock');
+    writeFileSync(lockPath, 'test', { mode: 0o600 });
+    const preload = join(home, 'config-read-marker.mjs');
+    writeFileSync(preload, [
+      "import fs from 'node:fs';",
+      "import { syncBuiltinESMExports } from 'node:module';",
+      'const read = fs.readFileSync;',
+      "fs.readFileSync = function (path, ...rest) { if (String(path).endsWith('config.json')) process.stderr.write('config-read\\n'); return read.call(this, path, ...rest); };",
+      'syncBuiltinESMExports();',
+    ].join('\n'));
+    const loaded = () => {
+      let markLoaded = (): void => undefined;
+      const ready = new Promise<void>((resolve) => {
+        markLoaded = resolve;
+      });
+      return { ready, onStderr: (text: string) => { if (text.includes('config-read')) markLoaded(); } };
+    };
+    const first = loaded();
+    const second = loaded();
+    const runs = Promise.all([
+      cli(['--json', 'logout'], first.onStderr, { origin: server.origin, preload }),
+      cli(['--json', 'logout'], second.onStderr, { origin: other.origin, preload }),
+    ]);
+    await Promise.all([first.ready, second.ready]);
+    rmSync(lockPath);
+    const [onFailingOrigin, onOtherOrigin] = await runs;
+    expect(onFailingOrigin.code).toBe(0);
+    expect(envelope(onFailingOrigin.stdout)).toEqual({ ok: true, data: { loggedOut: true, revoked: false } });
+    expect(onOtherOrigin.code).toBe(0);
+    expect(envelope(onOtherOrigin.stdout)).toEqual({ ok: true, data: { loggedOut: true, revoked: true } });
+    const profiles = z.object({ profiles: z.record(z.string(), profileSchema) }).parse(JSON.parse(readFileSync(configPath(), 'utf8'))).profiles;
+    expect(profiles[server.origin]).toMatchObject({ token: null, tenant: 'acme', oauth: null });
+    expect(profiles[other.origin]).toMatchObject({ token: null, tenant: 'beta', oauth: null });
+    expect(readFileSync(configPath(), 'utf8')).not.toMatch(RAW_TOKEN);
   });
 
   it('never sends tokens issued for another server to this origin', async () => {
