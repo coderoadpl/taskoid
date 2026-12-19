@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { dailyJob, trashPurgeJob, type JobRequest } from '../jobs.js';
-import { runJob, scheduleMaintenance } from './maintenance.js';
+import { oauthPurgeCutoff, runJob, scheduleMaintenance } from './maintenance.js';
 
 const setup = () => {
-  const maintenance = { purgeTrash: vi.fn(async () => ({ tasks: 1, projects: 0, labels: 0, epics: 0, comments: 0 })), purgeIdempotencyRecords: vi.fn(async () => {}) };
+  const maintenance = { purgeTrash: vi.fn(async () => ({ tasks: 1, projects: 0, labels: 0, epics: 0, comments: 0 })), purgeIdempotencyRecords: vi.fn(async () => {}),
+    purgeExpiredOAuth: vi.fn(async () => ({ grants: 0, secrets: 0 })) };
   const jobs = { enqueue: vi.fn<(job: JobRequest) => Promise<void>>(async () => {}), schedule: vi.fn<(job: JobRequest & { runAt: string }) => Promise<void>>(async () => {}) };
   const clock = { nowIso: () => '2026-11-24T12:00:00.000Z' };
   return { maintenance, jobs, clock };
@@ -35,6 +36,16 @@ describe('maintenance jobs', () => {
     expect(deps.maintenance.purgeIdempotencyRecords).toHaveBeenCalledOnce();
     await expect(runJob({ name: 'unknown.job' }, deps)).rejects.toThrow();
     await scheduleMaintenance(deps);
-    expect(deps.jobs.schedule.mock.calls.map(([job]) => job.dedupeKey)).toEqual(['idempotency.purge:2026-11-25', 'trash.purge:2026-11-25', 'idempotency.purge:2026-11-25']);
+    expect(deps.jobs.schedule.mock.calls.map(([job]) => job.dedupeKey)).toEqual([
+      'idempotency.purge:2026-11-25', 'trash.purge:2026-11-25', 'idempotency.purge:2026-11-25', 'oauth.purge:2026-11-25',
+    ]);
+  });
+
+  it('purges OAuth rows a week past expiry or revocation and grants past their 90-day lifetime', async () => {
+    const deps = setup();
+    await runJob({ name: 'oauth.purge' }, deps);
+    expect(deps.maintenance.purgeExpiredOAuth).toHaveBeenCalledWith({ expiredBefore: '2026-11-17T12:00:00.000Z', grantsCreatedBefore: '2026-08-19T12:00:00.000Z' });
+    expect(oauthPurgeCutoff('2026-11-24T12:00:00.000Z')).toEqual({ expiredBefore: '2026-11-17T12:00:00.000Z', grantsCreatedBefore: '2026-08-19T12:00:00.000Z' });
+    expect(deps.jobs.schedule).toHaveBeenCalledWith(expect.objectContaining({ name: 'oauth.purge', dedupeKey: 'oauth.purge:2026-11-25' }));
   });
 });

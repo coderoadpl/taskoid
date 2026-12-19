@@ -3,8 +3,11 @@ import { describe, expect, it } from 'vitest';
 import type { Identity } from '@taskoid/domain';
 import { API_PATHS, TENANT_HEADER } from '@taskoid/contract';
 import type { AuthenticatedUser } from '#core/index.js';
-import { createOAuthFixture, fakeOAuthCrypto } from '#core/testing/oauth.js';
+import type { ApiTokenRecord } from '#core/api-token-port.js';
+import type { RateLimiter } from '#core/oauth-port.js';
+import { createOAuthFixture, fakeOAuthCrypto, oauthTestActor } from '#core/testing/oauth.js';
 
+import { createApiTokenAuthPort } from './api-token-auth.js';
 import { buildApp } from './app.js';
 import type { AppDeps } from './composition.js';
 import { MCP_PATH } from './mcp-path.js';
@@ -85,6 +88,9 @@ describe('OAuth routes while dormant', () => {
     ['GET', '/oauth/authorize'],
     ['POST', '/oauth/token'],
     ['POST', '/oauth/revoke'],
+    ['POST', '/oauth/device_authorization'],
+    ['GET', '/oauth/device'],
+    ['POST', '/oauth/device'],
   ])('answers 404 for %s %s without settings', async (method, path) => {
     const response = await buildApp(baseDeps()).request(path, { method });
     expect(response.status).toBe(404);
@@ -107,7 +113,7 @@ describe('OAuth routes while dormant', () => {
     };
     const app = new Hono<{ Variables: { identity: Identity; sessionId: string | null } }>();
     registerOAuthRoutes(app, deps);
-    for (const path of ['/.well-known/oauth-authorization-server', '/oauth/authorize', '/.well-known/oauth-protected-resource/mcp']) {
+    for (const path of ['/.well-known/oauth-authorization-server', '/oauth/authorize', '/oauth/device', '/.well-known/oauth-protected-resource/mcp']) {
       expect((await app.request(path)).status).toBe(404);
     }
   });
@@ -311,5 +317,188 @@ describe('OAuth audience', () => {
     });
     expect((await call('Bearer api-token')).status).toBe(401);
     expect((await call('Bearer mcp-token')).status).not.toBe(401);
+  });
+});
+
+const jsonBody = async (response: Response): Promise<Record<string, unknown>> => {
+  const body: unknown = await response.json();
+  return typeof body === 'object' && body !== null ? Object.fromEntries(Object.entries(body)) : {};
+};
+const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+
+const deviceApp = (overrides: Partial<AppDeps> = {}) => {
+  const issued: ApiTokenRecord[] = [];
+  const setup = enabled({
+    apiTokenSettings: {
+      maxDays: 180,
+      crypto: { env: 'self', currentPepperVersion: 1, newSelector: () => 'a'.repeat(24), newSecret: () => 'b'.repeat(43), digest: () => 'c'.repeat(64), equals: (left, right) => left === right },
+    },
+    ...overrides,
+  });
+  const { deps, fixture } = setup;
+  deps.workspaces = { ...deps.workspaces, findActor: async () => oauthTestActor };
+  deps.apiTokens = {
+    ...deps.apiTokens,
+    selfIssue: async (request) => {
+      const grant = fixture.grants.get(request.grantId);
+      if (grant === undefined || grant.revokedAt !== null) throw new Error('Unexpected replay');
+      fixture.grants.set(grant.id, { ...grant, revokedAt: request.token.createdAt });
+      const { token } = request;
+      const record: ApiTokenRecord = {
+        id: token.id, tenantId: token.tenantId, userId: token.userId, actorId: token.actor.actorId, name: token.name, kind: token.kind, env: token.env,
+        selector: token.selector, secretDigest: token.secretDigest, pepperVersion: token.pepperVersion, scopes: token.scopes, projectAccess: token.projectAccess,
+        agent: null, createdAt: token.createdAt, expiresAt: token.expiresAt, lastUsedAt: null, revokedAt: null, rotatedFromId: null,
+      };
+      issued.push(record);
+      return { ok: true, value: record };
+    },
+  };
+  deps.authPort = createApiTokenAuthPort(deps.authPort, deps);
+  return { ...setup, app: buildApp(deps), issued };
+};
+
+const startDevice = async (app: ReturnType<typeof buildApp>, scope = 'tasks:read pat:issue') => {
+  const response = await app.request('/oauth/device_authorization', form({ client_id: 'taskoid-cli', scope, resource: ORIGIN }));
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  return jsonBody(response);
+};
+
+const devicePoll = (app: ReturnType<typeof buildApp>, deviceCode: string) =>
+  app.request('/oauth/token', form({ grant_type: 'urn:ietf:params:oauth:grant-type:device_code', client_id: 'taskoid-cli', device_code: deviceCode }));
+
+const deviceDecision = (app: ReturnType<typeof buildApp>, userCode: string, decision: string, headers: Record<string, string> = {}) =>
+  app.request('/oauth/device', consentPost(new URLSearchParams({ user_code: userCode, decision, workspace: 'acme' }), headers));
+
+describe('OAuth device authorization (SEC-45)', () => {
+  it('issues device and user codes only to the CLI client', async () => {
+    const { app } = deviceApp();
+    const started = await startDevice(app);
+    expect(started).toMatchObject({ verification_uri: `${ORIGIN}/oauth/device`, expires_in: 600, interval: 5 });
+    expect(text(started.device_code)).toMatch(/^tkdc_[0-9a-f]{24}_[A-Za-z0-9_-]{43}$/);
+    expect(text(started.verification_uri_complete)).toBe(`${ORIGIN}/oauth/device?user_code=${text(started.user_code)}`);
+    const other = await app.request('/oauth/device_authorization', form({ client_id: 'other-app', scope: 'tasks:read', resource: ORIGIN }));
+    expect(other.status).toBe(400);
+    expect(await jsonBody(other)).toMatchObject({ error: 'unauthorized_client' });
+    const unknown = await app.request('/oauth/device_authorization', form({ client_id: 'nobody', scope: 'tasks:read', resource: ORIGIN }));
+    expect(await jsonBody(unknown)).toMatchObject({ error: 'invalid_client' });
+    expect((await app.request('/oauth/device_authorization', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } })).status).toBe(400);
+  });
+
+  it('renders the verification page only to a signed-in user, unframeable and uncached', async () => {
+    const { app } = deviceApp();
+    const started = await startDevice(app);
+    const anonymous = await app.request(`/oauth/device?user_code=${text(started.user_code)}`);
+    expect(anonymous.status).toBe(302);
+    expect(anonymous.headers.get('location')).toContain('/login');
+    const prompt = await app.request('/oauth/device', { headers: { authorization: 'Bearer session' } });
+    expect(prompt.status).toBe(200);
+    expect(await prompt.text()).toContain('name="user_code"');
+    const consent = await app.request(`/oauth/device?user_code=${text(started.user_code).toLowerCase().replace('-', '')}`, { headers: { authorization: 'Bearer session' } });
+    expect(consent.status).toBe(200);
+    expect(consent.headers.get('cache-control')).toBe('no-store');
+    expect(consent.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+    expect(await consent.text()).toContain(text(started.user_code));
+    const unknown = await app.request('/oauth/device?user_code=BBBB-BBBB', { headers: { authorization: 'Bearer session' } });
+    expect(unknown.status).toBe(400);
+  });
+
+  it('refuses a cross-site decision and lets the user deny the device', async () => {
+    const { app } = deviceApp();
+    const started = await startDevice(app);
+    expect((await deviceDecision(app, text(started.user_code), 'approve', { 'sec-fetch-site': 'cross-site' })).status).toBe(403);
+    expect((await deviceDecision(app, text(started.user_code), 'approve', { origin: 'https://evil.example' })).status).toBe(403);
+    expect((await deviceDecision(app, text(started.user_code), 'maybe')).status).toBe(400);
+    expect(await jsonBody(await devicePoll(app, text(started.device_code)))).toMatchObject({ error: 'authorization_pending' });
+    expect((await deviceDecision(app, text(started.user_code), 'deny')).status).toBe(200);
+    expect(await jsonBody(await devicePoll(app, text(started.device_code)))).toMatchObject({ error: 'access_denied' });
+    expect((await deviceDecision(app, text(started.user_code), 'approve')).status).toBe(400);
+  });
+
+  it('exchanges an approved device code once', async () => {
+    const { app } = deviceApp();
+    const started = await startDevice(app, 'tasks:read');
+    const approved = await deviceDecision(app, text(started.user_code), 'approve');
+    expect(approved.status).toBe(200);
+    const tokens = await devicePoll(app, text(started.device_code));
+    expect(tokens.status).toBe(200);
+    expect(await jsonBody(tokens)).toMatchObject({ token_type: 'Bearer', scope: 'tasks:read' });
+    expect(await jsonBody(await devicePoll(app, text(started.device_code)))).toMatchObject({ error: 'invalid_grant' });
+  });
+
+  it('throttles the token, device and verification endpoints with Retry-After', async () => {
+    const keys: string[] = [];
+    const oauthRateLimiter: RateLimiter = {
+      hit: async (key) => {
+        keys.push(key);
+        return { allowed: false, retryAfterSeconds: 42 };
+      },
+    };
+    const { app } = deviceApp({ oauthRateLimiter });
+    const forwarded = { 'x-forwarded-for': '203.0.113.9' };
+    const token = await app.request('/oauth/token', form({ grant_type: 'refresh_token', client_id: 'taskoid-cli' }, forwarded));
+    expect(token.status).toBe(429);
+    expect(token.headers.get('retry-after')).toBe('42');
+    expect(await jsonBody(token)).toMatchObject({ error: 'slow_down' });
+    expect((await app.request('/oauth/device_authorization', form({ client_id: 'taskoid-cli' }, forwarded))).status).toBe(429);
+    const verification = await app.request('/oauth/device?user_code=BBBB-BBBB', { headers: { authorization: 'Bearer session', ...forwarded } });
+    expect(verification.status).toBe(429);
+    expect((await deviceDecision(app, 'BBBB-BBBB', 'approve', forwarded)).status).toBe(429);
+    expect(keys).toEqual([
+      'oauth:token:203.0.113.9:taskoid-cli', 'oauth:device_authorization:203.0.113.9:taskoid-cli', 'oauth:device:203.0.113.9', 'oauth:device:203.0.113.9',
+    ]);
+  });
+});
+
+describe('API bearer challenge', () => {
+  it('points an unauthenticated API client at the API resource metadata', async () => {
+    const { app } = enabled();
+    const response = await app.request(API_PATHS.me, { headers: { [TENANT_HEADER]: 'acme' } });
+    expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toBe(`Bearer realm="taskoid", resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource"`);
+    const allowed = await app.request(API_PATHS.me, { headers: { authorization: 'Bearer api-token', [TENANT_HEADER]: 'acme' } });
+    expect(allowed.headers.get('www-authenticate')).toBeNull();
+  });
+
+  it('stays silent while the authorization server is off', async () => {
+    const response = await buildApp(baseDeps()).request(API_PATHS.me, { headers: { [TENANT_HEADER]: 'acme' } });
+    expect(response.status).toBe(401);
+    expect(response.headers.get('www-authenticate')).toBeNull();
+  });
+});
+
+describe('POST /api/v1/tokens/self-issue (SEC-46)', () => {
+  const patIssueToken = async (app: ReturnType<typeof buildApp>) => {
+    const started = await startDevice(app);
+    expect((await deviceDecision(app, text(started.user_code), 'approve')).status).toBe(200);
+    const tokens = await jsonBody(await devicePoll(app, text(started.device_code)));
+    expect(tokens.refresh_token).toBeUndefined();
+    return text(tokens.access_token);
+  };
+  const call = (app: ReturnType<typeof buildApp>, method: string, path: string, authorization: string, body?: object) => app.request(path, {
+    method, headers: { authorization, 'content-type': 'application/json', [TENANT_HEADER]: 'acme' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+
+  it('mints one personal token from a pat:issue access token and nothing else', async () => {
+    const { app, issued } = deviceApp();
+    const accessToken = await patIssueToken(app);
+    const bearer = `Bearer ${accessToken}`;
+    expect((await call(app, 'GET', API_PATHS.tokens, bearer)).status).toBe(403);
+    expect((await call(app, 'POST', API_PATHS.tokenCreate, bearer, { name: 'x', scopes: ['tasks:read'] })).status).toBe(403);
+    expect((await call(app, 'POST', '/api/v1/tokens/tok_x/rotate', bearer, {})).status).toBe(403);
+    expect((await call(app, 'POST', '/api/v1/tokens/tok_x/revoke', bearer, {})).status).toBe(403);
+    expect((await call(app, 'GET', API_PATHS.me, bearer)).status).toBe(403);
+    expect((await call(app, 'POST', API_PATHS.tokenSelfIssue, bearer, { name: 'x', extra: true })).status).toBe(400);
+    const minted = await call(app, 'POST', API_PATHS.tokenSelfIssue, bearer, { name: 'Laptop CLI' });
+    expect(minted.status).toBe(200);
+    const body = await jsonBody(minted);
+    expect(body).toMatchObject({ data: { token: { name: 'Laptop CLI', scopes: ['tasks:read'] } } });
+    expect(issued).toHaveLength(1);
+    expect((await call(app, 'POST', API_PATHS.tokenSelfIssue, bearer, { name: 'again' })).status).toBe(401);
+  });
+
+  it('refuses a session without an OAuth bearer', async () => {
+    const { app } = deviceApp();
+    expect((await call(app, 'POST', API_PATHS.tokenSelfIssue, 'Bearer session', { name: 'x' })).status).toBe(401);
   });
 });

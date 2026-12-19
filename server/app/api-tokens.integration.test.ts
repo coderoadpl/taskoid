@@ -5,7 +5,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { apiTokenIssuedSchema, apiTokensListSchema, envelopeSchema, pageSchema, projectWireSchema } from '@taskoid/contract';
-import { decodePublicId } from '@taskoid/domain';
+import { decodePublicId, parseApiToken } from '@taskoid/domain';
 import { emailAuthRequest } from '#adapters/auth/testing.js';
 import * as schema from '#adapters/db/schema.js';
 import { buildApp } from './app.js';
@@ -40,6 +40,7 @@ const required = <T>(value: T | undefined, what: string): T => {
   if (value === undefined) throw new Error(`${what} is not ready`);
   return value;
 };
+const secretOf = (raw: string): string => required(parseApiToken(raw)?.secret, 'API token secret');
 
 const call = (account: Account, path: string, init: { method?: string; body?: unknown; bearer?: string; tenant?: string } = {}) =>
   required(app, 'app').request(`${APP}${path}`, {
@@ -138,7 +139,7 @@ describe('personal API tokens over HTTP and Postgres', () => {
   it('returns the secret once, stores only a peppered digest and never lists either', async () => {
     const owner = required(alice, 'alice');
     const issued = await mint(owner, { name: 'Laptop CLI', scopes: ['tasks:read', 'projects:read'], projectAccess: { mode: 'all_including_future' } });
-    const secretPart = issued.secret.split('_')[4] ?? '';
+    const secretPart = secretOf(issued.secret);
     const row = await tokenRow(issued.token.id);
     expect(row['pepper_version']).toBe(2);
     expect(row['secret_digest']).toMatch(/^[0-9a-f]{64}$/);
@@ -170,7 +171,7 @@ describe('personal API tokens over HTTP and Postgres', () => {
     const rotated = await issue(`/api/v1/tokens/${first.token.id}/rotate`, {});
     expect(new Set([first.token.id, second.token.id, rotated.token.id]).size).toBe(3);
     const stored = JSON.stringify((await pool.query('SELECT * FROM idempotency_records')).rows);
-    for (const { secret } of [first, second, rotated]) expect(stored).not.toContain(secret.split('_')[4] ?? secret);
+    for (const { secret } of [first, second, rotated]) expect(stored).not.toContain(secretOf(secret));
     expect((await pool.query('SELECT count(*)::int AS n FROM idempotency_records WHERE key = $1', [key])).rows).toEqual([{ n: 0 }]);
   });
 

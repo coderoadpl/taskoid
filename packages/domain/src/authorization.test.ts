@@ -108,6 +108,7 @@ const EXPECTED: Record<Capability, Record<Principal, boolean>> = {
   'domain:write': { owner: true, admin: false, member: false, visitor: false },
   'tenant:create': { owner: true, admin: true, member: false, visitor: true },
   'token:manage': { owner: true, admin: true, member: true, visitor: false },
+  'token:self-issue': { owner: true, admin: true, member: true, visitor: false },
 };
 
 describe('principalOf', () => {

@@ -1,5 +1,6 @@
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { taskCatalogFixture } from '#core/testing/task-catalog.js';
+import { fakeOAuthCrypto } from '#core/testing/oauth.js';
 import { taskListItem } from '@taskoid/contract';
 import { catalogFixture } from '#core/testing/project-catalog.js';
 import { upsertWorkLog, writeEpic, writeLabel, writeProject, writeSection } from '#core/index.js';
@@ -493,10 +494,28 @@ describe('buildApp routes', () => {
         insert: async (token) => ok({ ...tokenRecord, ...token, agent: null, lastUsedAt: null, revokedAt: null, rotatedFromId: null, actorId: tokenRecord.actorId }),
         rotate: async (rotation) => ok({ ...tokenRecord, ...rotation.successor, agent: null, lastUsedAt: null, revokedAt: null, rotatedFromId: tokenId, actorId: tokenRecord.actorId }),
         revoke: async (_tenant, _user, _id, now) => ({ ...tokenRecord, revokedAt: now }),
+        selfIssue: async (issue) => ok({ ...tokenRecord, ...issue.token, agent: null, lastUsedAt: null, revokedAt: null, rotatedFromId: null, actorId: issue.token.actor.actorId }),
+      };
+    }
+    const oauthSelector = 'f'.repeat(24);
+    const oauthSecret = 'S'.repeat(43);
+    if (name === 'tokenSelfIssue') {
+      const crypto = fakeOAuthCrypto();
+      const actorId = '018f1234-5678-7000-8000-000000000001';
+      const grant = { id: '018f1234-5678-7000-8000-00000000f001', clientId: 'client', tenantId: acme.id, userId: user.userId, actorId, scopes: ['tasks:read' as const, 'pat:issue' as const], resource: 'api' as const, createdAt: new Date('2026-07-01T00:00:00.000Z'), revokedAt: null };
+      deps.oauthSettings = { issuer: 'http://localhost', crypto };
+      deps.oauth = {
+        ...deps.oauth,
+        findAccessPrincipal: async () => ({
+          id: '018f1234-5678-7000-8000-00000000f002', grant, selector: oauthSelector, secretDigest: crypto.digest('access', 1, oauthSelector, oauthSecret) ?? '', pepperVersion: 1,
+          createdAt: grant.createdAt, expiresAt: new Date('2099-01-01T00:00:00.000Z'), revokedAt: null, scopes: grant.scopes,
+          actor: { id: actorId, tenantId: acme.id, userId: user.userId, displayName: user.name, kind: 'human', agentKind: null, hostLabel: null, color: 'gray', disabledAt: null },
+          user: { id: user.userId, email: user.email, name: user.name, emailVerified: true },
+        }),
       };
     }
     const catalogInputs: Record<string, unknown> = {
-      tokenCreate: { name: 'CLI', scopes: ['tasks:read'], projectAccess: { mode: 'all_including_future' } }, tokenRotate: { overlapSeconds: 60 }, tokenRevoke: { reason: 'Rotated out' },
+      tokenCreate: { name: 'CLI', scopes: ['tasks:read'], projectAccess: { mode: 'all_including_future' } }, tokenSelfIssue: { name: 'CLI' }, tokenRotate: { overlapSeconds: 60 }, tokenRevoke: { reason: 'Rotated out' },
       workLogUpsert: { host: 'mac', projectId }, workLogUpdate: { title: 'Updated' }, workLogLinkTask: { relation: 'primary' },
       workLogEvent: { eventName: 'turn.completed', sourceEventId: 'event-1' }, workLogRoute: { projectId },
       workLogLinkThread: { url: 'https://app.t3.codes/threads/env-1/thread-1' }, t3HostMappingPut: { environmentId: 'env-1' }, t3HostMappingDelete: {},
@@ -576,7 +595,7 @@ describe('buildApp routes', () => {
       return app.request(path, init);
     };
     const init = {
-      method: route.method, headers: { [TENANT_HEADER]: 'acme', 'content-type': 'application/json' },
+      method: route.method, headers: { [TENANT_HEADER]: 'acme', 'content-type': 'application/json', ...(name === 'tokenSelfIssue' ? { authorization: `Bearer tkat_${oauthSelector}_${oauthSecret}` } : {}) },
       ...(route.method === 'GET' ? {} : { body: JSON.stringify(catalogInputs[name] ?? (name === 'workspaceUpdate' ? { locale: 'pl' } : { title: 'Task' })) }),
     };
     const routeQueries: Record<string, string> = {

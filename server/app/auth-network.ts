@@ -21,3 +21,8 @@ export const trustedAuthHeaders = (source: Headers, remoteAddress: string | unde
   }
   return headers;
 };
+
+export const clientAddress = (headers: Headers): string => {
+  const hops = (headers.get('x-forwarded-for') ?? '').split(',').map((hop) => hop.trim()).filter((hop) => hop !== '');
+  return hops.findLast((hop) => !AUTH_TRUSTED_PROXIES.includes(hop)) ?? 'unknown';
+};

@@ -70,7 +70,8 @@ import { createApiTokenRepository } from '#adapters/db/api-token-repository.js';
 import { createApiTokenCrypto } from '#adapters/auth/api-token-crypto.js';
 import { createOAuthCrypto } from '#adapters/auth/oauth-crypto.js';
 import { createOAuthRepository } from '#adapters/db/oauth-repository.js';
-import type { OAuthRepository, OAuthSettings } from '#core/oauth-port.js';
+import type { OAuthRepository, OAuthSettings, RateLimiter } from '#core/oauth-port.js';
+import { createRateLimiter } from '#adapters/db/rate-limiter.js';
 import type { ApiTokenRepository, ApiTokenSettings } from '#core/api-token-port.js';
 import { parseTokenPeppers } from '#core/config.js';
 import { createApiTokenAuthPort } from './api-token-auth.js';
@@ -104,6 +105,7 @@ export interface AppDeps {
   apiTokenSettings: ApiTokenSettings | null;
   oauth: OAuthRepository;
   oauthSettings: OAuthSettings | null;
+  oauthRateLimiter: RateLimiter | null;
   todos: TodoRepository;
   tasks: TaskRepository;
   comments: CommentRepository;
@@ -350,6 +352,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort; pe
     auth, workspaces, catalog: createProjectCatalog(db), trash: createTrashRepository(db), maintenance, jobs: jobQueue, worker,
     authPort: createApiTokenAuthPort(sessionPort, { apiTokens, apiTokenSettings, oauth, oauthSettings, clock }),
     apiTokens, apiTokenSettings, oauth, oauthSettings,
+    oauthRateLimiter: env.AUTH_RATE_LIMIT ? createRateLimiter(db) : null,
     tailscaleOwner: tailscale ? {
       settings: tailscale,
       reader: createTailscaleOwnerReader(db),

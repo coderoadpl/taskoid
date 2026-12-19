@@ -1,4 +1,4 @@
-export const JOB_NAMES = ['trash.purge', 'idempotency.purge'] as const;
+export const JOB_NAMES = ['trash.purge', 'idempotency.purge', 'oauth.purge'] as const;
 export type JobName = (typeof JOB_NAMES)[number];
 type JobPayload = Record<string, string | number | boolean | null>;
 export interface JobRequest {
@@ -11,6 +11,7 @@ export interface JobRequest {
 }
 
 export const TRASH_RETENTION_DAYS = 30;
+export const OAUTH_RETENTION_DAYS = 7;
 const DAY_MS = 86_400_000;
 
 export const daysBefore = (iso: string, days: number) => new Date(Date.parse(iso) - days * DAY_MS).toISOString();

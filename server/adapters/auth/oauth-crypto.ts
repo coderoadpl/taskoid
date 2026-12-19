@@ -1,10 +1,14 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import type { OAuthCrypto } from '#core/oauth-port.js';
+
+const USER_CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ';
+const USER_CODE_LENGTH = 8;
 
 export const createOAuthCrypto = (keys: { current: number; peppers: ReadonlyMap<number, string> }): OAuthCrypto => ({
   currentPepperVersion: keys.current,
   newSelector: () => randomBytes(12).toString('hex'),
   newSecret: () => randomBytes(32).toString('base64url'),
+  newUserCode: () => Array.from({ length: USER_CODE_LENGTH }, () => USER_CODE_ALPHABET.charAt(randomInt(USER_CODE_ALPHABET.length))).join(''),
   digest: (kind, pepperVersion, selector, secret) => {
     const pepper = keys.peppers.get(pepperVersion);
     return pepper === undefined ? null : createHmac('sha256', pepper).update(`taskoid-oauth-v1:${kind}:${selector}:${secret}`).digest('hex');
