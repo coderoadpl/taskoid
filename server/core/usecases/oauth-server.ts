@@ -9,7 +9,7 @@ import type { AuthenticatedUser, Clock, IdGenerator } from '../ports.js';
 const OAUTH_CODE_TTL_SECONDS = 60;
 const OAUTH_ACCESS_TTL_SECONDS = 600;
 const OAUTH_REFRESH_TTL_SECONDS = 30 * 86_400;
-const OAUTH_GRANT_MAX_SECONDS = 90 * 86_400;
+export const OAUTH_GRANT_MAX_SECONDS = 90 * 86_400;
 
 type OAuthErrorCode =
   | 'invalid_request' | 'invalid_client' | 'invalid_grant' | 'unauthorized_client' | 'unsupported_grant_type'

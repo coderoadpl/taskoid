@@ -15,6 +15,7 @@ import type {
   DomainAddInput,
   DomainCheckInput,
   DomainRemoveInput,
+  OAuthGrantWire,
   MemberEnsureInput,
   StaffGrantInput,
   StaffRevokeInput,
@@ -212,6 +213,12 @@ export const staffScopes = {
 export const domainsScopes = {
   all: () => ['domains'] as const,
   lists: () => ['domains', 'list'] as const,
+};
+
+/** @public */
+export const oauthGrantsScopes = {
+  all: () => ['oauth-grants'] as const,
+  lists: () => ['oauth-grants', 'list'] as const,
 };
 
 /** @public */
@@ -746,6 +753,23 @@ export const removeDomainMutation = (api: ApiClient) =>
 
 /** Every domain write changes the roster, so all invalidate the domain list scope. */
 export const domainsInvalidates = () => ({ queryKey: domainsScopes.lists() });
+
+export const oauthGrantsQuery = (api: ApiClient) =>
+  defineQuery({
+    queryKey: oauthGrantsScopes.lists(),
+    call: async ({ signal }): Promise<ReadResult<{ items: OAuthGrantWire[] } | null>> => {
+      const result = await api.listOAuthGrants(signal);
+      return !result.ok && result.error.code === 'not_found' ? ok(null) : result;
+    },
+  });
+
+export const revokeOAuthGrantMutation = (api: ApiClient) =>
+  defineMutation({
+    mutationKey: [...oauthGrantsScopes.all(), 'revoke'],
+    call: (id: string) => api.revokeOAuthGrant(id),
+  });
+
+export const oauthGrantsInvalidates = () => ({ queryKey: oauthGrantsScopes.lists() });
 
 /**
  * Auth side effects are mutation descriptors over `AuthClientPort` like any

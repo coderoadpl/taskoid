@@ -279,7 +279,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   [ADR-0020](decisions/0020-native-clients.md)), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links),
   vitest with coverage (`node`/`web`/`config`), and then the compiler/gate probes (`pnpm run test:probes`)
-  in a separate single-fork run without coverage across **<!--count:test-files-->313<!--/count--> test files**; coverage thresholds are
+  in a separate single-fork run without coverage across **<!--count:test-files-->316<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
@@ -296,9 +296,9 @@ collisions with Linux's ephemeral ports ([#75](https://github.com/coderoadpl/tas
 The test harnesses receive those endpoints through the environment; local defaults are unchanged.
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->398<!--/count--> integration tests against a real
-Postgres and <!--count:e2e-tests-->50<!--/count--> Playwright tests across
-<!--count:e2e-specs-->19<!--/count--> spec files. `task-relations.spec.ts`
+<!--count:integration-tests-->404<!--/count--> integration tests against a real
+Postgres and <!--count:e2e-tests-->51<!--/count--> Playwright tests across
+<!--count:e2e-specs-->20<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and
 board, and verifies that unlinking clears relation-only blocking without
 removing an independent manual lock. `quick-add.spec.ts` runs the two US-025
@@ -331,6 +331,10 @@ completed and a blocked task and an active work log through the API, then checks
 the overview hierarchy, rollups, epic percentage, the inspector opening from
 "Needs attention" and the Open thread link at 1440 and 390 px, and the portfolio
 bar and phone cards without horizontal overflow.
+`oauth-connected-apps.spec.ts` boots its own server with `OAUTH_SERVER=on` on
+port 29391 against `taskoid_e2e`, follows an unauthenticated authorize request
+through login (`returnTo`) and consent, exchanges the code, then revokes the
+grant from Settings → Connected apps and checks the access token is refused.
 
 ```bash
 pnpm run test:integration   # repositories, against a real Postgres

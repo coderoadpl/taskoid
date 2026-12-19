@@ -24,6 +24,7 @@ export const emptyOAuthRepository: OAuthRepository = {
   findClient: async () => null, createGrant: async () => {}, findCode: async () => null, consumeCode: async () => false,
   findRefreshToken: async () => null, useRefreshToken: async () => false, findAccessPrincipal: async () => null,
   issueTokens: async () => false, revokeGrant: async () => {}, revokeAccessToken: async () => {},
+  listGrantsForUser: async () => [], findGrantForUser: async () => null, revokeGrantAccessTokens: async () => {},
 };
 
 export const baseDeps = (): AppDeps => ({

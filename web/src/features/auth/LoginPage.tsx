@@ -21,6 +21,7 @@ import { z } from 'zod';
 import { actions } from '../../api.js';
 import { BuildStamp } from '../../components/ui/BuildStamp.js';
 import { formEmailSchema } from '../../lib/form-email.js';
+import { safeReturnTo } from '../../lib/safe-return-to.js';
 import { DemoValue, Eyebrow, FinePrint, Wordmark } from '../../theme.js';
 
 const passwordRequiredSchema = z.string().min(1);
@@ -41,6 +42,11 @@ export const LoginPage = () => {
   const config = useQuery(actions.config);
 
   const finishSignIn = async () => {
+    const returnTo = safeReturnTo(new URLSearchParams(window.location.search).get('returnTo'));
+    if (returnTo !== null) {
+      window.location.assign(returnTo);
+      return;
+    }
     await queryClient.invalidateQueries();
     await navigate({ to: '/app', replace: true });
   };
