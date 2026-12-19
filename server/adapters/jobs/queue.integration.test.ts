@@ -9,10 +9,11 @@ import * as schema from '#adapters/db/schema.js';
 import { createPostgresJobQueue } from './queue.js';
 import { drainJobs, runJobWorker } from './worker.js';
 
-const base = process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
-const url = new URL(base); url.pathname = '/taskoid_jobs_itest';
-const admin = new pg.Client({ connectionString: base });
-const pools = [new pg.Pool({ connectionString: url.toString() }), new pg.Pool({ connectionString: url.toString() })] as const;
+import { testDatabase } from '../../../scripts/test-database.js';
+
+const itest = testDatabase('taskoid_jobs_itest');
+const url = new URL(itest.url);
+const pools = [itest.guard(new pg.Pool({ connectionString: url.toString() })), itest.guard(new pg.Pool({ connectionString: url.toString() }))] as const;
 const [first, second] = pools.map((pool) => drizzle(pool, { schema }));
 if (!first || !second) throw new Error('Two database handles are required');
 const job = (patch: Partial<JobRequest> = {}): JobRequest => ({ name: 'trash.purge', tenantId: null, payload: {}, ...patch });
@@ -21,16 +22,16 @@ const rows = async () => z.array(z.object({ name: z.string(), state: z.string(),
   .parse((await pools[0].query('SELECT name, state, attempts, last_error, dedupe_key FROM jobs ORDER BY created_at, id')).rows);
 
 beforeAll(async () => {
-  await admin.connect();
-  await admin.query('DROP DATABASE IF EXISTS taskoid_jobs_itest WITH (FORCE)');
-  await admin.query('CREATE DATABASE taskoid_jobs_itest');
+  await itest.create();
   await migrate(first, { migrationsFolder: 'server/drizzle' });
 }, 30_000);
 beforeEach(async () => { await pools[0].query('DELETE FROM jobs'); });
 afterAll(async () => {
-  for (const pool of pools) await pool.end();
-  await admin.query('DROP DATABASE IF EXISTS taskoid_jobs_itest');
-  await admin.end();
+  try {
+    for (const pool of pools) await pool.end();
+  } finally {
+    await itest.drop();
+  }
 });
 
 describe('JobsPort Postgres outbox (ADR-0011)', () => {

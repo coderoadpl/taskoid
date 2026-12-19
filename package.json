@@ -52,6 +52,9 @@
     "smoke:remote": "tsx scripts/smoke-remote.ts",
     "lock-lint": "pnpm install --frozen-lockfile --lockfile-only",
     "dr:drill": "tsx scripts/dr-drill.ts",
+    "k8s:preflight-cutover": "tsx scripts/prod1-cutover.ts preflight",
+    "k8s:verify-cutover": "tsx scripts/prod1-cutover.ts verify",
+    "k8s:rollback-drill": "tsx scripts/prod1-cutover.ts rollback-drill",
     "demo:m1": "tsx scripts/demo-m1.ts",
     "dr:acceptance": "tsx scripts/dr-acceptance.ts"
   },

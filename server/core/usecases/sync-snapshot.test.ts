@@ -34,6 +34,15 @@ describe('readSyncSnapshot', () => {
     });
   });
 
+  it('refuses a workspace over the reader budget as payload_too_large with the measured size', async () => {
+    const { deps, read } = fixture();
+    const overBudget = { rows: 12, bytes: 9000, maxRows: 10, maxBytes: 8192 };
+    read.mockResolvedValueOnce({ overBudget });
+    expect(await readSyncSnapshot(context, deps)).toEqual({ ok: false, error: {
+      code: 'payload_too_large', message: 'The readable workspace is larger than one sync snapshot may carry on this server', details: overBudget,
+    } });
+  });
+
   it.each([
     { grant: 'workspace:read', collections: { workspace: true } },
     { grant: 'projects:read', collections: { projects: true, statuses: true, sections: true } },

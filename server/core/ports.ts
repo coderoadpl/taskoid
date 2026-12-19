@@ -14,9 +14,16 @@ export interface WorkLogAuditAccess {
   includeSensitive: boolean;
 }
 
+export interface AuditReadAccess {
+  projectIds: readonly string[] | undefined;
+  taskProjectIds: readonly string[] | undefined;
+  commentProjectIds: readonly string[] | undefined;
+  workLogs: WorkLogAuditAccess | null;
+  includeSensitive: boolean;
+}
+
 export interface AuditRepository {
-  list(tenantId: string, after: string, limit: number, commentProjectIds: readonly string[] | undefined,
-    workLogAccess: WorkLogAuditAccess | null, includeSensitive: boolean, listedProjectIds: readonly string[] | null): Promise<AuditEvent[]>;
+  list(tenantId: string, after: string, limit: number, access: AuditReadAccess): Promise<AuditEvent[]>;
   find(tenantId: string, id: string): Promise<AuditEvent | null>;
   latestFor(tenantId: string, entityId: string): Promise<string | null>;
   caused(tenantId: string, causeEventId: string, entityIds: readonly string[]): Promise<AuditEvent[]>;
@@ -56,8 +63,12 @@ interface SyncSnapshotAccess {
   sensitive: boolean;
 }
 
+export interface SyncSnapshotOverBudget {
+  overBudget: { rows: number; bytes: number; maxRows: number; maxBytes: number };
+}
+
 export interface SyncSnapshotReader {
-  read(tenantId: string, access: SyncSnapshotAccess): Promise<{
+  read(tenantId: string, access: SyncSnapshotAccess): Promise<SyncSnapshotOverBudget | {
     seq: string;
     workspace: Workspace | null;
     projects: Project[];

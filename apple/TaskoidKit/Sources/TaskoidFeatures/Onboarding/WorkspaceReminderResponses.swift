@@ -16,6 +16,7 @@ extension MacWorkspaceModel {
                                         route: @escaping @MainActor (URL) async -> Void,
                                         openLink: @escaping @MainActor (URL) -> Bool,
                                         activateWorkspace: @escaping @MainActor () -> Void = {}) async {
+        await waitUntilStarted()
         guard let tasks, let scheduler = tasks.reminders, let key = reminderStoreKey else { return }
         let responder = NotificationResponder(
             storeKey: key, isCurrent: { [weak self, weak tasks] in

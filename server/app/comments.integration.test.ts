@@ -43,6 +43,7 @@ const deps = { ...baseDeps(), ids: createUuidV7Generator(), catalog: createProje
 const app = buildApp(deps);
 const path = (route: string, id: string) => route.replace(':id', id);
 const commentPath = (task: string) => path(API_PATHS.taskComments, task);
+const commentAccess = (commentProjectIds: string[]) => ({ projectIds: undefined, taskProjectIds: undefined, commentProjectIds, workLogs: null, includeSensitive: true });
 const send = (route: string, method = 'GET', body?: unknown, extra: Record<string, string> = {}) => app.request(route, {
   method, headers: { 'x-tenant': tenant, 'x-test-user': 'owner', 'content-type': 'application/json', ...extra },
   ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -163,6 +164,7 @@ describe('task comments with Postgres', () => {
     const visibleComment = await note(visibleTask.id, 'Visible body');
     const hiddenComment = await note(hiddenTask.id, 'Hidden body');
     expect((await send(path(API_PATHS.commentDelete, visibleComment.id), 'DELETE')).status).toBe(200);
+    expect((await send(path(API_PATHS.projectUpdate, visibleTask.projectId), 'PATCH', { name: 'Visible project' })).status).toBe(200);
     const projectId = decodePublicId('prj', visibleTask.projectId);
     if (!projectId) throw new Error('Expected visible project UUID');
     const admin: Identity = { userId: 'admin', name: 'Admin', email: 'admin@example.test', emailVerified: true,
@@ -183,6 +185,7 @@ describe('task comments with Postgres', () => {
       const rows = await read({ ...admin, scopes });
       expect(rows.length).toBeGreaterThan(0);
       expect(rows.every(({ entityType }) => entityType !== 'comment')).toBe(true);
+      expect(rows.some(({ entityId }) => entityId === hiddenProject.id)).toBe(false);
     }
     expect((await send(path(API_PATHS.taskDelete, visibleTask.id), 'DELETE')).status).toBe(200);
     expect((await read(allowed)).every(({ entityType }) => entityType !== 'comment')).toBe(true);
@@ -205,10 +208,10 @@ describe('task comments with Postgres', () => {
       FROM generate_series(1, 10002) AS offset_seq`, [tenant, first, visibleComment.id, hiddenComment.id]);
     const queries: string[] = [];
     const repository = createAuditRepository(drizzle(pool, { schema, logger: { logQuery: (query) => { queries.push(query); } } }));
-    const page = await repository.list(tenant, seed.seq, 1, [visibleProjectId], null, true, null);
+    const page = await repository.list(tenant, seed.seq, 1, commentAccess([visibleProjectId]));
     expect(queries).toHaveLength(1);
     expect(page).toMatchObject([{ seq: String(first + 10002n), entityId: visibleComment.id }]);
-    expect(await repository.list(tenant, String(first + 10002n), 1, [visibleProjectId], null, true, null)).toEqual([]);
+    expect(await repository.list(tenant, String(first + 10002n), 1, commentAccess([visibleProjectId]))).toEqual([]);
   });
 
   it('serializes competing If-Match writes, replays the exact ETag and adds no duplicate audit', async () => {

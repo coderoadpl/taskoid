@@ -480,7 +480,7 @@ describe('API token authorization boundaries', () => {
     const linked = await call(owner, `/api/v1/tasks/${insideTask.ref}/relations`, { method: 'POST', body: { kind: 'relates_to', taskId: outsideTask.id } });
     expect(linked.status).toBe(200);
     const relation = z.object({ data: z.object({ relation: z.object({ id: z.string() }).loose() }) }).parse(await linked.json()).data.relation;
-    const auditor = await mint(owner, { name: 'Auditor', scopes: ['audit:read'], projectAccess: { mode: 'listed', projectIds: [inside] } });
+    const auditor = await mint(owner, { name: 'Auditor', scopes: ['audit:read', 'tasks:read'], projectAccess: { mode: 'listed', projectIds: [inside] } });
     const events = await auditEvents(owner, auditor.secret);
     const visible = events.map((event) => event.entityId);
     expect(visible).toContain(inside);
@@ -490,9 +490,9 @@ describe('API token authorization boundaries', () => {
     expect(visible).not.toContain(relation.id);
     expect(events.filter((event) => event.changes.includes(outside))).toEqual([]);
     expect(events.filter((event) => event.changes.includes('Renamed outside'))).toEqual([]);
-    expect(events.filter((event) => event.entityId === moved.id).map((event) => event.action)).toEqual(['task.create']);
+    expect(visible).not.toContain(moved.id);
     expect(events.filter((event) => event.entityId === arrived.id).map((event) => event.changes)).toEqual([expect.stringContaining('Settled inside')]);
-    const wide = await mint(owner, { name: 'Wide auditor', scopes: ['audit:read'], projectAccess: { mode: 'all_including_future' } });
+    const wide = await mint(owner, { name: 'Wide auditor', scopes: ['audit:read', 'tasks:read'], projectAccess: { mode: 'all_including_future' } });
     const everything = await auditEntityIds(owner, wide.secret);
     expect(everything).toEqual(expect.arrayContaining([inside, outside, insideTask.id, outsideTask.id, moved.id, relation.id]));
     expect(await auditEntityIds(owner, owner.session)).toEqual(expect.arrayContaining([inside, outside, outsideTask.id, moved.id]));
@@ -553,9 +553,7 @@ describe('API token authorization boundaries', () => {
 
     expect((await call(owner, `/api/v1/tasks/${task.ref}`, { method: 'PATCH', body: edit })).status).toBe(200);
     const blindAudit = await auditEvents(owner, blind.secret);
-    const blindTask = blindAudit.filter((event) => event.entityId === task.id).map((event) => event.changes).join();
-    expect(blindTask).toContain('[sensitive]');
-    expect(blindTask).toContain('Payroll');
+    expect(blindAudit.filter((event) => event.entityId === task.id)).toEqual([]);
     for (const secret of [...secrets, 'payroll comment']) expect(JSON.stringify(blindAudit)).not.toContain(secret);
     for (const bearer of [cleared.secret, owner.session]) {
       const seen = (await auditEvents(owner, bearer)).filter((event) => event.entityId === task.id).map((event) => event.changes).join();
@@ -580,6 +578,12 @@ describe('API token authorization boundaries', () => {
     const kept = await (await call(owner, `/api/v1/tasks/${task.ref}/comments`)).text();
     expect(kept).toContain('payroll comment');
     expect(kept).not.toContain('probe');
+
+    expect((await call(owner, `/api/v1/tasks/${task.ref}`, { method: 'PATCH', body: { projectId: await projectId(owner, 'SPN') } })).status).toBe(200);
+    const blindTask = (await auditEvents(owner, blind.secret)).filter((event) => event.entityId === task.id).map((event) => event.changes).join();
+    expect(blindTask).toContain('[sensitive]');
+    expect(blindTask).toContain('Payroll');
+    for (const secret of secrets) expect(blindTask).not.toContain(secret);
   });
 
   it('re-checks an idempotent replay against the current token projects and sensitivity without writing again', async () => {

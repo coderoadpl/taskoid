@@ -240,6 +240,36 @@ describe('the sync snapshot with Postgres', () => {
     expect(redacted.taskRelations).toEqual(full.snapshot.taskRelations);
     expect(redacted.epics).toEqual(full.snapshot.epics);
     expect((await read([...grants, 'sensitive:read', 'workspace:read', 'labels:read'], allProjects)).snapshot).toEqual(full.snapshot);
+
+    const everything: Parameters<ReturnType<typeof createSyncSnapshotReader>['read']>[1] = { projectIds: null, workspace: true,
+      projects: true, statuses: true, sections: true, labels: true, tasks: true, epics: true, comments: true, sensitive: true };
+    const measure = async (access = everything) => {
+      const probe = await createSyncSnapshotReader(db, { maxRows: -1, maxBytes: -1 }).read(tenant, access);
+      if (!('overBudget' in probe)) throw new Error('A negative budget must refuse');
+      return probe.overBudget;
+    };
+    const unbounded = await createSyncSnapshotReader(db).read(tenant, everything);
+    if ('overBudget' in unbounded) throw new Error('The default budget must serve a small workspace');
+    const { rows, bytes } = await measure();
+    expect(rows).toBe(unbounded.projects.length + unbounded.statuses.length + unbounded.sections.length + unbounded.labels.length
+      + unbounded.tasks.length + unbounded.epics.length + unbounded.comments.length + unbounded.taskRelations.length);
+    expect(await createSyncSnapshotReader(db, { maxRows: rows, maxBytes: bytes }).read(tenant, everything)).toEqual(unbounded);
+    expect(await createSyncSnapshotReader(db, { maxRows: rows - 1, maxBytes: bytes }).read(tenant, everything))
+      .toEqual({ overBudget: { rows, bytes, maxRows: rows - 1, maxBytes: bytes } });
+    expect(await createSyncSnapshotReader(db, { maxRows: rows, maxBytes: bytes - 1 }).read(tenant, everything))
+      .toEqual({ overBudget: { rows, bytes, maxRows: rows, maxBytes: bytes - 1 } });
+    const narrowed = await measure({ ...everything, projectIds: [internal('prj', home.id)] });
+    expect(narrowed.rows).toBeLessThan(rows);
+    expect(narrowed.bytes).toBeLessThan(bytes);
+    expect((await measure({ ...everything, comments: false })).rows).toBe(rows - unbounded.comments.length);
+    const tight = buildApp({ ...deps, syncSnapshots: createSyncSnapshotReader(db, { maxRows: rows - 1, maxBytes: bytes }) });
+    const refused = await tight.request(API_PATHS.syncSnapshot, { headers: { 'x-tenant': tenant, 'x-test-user': 'owner' } });
+    expect(refused.status).toBe(413);
+    expect(await refused.json()).toMatchObject({ ok: false, code: 'payload_too_large', details: { rows, maxRows: rows - 1 } });
+    await task(home.id, 'Large', { description: 'x'.repeat(32_768) });
+    const grown = await measure();
+    expect(grown.rows).toBe(rows + 1);
+    expect(grown.bytes - bytes).toBeGreaterThan(32_768);
     expect((await app.request(API_PATHS.syncSnapshot, { headers: { 'x-tenant': tenant } })).status).toBe(401);
     const noAccess = await send(API_PATHS.syncSnapshot, 'GET', undefined, { 'x-test-user': 'unaffiliated' });
     expect(noAccess.status).toBe(404);

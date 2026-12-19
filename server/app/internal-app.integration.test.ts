@@ -10,36 +10,17 @@ import * as schema from '#adapters/db/schema.js';
 
 import { buildInternalApp } from './internal-app.js';
 
-const ITEST_DB = 'taskoid_domaincheck_itest';
-const baseDatabaseUrl =
-  process.env['DATABASE_URL'] ??
-  'postgresql://taskoid:taskoid@localhost:46354/taskoid';
+import { testDatabase } from '../../scripts/test-database.js';
 
-const itestUrl = (() => {
-  const url = new URL(baseDatabaseUrl);
-  url.pathname = `/${ITEST_DB}`;
-  return url.toString();
-})();
+const itest = testDatabase('taskoid_domaincheck_itest');
+const itestUrl = itest.url;
 
 let appPool: pg.Pool;
 let db: ReturnType<typeof drizzleNodePg<typeof schema>>;
 let app: ReturnType<typeof buildInternalApp>;
 
-const withAdmin = async (run: (admin: pg.Client) => Promise<void>): Promise<void> => {
-  const admin = new pg.Client({ connectionString: baseDatabaseUrl });
-  await admin.connect();
-  try {
-    await run(admin);
-  } finally {
-    await admin.end();
-  }
-};
-
 beforeAll(async () => {
-  await withAdmin(async (admin) => {
-    await admin.query(`DROP DATABASE IF EXISTS ${ITEST_DB} WITH (FORCE)`);
-    await admin.query(`CREATE DATABASE ${ITEST_DB}`);
-  });
+  await itest.create();
 
   const migrationPool = new pg.Pool({ connectionString: itestUrl });
   try {
@@ -48,11 +29,7 @@ beforeAll(async () => {
     await migrationPool.end();
   }
 
-  appPool = new pg.Pool({ connectionString: itestUrl });
-  // Same hazard as repositories.integration.test.ts: afterAll's FORCE drop can
-  // race the pool's socket teardown and a 57P01-terminated client would crash
-  // the run via an unhandled 'error' event.
-  appPool.on('error', () => {});
+  appPool = itest.guard(new pg.Pool({ connectionString: itestUrl }));
   db = drizzleNodePg(appPool, { schema });
   await db
     .insert(tenants)
@@ -79,10 +56,11 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
-  await appPool.end();
-  await withAdmin(async (admin) => {
-    await admin.query(`DROP DATABASE IF EXISTS ${ITEST_DB} WITH (FORCE)`);
-  });
+  try {
+    await appPool.end();
+  } finally {
+    await itest.drop();
+  }
 });
 
 describe('domain-check endpoint against Postgres', () => {

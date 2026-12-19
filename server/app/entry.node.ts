@@ -2,6 +2,7 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 
 import { buildApp } from './app.js';
+import { trustedProxyMatcher } from './auth-network.js';
 import { nativePublicFetch } from './native-ingress.js';
 import { createDeps } from './composition.js';
 import { warnIfDistStale } from './dist-freshness.js';
@@ -49,7 +50,8 @@ if (!tailscale) {
 }
 
 if (env.ROLE !== 'worker') {
-  serve({ fetch: nativePublicFetch(app.fetch, tailscale), port: env.PORT, hostname: tailscale ? '127.0.0.1' : '0.0.0.0' }, (info) => {
+  const isTrustedProxy = trustedProxyMatcher(env.AUTH_TRUSTED_PROXIES);
+  serve({ fetch: nativePublicFetch(app.fetch, tailscale, isTrustedProxy), port: env.PORT, hostname: tailscale ? '127.0.0.1' : '0.0.0.0' }, (info) => {
     console.log(`taskoid listening on http://localhost:${info.port}`);
   });
 }
@@ -59,7 +61,7 @@ if (env.ROLE !== 'worker') {
 // published). Starts only when INTERNAL_PORT is set — dev/smoke/e2e/Vercel don't
 // set it, so this endpoint exists on the self-host target alone.
 if (env.INTERNAL_PORT !== undefined && env.ROLE !== 'worker') {
-  serve({ fetch: buildInternalApp(deps).fetch, port: env.INTERNAL_PORT, hostname: '0.0.0.0' }, (info) => {
+  serve({ fetch: buildInternalApp(deps).fetch, port: env.INTERNAL_PORT, hostname: env.INTERNAL_HOST }, (info) => {
     console.log(`taskoid internal control plane on :${info.port}`);
   });
 }

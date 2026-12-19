@@ -120,7 +120,7 @@ describe('US-092 epics API', () => {
       projectIds: null, workspace: true, projects: true, statuses: true, sections: true, labels: true,
       tasks: true, epics: true, comments: true, sensitive: true,
     });
-    expect(snapshot.epicBuckets).toEqual([bucket]);
+    expect(snapshot).toMatchObject({ epicBuckets: [bucket] });
     const list = await data(await request(API_ROUTES.epics.path), epicsListOutputSchema);
     expect(list.items).toMatchObject([{ id: epic.id, progress: { points: { total: bucket.estimate, completed: 0, unestimated: 0 } } }]);
   });

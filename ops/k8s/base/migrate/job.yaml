@@ -1,0 +1,62 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: taskoid-migrate
+  labels:
+    app.kubernetes.io/name: taskoid
+    app.kubernetes.io/component: migrate
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: taskoid
+        app.kubernetes.io/component: migrate
+        taskoid/db-client: "true"
+      annotations:
+        taskoid/release-sha: <RELEASE_SHA>
+        taskoid/config-revision: <CONFIG_REVISION>
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      imagePullSecrets:
+        - name: taskoid-registry
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: ghcr.io/coderoadpl/taskoid@sha256:<APP_DIGEST>
+          command:
+            - node
+            - server/adapters/db/migrate.js
+          envFrom:
+            - configMapRef:
+                name: taskoid-migrate-config
+            - secretRef:
+                name: taskoid-migrate-env
+          env:
+            - name: TOGETHER_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: taskoid-app-env
+                  key: TOGETHER_OIDC_CLIENT_SECRET
+          resources:
+            requests: { cpu: 50m, memory: 128Mi, ephemeral-storage: 64Mi }
+            limits: { cpu: 500m, memory: 384Mi, ephemeral-storage: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

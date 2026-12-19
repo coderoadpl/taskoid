@@ -3,9 +3,11 @@ import { decodePublicId } from '@taskoid/domain';
 
 import {
   DEV_ONLY_SECRET,
+  ENV_EXAMPLE_SECRET,
   missingTogetherOidcKeys,
   parseTogetherOidcBlock,
   parseTokenPeppers,
+  PRODUCTION_SECRET_MIN_LENGTH,
   serverEnvSchema,
   togetherOidcBlockState,
   type ServerEnvParsed,
@@ -105,10 +107,22 @@ export const readTogetherSettings = (env: Env) => {
   };
 };
 
-// Production hardening: outside local dev the schema refuses dev-only config.
-// "Deployed" = running on Vercel (VERCEL set) OR hardened cookies on (a
-// self-host prod turns SECURE_COOKIES on), so local dev and the smoke/e2e
-// harnesses (neither set) are never subject to these rules.
+const PLACEHOLDER_SECRETS: ReadonlySet<string> = new Set([DEV_ONLY_SECRET, ENV_EXAMPLE_SECRET]);
+const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+const isLocalPlay = (data: ServerEnvParsed) =>
+  data.APP_BASE_DOMAIN === 'localhost' &&
+  (data.APP_BASE_URL === undefined || (URL.canParse(data.APP_BASE_URL) && LOOPBACK_HOSTNAMES.has(new URL(data.APP_BASE_URL).hostname)));
+
+// The Docker image always sets NODE_ENV=production, so a stock `cp .env.example .env`
+// stack on localhost (CI docker-smoke, local demos) stays playable; anything else
+// carrying a production signal must be hardened.
+const isProductionEnv = (data: ServerEnvParsed): boolean =>
+  data.VERCEL !== undefined ||
+  data.SECURE_COOKIES ||
+  data.APP_BASE_URL?.startsWith('https://') === true ||
+  (data.NODE_ENV === 'production' && !isLocalPlay(data));
+
 const envSchema = serverEnvSchema.superRefine((data, ctx) => {
   refineUpstreamSignIn(data, ctx);
   if (data.TOKEN_PEPPERS !== undefined && parseTokenPeppers(data.TOKEN_PEPPERS) === null) {
@@ -127,26 +141,41 @@ const envSchema = serverEnvSchema.superRefine((data, ctx) => {
     for (const [key, rejected] of Object.entries(incompatible)) {
       if (rejected) ctx.addIssue({ code: 'custom', path: [key], message: 'Incompatible with tailscale-single-owner mode' });
     }
+    if ((data.KUBERNETES_SERVICE_HOST ?? '') !== '' && !data.TASKOID_TAILSCALE_ALLOW_KUBERNETES_LOOPBACK) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['KUBERNETES_SERVICE_HOST'],
+        message:
+          'tailscale-single-owner trusts every loopback caller, and containers in a Kubernetes pod share loopback; ' +
+          'set TASKOID_TAILSCALE_ALLOW_KUBERNETES_LOOPBACK=true only if no other container in the pod is untrusted',
+      });
+    }
     return;
   }
-  const deployed = data.VERCEL !== undefined || data.SECURE_COOKIES;
-  if (deployed && data.BETTER_AUTH_SECRET === DEV_ONLY_SECRET) {
+  const production = isProductionEnv(data);
+  if (production && PLACEHOLDER_SECRETS.has(data.BETTER_AUTH_SECRET)) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['BETTER_AUTH_SECRET'],
       message: 'BETTER_AUTH_SECRET must be overridden with real entropy outside local dev',
     });
-  }
-  if (deployed && !data.SECURE_COOKIES) {
+  } else if (production && data.BETTER_AUTH_SECRET.length < PRODUCTION_SECRET_MIN_LENGTH) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
+      path: ['BETTER_AUTH_SECRET'],
+      message: `BETTER_AUTH_SECRET must be at least ${String(PRODUCTION_SECRET_MIN_LENGTH)} characters in production`,
+    });
+  }
+  if (production && !data.SECURE_COOKIES) {
+    ctx.addIssue({
+      code: 'custom',
       path: ['SECURE_COOKIES'],
       message: 'SECURE_COOKIES must be true outside local dev',
     });
   }
   if (data.VERCEL !== undefined && data.DB_DRIVER !== 'neon-http') {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: 'custom',
       path: ['DB_DRIVER'],
       message: 'DB_DRIVER must be neon-http on Vercel',
     });

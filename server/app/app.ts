@@ -10,6 +10,7 @@ import { registerLiveRoutes } from './live-routes.js';
 import { registerWorkLogRoutes } from './work-log-routes.js';
 import { registerApiTokenRoutes } from './api-token-routes.js';
 import { apiTokenRouteGate, apiTokenScopeGate } from './api-token-auth.js';
+import { secretMatches } from './secret-match.js';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
@@ -202,7 +203,7 @@ export const buildApp = (deps: AppDeps) => {
   if (!tailscaleOwner && deps.backfillSecret) {
     const secret = deps.backfillSecret;
     app.post('/api/internal/backfills/:name', async (c) => {
-      if (c.req.header('x-internal-secret') !== secret) return respond(c.req, err(unauthorized()));
+      if (!secretMatches(c.req.header('x-internal-secret'), secret)) return respond(c.req, err(unauthorized()));
       const result = await runBackfillBatch(c.req.param('name'), parseLimit(c.req.query('limit')), {
         backfills: deps.backfills,
       });
