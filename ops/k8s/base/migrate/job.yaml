@@ -33,14 +33,19 @@ spec:
         - name: migrate
           image: ghcr.io/coderoadpl/taskoid@sha256:<APP_DIGEST>
           command:
-            - sh
-            - -c
-            - node server/adapters/db/migrate.js && node server/adapters/db/link-owner.js
+            - node
+            - server/adapters/db/migrate.js
           envFrom:
             - configMapRef:
                 name: taskoid-migrate-config
             - secretRef:
                 name: taskoid-migrate-env
+          env:
+            - name: TOGETHER_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: taskoid-app-env
+                  key: TOGETHER_OIDC_CLIENT_SECRET
           resources:
             requests: { cpu: 50m, memory: 128Mi, ephemeral-storage: 64Mi }
             limits: { cpu: 500m, memory: 384Mi, ephemeral-storage: 256Mi }

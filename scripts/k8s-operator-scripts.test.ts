@@ -122,7 +122,9 @@ describe('promote.sh', () => {
   };
   const promoteWith = (args: string[], extra: Record<string, string> = {}, cwd = target): Outcome =>
     run(promote, args, { ...gitEnv(), ...extra }, cwd);
-  const standard = (): string[] => ['--digest', DIGEST, '--sha', RELEASE_SHA, '--params', params];
+  const required = (): string[] => ['--digest', DIGEST, '--sha', RELEASE_SHA, '--params', params];
+  const standard = (): string[] => [...required(), '--auth-stage', 'baseline'];
+  const kustomized = (): (string | undefined)[] => calls().filter((line) => line.startsWith('kubectl kustomize')).map((line) => line.split('/').at(-1));
   const rendered = (part: string, file = 'manifests.yaml'): string => readFileSync(join(target, 'clusters/prod-1/taskoid', part, file), 'utf8');
 
   beforeEach(() => {
@@ -166,9 +168,10 @@ describe('promote.sh', () => {
     expect(message).toContain(`Promote taskoid ${RELEASE_SHA}`);
     expect(message).toContain(`Image digest: ${DIGEST}`);
     expect(message).toContain(`Config revision: ${[...revisions][0] ?? ''}`);
+    expect(message).toContain('Auth stage: baseline');
     expect(message).toContain(`Manifests from: ${git(source, 'rev-parse', 'HEAD')}`);
     expect(git(remote, 'rev-parse', 'refs/heads/main')).toBe(head);
-    expect(calls().filter((line) => line.startsWith('kubectl kustomize')).map((line) => line.split('/').at(-1))).toEqual(['data', 'migrate', 'app', 'drill']);
+    expect(kustomized()).toEqual(['data', 'migrate', 'app', 'drill']);
     expect(readdirSync(box.root).filter((name) => name.startsWith('taskoid-promote.'))).toEqual([]);
 
     const again = promoteWith(standard());
@@ -183,6 +186,72 @@ describe('promote.sh', () => {
     expect(rendered('app', 'tailnet.yaml')).toContain('name: tailnet\n');
     expect(result.stdout).toContain('not pushed');
     expect(spawnSync('git', ['rev-parse', '--verify', '--quiet', 'refs/heads/main'], { cwd: remote, env: env(gitEnv()) }).status).not.toBe(0);
+  });
+
+  it('renders the app and migrate parts from the cutover overlays and rolls back to the baseline in one commit each', () => {
+    writeFileSync(params, 'TASKOID_HOST=taskoid.example.test\nOWNER_SUBJECT=248289761001\n');
+    const cutover = promoteWith([...required(), '--auth-stage', 'cutover', '--no-push']);
+    expect(cutover.status, cutover.stderr).toBe(0);
+    expect(kustomized()).toEqual(['data', 'migrate-cutover', 'app-cutover', 'drill']);
+    expect(readdirSync(join(target, 'clusters/prod-1/taskoid')).sort()).toEqual(['app', 'data', 'drill', 'migrate']);
+    expect(rendered('app')).toContain('name: app-cutover\n');
+    expect(rendered('migrate')).toContain('name: migrate-cutover\n');
+    expect(git(target, 'log', '-1', '--format=%B')).toContain('Auth stage: cutover');
+    expect(cutover.stdout).toContain('auth stage cutover');
+    const cutoverHead = git(target, 'rev-parse', 'HEAD');
+
+    const rollback = promoteWith([...standard(), '--no-push']);
+    expect(rollback.status, rollback.stderr).toBe(0);
+    expect(rendered('app')).toContain('name: app\n');
+    expect(rendered('app')).not.toContain('app-cutover');
+    expect(rendered('migrate')).toContain('name: migrate\n');
+    expect(git(target, 'rev-parse', 'HEAD~1')).toBe(cutoverHead);
+    expect(git(target, 'log', '-1', '--format=%B')).toContain('Auth stage: baseline');
+    expect(git(target, 'diff', '--name-only', 'HEAD~1', 'HEAD').split('\n')).toContain('clusters/prod-1/taskoid/app/manifests.yaml');
+    expect(git(target, 'diff', '--name-only', 'HEAD~1', 'HEAD').split('\n').filter((file) => !file.startsWith('clusters/prod-1/taskoid/'))).toEqual([]);
+  });
+
+  it.each([
+    ['no auth stage', [], 2, 'Usage: promote.sh'],
+    ['an unknown auth stage', ['--auth-stage', 'tailnet-only'], 1, '--auth-stage must be baseline or cutover'],
+    ['an auth stage without a value', ['--auth-stage'], 2, 'Usage: promote.sh'],
+  ])('refuses %s', (_name, stage, status, message) => {
+    const result = promoteWith([...required(), ...stage]);
+    expect(result.status).toBe(status);
+    expect(result.stderr).toContain(message);
+    expect(existsSync(join(target, 'clusters'))).toBe(false);
+    expect(calls()).toEqual([]);
+  });
+
+  it.each<readonly [string, string, string]>([
+    ['a missing OWNER_SUBJECT', 'TASKOID_HOST=taskoid.example.test\n', 'needs OWNER_SUBJECT in the parameter file'],
+    ['an empty OWNER_SUBJECT', 'TASKOID_HOST=taskoid.example.test\nOWNER_SUBJECT=\n', 'the value of OWNER_SUBJECT is empty'],
+    ...['example-owner-subject', 'OWNER-PLACEHOLDER', 'subject-pending', 'TODO', 'tbd', 'changeme', 'unknown'].map(
+      (subject) => [`the placeholder subject ${subject}`, `TASKOID_HOST=taskoid.example.test\nOWNER_SUBJECT=${subject}\n`, 'OWNER_SUBJECT looks like a placeholder'] as const,
+    ),
+  ])('refuses a cutover with %s before rendering anything', (_name, parameterFile, message) => {
+    writeFileSync(params, parameterFile);
+    const result = promoteWith([...required(), '--auth-stage', 'cutover']);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(message);
+    expect(existsSync(join(target, 'clusters'))).toBe(false);
+    expect(calls()).toEqual([]);
+  });
+
+  it.each(['baseline', 'cutover'])('refuses a duplicate OWNER_SUBJECT on the %s stage before rendering anything', (stage) => {
+    writeFileSync(params, 'TASKOID_HOST=taskoid.example.test\nOWNER_SUBJECT=example-owner-subject\nOWNER_SUBJECT=together:owner-42\n');
+    const result = promoteWith([...required(), '--auth-stage', stage]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('OWNER_SUBJECT is set more than once in the parameter file (again on line 3)');
+    expect(existsSync(join(target, 'clusters'))).toBe(false);
+    expect(calls()).toEqual([]);
+  });
+
+  it('promotes the baseline while the owner subject is still a placeholder', () => {
+    writeFileSync(params, 'TASKOID_HOST=taskoid.example.test\nOWNER_SUBJECT=example-owner-subject\n');
+    const result = promoteWith([...standard(), '--no-push']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(kustomized()).toEqual(['data', 'migrate', 'app', 'drill']);
   });
 
   it('replaces a part instead of leaving stale files behind', () => {
@@ -205,7 +274,7 @@ describe('promote.sh', () => {
     ['a render that fails', ['--digest', DIGEST, '--sha', RELEASE_SHA], { STUB_RENDER_FAIL: '1' }, 'TASKOID_HOST=taskoid.example.test\n', 1, 'cannot render overlays/prod-1/data'],
   ])('refuses %s', (_name, args, extra, parameterFile, status, message) => {
     writeFileSync(params, parameterFile);
-    const result = promoteWith(args.length > 2 ? [...args, '--params', params] : args, extra);
+    const result = promoteWith(args.length > 2 ? [...args, '--params', params, '--auth-stage', 'baseline'] : args, extra);
     expect(result.status).toBe(status);
     expect(result.stderr).toContain(message);
     expect(existsSync(join(target, 'clusters'))).toBe(false);
@@ -240,12 +309,16 @@ describe('create-secrets.sh', () => {
 
   it('lists the contract without reading a value', () => {
     const plain = run(script, ['--list']);
-    const tailnet = run(script, ['--list', '--with-tailnet'], { TASKOID_APP_ENV_OPTIONAL_KEYS: 'TOKEN_PEPPERS SENTRY_DSN' });
+    const tailnet = run(script, ['--list', '--with-tailnet'], { TASKOID_APP_ENV_OPTIONAL_KEYS: 'SENTRY_DSN' });
     expect(plain.status).toBe(0);
     expect(plain.stdout.split('\n')).toContain('taskoid/taskoid-backup-secrets backup-passphrase');
+    expect(plain.stdout.split('\n').filter((line) => line.startsWith('taskoid/taskoid-app-env '))).toEqual([
+      'taskoid/taskoid-app-env BETTER_AUTH_SECRET', 'taskoid/taskoid-app-env DATABASE_URL',
+      'taskoid/taskoid-app-env TOGETHER_OIDC_CLIENT_SECRET', 'taskoid/taskoid-app-env TOKEN_PEPPERS',
+    ]);
     expect(plain.stdout).not.toContain('taskoid-tailscale-auth');
     const added = tailnet.stdout.trim().split('\n').filter((line) => !plain.stdout.split('\n').includes(line));
-    expect(added.sort()).toEqual(['taskoid/taskoid-app-env SENTRY_DSN', 'taskoid/taskoid-app-env TOKEN_PEPPERS', 'taskoid/taskoid-tailscale-auth TS_AUTHKEY']);
+    expect(added.sort()).toEqual(['taskoid/taskoid-app-env SENTRY_DSN', 'taskoid/taskoid-tailscale-auth TS_AUTHKEY']);
     expect(calls()).toEqual([]);
   });
 
@@ -285,6 +358,7 @@ describe('create-secrets.sh', () => {
     ['a missing vault name', ['--context', 'ctx'], {}, 1, 'TASKOID_OP_VAULT is required'],
     ['a secret outside the contract', ['--context', 'ctx', '--only', 'taskoid/other'], VAULT, 1, 'no secret in the contract is named taskoid/other'],
     ['an unknown optional key', ['--context', 'ctx'], { ...VAULT, TASKOID_APP_ENV_OPTIONAL_KEYS: 'AWS_SECRET' }, 1, 'names an unknown key: AWS_SECRET'],
+    ['a retired optional key', ['--context', 'ctx'], { ...VAULT, TASKOID_APP_ENV_OPTIONAL_KEYS: 'OAUTH_KEYS' }, 1, 'names an unknown key: OAUTH_KEYS'],
     ['a missing password manager CLI', ['--context', 'ctx'], { ...VAULT, TASKOID_SECRET_READER: 'no-such-reader' }, 1, 'the password manager CLI is missing'],
     ['a missing context', [], VAULT, 2, 'Usage: create-secrets.sh'],
   ])('refuses %s', (_name, args, extra, status, message) => {

@@ -6,6 +6,10 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { configMapData, parseManifests, parseParams } from '../scripts/prod1-manifests.js';
+import { BASELINE_OVERLAY, CUTOVER_OVERLAY, cutoverConfigProblems, cutoverWebProblems, migrationOnlyProblems, ownerLinkProblems, renderOverlay } from '../scripts/prod1-preflight.js';
+import { stageDifferences, stageProblems } from '../scripts/prod1-rollback-drill.js';
+
 const require = createRequire(import.meta.url);
 const requireFromKnip = createRequire(require.resolve('knip'));
 const yaml = z.object({
@@ -467,6 +471,26 @@ const provisionedOutsideFlux = (): Set<string> => {
   ]);
 };
 
+const WEB_CONFIG_KEYS = [
+  'APP_BASE_DOMAIN', 'APP_BASE_URL', 'DB_DRIVER', 'DOMAIN_PROVISIONER', 'OAUTH_SERVER', 'PORT', 'ROLE', 'SECURE_COOKIES',
+  'SESSION_COOKIE_SCOPE', 'SIGN_IN_POLICY', 'TASKOID_AUTH_MODE', 'TENANT_CREATION', 'TOGETHER_OIDC_CLIENT_ID', 'TOGETHER_OIDC_ISSUER',
+  'TOGETHER_OIDC_OWNER_SUBJECT', 'TOGETHER_OIDC_OWNER_USER_ID', 'TOGETHER_OIDC_OWNER_WORKSPACE_ID', 'TOGETHER_OIDC_REQUIRED_CLAIMS',
+  'TOKEN_ENV', 'TOKEN_MAX_DAYS',
+];
+const PENDING_WEB_CONFIG_KEYS = new Set(['AUTH_TRUSTED_PROXIES']);
+const exampleParams = parseParams(readFileSync(join(k8sRoot, 'overlays/prod-1/params.example.env'), 'utf8')).params;
+const renderProd1 = (overlay: string): { status: number; stdout: string; stderr: string } => {
+  const result = render(join(k8sRoot, 'overlays/prod-1', overlay));
+  return { status: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+};
+
+const egressOf = (pod: Pod, policies: readonly z.infer<typeof networkPolicySchema>['spec'][]): string[] => {
+  const labels = pod.template.metadata.labels;
+  const selected = policies.filter((policy) => Object.entries(policy.podSelector.matchLabels).every(([key, value]) => labels[key] === value));
+  return [...new Set(selected.flatMap((policy) => (policy.egress ?? []).flatMap((rule) =>
+    rule.to.flatMap((peer) => rule.ports.map((port) => `${peer.ipBlock === undefined ? 'cluster' : 'public'} ${port.protocol}/${port.port}`)))))].sort();
+};
+
 describe('ops/k8s manifests', () => {
   it('parses every YAML file into named objects', () => {
     expect(yamlFiles.length).toBeGreaterThan(25);
@@ -658,6 +682,60 @@ describe('ops/k8s manifests', () => {
     }
   });
 
+  it('opens egress per workload only to DNS, the database and public HTTPS', () => {
+    const matrix: Record<string, string[]> = {};
+    for (const parts of [['data', 'migrate', 'app', 'tailnet'], ['drill']] as const) {
+      const manifests = parts.flatMap(partManifests);
+      const policies = manifests.filter(({ object }) => object.kind === 'NetworkPolicy').map(({ raw }) => networkPolicySchema.parse(raw).spec);
+      for (const pod of podsOf(manifests)) matrix[pod.owner] = egressOf(pod, policies);
+    }
+    const dns = ['cluster TCP/53', 'cluster UDP/53'];
+    expect(matrix).toEqual({
+      'CronJob/taskoid-postgres-backup': [...dns, 'cluster TCP/5432', 'public TCP/443'].sort(),
+      'CronJob/taskoid-restore-verify': [...dns, 'public TCP/443'].sort(),
+      'Deployment/taskoid-tailnet': [...dns, 'cluster TCP/5432', 'public TCP/443', 'public UDP/3478', 'public UDP/41641'].sort(),
+      'Deployment/taskoid-web': [...dns, 'cluster TCP/5432', 'public TCP/443'].sort(),
+      'Job/taskoid-migrate': [...dns, 'cluster TCP/5432'].sort(),
+      'StatefulSet/taskoid-postgres': dns,
+    });
+  });
+
+  it('keeps the cutover one overlay away from the baseline and the web settings inside the server schema', () => {
+    const overlay = (name: string): string => join(k8sRoot, 'overlays/prod-1', name);
+    const baseline = readKustomization(overlay(BASELINE_OVERLAY));
+    const cutover = readKustomization(overlay(CUTOVER_OVERLAY));
+    expect(cutover.resources).toEqual(baseline.resources);
+    expect([baseline.patches.map((patch) => patch.path), cutover.patches.map((patch) => patch.path)]).toEqual([['web-stopped.yaml'], ['oauth-server.yaml']]);
+    const dataOf = (raw: unknown): Record<string, string> => z.looseObject({ data: z.record(z.string(), z.string()) }).parse(raw).data;
+    const patch = dataOf(parseYaml(readFileSync(join(overlay(CUTOVER_OVERLAY), 'oauth-server.yaml'), 'utf8'))[0]);
+    expect(patch).toEqual({ TASKOID_AUTH_MODE: 'better-auth', SIGN_IN_POLICY: 'together-only', OAUTH_SERVER: 'on' });
+    const outsideSchema = (data: Record<string, string>): string[] => Object.keys(data).filter((key) => !WEB_CONFIG_KEYS.includes(key) && !PENDING_WEB_CONFIG_KEYS.has(key));
+    const webConfig = partManifests('app').find(({ object }) => object.kind === 'ConfigMap' && object.metadata.name === 'taskoid-web-config');
+    expect(outsideSchema(dataOf(webConfig?.raw))).toEqual([]);
+    expect(Object.values(dataOf(webConfig?.raw))).not.toContain('tailscale-single-owner');
+    if (which('kubectl') === '') return;
+    const rendered = (name: string): Extract<ReturnType<typeof renderOverlay>, { kind: 'ok' }> => {
+      const result = renderOverlay(renderProd1, name, exampleParams);
+      if (result.kind === 'error') throw new Error(result.message);
+      return result;
+    };
+    const before = rendered(BASELINE_OVERLAY);
+    const after = rendered(CUTOVER_OVERLAY);
+    expect(stageProblems(before.manifests, 'baseline')).toEqual([]);
+    expect(stageProblems(after.manifests, 'cutover')).toEqual([]);
+    expect(stageDifferences(before.manifests, after.manifests)).toEqual([]);
+    expect(cutoverConfigProblems(after.manifests, exampleParams)).toEqual([]);
+    expect(cutoverWebProblems(after.manifests)).toEqual([]);
+    expect(after.text).not.toContain('tailscale-single-owner');
+    expect(outsideSchema(configMapData(after.manifests, 'taskoid-web-config') ?? {})).toEqual([]);
+    expect(ownerLinkProblems(rendered('migrate-cutover').manifests)).toEqual([]);
+    expect(migrationOnlyProblems(rendered('migrate').manifests)).toEqual([]);
+    const testStack = render(join(k8sRoot, 'overlays/test-1/stack'));
+    expect(testStack.status, testStack.stderr).toBe(0);
+    const testManifests = parseManifests(testStack.stdout);
+    expect(testManifests.kind === 'ok' ? ownerLinkProblems(testManifests.manifests) : [testManifests.message]).toEqual([]);
+  }, 60_000);
+
   it('lets the reconciler manage exactly the named objects and nothing sensitive', () => {
     const RESOURCE_BY_KIND: Record<string, readonly [string, string]> = {
       Deployment: ['apps', 'deployments'],
@@ -823,14 +901,13 @@ describe('ops/k8s manifests', () => {
   });
 
   it('runs only entry points that exist in the server sources', () => {
-    const PENDING = new Set(['server/adapters/db/link-owner.js']);
     const commands = [
-      ...podsOf(sourceManifests).flatMap((pod) => containersOf(pod).flatMap((container) => [...container.command, ...container.args])),
-      ...shellFiles.map((file) => readFileSync(file, 'utf8')),
+      ...podsOf(sourceManifests).flatMap((pod) => containersOf(pod).map((container) => [...container.command, ...container.args].join(' '))),
+      ...[...yamlFiles, ...shellFiles].map((file) => readFileSync(file, 'utf8')),
     ].join('\n');
     const entryPoints = [...new Set([...commands.matchAll(/\bnode (server\/[\w./-]+\.js)\b/g)].map((match) => match[1] ?? ''))];
-    expect(entryPoints).toEqual(expect.arrayContaining(['server/adapters/db/migrate.js', 'server/app/entry.node.js']));
-    expect(entryPoints.filter((entry) => !PENDING.has(entry) && !existsSync(join(repoRoot, entry.replace(/\.js$/, '.ts'))))).toEqual([]);
+    expect(entryPoints).toEqual(expect.arrayContaining(['server/adapters/db/migrate.js', 'server/adapters/db/link-owner.js', 'server/app/entry.node.js']));
+    expect(entryPoints.filter((entry) => !existsSync(join(repoRoot, entry.replace(/\.js$/, '.ts'))))).toEqual([]);
   });
 
   it('documents every referenced Secret and key in the runbook and the creation script', () => {

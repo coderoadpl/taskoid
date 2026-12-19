@@ -6,3 +6,7 @@ labels:
   - pairs:
       app.kubernetes.io/part-of: taskoid
       taskoid/environment: prod-1
+commonAnnotations:
+  taskoid/auth-stage: baseline
+patches:
+  - path: web-stopped.yaml
