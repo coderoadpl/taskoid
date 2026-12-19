@@ -2,7 +2,7 @@ import { allowsProject, appError, decodePublicId, encodePublicId, generateKeyBet
 import { ifMatchSchema, taskIdInputSchema, taskIntentInputSchema, taskToWire, taskUpdateInputSchema, type TaskUpdateInput, type taskWarningSchema } from '@taskoid/contract';
 import type { z } from 'zod';
 import { authorizeTenant } from '../authorize.js';
-import { catalogTaskView, redactedTaskChanges } from '../sensitive.js';
+import { catalogTaskView, changedTaskView, redactedTaskChanges } from '../sensitive.js';
 import type { Ctx } from '../context.js';
 import { catalogRank, isCatalogRetry, planCatalog, taskCascadeSchema, type CascadeTask, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
 import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
@@ -207,7 +207,7 @@ export const writeTask = async (ctx: Ctx, operation: Operation, idOrRef: string,
     const plan = { ...planCatalog(scope.value, planned.value.rows, planned.value.before, planned.value.action, deps),
       redacted: redactedTaskChanges(ctx, snapshot.projects, [...planned.value.rows, ...planned.value.before]) };
     const warnings = wipWarnings(snapshot, snapshot.tasks.find((t) => t.id === planned.value.task.id)?.statusId, planned.value.task);
-    const recorded = recordingEvent(plan, request, catalogTaskView(ctx, snapshot.projects));
+    const recorded = recordingEvent(plan, request, changedTaskView(ctx, snapshot.projects, plan.redacted));
     const output = (row: CatalogRow) => ({ ...recorded(row), ...(warnings.length === 0 ? {} : { warnings }) });
     const result = await executePlan(plan, request, output, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
     if (!isCatalogRetry(result)) return guardReplayedTaskWrite(ctx, scope.value, deps, result);

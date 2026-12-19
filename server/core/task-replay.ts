@@ -1,5 +1,6 @@
 import { allowsProject, appError, decodePublicId, err, ok, type AppError, type Result } from '@taskoid/domain';
 import { z } from 'zod';
+import { mayWithToken } from './authorize.js';
 import type { Ctx } from './context.js';
 import type { CatalogDeps } from './project-catalog.js';
 import { catalogHidesSensitive, readsSensitive } from './sensitive.js';
@@ -23,7 +24,8 @@ const mapTasks = (value: unknown, visit: (task: StoredTask) => Readonly<Record<s
 
 export const guardTaskReplay = async (ctx: Ctx, tenantId: string, deps: Pick<CatalogDeps, 'catalog'>, replay: AppliedWrite): Promise<Result<AppliedWrite, AppError>> => {
   const access = ctx.identity.projectAccess;
-  if (readsSensitive(ctx) && access?.mode !== 'listed') return ok(replay);
+  const readsTasks = mayWithToken(ctx, 'task:read');
+  if (readsTasks && readsSensitive(ctx) && access?.mode !== 'listed') return ok(replay);
   const body: unknown = JSON.parse(replay.response.body);
   const stored: StoredTask[] = [];
   mapTasks(body, (task) => { stored.push(task); return task; });
@@ -36,6 +38,7 @@ export const guardTaskReplay = async (ctx: Ctx, tenantId: string, deps: Pick<Cat
     return { recorded, current: snapshot.tasks.find((candidate) => candidate.id === taskId)?.projectId ?? recorded };
   };
   if (stored.some((task) => !allowsProject(access, projectsOf(task).current))) return err(appError('not_found', 'Task not found'));
+  if (!readsTasks) return err(appError('conflict', 'This request was already applied; the token cannot read the stored task', { reason: 'already_applied' }));
   const hidden = (task: StoredTask) => Object.values(projectsOf(task)).some((projectId) => catalogHidesSensitive(ctx, snapshot.projects, projectId));
   if (!stored.some(hidden)) return ok(replay);
   const redacted = mapTasks(body, (task) => hidden(task) ? redactTaskFields(task) : task);

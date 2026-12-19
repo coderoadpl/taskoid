@@ -201,6 +201,28 @@ describe('task update plan/apply', () => {
     }
     expect(f.state.tasks.find((task) => task.title === 'Secret')?.description).toBe('Old body');
   });
+  it('redacts a sensitive task moved to a normal project in the PATCH preview and response for a token without sensitive:read', async () => {
+    const f = await setup();
+    const id = await f.add({ title: 'Secret', description: 'Old body', blocked: true, blockedReason: 'Old reason', externalRefs: [{ source: 'gh', id: 'old-ref' }] });
+    await writeProject(f.ctx, 'create', null, { name: 'Open', key: 'OPN' }, f.deps, writeRequest, serializeTestWrite);
+    const open = f.state.projects.at(-1)?.id ?? '';
+    f.project.sensitivity = 'sensitive';
+    const token = (scopes: string[]) => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes, projectAccess: { mode: 'all_including_future' as const } } });
+    const move = (ctx: typeof f.ctx, dryRun: boolean) => writeTask(ctx, 'update', id, { projectId: f.publicId('prj', open) }, f.deps, { ...writeRequest, dryRun }, serializeTestWrite);
+    const secrets = ['Old body', 'Old reason', 'old-ref'];
+    const blind = await move(token(['tasks:update']), true);
+    expect(blind).toMatchObject({ ok: true, value: { dryRun: true, result: { task: { title: 'Secret', description: '[sensitive]', blockedReason: '[sensitive]', externalRefs: [] } } } });
+    for (const secret of secrets) expect(JSON.stringify(blind)).not.toContain(secret);
+    for (const ctx of [token(['tasks:update', 'sensitive:read']), f.ctx]) {
+      const seen = JSON.stringify(await move(ctx, true));
+      for (const secret of secrets) expect(seen).toContain(secret);
+    }
+    const moved = await move(token(['tasks:update']), false);
+    if (!moved.ok || 'dryRun' in moved.value) throw new Error('Expected an applied move');
+    expect(JSON.parse(moved.value.response.body).data.task).toMatchObject({ title: 'Secret', description: '[sensitive]', externalRefs: [] });
+    for (const secret of secrets) expect(moved.value.response.body).not.toContain(secret);
+    expect(f.state.tasks.find((task) => task.title === 'Secret')).toMatchObject({ projectId: open, description: 'Old body' });
+  });
   it('replans collisions and stale snapshots but propagates other failures', async () => {
     const f = await setup(); const apply = vi.spyOn(f.deps.catalog, 'apply');
     apply.mockResolvedValueOnce(err(appError('conflict', 'collision', { reason: 'rank_collision' })));

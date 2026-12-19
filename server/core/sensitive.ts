@@ -25,6 +25,11 @@ export const redactedTaskChanges = (ctx: Ctx, projects: ProjectSensitivity, rows
   readsSensitive(ctx) ? [] : [...new Set(rows.flatMap((row) =>
     row.kind === 'task' && isSensitiveIn(projects)(row.value.projectId) ? [encodePublicId('tsk', row.value.id) ?? ''] : []))];
 
+export const changedTaskView = (ctx: Ctx, projects: ProjectSensitivity, redactedChanges: readonly string[]) => {
+  const view = catalogTaskView(ctx, projects);
+  return (task: Task): Task => redactedChanges.includes(encodePublicId('tsk', task.id) ?? '') ? redactTask(task) : view(task);
+};
+
 export const projectTaskView = async (ctx: Ctx, tenantId: string, projectIds: readonly string[], catalog: Pick<ProjectCatalog, 'findProject'>) => {
   if (readsSensitive(ctx)) return (task: Task) => task;
   const projects = await Promise.all([...new Set(projectIds)].map((projectId) => catalog.findProject(tenantId, projectId)));

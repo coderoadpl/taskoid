@@ -624,6 +624,41 @@ describe('API token authorization boundaries', () => {
     expect(count.rows).toEqual([{ n: 2 }]);
   });
 
+  it('refuses a stored replay the token can no longer read, for a blind capture and a comment edit after its task moved, without writing again', async () => {
+    const owner = required(alice, 'alice');
+    const home = await projectId(owner, 'BRH');
+    const away = await projectId(owner, 'BRA');
+    const capture = await mint(owner, { name: 'Blind replay', scopes: ['tasks:create'], projectAccess: { mode: 'all_including_future' } });
+    const editor = await mint(owner, { name: 'Listed editor', scopes: ['tasks:read', 'comments:update'], projectAccess: { mode: 'listed', projectIds: [home] } });
+    const keyed = (method: string, bearer: string, key: string, path: string, body: unknown) => required(app, 'app').request(`${APP}${path}`, {
+      method, body: JSON.stringify(body),
+      headers: { authorization: `Bearer ${bearer}`, 'x-tenant': owner.slug, origin: APP, 'content-type': 'application/json', 'Idempotency-Key': key },
+    });
+    const captured = { title: 'Blind replay', description: 'blind body', projectId: home };
+    const captureKey = randomUUID();
+    expect((await keyed('POST', capture.secret, captureKey, '/api/v1/tasks', captured)).status).toBe(200);
+    const again = await keyed('POST', capture.secret, captureKey, '/api/v1/tasks', captured);
+    expect(again.status).toBe(409);
+    expect(again.headers.get('Idempotent-Replayed')).toBeNull();
+    const refused = await again.text();
+    expect(refused).toContain('already_applied');
+    expect(refused).not.toContain('blind body');
+
+    const task = await addTask(owner, { title: 'Commented', projectId: home });
+    const commented = await call(owner, `/api/v1/tasks/${task.ref}/comments`, { method: 'POST', body: { body: 'first note' } });
+    const comment = z.object({ data: z.object({ comment: z.object({ id: z.string() }).loose() }) }).parse(await commented.json()).data.comment;
+    const editKey = randomUUID();
+    const edit = { body: 'edited note' };
+    expect((await keyed('PATCH', editor.secret, editKey, `/api/v1/comments/${comment.id}`, edit)).status).toBe(200);
+    expect((await keyed('PATCH', editor.secret, editKey, `/api/v1/comments/${comment.id}`, edit)).headers.get('Idempotent-Replayed')).toBe('true');
+    expect((await call(owner, `/api/v1/tasks/${task.id}`, { method: 'PATCH', body: { projectId: away } })).status).toBe(200);
+    const gone = await keyed('PATCH', editor.secret, editKey, `/api/v1/comments/${comment.id}`, edit);
+    expect(gone.status).toBe(404);
+    expect(await gone.text()).not.toContain('edited note');
+    const count = await pool.query('SELECT count(*)::int AS n FROM tasks WHERE title = $1', ['Blind replay']);
+    expect(count.rows).toEqual([{ n: 1 }]);
+  });
+
   it('answers not found for a trashed external reference outside the token projects', async () => {
     const owner = required(alice, 'alice');
     const inside = await projectId(owner, 'TIN');

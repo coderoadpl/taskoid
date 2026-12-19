@@ -197,6 +197,31 @@ describe('task bulk', () => {
     }
   });
 
+  it('redacts a sensitive task moved to a normal project in a bulk preview and response for a token without sensitive:read', async () => {
+    const f = await setup();
+    const task = await f.add({ title: 'Secret', description: 'Old body', blocked: true, blockedReason: 'Old reason', externalRefs: [{ source: 'gh', id: 'old-ref' }] });
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'OPEN', name: 'Open' }, f.deps, writeRequest, serializeTestWrite));
+    const open = f.state.projects.at(-1)?.id ?? '';
+    f.project.sensitivity = 'sensitive';
+    const token = (scopes: string[]) => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes, projectAccess: { mode: 'all_including_future' as const } } });
+    const ops = { ops: [{ clientItemId: 'move', op: 'update', id: task.id, input: { projectId: f.publicId('prj', open) } }] };
+    const move = (ctx: typeof f.ctx, dryRun: boolean) => f.bulk(ops, { ...writeRequest, dryRun }, ctx);
+    const secrets = ['Old body', 'Old reason', 'old-ref'];
+    const blind = await move(token(['tasks:update']), true);
+    expect(blind).toMatchObject({ ok: true, value: { dryRun: true, result: { results: [{ clientItemId: 'move', ok: true,
+      task: { title: 'Secret', description: '[sensitive]', blockedReason: '[sensitive]', externalRefs: [] } }] } } });
+    for (const secret of secrets) expect(JSON.stringify(blind)).not.toContain(secret);
+    for (const ctx of [token(['tasks:update', 'sensitive:read']), f.ctx]) {
+      const seen = JSON.stringify(await move(ctx, true));
+      for (const secret of secrets) expect(seen).toContain(secret);
+    }
+    const moved = await move(token(['tasks:update']), false);
+    if (!moved.ok || 'dryRun' in moved.value) throw new Error('Expected an applied move');
+    expect(JSON.parse(moved.value.response.body).data.results[0].task).toMatchObject({ title: 'Secret', description: '[sensitive]', externalRefs: [] });
+    for (const secret of secrets) expect(moved.value.response.body).not.toContain(secret);
+    expect(f.state.tasks.find((candidate) => candidate.id === task.uuid)).toMatchObject({ projectId: open, description: 'Old body' });
+  });
+
   it('refuses a bulk replay once one of its tasks left the token projects, without applying it again', async () => {
     const f = await setup();
     await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite));

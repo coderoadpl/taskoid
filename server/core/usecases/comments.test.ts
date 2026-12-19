@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { auditEventSchema, commentSchema, encodePublicId, err, appError, ok, projectSchema, type FieldChange, type Identity } from '@taskoid/domain';
+import { commentToWire } from '@taskoid/contract';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { catalogFixture } from '../testing/project-catalog.js';
 import { writeRequest } from '../testing/write.js';
@@ -206,9 +207,42 @@ describe('task comments use cases', () => {
     expect(f.writes).toHaveLength(1);
   });
 
+  it('re-checks the current project grant and sensitivity before returning a stored comment update or delete receipt', async () => {
+    const f = setup();
+    const receipt = { response: serialize({ comment: commentToWire(f.record) }), replayed: true };
+    const listed: Identity = { ...f.member, projectAccess: { mode: 'listed', projectIds: [f.task.projectId] } };
+    const token: Identity = { ...f.member, scopes: ['tasks:read', 'comments:update', 'comments:delete'] };
+    const sensitive = { ok: false, error: { code: 'forbidden', message: 'The token cannot change comments on a sensitive project' } };
+    const reset = () => { f.state.commentTask = { id: f.task.id, projectId: f.task.projectId }; f.state.projects = [f.project]; f.state.comment = f.record; };
+    const moveAway = () => { f.state.commentTask = { id: f.task.id, projectId: f.deps.ids.nextId() }; };
+    const markSensitive = () => { f.state.projects = [{ ...f.project, sensitivity: 'sensitive' }]; };
+    const cases = [[listed, moveAway, missing], [token, markSensitive, sensitive]] as const;
+    for (const [action, payload] of [['update', { body: 'Saved' }], ['delete', {}]] as const) {
+      for (const [identity, change, refused] of cases) {
+        reset();
+        vi.spyOn(f.deps.catalog, 'replay').mockResolvedValueOnce(ok(null));
+        vi.spyOn(f.deps.catalog, 'apply').mockImplementationOnce(async () => { change(); return ok(receipt); });
+        expect(await f.call(action, f.id, payload, identity)).toMatchObject(refused);
+        reset();
+        const request = { idempotencyKey: `${action}-${refused.error.code}`, principal: 'token:replay' };
+        expect(await f.call(action, f.id, payload, identity, request)).toMatchObject({ ok: true, value: { replayed: false } });
+        reset();
+        expect(await f.call(action, f.id, payload, identity, request)).toMatchObject({ ok: true, value: { replayed: true } });
+        change();
+        expect(await f.call(action, f.id, payload, identity, request)).toMatchObject(refused);
+      }
+    }
+    expect(f.writes).toHaveLength(4);
+    reset();
+    markSensitive();
+    vi.spyOn(f.deps.catalog, 'replay').mockResolvedValueOnce(ok(null));
+    vi.spyOn(f.deps.catalog, 'apply').mockResolvedValueOnce(ok(receipt));
+    expect(await f.call('update', f.id, { body: 'Saved' }, { ...token, scopes: [...(token.scopes ?? []), 'sensitive:read'] })).toEqual(ok(receipt));
+  });
+
   it('replans optimistic catalog conflicts and honors a saved receipt without writing', async () => {
     const f = setup();
-    const response = serialize({ saved: true });
+    const response = serialize({ comment: commentToWire(f.record) });
     vi.spyOn(f.deps.catalog, 'replay').mockResolvedValueOnce(ok({ response, replayed: true }));
     expect(await f.call('update', f.id, { body: 'Saved' }, f.member, { ifMatch: '"8"' })).toEqual(ok({ response, replayed: true }));
     expect(f.writes).toHaveLength(0);
