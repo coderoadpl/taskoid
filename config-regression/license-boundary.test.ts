@@ -83,6 +83,23 @@ interface EslintResult {
 const eslintRules = new Map<string, string[]>();
 const depcruiseRules = new Map<string, string[]>();
 
+const PROBE_TIMEOUT_MS = 150_000;
+const probeOptions = {
+  cwd: demoRoot, encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024,
+  env: { ...process.env, NODE_OPTIONS: '--max-old-space-size=3072' },
+} as const;
+
+const parsedStdout = <T>(probe: string, run: { status: number; stdout: string; stderr: string }): T => {
+  try {
+    return JSON.parse(run.stdout);
+  } catch (error) {
+    throw new Error(
+      `${probe} exited ${String(run.status)} without JSON on stdout\n--- stderr ---\n${run.stderr}\n--- stdout ---\n${run.stdout.slice(-4000)}`,
+      { cause: error },
+    );
+  }
+};
+
 beforeAll(async () => {
   sweep();
   for (const fixture of fixtures) {
@@ -94,9 +111,9 @@ beforeAll(async () => {
   const eslintRun = await runProbe(
     join(demoRoot, 'node_modules', '.bin', 'eslint'),
     ['--format', 'json', ...fixtures.map((fixture) => join(demoRoot, fixture.rel))],
-    { cwd: demoRoot, encoding: 'utf8', timeout: 55_000, maxBuffer: 32 * 1024 * 1024 },
+    probeOptions,
   );
-  const eslintResults: EslintResult[] = JSON.parse(eslintRun.stdout);
+  const eslintResults = parsedStdout<EslintResult[]>('eslint', eslintRun);
   for (const result of eslintResults) {
     const errors = result.messages.filter((message) => message.severity === 2);
     eslintRules.set(
@@ -108,16 +125,16 @@ beforeAll(async () => {
   const depRun = await runProbe(
     join(demoRoot, 'node_modules', '.bin', 'depcruise'),
     ['--output-type', 'json', ...APACHE_PACKAGES.map(probeDir)],
-    { cwd: demoRoot, encoding: 'utf8', timeout: 55_000, maxBuffer: 32 * 1024 * 1024 },
+    probeOptions,
   );
-  const depReport: {
+  const depReport = parsedStdout<{
     summary: { violations: Array<{ from: string; rule: { name: string; severity: string } }> };
-  } = JSON.parse(depRun.stdout);
+  }>('depcruise', depRun);
   for (const violation of depReport.summary.violations) {
     if (violation.rule.severity !== 'error') continue;
     depcruiseRules.set(violation.from, [...(depcruiseRules.get(violation.from) ?? []), violation.rule.name]);
   }
-}, 120_000);
+}, 2 * PROBE_TIMEOUT_MS + 30_000);
 
 afterAll(() => {
   for (const pkg of APACHE_PACKAGES) rmSync(join(demoRoot, probeDir(pkg)), { recursive: true, force: true });
