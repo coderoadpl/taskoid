@@ -45,6 +45,7 @@ import {
   notFound,
   ok,
   todoistProjectMapSchema,
+  unauthorized,
   validation,
   type AppError,
   type BoardId,
@@ -79,10 +80,13 @@ import { fileTodoistImportReceipts, todoistReceiptFile } from './todoist-import-
 import { migrateTodoistJson, type MigrationReport } from './todoist-json-migration.js';
 import { CLI_VERSION } from './version.js';
 import { runWrap } from './wrap.js';
-import { ISSUED_TOKEN_WARNING, readApiTokenSecret, tokenCreateInput, tokenCreateOptionsSchema, tokenListLines, tokenProjectRefs, tokenRevokeArgsSchema, tokenRotateInput, tokenRotateOptionsSchema } from './api-token-cli.js';
+import { ISSUED_TOKEN_WARNING, readApiTokenSecret, tokenCreateInput, tokenCreateOptionsSchema, type TokenCreateOptions, tokenListLines, tokenProjectRefs, tokenRevokeArgsSchema, tokenRotateInput, tokenRotateOptionsSchema } from './api-token-cli.js';
 import { withFileLock, type OAuthCredentialStore, type OAuthCredentials } from './oauth-credentials.js';
-import { launchBrowser, runOAuthLogin } from './oauth-login.js';
-import { bearerFetch, createOAuthSession, oauthFetch, revokeOAuthCredentials, type OAuthSession } from './oauth-session.js';
+import { OAUTH_CLIENT_ID } from './oauth-credentials.js';
+import { authorizeOnDevice, sleep, type DeviceLoginDeps } from './oauth-device.js';
+import { authorizeInBrowser, grantCredentials, launchBrowser, runOAuthLogin, type OAuthGrant } from './oauth-login.js';
+import { bearerFetch, createOAuthSession, oauthFetch, revokeOAuthCredentials, revokeOAuthToken, type OAuthSession } from './oauth-session.js';
+import { selfIssueInput, selfIssueToken, type SelfIssuedToken } from './pat-bootstrap.js';
 import { createMcpApi, createMcpServer, findRepoConfig, resilientFetch, runStdio, type McpApi, type RepoFs } from '@taskoid/mcp';
 
 export const program = new Command('taskoid')
@@ -392,23 +396,79 @@ const oauthLoginOptionsSchema = z.object({
   oauth: z.boolean().optional(),
   browser: z.boolean(),
   scope: z.array(z.string()).optional(),
-  timeout: z.coerce.number().int().min(10).max(3600).default(300),
+  device: z.boolean().optional(),
+  timeout: z.coerce.number().int().min(10).max(3600).optional(),
 });
+
+const DEFAULT_BROWSER_TIMEOUT_SECONDS = 300;
+const INTERRUPTED_EXIT_CODE = 130;
+
+const withInterrupt = async (work: (signal: AbortSignal) => Promise<void>): Promise<void> => {
+  const controller = new AbortController();
+  const onInterrupt = (): void => {
+    controller.abort();
+  };
+  process.once('SIGINT', onInterrupt);
+  try {
+    await work(controller.signal);
+  } finally {
+    process.removeListener('SIGINT', onInterrupt);
+  }
+  if (controller.signal.aborted) process.exitCode = INTERRUPTED_EXIT_CODE;
+};
+
+const notifyStderr = (line: string): void => {
+  console.error(line);
+};
+
+const deviceDeps: DeviceLoginDeps = { fetchImpl: globalFetch, notify: notifyStderr, now: Date.now, sleep };
+
+const revokeGrant = async (grant: OAuthGrant): Promise<void> => {
+  const { revocationEndpoint, tokens, issuer } = grant;
+  const clientId = OAUTH_CLIENT_ID;
+  if (tokens.refresh_token !== undefined) await revokeOAuthToken(revocationEndpoint, { value: tokens.refresh_token, hint: 'refresh_token', clientId, issuer }, globalFetch);
+  await revokeOAuthToken(revocationEndpoint, { value: tokens.access_token, hint: 'access_token', clientId, issuer }, globalFetch);
+};
 
 const splitScopes = (values: readonly string[] | undefined): string[] | undefined =>
   values?.flatMap((value) => value.split(/[\s,]+/)).filter((value) => value !== '');
 
 const loginWithOAuth = async (ctx: CliCtx, options: z.output<typeof oauthLoginOptionsSchema>): Promise<boolean> => {
   const outcome = await runOAuthLogin(
-    { apiUrl: ctx.apiUrl, explicit: options.oauth === true, scopes: splitScopes(options.scope), openBrowser: options.browser, timeoutMs: options.timeout * 1000 },
-    { fetchImpl: globalFetch, launch: launchBrowser, notify: (line) => { console.error(line); } },
+    {
+      apiUrl: ctx.apiUrl, explicit: options.oauth === true, scopes: splitScopes(options.scope), openBrowser: options.browser,
+      timeoutMs: (options.timeout ?? DEFAULT_BROWSER_TIMEOUT_SECONDS) * 1000,
+    },
+    { fetchImpl: globalFetch, launch: launchBrowser, notify: notifyStderr },
   );
   if (!outcome.ok) {
     emit(outcome, ctx.output, () => '');
     return true;
   }
   if (outcome.value.kind === 'dormant') return false;
-  const { credentials } = outcome.value;
+  await completeOAuthLogin(ctx, outcome.value.credentials);
+  return true;
+};
+
+const loginWithDevice = (ctx: CliCtx, options: z.output<typeof oauthLoginOptionsSchema>): Promise<void> => withInterrupt(async (signal) => {
+  const grant = await authorizeOnDevice(
+    { apiUrl: ctx.apiUrl, scopes: splitScopes(options.scope), timeoutMs: options.timeout === undefined ? undefined : options.timeout * 1000, signal },
+    deviceDeps,
+  );
+  if (!grant.ok) {
+    emit(grant, ctx.output, () => '');
+    return;
+  }
+  const credentials = grantCredentials(grant.value, Date.now());
+  if (!credentials.ok) {
+    await revokeGrant(grant.value);
+    emit(credentials, ctx.output, () => '');
+    return;
+  }
+  await completeOAuthLogin(ctx, credentials.value);
+});
+
+const completeOAuthLogin = async (ctx: CliCtx, credentials: OAuthCredentials): Promise<void> => {
   const api = createApiClient({
     baseUrl: ctx.apiUrl,
     fetchImpl: bearerFetch(credentials, globalFetch),
@@ -418,7 +478,7 @@ const loginWithOAuth = async (ctx: CliCtx, options: z.output<typeof oauthLoginOp
   if (!me.ok) {
     await revokeOAuthCredentials(credentials, globalFetch);
     emit(me, ctx.output, () => '');
-    return true;
+    return;
   }
   saveActiveProfile(ctx, { token: null, tenant: me.value.tenant?.slug ?? null, oauth: credentials });
   emit(
@@ -426,7 +486,6 @@ const loginWithOAuth = async (ctx: CliCtx, options: z.output<typeof oauthLoginOp
     ctx.output,
     (value) => `signed in as ${value.email} with OAuth${value.workspace === null ? '' : ` @ ${value.workspace}`}; the access token renews automatically`,
   );
-  return true;
 };
 
 const oauthSummary = (credentials: OAuthCredentials) => ({
@@ -501,11 +560,21 @@ program
   .option('--oauth', 'sign in through the browser with OAuth 2.1 and PKCE (the default when the server offers it and no other credential is given)')
   .option('--no-browser', 'with OAuth: print the sign-in URL instead of opening a browser (SSH, headless)')
   .option('--scope <scope...>', 'with OAuth: request only these scopes (default: every scope the server offers)')
-  .option('--timeout <seconds>', 'with OAuth: how long to wait for the browser sign-in (default 300)')
-  .action(async (options: { email?: string; password?: string; token?: string | boolean; tokenFile?: string; tokenEnv?: string; oauth?: boolean; browser: boolean; scope?: string[]; timeout?: string }) => {
+  .option('--device', 'with OAuth: approve the sign-in in a browser on another device by entering a short code (RFC 8628; headless, SSH)')
+  .option('--timeout <seconds>', 'with OAuth: how long to wait for the sign-in (default 300 in a browser; the device code lifetime with --device)')
+  .action(async (options: { email?: string; password?: string; token?: string | boolean; tokenFile?: string; tokenEnv?: string; oauth?: boolean; device?: boolean; browser: boolean; scope?: string[]; timeout?: string }) => {
     const ctx = cliCtx(true);
     const usesToken = options.token !== undefined || options.tokenFile !== undefined || options.tokenEnv !== undefined;
     const usesPassword = options.email !== undefined || options.password !== undefined;
+    if (options.device === true) {
+      if (usesToken || usesPassword) {
+        emit(err(validation('Use --device on its own, without an API token or --email/--password')), ctx.output, () => '');
+        return;
+      }
+      const deviceOptions = parseArgs(oauthLoginOptionsSchema, { oauth: true, device: true, browser: options.browser, scope: options.scope, timeout: options.timeout }, ctx.output);
+      if (deviceOptions !== undefined) await loginWithDevice(ctx, deviceOptions);
+      return;
+    }
     if (options.oauth === true && (usesToken || usesPassword)) {
       emit(err(validation('Use --oauth on its own, without an API token or --email/--password')), ctx.output, () => '');
       return;
@@ -656,10 +725,71 @@ apiTokens.command('list').description('List API tokens: prefix, scopes, project 
   emit(await ctx.api.listTokens(), ctx.output, (data) => tokenListLines(data.items, new Date()));
 });
 
-const emitIssued = (ctx: CliCtx, result: Awaited<ReturnType<ApiClient['createToken']>>): void => {
+const emitIssued = <T extends SelfIssuedToken>(ctx: CliCtx, result: Result<T, AppError>): void => {
   emit(result, { json: ctx.output.json, quiet: false }, (issued) => issued.secret);
   if (result.ok && !ctx.output.json) console.error(`${result.value.token.id} ${result.value.token.displayPrefix}: ${ISSUED_TOKEN_WARNING}`);
 };
+
+const selfIssueFlagsSchema = z.object({
+  selfIssue: z.boolean().optional(),
+  device: z.boolean().optional(),
+  save: z.boolean().optional(),
+  browser: z.boolean(),
+  timeout: z.coerce.number().int().min(10).max(3600).optional(),
+  agentKind: z.string().optional(),
+  agentHost: z.string().optional(),
+});
+type SelfIssueFlags = z.output<typeof selfIssueFlagsSchema>;
+
+const selfIssueFlagProblem = (flags: SelfIssueFlags): string | null => {
+  if (flags.selfIssue === true) {
+    return flags.agentKind === undefined && flags.agentHost === undefined ? null : '--self-issue mints a personal token; mint agent tokens from a signed-in session without --self-issue';
+  }
+  const onlyWithSelfIssue = flags.device === true || flags.save === true || !flags.browser || flags.timeout !== undefined;
+  return onlyWithSelfIssue ? '--device, --save, --no-browser and --timeout only apply together with --self-issue' : null;
+};
+
+const signInForTokenIssue = (ctx: CliCtx, scopes: readonly string[], flags: SelfIssueFlags, signal: AbortSignal): Promise<Result<OAuthGrant | null, AppError>> => flags.device === true
+  ? authorizeOnDevice({ apiUrl: ctx.apiUrl, scopes, patIssue: true, timeoutMs: flags.timeout === undefined ? undefined : flags.timeout * 1000, signal }, deviceDeps)
+  : authorizeInBrowser(
+    { apiUrl: ctx.apiUrl, explicit: true, scopes, patIssue: true, openBrowser: flags.browser, timeoutMs: (flags.timeout ?? DEFAULT_BROWSER_TIMEOUT_SECONDS) * 1000, signal },
+    { fetchImpl: globalFetch, launch: launchBrowser, notify: notifyStderr },
+  );
+
+const savedWorkspace = async (ctx: CliCtx, secret: string): Promise<string | null> => {
+  const api = createApiClient({ baseUrl: ctx.apiUrl, headers: () => ({ authorization: `Bearer ${secret}`, 'Taskoid-Source': 'cli', ...hostHeaders(hostname()) }) });
+  const me = await api.me();
+  return me.ok ? me.value.tenant?.slug ?? null : null;
+};
+
+const createTokenFromSignIn = (ctx: CliCtx, options: TokenCreateOptions, projectIds: readonly string[], flags: SelfIssueFlags): Promise<void> => withInterrupt(async (signal) => {
+  const input = selfIssueInput(options, projectIds);
+  if (!input.ok) { emit(input, ctx.output, () => ''); return; }
+  const grant = await signInForTokenIssue(ctx, input.value.scopes ?? [], flags, signal);
+  if (!grant.ok) { emit(grant, ctx.output, () => ''); return; }
+  if (grant.value === null) { emit(err(notFound(`${ctx.apiUrl} does not offer OAuth sign-in`)), ctx.output, () => ''); return; }
+  if (signal.aborted) {
+    await revokeGrant(grant.value);
+    emit(err(unauthorized('The sign-in was cancelled; no token was issued and nothing was stored')), ctx.output, () => '');
+    return;
+  }
+  const issued = await selfIssueToken(
+    { apiUrl: ctx.apiUrl, grant: grant.value, input: input.value, headers: { 'Taskoid-Source': 'cli', ...hostHeaders(hostname()) } },
+    globalFetch,
+    signal,
+  );
+  if (!issued.ok) {
+    await revokeGrant(grant.value);
+    emit(issued, ctx.output, () => '');
+    return;
+  }
+  if (flags.save !== true) { emitIssued(ctx, issued); return; }
+  const workspace = signal.aborted ? null : await savedWorkspace(ctx, issued.value.secret);
+  if (signal.aborted) { emitIssued(ctx, ok({ ...issued.value, saved: false, workspace: null })); return; }
+  saveActiveProfile(ctx, { token: issued.value.secret, tenant: workspace });
+  emitIssued(ctx, ok({ ...issued.value, saved: true, workspace }));
+  if (!ctx.output.json) console.error(`Saved ${issued.value.token.displayPrefix} as the credential for ${ctx.origin}${workspace === null ? '' : ` @ ${workspace}`}`);
+});
 
 apiTokens.command('create').description('Mint an API token; the secret is printed once')
   .requiredOption('--name <name>')
@@ -668,15 +798,28 @@ apiTokens.command('create').description('Mint an API token; the secret is printe
   .option('--expires-in-days <days>')
   .option('--agent-kind <kind>', 'mint an agent token for this agent kind (needs --agent-host)')
   .option('--agent-host <host>', 'the machine the agent token runs on')
+  .option('--self-issue', 'mint a personal token from a one-shot OAuth sign-in (pat:issue) instead of the stored session; the sign-in grant is spent on the token')
+  .option('--device', 'with --self-issue: approve the sign-in on another device by entering a short code (RFC 8628)')
+  .option('--save', 'with --self-issue: store the new token as this profile\'s credential')
+  .option('--no-browser', 'with --self-issue: print the sign-in URL instead of opening a browser')
+  .option('--timeout <seconds>', 'with --self-issue: how long to wait for the sign-in')
   .action(async (raw: unknown) => {
     const ctx = cliCtx();
     const options = parseArgs(tokenCreateOptionsSchema, raw, ctx.output);
     if (options === undefined) return;
+    const flags = parseArgs(selfIssueFlagsSchema, raw, ctx.output);
+    if (flags === undefined) return;
+    const flagProblem = selfIssueFlagProblem(flags);
+    if (flagProblem !== null) { emit(err(validation(flagProblem)), ctx.output, () => ''); return; }
     const projectIds: string[] = [];
     for (const ref of tokenProjectRefs(options)) {
       const resolved = await resolveProject(ctx.api, ref, true);
       if (!resolved.ok) { emit(resolved, ctx.output, () => ''); return; }
       if (resolved.value !== undefined) projectIds.push(resolved.value);
+    }
+    if (flags.selfIssue === true) {
+      await createTokenFromSignIn(ctx, options, projectIds, flags);
+      return;
     }
     const input = tokenCreateInput(options, projectIds);
     if (!input.ok) { emit(input, ctx.output, () => ''); return; }
