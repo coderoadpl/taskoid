@@ -49,6 +49,7 @@ export interface MockOAuthServer {
   revokeStatus: number;
   tokenStatusOverride: number | null;
   tokenGate: Promise<void> | null;
+  meGate: Promise<void> | null;
   deviceSteps: DevicePollStep[];
   knownProjectId: string;
   unknownProjectId: string;
@@ -253,7 +254,8 @@ export const startMockOAuthServer = async (options: MockOAuthServerOptions = {})
 
   const patIssueOnly = (family: Family): boolean => family.scope.split(' ').includes(PAT_ISSUE);
 
-  const me = (response: ServerResponse, request: IncomingMessage, path: string): void => {
+  const me = async (response: ServerResponse, request: IncomingMessage, path: string): Promise<void> => {
+    if (server.meGate !== null) await server.meGate;
     const pat = /^Bearer (taskoid_\S+)$/.exec(request.headers.authorization ?? '')?.[1];
     if (pat !== undefined && pats.has(pat)) {
       json(response, 200, { ok: true, data: ME });
@@ -360,7 +362,7 @@ export const startMockOAuthServer = async (options: MockOAuthServerOptions = {})
         return;
       }
       if (url.pathname === '/api/me') {
-        me(response, request, url.pathname);
+        void me(response, request, url.pathname);
         return;
       }
       json(response, 404, { type: 'about:blank', title: 'Not Found', status: 404 });
@@ -382,6 +384,7 @@ export const startMockOAuthServer = async (options: MockOAuthServerOptions = {})
     revokeStatus: 200,
     tokenStatusOverride: null,
     tokenGate: null,
+    meGate: null,
     deviceSteps: ['approve'],
     knownProjectId: publicId('prj'),
     unknownProjectId: publicId('prj'),

@@ -152,6 +152,34 @@ describe('taskoid login --device', { timeout: 60_000 }, () => {
     expect(() => readFileSync(configPath(), 'utf8')).toThrow();
   });
 
+  it('SIGINT while /api/me is in flight exits 130, revokes the grant and leaves the existing profile byte-identical', async () => {
+    await boot();
+    const before = storeSession();
+    let release: () => void = () => undefined;
+    server.meGate = new Promise((resolve) => {
+      release = resolve;
+    });
+    cleanups.push(() => {
+      release();
+    });
+    let interrupted = false;
+    const run = await cli(['--json', 'login', '--device'], (stderr, child) => {
+      if (interrupted || !stderr.includes(DEVICE_PROMPT)) return;
+      interrupted = true;
+      const interruptAtMe = setInterval(() => {
+        if (!server.seen.some((request) => request.path === '/api/me')) return;
+        clearInterval(interruptAtMe);
+        child.kill('SIGINT');
+      }, 10);
+    });
+    expect(run.code).toBe(130);
+    expect(failureSchema.parse(JSON.parse(run.stdout)).detail).toContain('cancelled');
+    expect(run.stdout + run.stderr).not.toContain('signed in');
+    expect(run.stdout + run.stderr).not.toMatch(RAW_OAUTH_TOKEN);
+    expect(revokedHints()).toEqual(['refresh_token', 'access_token']);
+    expect(readFileSync(configPath(), 'utf8')).toBe(before);
+  });
+
   it('refuses an API origin that advertises another issuer before any device authorization', async () => {
     const legitimate = await startMockOAuthServer();
     cleanups.push(() => legitimate.close());

@@ -465,16 +465,25 @@ const loginWithDevice = (ctx: CliCtx, options: z.output<typeof oauthLoginOptions
     emit(credentials, ctx.output, () => '');
     return;
   }
-  await completeOAuthLogin(ctx, credentials.value);
+  await completeOAuthLogin(ctx, credentials.value, signal);
 });
 
-const completeOAuthLogin = async (ctx: CliCtx, credentials: OAuthCredentials): Promise<void> => {
+const signalledFetch = (signal: AbortSignal | undefined): typeof fetch => signal === undefined
+  ? globalFetch
+  : (input, init) => globalFetch(input, { ...init, signal });
+
+const completeOAuthLogin = async (ctx: CliCtx, credentials: OAuthCredentials, signal?: AbortSignal): Promise<void> => {
   const api = createApiClient({
     baseUrl: ctx.apiUrl,
-    fetchImpl: bearerFetch(credentials, globalFetch),
+    fetchImpl: bearerFetch(credentials, signalledFetch(signal)),
     headers: () => ({ 'Taskoid-Source': 'cli', ...hostHeaders(hostname()) }),
   });
   const me = await api.me();
+  if (signal?.aborted === true) {
+    await revokeOAuthCredentials(credentials, globalFetch);
+    emit(err(unauthorized('The sign-in was cancelled; nothing was stored')), ctx.output, () => '');
+    return;
+  }
   if (!me.ok) {
     await revokeOAuthCredentials(credentials, globalFetch);
     emit(me, ctx.output, () => '');
