@@ -3,9 +3,8 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import type { Linter } from 'eslint';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { z } from 'zod';
 
-import { runProbe } from './probe-process.js';
+import { probeBudget, probeFailure, runDiagnosedProbe } from './probe-process.js';
 
 /**
  * Behavioral config-regression probes: they prove the lint/depcruise gates still
@@ -153,51 +152,19 @@ const write = (rel: string, content: string) => {
 const findMessage = (fixtureKey: keyof typeof fixtures, ruleId: string): EslintMessage | undefined =>
   (messagesByFixture.get(fixtures[fixtureKey].rel) ?? []).find((m) => m.ruleId === ruleId);
 
-const PROBE_TIMEOUT_MS = 150_000;
-const HOOK_MARGIN_MS = 30_000;
-const hookBudget = (sequentialProbes: number): number => sequentialProbes * PROBE_TIMEOUT_MS + HOOK_MARGIN_MS;
 const ESLINT_EXIT_CODES = [0, 1];
 const eslintBin = join(demoRoot, 'node_modules', '.bin', 'eslint');
 const depBin = join(demoRoot, 'node_modules', '.bin', 'depcruise');
 
-const probeOptions = {
-  cwd: demoRoot, encoding: 'utf8', timeout: PROBE_TIMEOUT_MS, maxBuffer: 32 * 1024 * 1024,
-  env: { ...process.env, NODE_OPTIONS: '--max-old-space-size=3072' },
-} as const;
-
-const killedProbeSchema = z.object({
-  code: z.unknown(), signal: z.unknown(), killed: z.unknown(), stdout: z.string(), stderr: z.string(),
-}).partial();
-
-const probeError = (label: string, detail: string, output: { stdout: string; stderr: string }, cause: unknown): Error =>
-  new Error([
-    `${label} probe ${detail}`,
-    `--- stderr (${String(output.stderr.length)} chars) ---`, output.stderr.slice(-4000),
-    `--- stdout (${String(output.stdout.length)} chars) ---`, output.stdout.slice(-4000),
-  ].join('\n'), { cause });
-
 const runGateProbe = async <T>(
   label: string, command: string, args: readonly string[],
-  { exitCodes, ...stdin }: { exitCodes?: readonly number[]; input?: string } = {},
+  options: { exitCodes?: readonly number[]; input?: string } = {},
 ): Promise<T> => {
-  const startedAt = performance.now();
-  const run = await runProbe(command, args, { ...probeOptions, ...stdin }).catch((error: unknown) => {
-    const { code, signal, killed, stdout = '', stderr = String(error) } = killedProbeSchema.safeParse(error).data ?? {};
-    const elapsed = Math.round(performance.now() - startedAt);
-    throw probeError(
-      label,
-      `failed after ${String(elapsed)}ms: status=${String(code)} signal=${String(signal)} killed=${String(killed)} timeout=${String(PROBE_TIMEOUT_MS)}ms`,
-      { stdout, stderr },
-      error,
-    );
-  });
-  if (exitCodes !== undefined && !exitCodes.includes(run.status)) {
-    throw probeError(label, `exited ${String(run.status)}, expected one of ${exitCodes.join(', ')}`, run, undefined);
-  }
+  const run = await runDiagnosedProbe(label, command, args, { cwd: demoRoot, ...options });
   try {
     return JSON.parse(run.stdout);
   } catch (error) {
-    throw probeError(label, `exited ${String(run.status)} without JSON on stdout`, run, error);
+    throw probeFailure(run, 'printed no JSON on stdout', error);
   }
 };
 
@@ -224,7 +191,7 @@ beforeAll(async () => {
     'depcruise', depBin, ['--output-type', 'json', dcDir, featureCoreDir, layoutDir],
   );
   for (const violation of depReport.summary.violations) depcruiseRules.add(violation.rule.name);
-}, hookBudget(2));
+}, probeBudget(2));
 
 afterAll(() => {
   rmSync(join(demoRoot, coreDir), { recursive: true, force: true });
@@ -294,7 +261,7 @@ describe('the one sanctioned EventSource stays the only one (ADR-0002)', () => {
       );
       stdinMessages.set(rel, results[0]?.messages ?? []);
     }));
-  }, hookBudget(1));
+  }, probeBudget(1));
 
   it('bans EventSource in web/src', () => {
     expect(findMessage('webEventSource', 'no-restricted-globals')).toBeDefined();
@@ -385,7 +352,7 @@ describe('custom plugin rules stay registered as errors', () => {
       expect(severityOf(rules['agentproofarch/query-descriptors-only'])).toBe(2);
       expect(severityOf(rules['agentproofarch/sx-layout-only'])).toBe(2);
     },
-    hookBudget(1),
+    probeBudget(1),
   );
 
   it('sx-layout-baseline.json is empty (no tolerated debt to weaken behind)', () => {
