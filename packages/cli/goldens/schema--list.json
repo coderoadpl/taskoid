@@ -382,6 +382,30 @@
           "path": "/api/v1/tasks/{id}"
         },
         {
+          "command": "token.create",
+          "operationId": "tokenCreate",
+          "method": "POST",
+          "path": "/api/v1/tokens"
+        },
+        {
+          "command": "token.list",
+          "operationId": "tokens",
+          "method": "GET",
+          "path": "/api/v1/tokens"
+        },
+        {
+          "command": "token.revoke",
+          "operationId": "tokenRevoke",
+          "method": "POST",
+          "path": "/api/v1/tokens/{id}/revoke"
+        },
+        {
+          "command": "token.rotate",
+          "operationId": "tokenRotate",
+          "method": "POST",
+          "path": "/api/v1/tokens/{id}/rotate"
+        },
+        {
           "command": "trash.list",
           "operationId": "trash",
           "method": "GET",

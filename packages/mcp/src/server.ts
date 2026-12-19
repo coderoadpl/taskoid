@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { taskIdSchema, projectIdSchema } from '@taskoid/contract';
-import { internal, ok, type AppError, type Result } from '@taskoid/domain';
+import { forbidden, internal, ok, type AppError, type Result } from '@taskoid/domain';
 import {
   JSON_RPC_ERRORS, LEGACY_PROTOCOL_VERSION, LATEST_PROTOCOL_VERSION, META_SERVER_INFO, META_SUBSCRIPTION_ID, SUPPORTED_PROTOCOL_VERSIONS,
   classifyMessage, invalidMessage, isSupportedProtocolVersion, requestedProtocolVersion, rpcError, rpcResult,
@@ -8,6 +8,7 @@ import {
 } from './protocol.js';
 import type { RepoConfigResolver } from './repo-config.js';
 import { MAX_RESULT_CHARS, errorResult, markUntrusted, problemOf, proposalResult, serializedSize, successResult, truncateToBudget, type CallToolResult } from './shape.js';
+import { MCP_RESOURCE_ACCESS, grantAllows, toolAllowed, type McpTokenGrant } from './tool-access.js';
 import { TOOLS, toolByName, type McpApi, type ToolContext } from './tools.js';
 
 export interface McpServerOptions {
@@ -16,6 +17,7 @@ export interface McpServerOptions {
   workLogId?: () => string | undefined;
   serverInfo?: { name: string; version: string };
   newRequestId?: () => string;
+  grant?: McpTokenGrant;
 }
 
 export interface HandleOptions {
@@ -69,6 +71,9 @@ export const createMcpServer = (options: McpServerOptions): McpServer => {
     if (tool === undefined) return rpcError(request.id, JSON_RPC_ERRORS.invalidParams, `Unknown tool: ${params.data.name}`);
     const requestId = newRequestId();
     const instance = `mcp:tools/${tool.name}`;
+    if (!toolAllowed(options.grant, tool.name)) {
+      return rpcResult(request.id, errorResult(forbidden(`The API token lacks the scopes the ${tool.name} tool needs`), instance, requestId));
+    }
     const api = await connect();
     if (!api.ok) return rpcResult(request.id, errorResult(api.error, instance, requestId));
     const context: ToolContext = { api: api.value, resolveRepoConfig: options.resolveRepoConfig, workLogId: options.workLogId ?? (() => undefined), signal };
@@ -94,8 +99,12 @@ export const createMcpServer = (options: McpServerOptions): McpServer => {
     const taskId = taskIdSchema.safeParse(TASK_URI.exec(uri)?.[1]);
     const projectId = projectIdSchema.safeParse(PROJECT_CONTEXT_URI.exec(uri)?.[1]);
     if (!taskId.success && !projectId.success) return rpcError(request.id, JSON_RPC_ERRORS.resourceNotFound, 'Resource not found', { uri });
-    const api = await connect();
     const requestId = newRequestId();
+    if (!grantAllows(options.grant, taskId.success ? MCP_RESOURCE_ACCESS.task : MCP_RESOURCE_ACCESS.projectContext)) {
+      const denied = forbidden('The API token lacks the scopes this resource needs');
+      return rpcError(request.id, JSON_RPC_ERRORS.invalidParams, denied.message, { uri, problem: problemOf(denied, uri, requestId) });
+    }
+    const api = await connect();
     const failure = (error: AppError) => rpcError(request.id, error.code === 'not_found' ? JSON_RPC_ERRORS.resourceNotFound : JSON_RPC_ERRORS.internalError,
       error.message, { uri, problem: problemOf(error, uri, requestId) });
     if (!api.ok) return failure(api.error);
@@ -148,7 +157,7 @@ export const createMcpServer = (options: McpServerOptions): McpServer => {
       case 'ping':
         return rpcResult(request.id, {});
       case 'tools/list':
-        return rpcResult(request.id, { tools: TOOLS.map(({ name, title, description, inputSchema, outputSchema, annotations }) =>
+        return rpcResult(request.id, { tools: TOOLS.filter((tool) => toolAllowed(options.grant, tool.name)).map(({ name, title, description, inputSchema, outputSchema, annotations }) =>
           ({ name, title, description, inputSchema, outputSchema, annotations })) });
       case 'tools/call':
         return callTool(request, handleOptions.signal);

@@ -5,9 +5,10 @@ import { appError, err, forbidden, ok, type Identity } from '@taskoid/domain';
 import {
   JSON_RPC_ERRORS, LATEST_PROTOCOL_VERSION, LEGACY_PROTOCOL_VERSION, MCP_METHODS, SUPPORTED_PROTOCOL_VERSIONS, classifyMessage,
   createMcpApi, createMcpServer, decodeHeaderValue, expectedMcpName, isSupportedProtocolVersion, requestedProtocolVersion, rpcError,
-  type JsonRpcId, type McpServer,
+  type JsonRpcId, type McpServer, type McpTokenGrant,
 } from '@taskoid/mcp';
 
+import { bearerApiToken } from './api-token-auth.js';
 import type { AppDeps } from './composition.js';
 import { streamExchange } from './mcp-sse.js';
 import { MCP_PATH } from './mcp-path.js';
@@ -159,16 +160,25 @@ export const registerMcpRoute = (app: Hono<Vars>, deps: AppDeps) => {
       const baseUrl = new URL(outer.url).origin;
       const headers = forwardedHeaders(outer.headers);
       const fetchImpl = inProcessFetch(outer);
-      const me = await fetchImpl(new URL(API_PATHS.me, baseUrl), { headers });
-      if (me.status === 401) {
+      const authRequired = () => {
         const response = respond(c.req, err(appError('auth_required', 'Sign in or send a bearer token to use the MCP endpoint')));
         response.headers.set('WWW-Authenticate', 'Bearer realm="taskoid"');
         return response;
+      };
+      let grant: McpTokenGrant | undefined;
+      if (!deps.tailscaleOwner && bearerApiToken(outer.headers) !== null) {
+        const principal = await deps.authPort.getAuthenticatedUser(outer.headers, { dryRun: true });
+        if (principal?.apiToken === undefined) return authRequired();
+        grant = { scopes: principal.apiToken.scopes, projectAccess: principal.apiToken.projectAccess };
       }
+      const me = await fetchImpl(new URL(API_PATHS.me, baseUrl), { headers });
+      if (me.status === 401) return authRequired();
       if (!me.ok) return me;
 
       const api = createMcpApi({ baseUrl, fetchImpl, headers: () => headers });
-      const server = createMcpServer({ connect: async () => ok(api), serverInfo: { name: 'taskoid', version: APP_VERSION } });
+      const server = createMcpServer({
+        connect: async () => ok(api), serverInfo: { name: 'taskoid', version: APP_VERSION }, ...(grant === undefined ? {} : { grant }),
+      });
       if (envelope === null) return new Response(null, { status: 202 });
       return dispatch(c, server, message, envelope);
     },

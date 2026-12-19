@@ -31,6 +31,7 @@ import {
   staffRevokeInputSchema,
   tenantCreateInputSchema,
   todoCreateInputSchema,
+  apiTokenIdSchema,
   taskCreateInputSchema, taskIntentInputSchema, ifMatchSchema, taskIdSchema, taskRelationIdSchema, type TaskRelationCreateInput, type TaskRelationWriteResult,
 } from '@taskoid/contract';
 import {
@@ -39,6 +40,7 @@ import {
   domainAddInputSchema,
   err,
   internal,
+  looksLikeApiToken,
   normalizeSlug,
   notFound,
   ok,
@@ -77,6 +79,7 @@ import { fileTodoistImportReceipts, todoistReceiptFile } from './todoist-import-
 import { migrateTodoistJson, type MigrationReport } from './todoist-json-migration.js';
 import { CLI_VERSION } from './version.js';
 import { runWrap } from './wrap.js';
+import { ISSUED_TOKEN_WARNING, readApiTokenSecret, tokenCreateInput, tokenCreateOptionsSchema, tokenListLines, tokenProjectRefs, tokenRevokeArgsSchema, tokenRotateInput, tokenRotateOptionsSchema } from './api-token-cli.js';
 import { createMcpApi, createMcpServer, findRepoConfig, resilientFetch, runStdio, type McpApi, type RepoFs } from '@taskoid/mcp';
 
 export const program = new Command('taskoid')
@@ -362,6 +365,32 @@ const saveActiveProfile = (ctx: CliCtx, patch: Partial<CliProfile>): void => {
   );
 };
 
+const loginWithApiToken = async (ctx: CliCtx, options: { token?: string | boolean; tokenFile?: string; tokenEnv?: string }): Promise<void> => {
+  const read = readApiTokenSecret({
+    token: options.token, tokenFile: options.tokenFile, tokenEnv: options.tokenEnv, env: process.env,
+    stdin: { isTTY: process.stdin.isTTY, read: () => readFileSync(0, 'utf8') },
+  });
+  if (!read.ok) {
+    emit(read, ctx.output, () => '');
+    return;
+  }
+  const api = createApiClient({
+    baseUrl: ctx.apiUrl,
+    headers: () => ({ authorization: `Bearer ${read.value.secret}`, 'Taskoid-Source': 'cli', ...hostHeaders(hostname()) }),
+  });
+  const me = await api.me();
+  if (!me.ok) {
+    emit(me, ctx.output, () => '');
+    return;
+  }
+  saveActiveProfile(ctx, { token: read.value.secret, tenant: me.value.tenant?.slug ?? null });
+  emit(
+    ok({ signedIn: true, email: me.value.email, workspace: me.value.tenant?.slug ?? null, tokenPrefix: read.value.prefix }),
+    ctx.output,
+    (value) => `signed in as ${value.email} with API token ${value.tokenPrefix}${value.workspace === null ? '' : ` @ ${value.workspace}`}`,
+  );
+};
+
 program.command('version').description('This CLI build identity').action(() => {
   const ctx = cliCtx();
   emit(ok({ name: 'taskoid', version: CLI_VERSION }), ctx.output, (v) => `${v.name}/${v.version}`);
@@ -395,11 +424,22 @@ program
 
 program
   .command('login')
-  .description('Sign in and store the session token')
-  .requiredOption('--email <email>')
-  .requiredOption('--password <password>')
-  .action(async (options: { email: string; password: string }) => {
+  .description('Sign in with email and password, or with an API token read from stdin, a file or an environment variable, and store the credential')
+  .option('--email <email>')
+  .option('--password <password>')
+  .option('--token [-]', 'sign in with an API token piped on stdin; never pass the token itself as an argument')
+  .option('--token-file <path>', 'read the API token from this file')
+  .option('--token-env <name>', 'read the API token from this environment variable')
+  .action(async (options: { email?: string; password?: string; token?: string | boolean; tokenFile?: string; tokenEnv?: string }) => {
     const ctx = cliCtx(true);
+    if (options.token !== undefined || options.tokenFile !== undefined || options.tokenEnv !== undefined) {
+      if (options.email !== undefined || options.password !== undefined) {
+        emit(err(validation('Use either an API token or --email/--password, not both')), ctx.output, () => '');
+        return;
+      }
+      await loginWithApiToken(ctx, options);
+      return;
+    }
     const input = parseArgs(loginArgsSchema, options, ctx.output);
     if (input === undefined) return;
     const result = await ctx.auth.signIn(input);
@@ -505,14 +545,78 @@ account
     );
   });
 
-program.command('logout').description('Drop the stored session token').action(async () => {
+program.command('logout').description('Drop the stored session or API token').action(async () => {
   const ctx = cliCtx(true);
+  if (ctx.profile.token !== null && looksLikeApiToken(ctx.profile.token)) {
+    saveActiveProfile(ctx, { token: null });
+    emit(ok({ loggedOut: true }), ctx.output, () => 'signed out; the API token itself stays valid until you revoke it with `taskoid token revoke`');
+    return;
+  }
   // Revoke the session server-side FIRST (the CLI is bearer-authenticated, so a
   // local-only clear leaves the session valid), then drop the stored token.
   const signedOut = await ctx.auth.signOut();
   saveActiveProfile(ctx, { token: null });
   emit(signedOut.ok ? ok({ loggedOut: true }) : signedOut, ctx.output, () => 'signed out');
 });
+
+const apiTokens = program.command('token').description('Personal and agent API tokens (a signed-in session manages them; a token cannot)');
+
+apiTokens.command('list').description('List API tokens: prefix, scopes, project access, expiry, last use and status; never a secret').action(async () => {
+  const ctx = cliCtx();
+  emit(await ctx.api.listTokens(), ctx.output, (data) => tokenListLines(data.items, new Date()));
+});
+
+const emitIssued = (ctx: CliCtx, result: Awaited<ReturnType<ApiClient['createToken']>>): void => {
+  emit(result, { json: ctx.output.json, quiet: false }, (issued) => issued.secret);
+  if (result.ok && !ctx.output.json) console.error(`${result.value.token.id} ${result.value.token.displayPrefix}: ${ISSUED_TOKEN_WARNING}`);
+};
+
+apiTokens.command('create').description('Mint an API token; the secret is printed once')
+  .requiredOption('--name <name>')
+  .requiredOption('--scope <scope...>', 'scopes, e.g. tasks:read tasks:create (comma-separated also works)')
+  .option('--project <KEY|prj_...>', 'limit the token to these projects, comma-separated (default: all, including future ones)')
+  .option('--expires-in-days <days>')
+  .option('--agent-kind <kind>', 'mint an agent token for this agent kind (needs --agent-host)')
+  .option('--agent-host <host>', 'the machine the agent token runs on')
+  .action(async (raw: unknown) => {
+    const ctx = cliCtx();
+    const options = parseArgs(tokenCreateOptionsSchema, raw, ctx.output);
+    if (options === undefined) return;
+    const projectIds: string[] = [];
+    for (const ref of tokenProjectRefs(options)) {
+      const resolved = await resolveProject(ctx.api, ref, true);
+      if (!resolved.ok) { emit(resolved, ctx.output, () => ''); return; }
+      if (resolved.value !== undefined) projectIds.push(resolved.value);
+    }
+    const input = tokenCreateInput(options, projectIds);
+    if (!input.ok) { emit(input, ctx.output, () => ''); return; }
+    emitIssued(ctx, await ctx.api.createToken(input.value));
+  });
+
+apiTokens.command('rotate <id>').description('Issue a successor token; the old one keeps working for the overlap, or stops at once with --compromised')
+  .option('--scope <scope...>', 'narrow or change the scopes of the successor')
+  .option('--expires-in-days <days>')
+  .option('--overlap-seconds <seconds>', 'how long the old token keeps working (default 3600)')
+  .option('--compromised', 'the token leaked: revoke the old one immediately, with no overlap')
+  .action(async (id: string, raw: unknown) => {
+    const ctx = cliCtx();
+    const tokenId = parseArgs(apiTokenIdSchema, id, ctx.output);
+    if (tokenId === undefined) return;
+    const options = parseArgs(tokenRotateOptionsSchema, raw, ctx.output);
+    if (options === undefined) return;
+    const input = tokenRotateInput(options);
+    if (!input.ok) { emit(input, ctx.output, () => ''); return; }
+    emitIssued(ctx, await ctx.api.rotateToken(tokenId, input.value));
+  });
+
+apiTokens.command('revoke <id>').description('Revoke an API token at once')
+  .option('--reason <text>')
+  .action(async (id: string, raw: { reason?: string }) => {
+    const ctx = cliCtx();
+    const args = parseArgs(tokenRevokeArgsSchema, { id, input: raw.reason === undefined ? {} : { reason: raw.reason } }, ctx.output);
+    if (args === undefined) return;
+    emit(await ctx.api.revokeToken(args.id, args.input), ctx.output, (data) => `revoked ${data.token.id} ${data.token.displayPrefix}`);
+  });
 
 program.command('whoami').description('Current user and active tenant').action(async () => {
   const ctx = cliCtx();
