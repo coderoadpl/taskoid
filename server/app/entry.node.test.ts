@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type * as ShutdownModule from './shutdown.js';
+import { closeListener, createShutdown, type HttpListener, type ShutdownPlan } from './shutdown.js';
 
 interface StaticContext {
   header: (name: string, value: string) => void;
@@ -29,7 +32,14 @@ const h = vi.hoisted(() => {
     WEB_DIST_DIR: '/web-dist',
     ROLE: 'all',
   };
-  const deps = { worker: { start: vi.fn(async () => {}) } };
+  const deps = { worker: { start: vi.fn<(signal: AbortSignal) => Promise<void>>(async () => {}) } };
+  const closeDb = vi.fn(async () => {});
+  const flushTelemetry = vi.fn(async () => {});
+  const listener = () => ({
+    close: vi.fn((callback: () => void) => callback()),
+    closeIdleConnections: vi.fn(),
+    closeAllConnections: vi.fn(),
+  });
   const app = { fetch: vi.fn(), get: vi.fn(), use: vi.fn() };
   const internalApp = { fetch: vi.fn() };
   return {
@@ -37,33 +47,56 @@ const h = vi.hoisted(() => {
     app,
     internalApp,
     deps,
+    closeDb,
+    flushTelemetry,
+    listener,
     buildApp: vi.fn(() => app),
     buildInternalApp: vi.fn(() => internalApp),
-    createDeps: vi.fn(() => deps),
+    createNodeRuntime: vi.fn(() => ({ deps, closeDb })),
     loadEnv: vi.fn(() => env),
-    serve: vi.fn(),
+    serve: vi.fn<(options: { fetch: unknown; port: number; hostname: string }, onListen?: unknown) => ReturnType<typeof listener>>(() => listener()),
     serveStatic: vi.fn<(options: StaticOptions) => StaticOptions>((options) => options),
-    startServerObservability: vi.fn(),
+    startServerObservability: vi.fn((): (() => Promise<void>) | undefined => flushTelemetry),
     warnIfDistStale: vi.fn(),
+    exitProcess: vi.fn(),
   };
 });
 
 vi.mock('@hono/node-server', () => ({ serve: h.serve }));
 vi.mock('@hono/node-server/serve-static', () => ({ serveStatic: h.serveStatic }));
 vi.mock('./app.js', () => ({ buildApp: h.buildApp }));
-vi.mock('./composition.js', () => ({ createDeps: h.createDeps }));
+vi.mock('./composition.js', () => ({ createNodeRuntime: h.createNodeRuntime }));
 vi.mock('./dist-freshness.js', () => ({ warnIfDistStale: h.warnIfDistStale }));
 vi.mock('./env.js', () => ({ loadEnv: h.loadEnv }));
 vi.mock('./internal-app.js', () => ({ buildInternalApp: h.buildInternalApp }));
+vi.mock('./shutdown.js', async (importOriginal) => ({
+  ...await importOriginal<typeof ShutdownModule>(),
+  exitProcess: h.exitProcess,
+}));
 vi.mock('./observability.js', () => ({
   startServerObservability: h.startServerObservability,
 }));
 
 const importEntry = () => import('./entry.node.js');
 
+const signalHandlers = new Map<string | symbol, () => void>();
+const processSpies: Array<{ mockRestore: () => void }> = [];
+
+afterEach(() => {
+  for (const spy of processSpies.splice(0)) spy.mockRestore();
+});
+
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
+  signalHandlers.clear();
+  processSpies.push(
+    vi.spyOn(process, 'on').mockImplementation((event, handler) => {
+      signalHandlers.set(event, () => handler());
+      return process;
+    }),
+    vi.spyOn(console, 'log').mockImplementation(() => undefined),
+  );
   h.env.PORT = 46317;
   h.env.INTERNAL_PORT = undefined;
   h.env.INTERNAL_HOST = '127.0.0.1';
@@ -170,5 +203,193 @@ describe('entry.node composition', () => {
 
     await expect(importEntry()).rejects.toThrow('port unavailable');
     expect(h.buildInternalApp).not.toHaveBeenCalled();
+  });
+});
+
+describe('entry.node shutdown wiring', () => {
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  it('drains both listeners, the worker and the pool on SIGTERM, then exits 0', async () => {
+    h.env.INTERNAL_PORT = 46318;
+    await importEntry();
+
+    expect([...signalHandlers.keys()]).toEqual(['SIGTERM', 'SIGINT']);
+    const workerSignal = h.deps.worker.start.mock.calls[0]?.[0];
+    expect(workerSignal?.aborted).toBe(false);
+
+    signalHandlers.get('SIGTERM')?.();
+    signalHandlers.get('SIGINT')?.();
+    await settle();
+
+    expect(workerSignal?.aborted).toBe(true);
+    for (const result of h.serve.mock.results) {
+      const listener = result.value;
+      expect(listener.close).toHaveBeenCalledTimes(1);
+      expect(listener.closeIdleConnections).toHaveBeenCalledTimes(1);
+    }
+    expect(h.closeDb).toHaveBeenCalledTimes(1);
+    expect(h.flushTelemetry).toHaveBeenCalledTimes(1);
+    expect(h.exitProcess).toHaveBeenCalledExactlyOnceWith(0);
+  });
+
+  it('closes only the pool when ROLE=worker has no listeners', async () => {
+    h.env.ROLE = 'worker';
+    h.startServerObservability.mockReturnValueOnce(undefined);
+    await importEntry();
+
+    signalHandlers.get('SIGINT')?.();
+    await settle();
+
+    expect(h.serve).not.toHaveBeenCalled();
+    expect(h.deps.worker.start.mock.calls[0]?.[0].aborted).toBe(true);
+    expect(h.closeDb).toHaveBeenCalledTimes(1);
+    expect(h.flushTelemetry).not.toHaveBeenCalled();
+    expect(h.exitProcess).toHaveBeenCalledExactlyOnceWith(0);
+  });
+});
+
+describe('createShutdown', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const fakeListener = () => ({
+    close: vi.fn((callback: (error?: Error) => void) => callback()),
+    closeIdleConnections: vi.fn(),
+    closeAllConnections: vi.fn(),
+  });
+
+  const planWith = (over: Partial<ShutdownPlan>): ShutdownPlan => ({
+    listeners: [],
+    worker: null,
+    closeDb: vi.fn(async () => {}),
+    flushTelemetry: undefined,
+    graceMs: 5_000,
+    timeoutMs: 12_000,
+    exit: vi.fn(),
+    log: vi.fn(),
+    ...over,
+  });
+
+  it('runs one drain however many signals arrive', async () => {
+    const plan = planWith({ listeners: [fakeListener(), fakeListener()] });
+    const shutdown = createShutdown(plan);
+
+    const first = shutdown('SIGTERM');
+    expect(shutdown('SIGTERM')).toBe(first);
+    expect(shutdown('SIGINT')).toBe(first);
+
+    await expect(first).resolves.toBe(0);
+    expect(plan.closeDb).toHaveBeenCalledTimes(1);
+    expect(plan.exit).toHaveBeenCalledExactlyOnceWith(0);
+    expect(plan.log).toHaveBeenCalledWith('taskoid shutdown already in progress, ignoring SIGINT');
+  });
+
+  it('aborts the worker and closes the pool only after the worker and listeners settle', async () => {
+    const order: string[] = [];
+    const controller = new AbortController();
+    let finishJob: () => void = () => {};
+    const done = new Promise<void>((resolve) => {
+      finishJob = resolve;
+    }).then(() => {
+      order.push('worker');
+    });
+    const listener = fakeListener();
+    listener.close.mockImplementation((callback) => {
+      order.push('http');
+      callback();
+    });
+    const plan = planWith({
+      listeners: [listener],
+      worker: { controller, done },
+      closeDb: vi.fn(async () => {
+        order.push('db');
+      }),
+      flushTelemetry: vi.fn(async () => {
+        order.push('telemetry');
+      }),
+    });
+
+    const running = createShutdown(plan)('SIGTERM');
+    expect(controller.signal.aborted).toBe(true);
+    await Promise.resolve();
+    expect(plan.closeDb).not.toHaveBeenCalled();
+
+    finishJob();
+    await expect(running).resolves.toBe(0);
+    expect(order).toEqual(['http', 'worker', 'db', 'telemetry']);
+  });
+
+  it('exits 1 when a step fails but still runs the remaining steps', async () => {
+    const plan = planWith({
+      closeDb: vi.fn(async () => {
+        throw new Error('pool already ended');
+      }),
+      flushTelemetry: vi.fn(async () => {}),
+    });
+
+    await expect(createShutdown(plan)('SIGTERM')).resolves.toBe(1);
+    expect(plan.flushTelemetry).toHaveBeenCalledTimes(1);
+    expect(plan.log).toHaveBeenCalledWith('taskoid shutdown: database failed: pool already ended');
+    expect(plan.exit).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it('forces exit 1 when a resource hangs past the bounded timeout', async () => {
+    vi.useFakeTimers();
+    const plan = planWith({ closeDb: vi.fn(() => new Promise<void>(() => {})) });
+
+    void createShutdown(plan)('SIGTERM');
+    await vi.advanceTimersByTimeAsync(11_999);
+    expect(plan.exit).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(plan.exit).toHaveBeenCalledExactlyOnceWith(1);
+    expect(plan.log).toHaveBeenCalledWith('taskoid shutdown exceeded 12000ms, forcing exit');
+  });
+});
+
+describe('closeListener', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('drops idle keep-alive sockets at once and resolves without forcing a clean close', async () => {
+    vi.useFakeTimers();
+    const listener: HttpListener & { closeAllConnections: () => void } = {
+      close: vi.fn((callback: (error?: Error) => void) => callback()),
+      closeIdleConnections: vi.fn(),
+      closeAllConnections: vi.fn(),
+    };
+
+    await closeListener(listener, 5_000);
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(listener.closeIdleConnections).toHaveBeenCalledTimes(1);
+    expect(listener.closeAllConnections).not.toHaveBeenCalled();
+  });
+
+  it('cuts open SSE streams after the grace period so close can finish', async () => {
+    vi.useFakeTimers();
+    let finish: () => void = () => {};
+    const listener = {
+      close: vi.fn((callback: (error?: Error) => void) => {
+        finish = () => callback();
+      }),
+      closeIdleConnections: vi.fn(),
+      closeAllConnections: vi.fn(() => finish()),
+    };
+    const closed = vi.fn();
+
+    void closeListener(listener, 5_000).then(closed);
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(closed).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(listener.closeAllConnections).toHaveBeenCalledTimes(1);
+    expect(closed).toHaveBeenCalledTimes(1);
+  });
+
+  it('resolves on servers without connection controls', async () => {
+    await expect(closeListener({ close: (callback) => callback() }, 10)).resolves.toBeUndefined();
   });
 });

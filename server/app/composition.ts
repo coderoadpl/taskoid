@@ -5,7 +5,7 @@ import { createWorkspaceRepository } from '#adapters/db/workspace-repository.js'
 import { provisionWorkspace, type WorkspaceRepository } from '#core/index.js';
 import { createUuidV7Generator } from '#adapters/db/uuid-v7.js';
 
-import { createDb, type Db } from '#adapters/db/client.js';
+import { createDb, createDbHandle, type Db } from '#adapters/db/client.js';
 import { createAuditRepository } from '#adapters/db/audit-repository.js';
 import { createSyncSnapshotReader } from '#adapters/db/sync-snapshot-repository.js';
 import { createChangeFeed } from '#adapters/db/change-feed-repository.js';
@@ -396,4 +396,14 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort; pe
     tenantCreationMode: tailscale ? 'closed' : env.TENANT_CREATION,
     commitSha: env.APP_COMMIT_SHA ?? 'unknown',
   };
+};
+
+export interface NodeRuntime {
+  deps: AppDeps;
+  closeDb: () => Promise<void>;
+}
+
+export const createNodeRuntime = (env: Env): NodeRuntime => {
+  const handle = createDbHandle(env.DB_DRIVER, env.DATABASE_URL);
+  return { deps: createDeps(env, { db: handle.db }), closeDb: handle.close };
 };

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { togetherRedirectUri } from '#adapters/auth/together-plugin.js';
+import { createDbHandle, createPgPool, redactConnectionSecrets, stderrPoolErrorReporter } from '#adapters/db/client.js';
 import { serverEnvSchema } from '#core/config.js';
 
 import { createMockOidcIssuer } from '../../scripts/mock-oidc-issuer.js';
@@ -262,5 +263,69 @@ describe('tenantOriginSchemes', () => {
 
   it('keeps the plain-http dev subdomains trusted on localhost', () => {
     expect(tenantOriginSchemes('localhost')).toEqual(['https', 'http']);
+  });
+});
+
+describe('Postgres pool lifecycle', () => {
+  const connectionString = 'postgresql://taskoid:s3cr%40t-pass@db.internal:5432/taskoid';
+
+  it('reports an idle-client error instead of crashing on an unhandled error event', async () => {
+    const report = vi.fn();
+    const pool = createPgPool(connectionString, report);
+    const failure = Object.assign(new Error('terminating connection due to administrator command'), { code: '57P01' });
+    try {
+      expect(() => pool.emit('error', failure)).not.toThrow();
+      expect(report).toHaveBeenCalledExactlyOnceWith(failure);
+    } finally {
+      await pool.end();
+    }
+  });
+
+  it('survives a reporter that throws', async () => {
+    const pool = createPgPool(connectionString, () => {
+      throw new Error('sink down');
+    });
+    try {
+      expect(() => pool.emit('error', new Error('connection reset'))).not.toThrow();
+    } finally {
+      await pool.end();
+    }
+  });
+
+  it('writes one JSON line without the connection string or password', () => {
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      stderrPoolErrorReporter(connectionString)(Object.assign(
+        new Error(`connect to ${connectionString} failed; also postgres://other:hunter2@x/y; password s3cr@t-pass`),
+        { code: 'ECONNRESET' },
+      ));
+      const line = String(write.mock.calls[0]?.[0]);
+      expect(line.endsWith('\n')).toBe(true);
+      expect(JSON.parse(line)).toEqual({
+        level: 'error',
+        event: 'db.pool.idle_client_error',
+        code: 'ECONNRESET',
+        message: 'connect to [redacted] failed; also postgres://[redacted]@x/y; password [redacted]',
+      });
+      expect(line).not.toContain('s3cr');
+      expect(line).not.toContain('hunter2');
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it('redacts URL credentials even when the connection string does not parse', () => {
+    expect(redactConnectionSecrets('postgresql://u:p@h/d down', 'not a url')).toBe('postgresql://[redacted]@h/d down');
+  });
+
+  it('closes the node-postgres pool once however often close is called', async () => {
+    const handle = createDbHandle('node-postgres', connectionString, vi.fn());
+    const first = handle.close();
+    expect(handle.close()).toBe(first);
+    await expect(first).resolves.toBeUndefined();
+  });
+
+  it('has nothing to close on the neon-http driver', async () => {
+    await expect(createDbHandle('neon-http', connectionString).close()).resolves.toBeUndefined();
   });
 });
