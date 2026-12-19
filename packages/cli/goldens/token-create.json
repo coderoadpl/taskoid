@@ -1,0 +1,40 @@
+{
+  "argv": [
+    "--json",
+    "token",
+    "create",
+    "--name",
+    "Golden agent",
+    "--scope",
+    "profile:read,projects:read,tasks:read",
+    "--expires-in-days",
+    "30"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "token": {
+        "id": "<tok#1>",
+        "name": "Golden agent",
+        "kind": "personal",
+        "displayPrefix": "<token-prefix>",
+        "scopes": [
+          "profile:read",
+          "projects:read",
+          "tasks:read"
+        ],
+        "projectAccess": {
+          "mode": "all_including_future"
+        },
+        "agent": null,
+        "createdAt": "<timestamp>",
+        "expiresAt": "<timestamp>",
+        "lastUsedAt": null,
+        "revokedAt": null,
+        "rotatedFromId": null
+      },
+      "secret": "<secret>"
+    }
+  }
+}

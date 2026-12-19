@@ -308,4 +308,51 @@ describe('personal API tokens over HTTP and Postgres', () => {
     expect(text).toContain('event: revoked');
     expect(text).toContain('unauthorized');
   });
+
+  const mcp = (account: Account, bearer: string, method: string, params?: Record<string, unknown>) =>
+    required(app, 'app').request(`${APP}/mcp`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${bearer}`, 'x-tenant': account.slug, origin: APP, 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...(params === undefined ? {} : { params }) }),
+    });
+  const toolResult = z.object({ result: z.object({ isError: z.boolean().optional(), structuredContent: z.object({ ok: z.boolean(), error: z.object({ code: z.string() }).optional() }) }) });
+
+  it('lets a read-only token use the MCP read tools and denies every write tool', async () => {
+    const owner = required(alice, 'alice');
+    const issued = await mint(owner, {
+      name: 'MCP reader', scopes: ['profile:read', 'projects:read', 'tasks:read', 'epics:read', 'changes:read'], projectAccess: { mode: 'all_including_future' },
+    });
+    const listed = await mcp(owner, issued.secret, 'tools/list');
+    expect(listed.status).toBe(200);
+    const names = z.object({ result: z.object({ tools: z.array(z.object({ name: z.string() })) }) }).parse(await listed.json()).result.tools.map((tool) => tool.name);
+    expect(names).toContain('find_tasks');
+    expect(names).not.toContain('create_tasks');
+    expect(names).not.toContain('update_epic');
+
+    const read = toolResult.parse(await (await mcp(owner, issued.secret, 'tools/call', { name: 'find_tasks', arguments: {} })).json());
+    expect(read.result.structuredContent.ok).toBe(true);
+
+    const before = await pool.query('SELECT count(*)::int AS n FROM tasks');
+    for (const [name, args] of [
+      ['create_tasks', { commandId: 'mcp-read-only', items: [{ clientItemId: 'a', title: 'Should not exist' }] }],
+      ['create_epic', { title: 'Should not exist' }],
+      ['complete_tasks', { commandId: 'mcp-read-only-complete', items: [] }],
+    ] as const) {
+      const denied = toolResult.parse(await (await mcp(owner, issued.secret, 'tools/call', { name, arguments: args })).json());
+      expect(denied.result.isError, name).toBe(true);
+      expect(denied.result.structuredContent.error?.code, name).toBe('forbidden');
+    }
+    expect((await pool.query('SELECT count(*)::int AS n FROM tasks')).rows[0]).toEqual(before.rows[0]);
+  });
+
+  it('rejects a revoked token on the MCP endpoint at once', async () => {
+    const owner = required(alice, 'alice');
+    const issued = await mint(owner, { name: 'MCP revoked', scopes: ['profile:read', 'tasks:read', 'tasks:create'], projectAccess: { mode: 'all_including_future' } });
+    expect((await mcp(owner, issued.secret, 'tools/list')).status).toBe(200);
+    expect((await call(owner, `/api/v1/tokens/${issued.token.id}/revoke`, { method: 'POST' })).status).toBe(200);
+    const rejected = await mcp(owner, issued.secret, 'tools/call', { name: 'find_tasks', arguments: {} });
+    expect(rejected.status).toBe(401);
+    expect(rejected.headers.get('www-authenticate')).toContain('Bearer');
+    expect(z.object({ code: z.string() }).parse(await rejected.json()).code).toBe('auth_required');
+  });
 });

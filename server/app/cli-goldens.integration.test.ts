@@ -14,7 +14,7 @@ import { createGoldenNormalizer, listGoldens, readGolden, removeGolden, writeGol
 import { startSeededServer, type SeededServer } from '../../scripts/seeded-stack.js';
 import { run, type Run } from '../../scripts/smoke-cli.js';
 
-type Home = 'owner' | 'member' | 'anon';
+type Home = 'owner' | 'member' | 'anon' | 'agent';
 
 interface Step {
   name: string;
@@ -118,6 +118,21 @@ const SCENARIO: Step[] = [
   { name: 'task-list--unauthorized', home: 'anon', argv: ['--json', 'task', 'list'] },
   { name: 'login--wrong-password', home: 'anon', argv: ['--json', 'login', '--email', 'demo@taskoid.test', '--password', 'not-the-password'] },
   { name: 'login', home: 'owner', argv: ['--json', 'login', ...OWNER] },
+  {
+    name: 'token-create', home: 'owner', argv: ['--json', 'token', 'create', '--name', 'Golden agent', '--scope', 'profile:read,projects:read,tasks:read', '--expires-in-days', '30'],
+    capture: { goldenTokenId: 'data.token.id', goldenTokenSecret: 'data.secret' },
+  },
+  { name: 'login--token', home: 'agent', argv: ['--json', 'login', '--token'], stdin: '{{goldenTokenSecret}}' },
+  { name: 'token-list--token-caller', home: 'agent', argv: ['--json', 'token', 'list'] },
+  { name: 'logout--token', home: 'agent', argv: ['--json', 'logout'] },
+  { name: 'token-list', home: 'owner', argv: ['--json', 'token', 'list'] },
+  {
+    name: 'token-rotate', home: 'owner', argv: ['--json', 'token', 'rotate', '{{goldenTokenId}}', '--overlap-seconds', '60'],
+    capture: { goldenRotatedId: 'data.token.id', goldenRotatedSecret: 'data.secret' },
+  },
+  { name: 'token-rotate--compromised', home: 'owner', argv: ['--json', 'token', 'rotate', '{{goldenRotatedId}}', '--compromised'], capture: { goldenLastId: 'data.token.id' } },
+  { name: 'login--token-revoked', home: 'agent', argv: ['--json', 'login', '--token'], stdin: '{{goldenRotatedSecret}}' },
+  { name: 'token-revoke', home: 'owner', argv: ['--json', 'token', 'revoke', '{{goldenLastId}}', '--reason', 'golden run'] },
   { name: 'whoami', home: 'owner', argv: ['--json', 'whoami'] },
   { name: 'me', home: 'owner', argv: ['--json', 'me'] },
   { name: 'workspace-show', home: 'owner', argv: ['--json', 'workspace', 'show'] },
@@ -423,7 +438,9 @@ let bundle: string;
 beforeAll(async () => {
   workDir = mkdtempSync(join(tmpdir(), 'taskoid-cli-goldens-'));
   bundle = await buildCliBundle(join(workDir, 'taskoid.cjs'));
-  server = await startSeededServer('taskoid_cli_goldens', { AUTH_RATE_LIMIT: 'off', DOMAIN_PROVISIONER: 'noop', APP_COMMIT_SHA: undefined });
+  server = await startSeededServer('taskoid_cli_goldens', {
+    AUTH_RATE_LIMIT: 'off', DOMAIN_PROVISIONER: 'noop', APP_COMMIT_SHA: undefined, TOKEN_PEPPERS: '1:cli-goldens-token-pepper-at-least-32-characters',
+  });
 }, 60_000);
 
 afterAll(async () => {
@@ -436,7 +453,7 @@ describe('CLI golden corpus (NFR-17)', () => {
     const client = new pg.Client({ connectionString: server.databaseUrl });
     await client.connect();
     const vars = new Map<string, string>([['origin', server.baseUrl], ['workDir', workDir]]);
-    const homes = Object.fromEntries((['owner', 'member', 'anon'] as const).map((home) => {
+    const homes = Object.fromEntries((['owner', 'member', 'anon', 'agent'] as const).map((home) => {
       const dir = join(workDir, home);
       mkdirSync(dir);
       return [home, dir];
