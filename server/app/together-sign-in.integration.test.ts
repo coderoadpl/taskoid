@@ -43,6 +43,10 @@ let mock: Awaited<ReturnType<typeof startMockOidcIssuer>> | undefined;
 let app: App | undefined;
 let dormant: App | undefined;
 let databaseCreated = false;
+let closing = false;
+pool.on('error', (error: unknown) => {
+  if (!closing || !(typeof error === 'object' && error !== null && 'code' in error && error.code === '57P01')) throw error;
+});
 
 const issuerOf = () => {
   if (mock === undefined) throw new Error('The mock issuer is not running');
@@ -168,10 +172,14 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
-  await mock?.close();
-  await pool.end();
-  if (databaseCreated) await admin.query(`DROP DATABASE ${database} WITH (FORCE)`);
-  await admin.end();
+  try {
+    closing = true;
+    await mock?.close();
+    await pool.end();
+    if (databaseCreated) await admin.query(`DROP DATABASE ${database} WITH (FORCE)`);
+  } finally {
+    await admin.end();
+  }
 });
 
 describe('together sign-in over Postgres and a listening issuer', () => {
