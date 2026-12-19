@@ -33,9 +33,8 @@ spec:
         - name: migrate
           image: ghcr.io/coderoadpl/taskoid@sha256:<APP_DIGEST>
           command:
-            - sh
-            - -c
-            - node server/adapters/db/migrate.js && node server/adapters/db/link-owner.js
+            - node
+            - server/adapters/db/migrate.js
           envFrom:
             - configMapRef:
                 name: taskoid-migrate-config

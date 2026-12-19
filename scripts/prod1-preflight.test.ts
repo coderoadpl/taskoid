@@ -118,15 +118,42 @@ const cutoverObjects = (config: Record<string, string> = CUTOVER_CONFIG): Record
 
 const CLIENT_SECRET_REF = { name: 'TOGETHER_OIDC_CLIENT_SECRET', valueFrom: { secretKeyRef: { name: 'taskoid-app-env', key: 'TOGETHER_OIDC_CLIENT_SECRET' } } };
 
-const migrateObjects = (env: unknown[] = [CLIENT_SECRET_REF]): Record<string, unknown>[] => [
-  webConfig(CUTOVER_CONFIG),
+const MIGRATE_CONFIG: Record<string, string> = {
+  DB_DRIVER: 'node-postgres',
+  APP_BASE_URL: 'https://<TASKOID_HOST>',
+  TOGETHER_OIDC_ISSUER: '<TOGETHER_ISSUER_URL>',
+  TOGETHER_OIDC_CLIENT_ID: '<TOGETHER_CLIENT_ID>',
+  TOGETHER_OIDC_OWNER_SUBJECT: '<OWNER_SUBJECT>',
+  TOGETHER_OIDC_OWNER_USER_ID: '<OWNER_USER_ID>',
+  TOGETHER_OIDC_OWNER_WORKSPACE_ID: '<OWNER_WORKSPACE_ID>',
+};
+
+const MIGRATE_ENV_FROM = [{ configMapRef: { name: 'taskoid-migrate-config' } }, { secretRef: { name: 'taskoid-migrate-env' } }];
+const LINK_COMMAND = ['sh', '-c', 'node server/adapters/db/migrate.js && node server/adapters/db/link-owner.js'];
+const MIGRATE_ONLY = ['node', 'server/adapters/db/migrate.js'];
+
+interface MigrateJob {
+  readonly env?: unknown[];
+  readonly envFrom?: unknown[];
+  readonly command?: string[];
+  readonly config?: Record<string, string>;
+}
+
+const migrateObjects = ({ env = [CLIENT_SECRET_REF], envFrom = MIGRATE_ENV_FROM, command = LINK_COMMAND, config = MIGRATE_CONFIG }: MigrateJob = {}): Record<string, unknown>[] => [
+  { apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: 'taskoid-migrate-config', namespace: 'taskoid' }, data: config },
   {
     apiVersion: 'batch/v1',
     kind: 'Job',
     metadata: { name: 'taskoid-migrate', namespace: 'taskoid' },
-    spec: { template: hardened(undefined, { envFrom: [{ configMapRef: { name: 'taskoid-web-config' } }, { secretRef: { name: 'taskoid-migrate-env' } }], env }) },
+    spec: { template: hardened(undefined, { command, envFrom, env }) },
   },
 ];
+
+const staged = (app: readonly unknown[], cutoverMigrate: readonly unknown[] = migrateObjects(), baselineMigrate: readonly unknown[] = migrateObjects({ command: MIGRATE_ONLY })): PreflightDeps['render'] =>
+  (overlay) => {
+    if (overlay === 'migrate') return rendered(baselineMigrate);
+    return rendered(overlay === 'migrate-cutover' ? cutoverMigrate : app);
+  };
 
 const toYaml = (objects: readonly unknown[]): string => objects.map((object) => JSON.stringify(object)).join('\n---\n');
 
@@ -158,11 +185,7 @@ const OPTIONS: PreflightOptions = {
 
 const depsWith = (overrides: Partial<PreflightDeps> = {}): PreflightDeps => ({
   fetch: issuerFetch(),
-  render: (overlay) => {
-    if (overlay === 'app-cutover') return rendered(cutoverObjects());
-    if (overlay === 'migrate') return rendered(migrateObjects());
-    return { status: 1, stdout: '', stderr: `no overlay ${overlay}` };
-  },
+  render: (overlay) => (['app-cutover', 'migrate-cutover', 'migrate'].includes(overlay) ? staged(cutoverObjects())(overlay) : { status: 1, stdout: '', stderr: `no overlay ${overlay}` }),
   listContract: realContract,
   secretKeys: clusterKeys,
   inspectBackup: async () => Promise.resolve(backup()),
@@ -205,6 +228,7 @@ describe('preflight-cutover', () => {
       'manifest.web',
       'manifest.hardening',
       'owner-link.migrate-job',
+      'owner-link.baseline',
       'owner-link.callback',
       'owner-link.enrolment',
       'secrets.contract',
@@ -304,14 +328,14 @@ describe('preflight-cutover', () => {
   });
 
   it('fails a cutover render that keeps Tailscale, plain secrets, a dormant OAuth server or weak pods', async () => {
-    const tailscale = await preflight({}, { render: (overlay) => rendered(overlay === 'migrate' ? migrateObjects() : cutoverObjects({ ...CUTOVER_CONFIG, TASKOID_AUTH_MODE: 'tailscale-single-owner' })) });
+    const tailscale = await preflight({}, { render: staged(cutoverObjects({ ...CUTOVER_CONFIG, TASKOID_AUTH_MODE: 'tailscale-single-owner' })) });
     expect(failing(tailscale)).toEqual(['manifest.sign-in', 'manifest.tailscale']);
     expect(find(tailscale, 'manifest.sign-in').detail).toBe('TASKOID_AUTH_MODE is tailscale-single-owner, expected better-auth');
 
-    const plain = await preflight({}, { render: (overlay) => rendered(overlay === 'migrate' ? migrateObjects() : [...cutoverObjects({ ...CUTOVER_CONFIG, TOKEN_PEPPERS: '1:abc' }), { apiVersion: 'v1', kind: 'Secret', metadata: { name: 'taskoid-app-env' } }]) });
+    const plain = await preflight({}, { render: staged([...cutoverObjects({ ...CUTOVER_CONFIG, TOKEN_PEPPERS: '1:abc' }), { apiVersion: 'v1', kind: 'Secret', metadata: { name: 'taskoid-app-env' } }]) });
     expect(find(plain, 'manifest.plain-secrets').detail).toBe('Secret/taskoid-app-env is rendered into git; ConfigMap/taskoid-web-config holds TOKEN_PEPPERS');
 
-    const dormant = await preflight({}, { render: (overlay) => rendered(overlay === 'migrate' ? migrateObjects() : cutoverObjects({ ...CUTOVER_CONFIG, OAUTH_SERVER: 'off', SECURE_COOKIES: 'false' })) });
+    const dormant = await preflight({}, { render: staged(cutoverObjects({ ...CUTOVER_CONFIG, OAUTH_SERVER: 'off', SECURE_COOKIES: 'false' })) });
     expect(find(dormant, 'manifest.sign-in').detail).toBe('OAUTH_SERVER is off, expected on; SECURE_COOKIES is false, expected true');
 
     const weak = cutoverObjects();
@@ -321,29 +345,51 @@ describe('preflight-cutover', () => {
       metadata: { name: 'taskoid-web' },
       spec: { replicas: 0, template: { metadata: { annotations: { 'taskoid/auth-stage': 'baseline' } }, spec: { containers: [{ name: 'app', envFrom: [WEB_ENV_FROM[0]] }] } } },
     };
-    const weakened = await preflight({}, { render: (overlay) => rendered(overlay === 'migrate' ? migrateObjects() : weak) });
+    const weakened = await preflight({}, { render: staged(weak) });
     expect(find(weakened, 'manifest.web').detail).toBe('taskoid-web runs 0 replicas; the pod template auth stage is baseline, not cutover; taskoid-web does not load taskoid-app-env');
     expect(find(weakened, 'manifest.hardening').detail).toContain('Deployment/taskoid-web does not require a non-root user');
     expect(find(weakened, 'manifest.hardening').detail).toContain('Deployment/taskoid-web/app keeps Linux capabilities');
   });
 
   it('fails a render that is missing its objects or does not build', async () => {
-    const empty = await preflight({}, { render: (overlay) => rendered(overlay === 'migrate' ? [] : [{ apiVersion: 'v1', kind: 'Service', metadata: { name: 'taskoid-web' } }]) });
+    const empty = await preflight({}, { render: staged([{ apiVersion: 'v1', kind: 'Service', metadata: { name: 'taskoid-web' } }], []) });
     expect(find(empty, 'manifest.sign-in').detail).toBe('ConfigMap/taskoid-web-config is missing');
     expect(find(empty, 'manifest.web').detail).toBe('Deployment/taskoid-web is missing');
     expect(find(empty, 'owner-link.migrate-job').detail).toBe('the render holds no objects');
     const broken = await preflight({}, { render: () => ({ status: 1, stdout: '', stderr: 'accumulating resources: missing file\n' }) });
     expect(find(broken, 'manifest.render').detail).toBe('kubectl kustomize overlays/prod-1/app-cutover failed: accumulating resources: missing file');
-    expect(find(broken, 'owner-link.migrate-job').detail).toBe('kubectl kustomize overlays/prod-1/migrate failed: accumulating resources: missing file');
+    expect(find(broken, 'owner-link.migrate-job').detail).toBe('kubectl kustomize overlays/prod-1/migrate-cutover failed: accumulating resources: missing file');
+    expect(find(broken, 'owner-link.baseline').detail).toBe('kubectl kustomize overlays/prod-1/migrate failed: accumulating resources: missing file');
   });
 
   it('fails the owner link when the migrate Job cannot read the client secret or the owner block', async () => {
-    const checks = await preflight({}, { render: (overlay) => rendered(overlay === 'migrate' ? migrateObjects([]) : cutoverObjects()) });
+    const checks = await preflight({}, { render: staged(cutoverObjects(), migrateObjects({ env: [] })) });
     expect(find(checks, 'owner-link.migrate-job').detail).toBe('the migrate Job does not read TOGETHER_OIDC_CLIENT_SECRET from taskoid-app-env');
-    const bare = migrateObjects();
-    bare[1] = { apiVersion: 'batch/v1', kind: 'Job', metadata: { name: 'taskoid-migrate' }, spec: { template: hardened(undefined, { env: [CLIENT_SECRET_REF] }) } };
-    const unloaded = await preflight({}, { render: (overlay) => rendered(overlay === 'migrate' ? bare : cutoverObjects()) });
-    expect(find(unloaded, 'owner-link.migrate-job').detail).toBe('the migrate Job does not load taskoid-web-config; the migrate Job does not load taskoid-migrate-env');
+    const unloaded = await preflight({}, { render: staged(cutoverObjects(), migrateObjects({ envFrom: [{ configMapRef: { name: 'taskoid-web-config' } }] })) });
+    expect(find(unloaded, 'owner-link.migrate-job').detail).toBe('the migrate Job does not load taskoid-migrate-config; the migrate Job does not load taskoid-migrate-env');
+    const drifted = await preflight({}, { render: staged(cutoverObjects(), migrateObjects({ config: { ...MIGRATE_CONFIG, TOGETHER_OIDC_OWNER_SUBJECT: 'another-subject', TOGETHER_OIDC_OWNER_USER_ID: 'usr_other' } })) });
+    expect(find(drifted, 'owner-link.migrate-job').detail).toBe('TOGETHER_OIDC_OWNER_SUBJECT does not match OWNER_SUBJECT; TOGETHER_OIDC_OWNER_USER_ID does not match OWNER_USER_ID');
+  });
+
+  it('links the owner only in the cutover migrate Job, never in the baseline one', async () => {
+    const unlinked = await preflight({}, { render: staged(cutoverObjects(), migrateObjects({ command: MIGRATE_ONLY })) });
+    expect(failing(unlinked)).toEqual(['owner-link.migrate-job']);
+    expect(find(unlinked, 'owner-link.migrate-job').detail).toBe('the cutover migrate Job does not run db:link-owner');
+    const early = await preflight({}, { render: staged(cutoverObjects(), migrateObjects(), migrateObjects()) });
+    expect(failing(early)).toEqual(['owner-link.baseline']);
+    expect(find(early, 'owner-link.baseline').detail).toBe('the baseline migrate Job runs db:link-owner');
+  });
+
+  it.each(['example-owner-subject', 'PLACEHOLDER', 'owner-subject-pending', 'TODO', 'tbd-after-enrolment', 'unknown'])('refuses the placeholder subject %s before db:link-owner can pin it', async (subject) => {
+    const checks = await preflight({ params: paramsText({ OWNER_SUBJECT: subject }) });
+    expect(failing(checks)).toEqual(['params.OWNER_SUBJECT', 'owner-link.migrate-job']);
+    expect(find(checks, 'params.OWNER_SUBJECT').detail).toBe('looks like a placeholder; db:link-owner would pin it for good, read the real subject first (ops/k8s/README.md §12 step 11)');
+    expect(find(checks, 'owner-link.migrate-job').detail).toBe('TOGETHER_OIDC_OWNER_SUBJECT is a placeholder');
+  });
+
+  it.each(['248289761001', 'f47ac10b-58cc-4372-a567-0e02b2c3d479', 'user:5f7c8ec7c33c6c004bbafe82', 'a1todob2'])('accepts the real-looking subject %s', async (subject) => {
+    const checks = await preflight({ params: paramsText({ OWNER_SUBJECT: subject }) });
+    expect(failing(checks)).toEqual([]);
   });
 
   it('refuses parameters copied from params.example.env, malformed or missing', async () => {

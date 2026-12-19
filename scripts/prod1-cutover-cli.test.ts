@@ -36,7 +36,8 @@ const pod = (annotations: Record<string, string>, container: Record<string, unkn
     containers: [{
       name: 'app',
       securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ['ALL'] } },
-      envFrom: [{ configMapRef: { name: 'taskoid-web-config' } }, { secretRef: { name: container['secret'] } }],
+      command: container['command'] ?? [],
+      envFrom: [{ configMapRef: { name: container['config'] ?? 'taskoid-web-config' } }, { secretRef: { name: container['secret'] } }],
       env: container['env'] ?? [],
     }],
   },
@@ -59,15 +60,19 @@ const appRender = (stage: Stage): unknown[] => [
   },
 ];
 
-const migrateRender = (): unknown[] => [
-  webConfig('cutover'),
+const migrateRender = (linksOwner: boolean): unknown[] => [
+  { apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: 'taskoid-migrate-config' }, data: OWNER_CONFIG },
   {
     apiVersion: 'batch/v1',
     kind: 'Job',
     metadata: { name: 'taskoid-migrate' },
     spec: {
       template: pod({}, {
+        config: 'taskoid-migrate-config',
         secret: 'taskoid-migrate-env',
+        command: linksOwner
+          ? ['sh', '-c', 'node server/adapters/db/migrate.js && node server/adapters/db/link-owner.js']
+          : ['node', 'server/adapters/db/migrate.js'],
         env: [{ name: 'TOGETHER_OIDC_CLIENT_SECRET', valueFrom: { secretKeyRef: { name: 'taskoid-app-env', key: 'TOGETHER_OIDC_CLIENT_SECRET' } } }],
       }),
     },
@@ -107,7 +112,8 @@ beforeEach(() => {
   chmodSync(join(bin, 'kubectl'), 0o755);
   writeFileSync(join(renders, 'app.yaml'), toYaml(appRender('baseline')));
   writeFileSync(join(renders, 'app-cutover.yaml'), toYaml(appRender('cutover')));
-  writeFileSync(join(renders, 'migrate.yaml'), toYaml(migrateRender()));
+  writeFileSync(join(renders, 'migrate-cutover.yaml'), toYaml(migrateRender(true)));
+  writeFileSync(join(renders, 'migrate.yaml'), toYaml(migrateRender(false)));
   for (const [secret, keys] of Object.entries(REQUIRED_SECRET_KEYS)) {
     const [namespace = '', name = ''] = secret.split('/');
     writeFileSync(join(renders, `prod-1-${namespace}-${name}.keys`), keys.map((key) => `${key}\n`).join(''));
@@ -191,6 +197,7 @@ describe('prod1 cutover CLI', () => {
     const overlays = join(repoRoot, 'ops/k8s/overlays/prod-1');
     expect(kubectlCalls()).toEqual([
       `kustomize --load-restrictor LoadRestrictionsNone ${overlays}/app-cutover`,
+      `kustomize --load-restrictor LoadRestrictionsNone ${overlays}/migrate-cutover`,
       `kustomize --load-restrictor LoadRestrictionsNone ${overlays}/migrate`,
       ...Object.keys(REQUIRED_SECRET_KEYS).map((secret) => {
         const [namespace, secretName] = secret.split('/');

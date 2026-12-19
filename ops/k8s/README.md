@@ -67,7 +67,7 @@ ops/k8s/
     tailnet/   deployment.yaml  serve-config.yaml            (optional component)
     drill/     restore-verify-cronjob.yaml  networkpolicies.yaml  scripts/ (ConfigMap taskoid-drill-scripts)
   overlays/
-    prod-1/    data  migrate  app  app-cutover  tailnet  drill  params.example.env
+    prod-1/    data  migrate  migrate-cutover  app  app-cutover  tailnet  drill  params.example.env
     test-1/    stack  drill  generate-throwaway-secrets.sh
   bootstrap/prod-1/
     stage-1-namespaces.yaml         owner applies
@@ -98,8 +98,9 @@ sets `<APP_DIGEST>`, `<RELEASE_SHA>` and `<CONFIG_REVISION>` itself.
 owner edits before applying, and `<REHEARSAL_PATH>` only in the `test-1` overlay.
 
 `overlays/prod-1/app` and `overlays/prod-1/app-cutover` are the two auth stages
-of the app part (§12). The cutover kit that checks them sits at the repository
-root: [`scripts/prod1-cutover.ts`](../../scripts/prod1-cutover.ts) behind
+of the app part, `overlays/prod-1/migrate` and `overlays/prod-1/migrate-cutover`
+those of the migrate part (§12). The cutover kit that checks them sits at the
+repository root: [`scripts/prod1-cutover.ts`](../../scripts/prod1-cutover.ts) behind
 `pnpm run k8s:preflight-cutover`, `k8s:verify-cutover` and `k8s:rollback-drill`,
 with its modules `scripts/prod1-*.ts` and their tests, none of which needs a
 cluster.
@@ -167,8 +168,8 @@ StatefulSet or either PVC, and both PVCs carry `kustomize.toolkit.fluxcd.io/prun
   read-only.
 - **`taskoid-postgres`**: PostgreSQL 16 on a 3Gi `local-path` volume, reachable
   only from pods labelled `taskoid/db-client: "true"`.
-- **`taskoid-migrate`**: a Job per release that runs the migrations and the
-  owner link on the `taskoid_migrator` role. The app depends on it, so a failed
+- **`taskoid-migrate`**: a Job per release that runs the migrations on the
+  `taskoid_migrator` role, and in the cutover stage the owner link after them. The app depends on it, so a failed
   migration leaves the previous release serving. Its settings come from its own
   ConfigMap `taskoid-migrate-config`, never from `taskoid-web-config`: the app
   stage reconciles only after the Job succeeds, so on a fresh cluster the web
@@ -353,10 +354,13 @@ convergent, sends the passwords to `psql` on stdin and prints none of them.
    It renders the `prod-1` overlay with that digest for the app, the migrate Job
    and the drill, refuses an unset placeholder or a rendered Secret, makes one
    signed commit and pushes it. `--no-push` stops before the push.
-   `--auth-stage` is required and names the app overlay: `baseline` renders
-   `app` (web stopped, `OAUTH_SERVER` off), `cutover` renders `app-cutover`
-   (web running, `OAUTH_SERVER=on`). Both carry the together-only sign-in
-   settings. The commit message records the stage.
+   `--auth-stage` is required and names the app and migrate overlays:
+   `baseline` renders `app` (web stopped, `OAUTH_SERVER` off) and `migrate`
+   (migrations only), `cutover` renders `app-cutover` (web running,
+   `OAUTH_SERVER=on`) and `migrate-cutover` (migrations, then
+   `db:link-owner`). Both carry the together-only sign-in settings. `cutover`
+   refuses a missing or placeholder `OWNER_SUBJECT`, because `db:link-owner`
+   pins the subject for good. The commit message records the stage.
 4. Flux verifies the signature and reconciles data, migrate, app, drill.
 5. Verification without cluster access: `/api/health` shows the promoted SHA,
    `/api/health/ready` answers 200.
@@ -405,19 +409,27 @@ The cutover follows ADR-0022 stage 1: the public web app runs
 `OAUTH_SERVER=on`, and agents stay on the tailnet listener. Two overlays carry
 the two states, so the cutover and the rollback are each one promotion:
 
-- `app` (`--auth-stage baseline`): `taskoid-web` at zero replicas and
-  `OAUTH_SERVER` off. This is the rollback target.
-- `app-cutover` (`--auth-stage cutover`): `taskoid-web` at one replica with
-  `OAUTH_SERVER=on`.
+- `app` and `migrate` (`--auth-stage baseline`): `taskoid-web` at zero
+  replicas, `OAUTH_SERVER` off, and a migrate Job that runs the migrations
+  only. This is the rollback target.
+- `app-cutover` and `migrate-cutover` (`--auth-stage cutover`): `taskoid-web`
+  at one replica with `OAUTH_SERVER=on`, and a migrate Job that runs
+  `db:link-owner` (`server/adapters/db/link-owner.js`) after the migrations.
 
-Both render the same together-only sign-in settings.
+Both render the same together-only sign-in settings. The owner link is
+permanent: a second link is refused with `conflict/owner_linked`. So
+`OWNER_SUBJECT` may hold a placeholder only while the baseline is promoted;
+`promote.sh --auth-stage cutover` and the preflight both refuse a value that
+is empty or contains a placeholder word (`example`, `placeholder`, `pending`,
+`todo`, `tbd`, `changeme`, `unknown` and the like).
 
 Three read-only commands frame the cutover; none of them changes the cluster:
 
 - `pnpm run k8s:preflight-cutover -- --params <file> --backup <file.dump.gpg> [--context <context>]`
-  checks the parameters, renders `app-cutover` and the migrate Job (sign-in
-  settings, no `tailscale-single-owner`, no plain secrets, hardened pods, the
-  owner link step), reads the issuer's discovery document and JWKS over HTTPS,
+  checks the parameters (a placeholder `OWNER_SUBJECT` fails), renders
+  `app-cutover` and both migrate Jobs (sign-in settings, no
+  `tailscale-single-owner`, no plain secrets, hardened pods, the owner link
+  step only in `migrate-cutover`, with the parameter file's subject), reads the issuer's discovery document and JWKS over HTTPS,
   compares `create-secrets.sh` with the required keys (and, with `--context`,
   the key names in the cluster), and refuses a backup older than 90 minutes or
   without a matching `.sha256`.
@@ -430,7 +442,11 @@ Three read-only commands frame the cutover; none of them changes the cluster:
 - `pnpm run k8s:rollback-drill -- [--probe https://<TASKOID_HOST>]` renders
   both stages, proves they differ only in the web replica count,
   `OAUTH_SERVER` and the stage annotation, prints the rollback commands and,
-  with `--probe`, confirms the web app no longer serves.
+  with `--probe`, confirms the web app no longer serves. The probe passes only
+  on the ingress's own no-backend answer: Traefik's `503` (its
+  `allowEmptyServices` default) or a `502`, without the app's `X-Request-Id`
+  header and not JSON. A DNS, TLS, connection or timeout error, a redirect,
+  `200`, `401`, `403`, `404` or an app error fails it.
 
 Preconditions: the prerequisites of §14 are on `main`, the `test-1` rehearsal is
 recorded, and the identity provider's issuer is live.
@@ -440,20 +456,21 @@ recorded, and the identity provider's issuer is live.
 | 1 | **Owner** | Confirm the decisions of §13 |
 | 2 | **Owner** | DNS record for `<TASKOID_HOST>`; apply `bootstrap/prod-1/stage-1-namespaces.yaml` (namespaces from the cluster template) |
 | 3 | **Owner** | At the identity provider, register the sign-in client with the single return address `https://<TASKOID_HOST>/api/auth/together/callback` (PKCE S256, `client_secret_basic`) and activate it. The secret goes straight into the password manager |
-| 4 | **Owner** | Fill the parameters file: `TOGETHER_ISSUER_URL`, `TOGETHER_CLIENT_ID`, `OWNER_USER_ID` (today's `TASKOID_TAILSCALE_OWNER_USER_ID`), `OWNER_WORKSPACE_ID`, and `OWNER_SUBJECT`, a placeholder until step 14 when the identity provider does not show it |
+| 4 | **Owner** | Fill the parameters file: `TOGETHER_ISSUER_URL`, `TOGETHER_CLIENT_ID`, `OWNER_USER_ID` (today's `TASKOID_TAILSCALE_OWNER_USER_ID`), `OWNER_WORKSPACE_ID`, and `OWNER_SUBJECT` when the identity provider shows it. Otherwise keep the example value until step 11; only the baseline accepts it |
 | 5 | **Owner** | Run `create-secrets.sh` from the password manager seat; it asks for `TOGETHER_OIDC_CLIENT_SECRET` and `TOKEN_PEPPERS` among the keys of §8 |
 | 6 | **Owner** | Fill `<PRODUCTION_REPO_SSH_URL>`, apply `stage-2-rbac-network.yaml` and `stage-3-gitops.yaml` (GitOps objects, suspended) |
 | 7 | Agent | Post the release candidate: commit SHA, image digest, green checks, migration list |
 | 8 | **Owner** | `promote.sh --digest … --sha … --params … --auth-stage baseline`; resume `taskoid-data`; run `bootstrap-roles.sh` once the database pod is ready |
 | 9 | **Owner** | Freeze writes: stop the current listener. Take a final encrypted backup with `ops/backup/backup.sh` and keep it with its `.sha256` |
 | 10 | **Owner** | Restore that backup with `scripts/restore.sh --database taskoid` (`RESTORE_CONFIRM=taskoid`), compare `table-counts.sql` with the source, run `bootstrap-roles.sh --grants-only` |
-| 11 | **Owner** | `pnpm run k8s:preflight-cutover -- --params <file> --backup <step-9 dump> --context <context>`; continue only on `PASS` |
-| 12 | **Owner** | `promote.sh --digest … --sha … --params … --auth-stage cutover`; resume `taskoid-migrate`, `taskoid-app` and `taskoid-drill` in that order. The migrate Job runs the migrations, then `db:link-owner` (`server/adapters/db/link-owner.js`) |
-| 13 | Agent | `pnpm run k8s:verify-cutover -- --base-url https://<TASKOID_HOST> --expect-sha <commit>`; post the output |
-| 14 | **Owner** | Enrolment, only with a placeholder subject: sign in once, copy the subject from the denial page, set it as `OWNER_SUBJECT` and promote `--auth-stage cutover` again. Then sign in; confirm the workspace, projects and audit history are the same as before; confirm a second account is denied |
-| 15 | **Owner** | Trigger the backup job and the restore verification once and record the restore time (limit 30 minutes). Calendar: client secret rotation at day 75, `TOKEN_PEPPERS` rotation, quarterly timed restore. Optional: `create-secrets.sh --with-tailnet`, `promote.sh --with-tailnet`; agents switch their origin to the new tailnet name and an agent write shows up live in the web app |
+| 11 | **Owner** | Enrolment, only when `OWNER_SUBJECT` is still a placeholder: resume `taskoid-migrate` and `taskoid-app` (baseline, migrations only, nothing linked), then `flux suspend kustomization taskoid-app -n taskoid-gitops` and `kubectl -n taskoid scale deployment taskoid-web --replicas=1`. Sign in once and copy the subject from the denial page. Scale `taskoid-web` back to `0`, resume `taskoid-app`, and set the copied value as `OWNER_SUBJECT` |
+| 12 | **Owner** | `pnpm run k8s:preflight-cutover -- --params <file> --backup <step-9 dump> --context <context>`; continue only on `PASS` |
+| 13 | **Owner** | `promote.sh --digest … --sha … --params … --auth-stage cutover`; resume `taskoid-migrate`, `taskoid-app` and `taskoid-drill` in that order. The migrate Job runs the migrations, then `db:link-owner` with the real subject |
+| 14 | Agent | `pnpm run k8s:verify-cutover -- --base-url https://<TASKOID_HOST> --expect-sha <commit>`; post the output |
+| 15 | **Owner** | Sign in; confirm the workspace, projects and audit history are the same as before; confirm a second account is denied |
+| 16 | **Owner** | Trigger the backup job and the restore verification once and record the restore time (limit 30 minutes). Calendar: client secret rotation at day 75, `TOKEN_PEPPERS` rotation, quarterly timed restore. Optional: `create-secrets.sh --with-tailnet`, `promote.sh --with-tailnet`; agents switch their origin to the new tailnet name and an agent write shows up live in the web app |
 
-**Instant rollback, at any step after 12.** Seconds, nothing to render:
+**Instant rollback, at any step after 13.** Seconds, nothing to render:
 
 ```bash
 flux suspend kustomization taskoid-app -n taskoid-gitops
@@ -469,7 +486,7 @@ pnpm run k8s:rollback-drill -- --probe https://<TASKOID_HOST>
 ```
 
 The tailnet listener keeps serving agents; the data, the actors and the audit
-history stay where they are. Before step 14 the old listener restarts on the
+history stay where they are. Before step 15 the old listener restarts on the
 kept backup with no loss. After writes on the cluster, take a dump there and
 restore it on the old host first. A bad release rolls back through the
 previous digest (§9). There is no step without a way back while the step-9
@@ -504,8 +521,8 @@ The manifests describe the target state. Until these land, the rendered output
 must not be promoted:
 
 - the owner link step `pnpm run db:link-owner`, built into the image as
-  `server/adapters/db/link-owner.js`, which the migrate Job runs after the
-  migrations;
+  `server/adapters/db/link-owner.js`, which the cutover migrate Job runs
+  after the migrations;
 - the together-only sign-in, the OAuth server and their settings
   (`SIGN_IN_POLICY`, `SESSION_COOKIE_SCOPE`, `TOGETHER_OIDC_*`,
   `TOKEN_PEPPERS`, `OAUTH_SERVER`) from ADR-0022; the key names in
@@ -539,9 +556,10 @@ must not be promoted:
 - The cutover table creates the database roles after `taskoid-data` is
   reconciled (the database pod must exist first) and restores before the
   migrate Job runs.
-- The app has two overlays, `app` and `app-cutover`, chosen by
-  `promote.sh --auth-stage`, so the sign-in cutover and its rollback are one
-  promotion each (§12).
+- The app and the migrate Job have two overlays each (`app`/`app-cutover`,
+  `migrate`/`migrate-cutover`), chosen by `promote.sh --auth-stage`, so the
+  sign-in cutover and its rollback are one promotion each and only the cutover
+  links the owner (§12).
 - `taskoid-app-env` requires `TOKEN_PEPPERS` from the first promotion, because
   `OAUTH_SERVER=on` refuses to boot without it. `OAUTH_KEYS` and
   `FIELD_ENCRYPTION_KEY` are left out: the server's settings schema has neither.
@@ -549,6 +567,9 @@ must not be promoted:
 ## 16. Assumptions to verify in the rehearsal
 
 - The app image runs with a read-only root filesystem and a `/tmp` `emptyDir`.
+- The bundled Traefik answers `503` for the public host while `taskoid-web` has
+  no endpoints (the chart's `allowEmptyServices` default), which the rollback
+  drill's probe expects.
 - Health routes answer on the pod address without tenant resolution.
 - The app runs on a role without DDL.
 - The reconciler's named-resource Roles are enough for `wait: true` (a read-only

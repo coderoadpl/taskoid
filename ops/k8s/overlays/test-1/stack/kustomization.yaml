@@ -10,6 +10,7 @@ labels:
       app.kubernetes.io/part-of: taskoid
       taskoid/environment: test-1
 patches:
+  - path: ../../prod-1/migrate-cutover/owner-link.yaml
   - path: path-ingress.yaml
     target:
       kind: Ingress

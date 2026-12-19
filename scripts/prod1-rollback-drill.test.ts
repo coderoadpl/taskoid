@@ -1,5 +1,7 @@
+import { createServer, type Server } from 'node:http';
+
 import { API_PATHS } from '@taskoid/contract';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { type Check, type Fetch } from './prod1-checks.js';
 import { parseManifests, type Manifest } from './prod1-manifests.js';
@@ -108,32 +110,92 @@ describe('rollback-drill', () => {
     expect(find(tailscale, 'drill.tailscale').status).toBe('fail');
   });
 
-  it('probes the public app and fails while it still serves', async () => {
-    const requested: string[] = [];
-    const serving: Fetch = async (input) => {
-      requested.push(input);
-      return Promise.resolve(new Response('{}', { status: input.endsWith(API_PATHS.config) ? 200 : 404 }));
-    };
-    const checks = await runRollbackDrill({ probeUrl: 'https://taskoid.owner.test' }, { render: renderer(), fetch: serving });
-    expect(requested).toEqual([`https://taskoid.owner.test${API_PATHS.config}`, `https://taskoid.owner.test${AUTHORIZATION_SERVER_METADATA}`]);
-    expect(find(checks, `drill.probe ${API_PATHS.config}`)).toEqual({
-      name: `drill.probe ${API_PATHS.config}`,
-      status: 'fail',
-      detail: `https://taskoid.owner.test${API_PATHS.config} still answers 200: the public app is serving`,
-    });
-    expect(find(checks, `drill.probe ${AUTHORIZATION_SERVER_METADATA}`).status).toBe('ok');
-  });
+  describe('probe', () => {
+    interface Reply {
+      readonly status: number;
+      readonly headers?: Record<string, string>;
+      readonly body?: string;
+    }
 
-  it('passes the probe once the app answers nothing or an error', async () => {
-    const down = await runRollbackDrill({ probeUrl: 'https://taskoid.owner.test' }, { render: renderer(), fetch: noNetwork });
-    expect(down.filter((check) => check.name.startsWith('drill.probe')).map((check) => [check.status, check.detail])).toEqual([
-      ['ok', `https://taskoid.owner.test${API_PATHS.config} is not served (unreachable (no request may leave))`],
-      ['ok', `https://taskoid.owner.test${AUTHORIZATION_SERVER_METADATA} is not served (unreachable (no request may leave))`],
-    ]);
-    const unavailable = await runRollbackDrill({ probeUrl: 'https://taskoid.owner.test' }, { render: renderer(), fetch: async () => Promise.resolve(new Response('', { status: 503 })) });
-    expect(unavailable.every((check) => check.status === 'ok')).toBe(true);
-    const plain = await runRollbackDrill({ probeUrl: 'http://taskoid.owner.test' }, { render: renderer(), fetch: noNetwork });
-    expect(find(plain, 'drill.probe')).toEqual({ name: 'drill.probe', status: 'fail', detail: 'the base URL must use https (plain http only on loopback)' });
+    const servers: Server[] = [];
+
+    afterEach(async () => {
+      await Promise.all(servers.splice(0).map(async (server) => new Promise((resolve) => server.close(resolve))));
+    });
+
+    const serve = async (reply: Reply): Promise<{ origin: string; requested: string[] }> => {
+      const requested: string[] = [];
+      const server = createServer((request, response) => {
+        requested.push(request.url ?? '');
+        response.writeHead(reply.status, reply.headers ?? {}).end(reply.body ?? '');
+      });
+      servers.push(server);
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const address = server.address();
+      if (address === null || typeof address === 'string') throw new Error('no port');
+      return { origin: `http://127.0.0.1:${address.port}`, requested };
+    };
+
+    const probeChecks = async (probeUrl: string, fetchImpl: Fetch = fetch): Promise<Check[]> =>
+      (await runRollbackDrill({ probeUrl }, { render: renderer(), fetch: fetchImpl })).filter((check) => check.name.startsWith('drill.probe'));
+
+    const TRAEFIK_503: Reply = { status: 503, headers: { 'content-type': 'text/plain; charset=utf-8' }, body: 'Service Unavailable' };
+
+    it.each([
+      ['503 Service Unavailable', TRAEFIK_503],
+      ['502 Bad Gateway', { status: 502, headers: { 'content-type': 'text/plain; charset=utf-8' }, body: 'Bad Gateway' }],
+    ])('passes on the ingress no-backend %s', async (_label, reply) => {
+      const { origin, requested } = await serve(reply);
+      const checks = await probeChecks(origin);
+      expect(requested).toEqual([API_PATHS.config, AUTHORIZATION_SERVER_METADATA]);
+      expect(checks.map((check) => [check.name, check.status, check.detail])).toEqual([
+        [`drill.probe ${API_PATHS.config}`, 'ok', `${origin}${API_PATHS.config} answers HTTP ${reply.status} from the ingress with no backend`],
+        [`drill.probe ${AUTHORIZATION_SERVER_METADATA}`, 'ok', `${origin}${AUTHORIZATION_SERVER_METADATA} answers HTTP ${reply.status} from the ingress with no backend`],
+      ]);
+    });
+
+    it.each([
+      ['200 from the running app', { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }, 'HTTP 200, expected the ingress no-backend 503 or 502'],
+      ['a 302 redirect', { status: 302, headers: { location: '/login' } }, 'HTTP 302, expected the ingress no-backend 503 or 502'],
+      ['401', { status: 401 }, 'HTTP 401, expected the ingress no-backend 503 or 502'],
+      ['403', { status: 403 }, 'HTTP 403, expected the ingress no-backend 503 or 502'],
+      ['404', { status: 404, headers: { 'content-type': 'text/plain' }, body: '404 page not found' }, 'HTTP 404, expected the ingress no-backend 503 or 502'],
+      ['500', { status: 500 }, 'HTTP 500, expected the ingress no-backend 503 or 502'],
+      ['an app 503 carrying X-Request-Id', { status: 503, headers: { 'x-request-id': 'req-1' }, body: 'down' }, 'HTTP 503 carries X-Request-Id: the Taskoid app answered'],
+      ['an app 503 problem document', { status: 503, headers: { 'content-type': 'application/problem+json' }, body: '{}' }, 'HTTP 503 is JSON: the Taskoid app answered'],
+    ])('fails on %s', async (_label, reply, problem) => {
+      const { origin } = await serve(reply);
+      const checks = await probeChecks(origin);
+      expect(checks.map((check) => [check.status, check.detail])).toEqual([
+        ['fail', `${origin}${API_PATHS.config}: ${problem}`],
+        ['fail', `${origin}${AUTHORIZATION_SERVER_METADATA}: ${problem}`],
+      ]);
+    });
+
+    it('fails when nothing listens on the port', async () => {
+      const { origin } = await serve(TRAEFIK_503);
+      await Promise.all(servers.splice(0).map(async (server) => new Promise((resolve) => server.close(resolve))));
+      const checks = await probeChecks(origin);
+      expect(checks.map((check) => check.status)).toEqual(['fail', 'fail']);
+      expect(checks[0]?.detail).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/api\/config: unreachable \(.+\): nothing proves the ingress answers without a backend$/);
+    });
+
+    it.each([
+      ['a DNS failure', Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('getaddrinfo ENOTFOUND taskoid.owner.test'), { code: 'ENOTFOUND' }) }), 'fetch failed'],
+      ['a TLS failure', new TypeError('fetch failed: unable to verify the first certificate'), 'fetch failed: unable to verify the first certificate'],
+      ['a timeout', new DOMException('The operation was aborted due to timeout', 'TimeoutError'), 'The operation was aborted due to timeout'],
+    ])('fails on %s', async (_label, error, message) => {
+      const checks = await probeChecks('https://taskoid.owner.test', async () => Promise.reject(error));
+      expect(checks.map((check) => [check.status, check.detail])).toEqual([
+        ['fail', `https://taskoid.owner.test${API_PATHS.config}: unreachable (${message}): nothing proves the ingress answers without a backend`],
+        ['fail', `https://taskoid.owner.test${AUTHORIZATION_SERVER_METADATA}: unreachable (${message}): nothing proves the ingress answers without a backend`],
+      ]);
+    });
+
+    it('refuses a plain http probe off loopback', async () => {
+      const checks = await probeChecks('http://taskoid.owner.test', noNetwork);
+      expect(checks).toEqual([{ name: 'drill.probe', status: 'fail', detail: 'the base URL must use https (plain http only on loopback)' }]);
+    });
   });
 
   it('prints the instant and durable rollback without running either', () => {

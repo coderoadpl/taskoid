@@ -7,11 +7,15 @@ import {
   AUTH_STAGE_ANNOTATION,
   annotationsOf,
   configMapData,
+  type Container,
   containersOf,
   deploymentOf,
   hardeningViolations,
+  isPlaceholderSubject,
   type Manifest,
+  MIGRATE_CONFIG,
   MIGRATE_JOB,
+  OWNER_LINK_ENTRY,
   parseManifests,
   parseParams,
   plainSecretViolations,
@@ -50,6 +54,8 @@ export interface PreflightDeps {
 
 export const CUTOVER_OVERLAY = 'app-cutover';
 export const BASELINE_OVERLAY = 'app';
+const MIGRATE_CUTOVER_OVERLAY = 'migrate-cutover';
+const MIGRATE_BASELINE_OVERLAY = 'migrate';
 
 const OFFSITE_KEYS = ['S3_PROVIDER', 'S3_ENDPOINT', 'S3_REGION', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY', 'S3_BUCKET', 'S3_PREFIX'] as const;
 
@@ -76,7 +82,12 @@ const PARAM_RULES = {
   TASKOID_HOST: (value: string) => (HOSTNAME.test(value) ? undefined : 'is not a lowercase DNS name'),
   TOGETHER_ISSUER_URL: issuerProblem,
   TOGETHER_CLIENT_ID: (value: string) => (/^[\x21-\x7e]{1,255}$/.test(value) ? undefined : 'is not 1-255 visible ASCII characters'),
-  OWNER_SUBJECT: (value: string) => (/^[\x20-\x7e]{1,255}$/.test(value) ? undefined : 'is not 1-255 printable ASCII characters'),
+  OWNER_SUBJECT: (value: string) => {
+    if (!/^[\x20-\x7e]{1,255}$/.test(value)) return 'is not 1-255 printable ASCII characters';
+    return isPlaceholderSubject(value)
+      ? 'looks like a placeholder; db:link-owner would pin it for good, read the real subject first (ops/k8s/README.md §12 step 11)'
+      : undefined;
+  },
   OWNER_USER_ID: (value: string) => (/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(value) ? undefined : 'is not a Taskoid user id'),
   OWNER_WORKSPACE_ID: (value: string) => (/^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/.test(value) ? undefined : 'is not a wsp_ public id'),
 } as const satisfies Record<string, (value: string) => string | undefined>;
@@ -243,13 +254,26 @@ const manifestChecks = (rendered: Rendered, params: ReadonlyMap<string, string>)
   ];
 };
 
-export const ownerLinkProblems = (manifests: readonly Manifest[]): string[] => {
+const migrateContainer = (manifests: readonly Manifest[]): Container | string => {
   const job = podTemplates(manifests).find(({ owner }) => owner === `Job/${MIGRATE_JOB}`);
-  if (job === undefined) return [`Job/${MIGRATE_JOB} is missing`];
-  const [container] = containersOf(job.template);
-  if (container === undefined) return [`Job/${MIGRATE_JOB} has no container`];
+  if (job === undefined) return `Job/${MIGRATE_JOB} is missing`;
+  return containersOf(job.template)[0] ?? `Job/${MIGRATE_JOB} has no container`;
+};
+
+const runsOwnerLink = (command: readonly string[]): boolean => command.some((part) => part.includes(OWNER_LINK_ENTRY));
+
+export const migrationOnlyProblems = (manifests: readonly Manifest[]): string[] => {
+  const container = migrateContainer(manifests);
+  if (typeof container === 'string') return [container];
+  return runsOwnerLink(container.command) ? ['the baseline migrate Job runs db:link-owner'] : [];
+};
+
+export const ownerLinkProblems = (manifests: readonly Manifest[]): string[] => {
+  const container = migrateContainer(manifests);
+  if (typeof container === 'string') return [container];
   const found: string[] = [];
-  if (!container.envFrom.some((source) => source.configMapRef?.name === WEB_CONFIG)) found.push(`the migrate Job does not load ${WEB_CONFIG}`);
+  if (!runsOwnerLink(container.command)) found.push('the cutover migrate Job does not run db:link-owner');
+  if (!container.envFrom.some((source) => source.configMapRef?.name === MIGRATE_CONFIG)) found.push(`the migrate Job does not load ${MIGRATE_CONFIG}`);
   if (!container.envFrom.some((source) => source.secretRef?.name === 'taskoid-migrate-env')) found.push('the migrate Job does not load taskoid-migrate-env');
   const secret = container.env.find((variable) => variable.name === 'TOGETHER_OIDC_CLIENT_SECRET')?.valueFrom?.secretKeyRef;
   if (secret?.name !== APP_ENV_SECRET || secret.key !== 'TOGETHER_OIDC_CLIENT_SECRET') {
@@ -258,12 +282,29 @@ export const ownerLinkProblems = (manifests: readonly Manifest[]): string[] => {
   return found;
 };
 
-const ownerLinkChecks = (rendered: Rendered): Check[] => [
-  rendered.kind === 'error'
-    ? fail('owner-link.migrate-job', rendered.message)
-    : problems('owner-link.migrate-job', ownerLinkProblems(rendered.manifests), 'the migrate Job runs db:link-owner with the full TOGETHER_OIDC_* block'),
+const ownerLinkConfigProblems = (manifests: readonly Manifest[], params: ReadonlyMap<string, string>): string[] => {
+  const data = configMapData(manifests, MIGRATE_CONFIG);
+  if (data === undefined) return [`ConfigMap/${MIGRATE_CONFIG} is missing`];
+  const subject = data['TOGETHER_OIDC_OWNER_SUBJECT'];
+  const found: string[] = [];
+  if (subject === undefined || subject !== params.get('OWNER_SUBJECT')) found.push('TOGETHER_OIDC_OWNER_SUBJECT does not match OWNER_SUBJECT');
+  else if (isPlaceholderSubject(subject)) found.push('TOGETHER_OIDC_OWNER_SUBJECT is a placeholder');
+  for (const [key, param] of [['TOGETHER_OIDC_OWNER_USER_ID', 'OWNER_USER_ID'], ['TOGETHER_OIDC_OWNER_WORKSPACE_ID', 'OWNER_WORKSPACE_ID']] as const) {
+    if (data[key] !== params.get(param)) found.push(`${key} does not match ${param}`);
+  }
+  return found;
+};
+
+const ownerLinkChecks = (cutover: Rendered, baseline: Rendered, params: ReadonlyMap<string, string>): Check[] => [
+  cutover.kind === 'error'
+    ? fail('owner-link.migrate-job', cutover.message)
+    : problems('owner-link.migrate-job', [...ownerLinkProblems(cutover.manifests), ...ownerLinkConfigProblems(cutover.manifests, params)],
+      'the cutover migrate Job runs db:link-owner with the full TOGETHER_OIDC_* block and the real owner subject'),
+  baseline.kind === 'error'
+    ? fail('owner-link.baseline', baseline.message)
+    : problems('owner-link.baseline', migrationOnlyProblems(baseline.manifests), 'the baseline migrate Job runs the migrations only'),
   skip('owner-link.callback', 'owner confirms: the Together client lists exactly the callback of ops/k8s/README.md §12 step 3'),
-  skip('owner-link.enrolment', 'owner confirms: OWNER_SUBJECT is the subject Together issues for the owner account'),
+  skip('owner-link.enrolment', 'owner confirms: OWNER_SUBJECT is the subject Together issues for the owner account (§12 step 11)'),
 ];
 
 export const parseContract = (listing: string): Map<string, Set<string>> => {
@@ -346,7 +387,7 @@ export const runPreflight = async (options: PreflightOptions, deps: PreflightDep
     ...paramResults,
     ...(await oidcChecks(issuerValid ? params.get('TOGETHER_ISSUER_URL') : undefined, deps.fetch)),
     ...manifestChecks(renderOverlay(deps.render, CUTOVER_OVERLAY, params), params),
-    ...ownerLinkChecks(renderOverlay(deps.render, 'migrate', params)),
+    ...ownerLinkChecks(renderOverlay(deps.render, MIGRATE_CUTOVER_OVERLAY, params), renderOverlay(deps.render, MIGRATE_BASELINE_OVERLAY, params), params),
     contractCheck(deps.listContract()),
     clusterSecretChecks(options.context, deps.secretKeys),
     await backupCheck(options, deps),

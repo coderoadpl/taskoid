@@ -6,8 +6,8 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { configMapData, parseParams } from '../scripts/prod1-manifests.js';
-import { BASELINE_OVERLAY, CUTOVER_OVERLAY, cutoverConfigProblems, cutoverWebProblems, ownerLinkProblems, renderOverlay } from '../scripts/prod1-preflight.js';
+import { configMapData, parseManifests, parseParams } from '../scripts/prod1-manifests.js';
+import { BASELINE_OVERLAY, CUTOVER_OVERLAY, cutoverConfigProblems, cutoverWebProblems, migrationOnlyProblems, ownerLinkProblems, renderOverlay } from '../scripts/prod1-preflight.js';
 import { stageDifferences, stageProblems } from '../scripts/prod1-rollback-drill.js';
 
 const require = createRequire(import.meta.url);
@@ -728,7 +728,12 @@ describe('ops/k8s manifests', () => {
     expect(cutoverWebProblems(after.manifests)).toEqual([]);
     expect(after.text).not.toContain('tailscale-single-owner');
     expect(outsideSchema(configMapData(after.manifests, 'taskoid-web-config') ?? {})).toEqual([]);
-    expect(ownerLinkProblems(rendered('migrate').manifests)).toEqual([]);
+    expect(ownerLinkProblems(rendered('migrate-cutover').manifests)).toEqual([]);
+    expect(migrationOnlyProblems(rendered('migrate').manifests)).toEqual([]);
+    const testStack = render(join(k8sRoot, 'overlays/test-1/stack'));
+    expect(testStack.status, testStack.stderr).toBe(0);
+    const testManifests = parseManifests(testStack.stdout);
+    expect(testManifests.kind === 'ok' ? ownerLinkProblems(testManifests.manifests) : [testManifests.message]).toEqual([]);
   }, 60_000);
 
   it('lets the reconciler manage exactly the named objects and nothing sensitive', () => {
@@ -896,14 +901,13 @@ describe('ops/k8s manifests', () => {
   });
 
   it('runs only entry points that exist in the server sources', () => {
-    const PENDING = new Set(['server/adapters/db/link-owner.js']);
     const commands = [
-      ...podsOf(sourceManifests).flatMap((pod) => containersOf(pod).flatMap((container) => [...container.command, ...container.args])),
-      ...shellFiles.map((file) => readFileSync(file, 'utf8')),
+      ...podsOf(sourceManifests).flatMap((pod) => containersOf(pod).map((container) => [...container.command, ...container.args].join(' '))),
+      ...[...yamlFiles, ...shellFiles].map((file) => readFileSync(file, 'utf8')),
     ].join('\n');
     const entryPoints = [...new Set([...commands.matchAll(/\bnode (server\/[\w./-]+\.js)\b/g)].map((match) => match[1] ?? ''))];
-    expect(entryPoints).toEqual(expect.arrayContaining(['server/adapters/db/migrate.js', 'server/app/entry.node.js']));
-    expect(entryPoints.filter((entry) => !PENDING.has(entry) && !existsSync(join(repoRoot, entry.replace(/\.js$/, '.ts'))))).toEqual([]);
+    expect(entryPoints).toEqual(expect.arrayContaining(['server/adapters/db/migrate.js', 'server/adapters/db/link-owner.js', 'server/app/entry.node.js']));
+    expect(entryPoints.filter((entry) => !existsSync(join(repoRoot, entry.replace(/\.js$/, '.ts'))))).toEqual([]);
   });
 
   it('documents every referenced Secret and key in the runbook and the creation script', () => {

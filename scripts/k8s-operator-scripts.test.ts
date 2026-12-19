@@ -188,12 +188,14 @@ describe('promote.sh', () => {
     expect(spawnSync('git', ['rev-parse', '--verify', '--quiet', 'refs/heads/main'], { cwd: remote, env: env(gitEnv()) }).status).not.toBe(0);
   });
 
-  it('renders the app part from the cutover overlay and rolls back to the baseline in one commit each', () => {
+  it('renders the app and migrate parts from the cutover overlays and rolls back to the baseline in one commit each', () => {
+    writeFileSync(params, 'TASKOID_HOST=taskoid.example.test\nOWNER_SUBJECT=248289761001\n');
     const cutover = promoteWith([...required(), '--auth-stage', 'cutover', '--no-push']);
     expect(cutover.status, cutover.stderr).toBe(0);
-    expect(kustomized()).toEqual(['data', 'migrate', 'app-cutover', 'drill']);
+    expect(kustomized()).toEqual(['data', 'migrate-cutover', 'app-cutover', 'drill']);
     expect(readdirSync(join(target, 'clusters/prod-1/taskoid')).sort()).toEqual(['app', 'data', 'drill', 'migrate']);
     expect(rendered('app')).toContain('name: app-cutover\n');
+    expect(rendered('migrate')).toContain('name: migrate-cutover\n');
     expect(git(target, 'log', '-1', '--format=%B')).toContain('Auth stage: cutover');
     expect(cutover.stdout).toContain('auth stage cutover');
     const cutoverHead = git(target, 'rev-parse', 'HEAD');
@@ -202,6 +204,7 @@ describe('promote.sh', () => {
     expect(rollback.status, rollback.stderr).toBe(0);
     expect(rendered('app')).toContain('name: app\n');
     expect(rendered('app')).not.toContain('app-cutover');
+    expect(rendered('migrate')).toContain('name: migrate\n');
     expect(git(target, 'rev-parse', 'HEAD~1')).toBe(cutoverHead);
     expect(git(target, 'log', '-1', '--format=%B')).toContain('Auth stage: baseline');
     expect(git(target, 'diff', '--name-only', 'HEAD~1', 'HEAD').split('\n')).toContain('clusters/prod-1/taskoid/app/manifests.yaml');
@@ -218,6 +221,28 @@ describe('promote.sh', () => {
     expect(result.stderr).toContain(message);
     expect(existsSync(join(target, 'clusters'))).toBe(false);
     expect(calls()).toEqual([]);
+  });
+
+  it.each<readonly [string, string, string]>([
+    ['a missing OWNER_SUBJECT', 'TASKOID_HOST=taskoid.example.test\n', 'needs OWNER_SUBJECT in the parameter file'],
+    ['an empty OWNER_SUBJECT', 'TASKOID_HOST=taskoid.example.test\nOWNER_SUBJECT=\n', 'the value of OWNER_SUBJECT is empty'],
+    ...['example-owner-subject', 'OWNER-PLACEHOLDER', 'subject-pending', 'TODO', 'tbd', 'changeme', 'unknown'].map(
+      (subject) => [`the placeholder subject ${subject}`, `TASKOID_HOST=taskoid.example.test\nOWNER_SUBJECT=${subject}\n`, 'OWNER_SUBJECT looks like a placeholder'] as const,
+    ),
+  ])('refuses a cutover with %s before rendering anything', (_name, parameterFile, message) => {
+    writeFileSync(params, parameterFile);
+    const result = promoteWith([...required(), '--auth-stage', 'cutover']);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(message);
+    expect(existsSync(join(target, 'clusters'))).toBe(false);
+    expect(calls()).toEqual([]);
+  });
+
+  it('promotes the baseline while the owner subject is still a placeholder', () => {
+    writeFileSync(params, 'TASKOID_HOST=taskoid.example.test\nOWNER_SUBJECT=example-owner-subject\n');
+    const result = promoteWith([...standard(), '--no-push']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(kustomized()).toEqual(['data', 'migrate', 'app', 'drill']);
   });
 
   it('replaces a part instead of leaving stale files behind', () => {

@@ -11,8 +11,11 @@ Run it inside a clone of the production repository. It renders the prod-1
 overlay of this checkout into clusters/prod-1/taskoid/{data,migrate,app,drill},
 makes one signed commit and pushes it. The parameter file holds non-secret
 values only (see overlays/prod-1/params.example.env). --auth-stage picks the
-app overlay: baseline renders overlays/prod-1/app (public web stopped),
-cutover renders overlays/prod-1/app-cutover (Together sign-in, OAuth server on).
+app and migrate overlays: baseline renders overlays/prod-1/app (public web
+stopped) and overlays/prod-1/migrate (migrations only); cutover renders
+overlays/prod-1/app-cutover (Together sign-in, OAuth server on) and
+overlays/prod-1/migrate-cutover (migrations, then db:link-owner), and refuses a
+placeholder OWNER_SUBJECT.
 USAGE
   exit 2
 }
@@ -49,8 +52,8 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$digest" ] && [ -n "$release_sha" ] && [ -n "$params" ] && [ -n "$auth_stage" ] || usage
 case "$auth_stage" in
-  baseline) app_overlay=app ;;
-  cutover) app_overlay=app-cutover ;;
+  baseline) app_overlay=app; migrate_overlay=migrate ;;
+  cutover) app_overlay=app-cutover; migrate_overlay=migrate-cutover ;;
   *) die '--auth-stage must be baseline or cutover' ;;
 esac
 
@@ -72,6 +75,12 @@ staging="$(mktemp -d "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
 trap 'rm -rf -- "$substitutions" "$rendered_raw" "$staging"' EXIT
 trap 'exit 1' HUP INT TERM
 
+placeholder_subject() {
+  printf '%s\n' "$1" | tr 'A-Z' 'a-z' | tr -cs 'a-z0-9\n' '\n' |
+    grep -qxE 'example|placeholder|pending|todo|tbd|changeme|unknown|dummy|fake|sample|unset|none|null|enrolment|enrollment'
+}
+
+owner_subject=''
 line_number=0
 while IFS= read -r line || [ -n "$line" ]; do
   line_number=$((line_number + 1))
@@ -86,8 +95,15 @@ while IFS= read -r line || [ -n "$line" ]; do
   case "$value" in
     '' | *[!A-Za-z0-9._:/@=,+-]*) die "the value of ${key} is empty or holds a character outside A-Za-z0-9._:/@=,+-" ;;
   esac
+  [ "$key" != OWNER_SUBJECT ] || owner_subject="$value"
   printf 's|<%s>|%s|g\n' "$key" "$value" >>"$substitutions"
 done <"$params"
+if [ "$auth_stage" = cutover ]; then
+  [ -n "$owner_subject" ] || die '--auth-stage cutover runs db:link-owner and needs OWNER_SUBJECT in the parameter file'
+  if placeholder_subject "$owner_subject"; then
+    die 'OWNER_SUBJECT looks like a placeholder; db:link-owner would pin it for good. Read the real subject first (ops/k8s/README.md §12 step 11)'
+  fi
+fi
 printf 's|<APP_DIGEST>|%s|g\ns|<RELEASE_SHA>|%s|g\n' "$app_digest" "$release_sha" >>"$substitutions"
 
 command -v kubectl >/dev/null 2>&1 || die 'kubectl is missing'
@@ -112,6 +128,7 @@ for part in $parts; do
   mkdir -p "${staging}/${part}"
   overlay="$part"
   [ "$part" != app ] || overlay="$app_overlay"
+  [ "$part" != migrate ] || overlay="$migrate_overlay"
   render "$overlay" "${part}/manifests.yaml"
 done
 if [ -n "$with_tailnet" ]; then

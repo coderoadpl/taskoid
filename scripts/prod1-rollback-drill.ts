@@ -1,6 +1,6 @@
 import { API_PATHS } from '@taskoid/contract';
 
-import { type Check, describeProbe, fail, type Fetch, ok, probe, problems } from './prod1-checks.js';
+import { type Check, describeProbe, fail, type Fetch, ok, type Probe, probe, problems } from './prod1-checks.js';
 import {
   AUTH_STAGE_ANNOTATION,
   configMapData,
@@ -90,6 +90,16 @@ const renderStage = (render: RollbackDeps['render'], overlay: string): { text: s
   return parsed.kind === 'ok' ? { text: result.stdout, manifests: parsed.manifests } : `overlays/prod-1/${overlay}: ${parsed.message}`;
 };
 
+const INGRESS_NO_BACKEND_STATUSES: ReadonlySet<number> = new Set([502, 503]);
+
+const noBackendProblem = (result: Probe): string | undefined => {
+  if (result.kind === 'error') return `${describeProbe(result)}: nothing proves the ingress answers without a backend`;
+  if (!INGRESS_NO_BACKEND_STATUSES.has(result.status)) return `HTTP ${result.status}, expected the ingress no-backend 503 or 502`;
+  if (result.headers.has('x-request-id')) return `HTTP ${result.status} carries X-Request-Id: the Taskoid app answered`;
+  if (/json/i.test(result.headers.get('content-type') ?? '')) return `HTTP ${result.status} is JSON: the Taskoid app answered`;
+  return undefined;
+};
+
 const probeChecks = async (probeUrl: string, fetchImpl: Fetch): Promise<Check[]> => {
   const target = verifyOrigin(probeUrl);
   if (target.kind === 'error') return [fail('drill.probe', target.message)];
@@ -97,9 +107,10 @@ const probeChecks = async (probeUrl: string, fetchImpl: Fetch): Promise<Check[]>
   return Promise.all([API_PATHS.config, AUTHORIZATION_SERVER_METADATA].map(async (path) => {
     const result = await probe(fetchImpl, `${origin}${path}`);
     const name = `drill.probe ${path}`;
-    return result.kind === 'response' && result.status === 200
-      ? fail(name, `${origin}${path} still answers 200: the public app is serving`)
-      : ok(name, `${origin}${path} is not served (${describeProbe(result)})`);
+    const problem = noBackendProblem(result);
+    return problem === undefined
+      ? ok(name, `${origin}${path} answers ${describeProbe(result)} from the ingress with no backend`)
+      : fail(name, `${origin}${path}: ${problem}`);
   }));
 };
 

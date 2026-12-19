@@ -12,6 +12,15 @@ export const WEB_DEPLOYMENT = 'taskoid-web';
 export const WEB_CONFIG = 'taskoid-web-config';
 export const APP_ENV_SECRET = 'taskoid-app-env';
 export const MIGRATE_JOB = 'taskoid-migrate';
+export const MIGRATE_CONFIG = 'taskoid-migrate-config';
+export const OWNER_LINK_ENTRY = 'server/adapters/db/link-owner.js';
+
+const PLACEHOLDER_WORDS = new Set([
+  'example', 'placeholder', 'pending', 'todo', 'tbd', 'changeme', 'unknown', 'dummy', 'fake', 'sample', 'unset', 'none', 'null', 'enrolment', 'enrollment',
+]);
+
+export const isPlaceholderSubject = (value: string): boolean =>
+  value.toLowerCase().split(/[^a-z0-9]+/).some((word) => PLACEHOLDER_WORDS.has(word));
 export const AUTH_STAGE_ANNOTATION = 'taskoid/auth-stage';
 
 export const SECRET_NAME = /SECRET|PASSWORD|PASSPHRASE|TOKEN|AUTHKEY|ACCESS_KEY|PEPPER|DSN|DATABASE_URL|ENCRYPTION_KEY|OAUTH_KEYS/;
@@ -36,6 +45,7 @@ const nameRef = z.looseObject({ name: z.string() });
 
 const containerSchema = z.looseObject({
   name: z.string(),
+  command: z.array(z.string()).default([]),
   env: z.array(z.looseObject({
     name: z.string(),
     value: z.string().optional(),
