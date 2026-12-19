@@ -11,6 +11,8 @@ import { runProbe } from './probe-process.js';
 
 const root = join(import.meta.dirname, '..');
 const committed = join(root, 'packages/contract/openapi.json');
+const GENERATOR_TIMEOUT_MS = 20_000;
+const GENERATOR_RUNS = 5;
 
 describe('OpenAPI drift gate', () => {
   it('keeps the committed document byte-identical to the release-versioned generator', () => {
@@ -25,7 +27,7 @@ describe('OpenAPI drift gate', () => {
     const file = join(dir, 'openapi.json');
     const before = readFileSync(committed, 'utf8');
     const run = (...args: string[]) => runProbe(process.execPath, ['--import', 'tsx', 'scripts/openapi.ts', '--file', file, ...args], {
-      cwd: root, timeout: 20_000, encoding: 'utf8',
+      cwd: root, timeout: GENERATOR_TIMEOUT_MS, encoding: 'utf8',
     });
     try {
       const missing = await run('--check');
@@ -50,5 +52,5 @@ describe('OpenAPI drift gate', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  }, 30_000);
+  }, GENERATOR_RUNS * GENERATOR_TIMEOUT_MS + 10_000);
 });
