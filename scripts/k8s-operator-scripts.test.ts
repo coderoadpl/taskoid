@@ -1,0 +1,560 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
+const repoRoot = join(import.meta.dirname, '..');
+const which = (name: string): string => spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout.trim();
+const realSleep = which('sleep');
+const DIGEST = `sha256:${'ab12'.repeat(16)}`;
+const RELEASE_SHA = '0123456789abcdef0123456789abcdef01234567';
+const ARTIFACT = 'taskoid-20261219T030000Z-a1b2c3.dump.gpg';
+
+interface Sandbox {
+  root: string;
+  bin: string;
+  log: string;
+  stdin: string;
+}
+
+let box: Sandbox;
+
+const stub = (name: string, body: string): void => {
+  const path = join(box.bin, name);
+  writeFileSync(path, `#!/bin/sh\nprintf '%s %s\\n' "${name}" "$*" >>"$STUB_LOG"\n${body}\n`);
+  chmodSync(path, 0o755);
+};
+
+const KUBECTL_STUB = [
+  'last=""; for arg in "$@"; do last="$arg"; done',
+  'case " $* " in',
+  '  *" kustomize "*)',
+  '    [ -z "${STUB_RENDER_FAIL:-}" ] || exit 1',
+  '    part="$(basename "$last")"',
+  '    printf \'apiVersion: v1\\nkind: ConfigMap\\nmetadata:\\n  name: %s\\n  annotations:\\n    taskoid/config-revision: <CONFIG_REVISION>\\n\' "$part"',
+  '    printf \'data:\\n  image: ghcr.io/coderoadpl/taskoid@sha256:<APP_DIGEST>\\n  sha: <RELEASE_SHA>\\n  host: <TASKOID_HOST>\\n\'',
+  '    printf \'%s\' "${STUB_RENDER_EXTRA:-}" ;;',
+  `  *" port-forward "*) exec "${realSleep}" 30 ;;`,
+  '  *" get secret taskoid-tailscale-state "*) exit 1 ;;',
+  '  *" get secret "*) printf \'%s\' "${STUB_SECRET_BASE64:-}" ;;',
+  '  *" get deployment "*) printf \'%s\' "${STUB_REPLICAS:-}" ;;',
+  '  *" apply "* | *" create "* | *" exec "*) cat >>"$STUB_STDIN" ;;',
+  'esac',
+].join('\n');
+
+beforeEach(() => {
+  const root = mkdtempSync('/tmp/taskoid-k8s-');
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  box = { root, bin, log: join(root, 'calls.log'), stdin: join(root, 'stdin.log') };
+  writeFileSync(box.log, '');
+  writeFileSync(box.stdin, '');
+  stub('kubectl', KUBECTL_STUB);
+  stub('sleep', `exec "${realSleep}" 0.05`);
+});
+
+afterEach(() => {
+  rmSync(box.root, { recursive: true, force: true });
+});
+
+const env = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
+  PATH: `${box.bin}:${process.env['PATH'] ?? ''}`,
+  HOME: box.root,
+  TMPDIR: box.root,
+  STUB_LOG: box.log,
+  STUB_STDIN: box.stdin,
+  ...extra,
+});
+
+interface Outcome {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+const run = (script: string, args: string[], extra: Record<string, string> = {}, cwd = box.root): Outcome => {
+  const result = spawnSync('sh', [script, ...args], { encoding: 'utf8', env: env(extra), cwd, timeout: 20_000 });
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+};
+
+const calls = (): string[] => readFileSync(box.log, 'utf8').split('\n').filter((line) => line !== '');
+const base64 = (value: string): string => Buffer.from(value).toString('base64');
+const secretSchema = z.object({
+  kind: z.literal('Secret'),
+  type: z.string(),
+  metadata: z.object({ name: z.string(), namespace: z.string() }),
+  data: z.record(z.string(), z.string()).default({}),
+});
+const appliedSecrets = (): z.infer<typeof secretSchema>[] =>
+  readFileSync(box.stdin, 'utf8').split('\n').filter((line) => line !== '').map((line) => secretSchema.parse(JSON.parse(line)));
+const decoded = (secret: z.infer<typeof secretSchema> | undefined, key: string): string =>
+  Buffer.from(secret?.data[key] ?? '', 'base64').toString('utf8');
+
+const k8sScript = (name: string): string => join(repoRoot, 'ops/k8s/scripts', name);
+
+describe('promote.sh', () => {
+  const GIT_ENV = {
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'Promoter',
+    GIT_AUTHOR_EMAIL: 'promoter@example.test',
+    GIT_COMMITTER_NAME: 'Promoter',
+    GIT_COMMITTER_EMAIL: 'promoter@example.test',
+    GIT_CONFIG_COUNT: '2',
+    GIT_CONFIG_KEY_0: 'gpg.program',
+    GIT_CONFIG_KEY_1: 'user.signingkey',
+    GIT_CONFIG_VALUE_1: 'TESTKEY',
+  };
+  let source: string;
+  let target: string;
+  let remote: string;
+  let params: string;
+  let promote: string;
+
+  const gitEnv = (): Record<string, string> => ({ ...GIT_ENV, GIT_CONFIG_VALUE_0: join(box.bin, 'signer') });
+  const git = (cwd: string, ...args: string[]): string => {
+    const result = spawnSync('git', args, { encoding: 'utf8', env: env(gitEnv()), cwd });
+    if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
+    return result.stdout.trim();
+  };
+  const promoteWith = (args: string[], extra: Record<string, string> = {}, cwd = target): Outcome =>
+    run(promote, args, { ...gitEnv(), ...extra }, cwd);
+  const standard = (): string[] => ['--digest', DIGEST, '--sha', RELEASE_SHA, '--params', params];
+  const rendered = (part: string, file = 'manifests.yaml'): string => readFileSync(join(target, 'clusters/prod-1/taskoid', part, file), 'utf8');
+
+  beforeEach(() => {
+    stub('signer', 'cat >/dev/null\nprintf \'[GNUPG:] SIG_CREATED D 1 8 00 0 TESTKEY\\n\' >&2\nprintf \'%s\\n\' \'-----BEGIN PGP SIGNATURE-----\' \'\' \'c3R1Yg==\' \'-----END PGP SIGNATURE-----\'');
+    source = join(box.root, 'source');
+    target = join(box.root, 'target');
+    remote = join(box.root, 'remote.git');
+    params = join(box.root, 'params.env');
+    for (const dir of ['ops/k8s', 'ops/backup']) cpSync(join(repoRoot, dir), join(source, dir), { recursive: true });
+    promote = join(source, 'ops/k8s/scripts/promote.sh');
+    git(source, 'init', '--quiet', '--initial-branch', 'main');
+    git(source, 'add', '--all');
+    git(source, 'commit', '--quiet', '--no-gpg-sign', '--message', 'source');
+    git(box.root, 'init', '--quiet', '--bare', '--initial-branch', 'main', remote);
+    mkdirSync(target);
+    git(target, 'init', '--quiet', '--initial-branch', 'main');
+    git(target, 'remote', 'add', 'origin', remote);
+    writeFileSync(params, 'TASKOID_HOST=taskoid.example.test\n');
+  });
+
+  it('renders the four parts, makes one signed commit and pushes it', () => {
+    const result = promoteWith(standard());
+    expect(result.status, result.stderr).toBe(0);
+    expect(readdirSync(join(target, 'clusters/prod-1/taskoid')).sort()).toEqual(['app', 'data', 'drill', 'migrate']);
+    expect(readdirSync(join(target, 'clusters/prod-1/taskoid/app'))).toEqual(['manifests.yaml']);
+    const revisions = new Set<string>();
+    for (const part of ['data', 'migrate', 'app', 'drill']) {
+      const manifest = rendered(part);
+      expect(manifest).toContain(`name: ${part}\n`);
+      expect(manifest).toContain(`image: ghcr.io/coderoadpl/taskoid@${DIGEST}\n`);
+      expect(manifest).toContain(`sha: ${RELEASE_SHA}\n`);
+      expect(manifest).toContain('host: taskoid.example.test\n');
+      expect(manifest).not.toMatch(/<[A-Z0-9_]+>/);
+      revisions.add(/config-revision: ([0-9a-f]{16})\n/.exec(manifest)?.[1] ?? 'missing');
+    }
+    expect([...revisions]).toHaveLength(1);
+    expect(revisions.has('missing')).toBe(false);
+    const head = git(target, 'rev-parse', 'HEAD');
+    expect(git(target, 'cat-file', 'commit', 'HEAD')).toContain('gpgsig -----BEGIN PGP SIGNATURE-----');
+    const message = git(target, 'log', '-1', '--format=%B');
+    expect(message).toContain(`Promote taskoid ${RELEASE_SHA}`);
+    expect(message).toContain(`Image digest: ${DIGEST}`);
+    expect(message).toContain(`Config revision: ${[...revisions][0] ?? ''}`);
+    expect(message).toContain(`Manifests from: ${git(source, 'rev-parse', 'HEAD')}`);
+    expect(git(remote, 'rev-parse', 'refs/heads/main')).toBe(head);
+    expect(calls().filter((line) => line.startsWith('kubectl kustomize')).map((line) => line.split('/').at(-1))).toEqual(['data', 'migrate', 'app', 'drill']);
+    expect(readdirSync(box.root).filter((name) => name.startsWith('taskoid-promote.'))).toEqual([]);
+
+    const again = promoteWith(standard());
+    expect(again.status, again.stderr).toBe(0);
+    expect(again.stdout).toContain('nothing to commit');
+    expect(git(target, 'rev-parse', 'HEAD')).toBe(head);
+  });
+
+  it('adds the tailnet manifests on request and keeps the commit local with --no-push', () => {
+    const result = promoteWith([...standard(), '--with-tailnet', '--no-push']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(rendered('app', 'tailnet.yaml')).toContain('name: tailnet\n');
+    expect(result.stdout).toContain('not pushed');
+    expect(spawnSync('git', ['rev-parse', '--verify', '--quiet', 'refs/heads/main'], { cwd: remote, env: env(gitEnv()) }).status).not.toBe(0);
+  });
+
+  it('replaces a part instead of leaving stale files behind', () => {
+    expect(promoteWith([...standard(), '--with-tailnet', '--no-push']).status).toBe(0);
+    expect(promoteWith([...standard(), '--no-push']).status).toBe(0);
+    expect(readdirSync(join(target, 'clusters/prod-1/taskoid/app'))).toEqual(['manifests.yaml']);
+    expect(git(target, 'status', '--porcelain')).toBe('');
+  });
+
+  it.each([
+    ['a missing argument', ['--digest', DIGEST], {}, '', 2, 'Usage: promote.sh'],
+    ['a short digest', ['--digest', 'sha256:abc', '--sha', RELEASE_SHA], {}, '', 1, '--digest must look like'],
+    ['a tag instead of a digest', ['--digest', 'v1.2.3', '--sha', RELEASE_SHA], {}, '', 1, '--digest must look like'],
+    ['an abbreviated commit id', ['--digest', DIGEST, '--sha', 'abc1234'], {}, '', 1, '--sha must be a full'],
+    ['a computed key in the parameter file', ['--digest', DIGEST, '--sha', RELEASE_SHA], {}, 'APP_DIGEST=abc\n', 1, 'APP_DIGEST is set by promote.sh'],
+    ['a value that could break out of the substitution', ['--digest', DIGEST, '--sha', RELEASE_SHA], {}, 'TASKOID_HOST=a|b\n', 1, 'holds a character outside'],
+    ['a line that is not KEY=value', ['--digest', DIGEST, '--sha', RELEASE_SHA], {}, 'TASKOID_HOST\n', 1, 'is not KEY=value'],
+    ['a placeholder the parameter file leaves unset', ['--digest', DIGEST, '--sha', RELEASE_SHA], {}, 'OTHER=x\n', 1, 'leaves these placeholders unset: <TASKOID_HOST>'],
+    ['a rendered Secret object', ['--digest', DIGEST, '--sha', RELEASE_SHA], { STUB_RENDER_EXTRA: '---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: leaked\n' }, 'TASKOID_HOST=taskoid.example.test\n', 1, 'holds a Secret object'],
+    ['a render that fails', ['--digest', DIGEST, '--sha', RELEASE_SHA], { STUB_RENDER_FAIL: '1' }, 'TASKOID_HOST=taskoid.example.test\n', 1, 'cannot render overlays/prod-1/data'],
+  ])('refuses %s', (_name, args, extra, parameterFile, status, message) => {
+    writeFileSync(params, parameterFile);
+    const result = promoteWith(args.length > 2 ? [...args, '--params', params] : args, extra);
+    expect(result.status).toBe(status);
+    expect(result.stderr).toContain(message);
+    expect(existsSync(join(target, 'clusters'))).toBe(false);
+    expect(readdirSync(box.root).filter((name) => name.startsWith('taskoid-promote.'))).toEqual([]);
+  });
+
+  it('refuses to run inside the Taskoid checkout or outside any repository', () => {
+    const inside = promoteWith(standard(), {}, source);
+    expect(inside.status).toBe(1);
+    expect(inside.stderr).toContain('not inside the Taskoid checkout');
+    const outside = promoteWith(standard(), {}, box.bin);
+    expect(outside.status).toBe(1);
+    expect(outside.stderr).toContain('inside a clone of the production repository');
+  });
+
+  it('refuses a Taskoid checkout with uncommitted manifest changes', () => {
+    writeFileSync(join(source, 'ops/k8s/base/app/extra.yaml'), 'kind: ConfigMap\n');
+    const result = promoteWith(standard());
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('uncommitted changes under ops/k8s or ops/backup');
+    expect(existsSync(join(target, 'clusters'))).toBe(false);
+  });
+});
+
+describe('create-secrets.sh', () => {
+  const script = k8sScript('create-secrets.sh');
+  const VAULT = { TASKOID_OP_VAULT: 'Vault' };
+
+  beforeEach(() => {
+    stub('op', '[ -n "${STUB_EMPTY_READ:-}" ] || printf \'plain-%s\' "${3##*/}"');
+  });
+
+  it('lists the contract without reading a value', () => {
+    const plain = run(script, ['--list']);
+    const tailnet = run(script, ['--list', '--with-tailnet'], { TASKOID_APP_ENV_OPTIONAL_KEYS: 'TOKEN_PEPPERS SENTRY_DSN' });
+    expect(plain.status).toBe(0);
+    expect(plain.stdout.split('\n')).toContain('taskoid/taskoid-backup-secrets backup-passphrase');
+    expect(plain.stdout).not.toContain('taskoid-tailscale-auth');
+    const added = tailnet.stdout.trim().split('\n').filter((line) => !plain.stdout.split('\n').includes(line));
+    expect(added.sort()).toEqual(['taskoid/taskoid-app-env SENTRY_DSN', 'taskoid/taskoid-app-env TOKEN_PEPPERS', 'taskoid/taskoid-tailscale-auth TS_AUTHKEY']);
+    expect(calls()).toEqual([]);
+  });
+
+  it('pipes one Secret to kubectl on stdin and keeps the value out of every command line', () => {
+    const result = run(script, ['--context', 'ctx', '--only', 'taskoid/taskoid-migrate-env'], VAULT);
+    expect(result.status, result.stderr).toBe(0);
+    expect(calls()).toEqual([
+      'op read --no-newline op://Vault/prod-1.taskoid.taskoid-migrate-env/DATABASE_URL',
+      'kubectl --context ctx apply --server-side --field-manager taskoid-create-secrets -f -',
+    ]);
+    const [secret] = appliedSecrets();
+    expect(secret?.metadata).toEqual({ name: 'taskoid-migrate-env', namespace: 'taskoid' });
+    expect(decoded(secret, 'DATABASE_URL')).toBe('plain-DATABASE_URL');
+    expect(result.stdout).toBe('applied taskoid/taskoid-migrate-env: DATABASE_URL\n');
+    expect(`${result.stdout}${result.stderr}${readFileSync(box.log, 'utf8')}`).not.toMatch(/plain-|cGxhaW4t/);
+  });
+
+  it('creates the whole contract and an empty tailnet state Secret', () => {
+    const result = run(script, ['--context', 'ctx', '--with-tailnet'], { ...VAULT, TASKOID_OP_ITEM_PREFIX: 'rehearsal' });
+    expect(result.status, result.stderr).toBe(0);
+    const secrets = appliedSecrets();
+    expect(secrets.map((secret) => `${secret.metadata.namespace}/${secret.metadata.name}`)).toEqual([
+      'taskoid/taskoid-app-env', 'taskoid/taskoid-migrate-env', 'taskoid/taskoid-postgres', 'taskoid/taskoid-backup-secrets', 'taskoid/taskoid-registry',
+      'taskoid-drill/taskoid-registry', 'taskoid-drill/taskoid-drill-secrets', 'taskoid-gitops/taskoid-git', 'taskoid-gitops/taskoid-release-signers',
+      'taskoid/taskoid-tailscale-auth', 'taskoid/taskoid-tailscale-state',
+    ]);
+    expect(secrets.filter((secret) => secret.metadata.name === 'taskoid-registry').map((secret) => [secret.type, Object.keys(secret.data)]))
+      .toEqual([['kubernetes.io/dockerconfigjson', ['.dockerconfigjson']], ['kubernetes.io/dockerconfigjson', ['.dockerconfigjson']]]);
+    expect(secrets.at(-1)?.data).toEqual({});
+    expect(calls()).toContain('op read --no-newline op://Vault/rehearsal.taskoid-drill.taskoid-drill-secrets/backup-passphrase');
+    expect(calls().at(-1)).toBe('kubectl --context ctx create -f -');
+    expect(calls().filter((line) => line.startsWith('kubectl')).every((line) => line.startsWith('kubectl --context ctx '))).toBe(true);
+  });
+
+  it.each([
+    ['an empty or unreadable value', ['--context', 'ctx', '--only', 'taskoid/taskoid-postgres'], { ...VAULT, STUB_EMPTY_READ: '1' }, 1, 'cannot read op://Vault/prod-1.taskoid.taskoid-postgres/POSTGRES_PASSWORD'],
+    ['a missing vault name', ['--context', 'ctx'], {}, 1, 'TASKOID_OP_VAULT is required'],
+    ['a secret outside the contract', ['--context', 'ctx', '--only', 'taskoid/other'], VAULT, 1, 'no secret in the contract is named taskoid/other'],
+    ['an unknown optional key', ['--context', 'ctx'], { ...VAULT, TASKOID_APP_ENV_OPTIONAL_KEYS: 'AWS_SECRET' }, 1, 'names an unknown key: AWS_SECRET'],
+    ['a missing password manager CLI', ['--context', 'ctx'], { ...VAULT, TASKOID_SECRET_READER: 'no-such-reader' }, 1, 'the password manager CLI is missing'],
+    ['a missing context', [], VAULT, 2, 'Usage: create-secrets.sh'],
+  ])('refuses %s', (_name, args, extra, status, message) => {
+    const result = run(script, args, extra);
+    expect(result.status).toBe(status);
+    expect(result.stderr).toContain(message);
+    expect(calls().filter((line) => line.startsWith('kubectl'))).toEqual([]);
+  });
+});
+
+describe('bootstrap-roles.sh', () => {
+  const script = k8sScript('bootstrap-roles.sh');
+  const PASSWORD = "pa'ss; DROP ROLE x";
+  const hex = Buffer.from(PASSWORD).toString('hex');
+
+  it('sends the role SQL and hex-encoded passwords on stdin only', () => {
+    const result = run(script, ['--context', 'ctx'], { STUB_SECRET_BASE64: base64(PASSWORD) });
+    expect(result.status, result.stderr).toBe(0);
+    const sql = readFileSync(box.stdin, 'utf8');
+    expect(sql.startsWith(readFileSync(k8sScript('database-roles.sql'), 'utf8'))).toBe(true);
+    for (const role of ['taskoid_app', 'taskoid_migrator', 'taskoid_backup']) {
+      expect(sql).toContain(`SELECT format('ALTER ROLE %I PASSWORD %L', '${role}', convert_from(decode('${hex}', 'hex'), 'UTF8'))\n\\gexec\n`);
+    }
+    expect(`${sql}${readFileSync(box.log, 'utf8')}${result.stdout}`).not.toContain(PASSWORD);
+    expect(readFileSync(box.log, 'utf8')).not.toContain(hex);
+    expect(calls().filter((line) => line.includes(' get secret ')).map((line) => line.split('jsonpath=')[1])).toEqual(['{.data.APP_ROLE_PASSWORD}', '{.data.MIGRATOR_ROLE_PASSWORD}', '{.data.BACKUP_ROLE_PASSWORD}']);
+    expect(calls().at(-1)).toBe('kubectl --context ctx --namespace taskoid exec --stdin taskoid-postgres-0 --container postgres -- psql --no-psqlrc --quiet --username taskoid_admin --dbname taskoid --file -');
+  });
+
+  it('skips the passwords with --grants-only', () => {
+    const result = run(script, ['--context', 'ctx', '--database', 'taskoid_rehearsal', '--grants-only']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(calls()).toHaveLength(1);
+    expect(calls()[0]).toContain('--dbname taskoid_rehearsal --file -');
+    expect(readFileSync(box.stdin, 'utf8')).not.toContain('PASSWORD %L');
+  });
+
+  it.each([
+    ['an unsafe database name', ['--context', 'ctx', '--database', 'taskoid;drop'], "refusing unsafe database name 'taskoid;drop'"],
+    ['a Secret without the password key', ['--context', 'ctx'], 'the key APP_ROLE_PASSWORD of taskoid/taskoid-postgres is missing or empty'],
+  ])('refuses %s before it touches the database', (_name, args, message) => {
+    const result = run(script, args);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(message);
+    expect(calls().filter((line) => line.includes(' exec '))).toEqual([]);
+  });
+});
+
+describe('restore.sh', () => {
+  const dump = `/dumps/${ARTIFACT}`;
+  let script: string;
+
+  beforeEach(() => {
+    const tree = join(box.root, 'tree');
+    mkdirSync(join(tree, 'ops/k8s/scripts'), { recursive: true });
+    mkdirSync(join(tree, 'ops/backup'));
+    script = join(tree, 'ops/k8s/scripts/restore.sh');
+    cpSync(k8sScript('restore.sh'), script);
+    writeFileSync(join(tree, 'ops/backup/table-counts.sql'), 'SELECT 1;\n');
+    writeFileSync(join(tree, 'ops/backup/restore.sh'), 'cat "$PGPASSFILE" >"$STUB_PGPASS"\nprintf \'inner-restore %s %s %s %s %s\\n\' "$RESTORE_MODE" "$RESTORE_DATABASE" "$PGHOST:$PGPORT" "$PGUSER" "$1" >>"$STUB_LOG"\n');
+    for (const tool of ['psql', 'pg_restore', 'pg_isready']) stub(tool, 'exit 0');
+  });
+
+  const restoreEnv = (extra: Record<string, string> = {}): Record<string, string> => ({
+    PASSPHRASE_FILE: join(box.root, 'passphrase'),
+    RESTORE_CONFIRM: 'taskoid_rehearsal',
+    STUB_SECRET_BASE64: base64('pa:ss\\word'),
+    STUB_PGPASS: join(box.root, 'pgpass.seen'),
+    ...extra,
+  });
+
+  it('restores into the scratch database through a port-forward and cleans up', () => {
+    const result = run(script, ['--context', 'ctx', '--dump', dump], restoreEnv());
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(join(box.root, 'pgpass.seen'), 'utf8')).toBe('127.0.0.1:46355:*:taskoid_admin:pa\\:ss\\\\word\n');
+    expect(calls()).toContain(`inner-restore direct taskoid_rehearsal 127.0.0.1:46355 taskoid_admin ${dump}`);
+    expect(calls()).toContain('kubectl --context ctx --namespace taskoid port-forward pod/taskoid-postgres-0 46355:5432');
+    expect(calls().some((line) => line.startsWith('psql --dbname taskoid_rehearsal ') && line.endsWith('table-counts.sql'))).toBe(true);
+    expect(readFileSync(box.log, 'utf8')).not.toContain('pa:ss');
+    expect(result.stdout).toMatch(/restored into taskoid\/taskoid_rehearsal in \d+ s \(NFR-9 limit: 1800 s\)/);
+    expect(readdirSync(box.root).filter((name) => name.startsWith('taskoid-k8s-restore.'))).toEqual([]);
+  });
+
+  it.each([
+    ['a confirmation that names another database', { RESTORE_CONFIRM: 'taskoid' }, ['--context', 'ctx', '--dump', dump], "RESTORE_CONFIRM must equal the target database name 'taskoid_rehearsal'"],
+    ['a missing passphrase file setting', { PASSPHRASE_FILE: '' }, ['--context', 'ctx', '--dump', dump], 'PASSPHRASE_FILE is required'],
+    ['the live database while the web workload still runs', { RESTORE_CONFIRM: 'taskoid', STUB_REPLICAS: '1' }, ['--context', 'ctx', '--dump', dump, '--database', 'taskoid'], 'scale taskoid-web to zero'],
+    ['a Secret without the admin password', { STUB_SECRET_BASE64: '' }, ['--context', 'ctx', '--dump', dump], 'cannot read POSTGRES_PASSWORD'],
+  ])('refuses %s', (_name, extra, args, message) => {
+    const result = run(script, args, restoreEnv(extra));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(message);
+    expect(calls().filter((line) => line.startsWith('inner-restore') || line.includes('port-forward'))).toEqual([]);
+  });
+
+  it('restores into the live database once both workloads are at zero', () => {
+    const result = run(script, ['--context', 'ctx', '--dump', dump, '--database', 'taskoid'], restoreEnv({ RESTORE_CONFIRM: 'taskoid', STUB_REPLICAS: '0' }));
+    expect(result.status, result.stderr).toBe(0);
+    expect(calls().filter((line) => line.includes(' get deployment ')).map((line) => line.split(' ')[7])).toEqual(['taskoid-web', 'taskoid-tailnet']);
+    expect(result.stdout).toContain('run bootstrap-roles.sh --grants-only');
+  });
+});
+
+describe('generate-throwaway-secrets.sh', () => {
+  const script = join(repoRoot, 'ops/k8s/overlays/test-1/generate-throwaway-secrets.sh');
+
+  it('creates random rehearsal Secrets from stdin', () => {
+    const result = run(script, [], { KUBECONFIG: join(box.root, 'kubeconfig') });
+    expect(result.status, result.stderr).toBe(0);
+    const secrets = appliedSecrets();
+    expect(secrets.map((secret) => `${secret.metadata.namespace}/${secret.metadata.name}`)).toEqual([
+      'taskoid-rehearsal/taskoid-postgres', 'taskoid-rehearsal/taskoid-app-env', 'taskoid-rehearsal/taskoid-migrate-env',
+      'taskoid-rehearsal/taskoid-backup-secrets', 'taskoid-rehearsal-drill/taskoid-drill-secrets',
+    ]);
+    const [postgres, app, , backup, drill] = secrets;
+    const appPassword = decoded(postgres, 'APP_ROLE_PASSWORD');
+    expect(appPassword).toMatch(/^[0-9a-f]{64}$/);
+    expect(new Set(Object.values(postgres?.data ?? {})).size).toBe(4);
+    expect(decoded(app, 'DATABASE_URL')).toBe(`postgres://taskoid_app:${appPassword}@taskoid-postgres.taskoid-rehearsal.svc.cluster.local:5432/taskoid`);
+    expect(decoded(backup, 'PGPASSWORD')).toBe(decoded(postgres, 'BACKUP_ROLE_PASSWORD'));
+    expect(decoded(drill, 'backup-passphrase')).toBe(decoded(backup, 'backup-passphrase'));
+    expect(new Set(calls())).toEqual(new Set(['kubectl apply --server-side --field-manager taskoid-throwaway-secrets -f -']));
+    expect(result.stdout).not.toContain(appPassword);
+  });
+
+  it.each([
+    ['no explicit kubeconfig', [], {}, 'set KUBECONFIG explicitly'],
+    ['a namespace outside the rehearsal', ['--namespace', 'taskoid'], { KUBECONFIG: '/nonexistent' }, 'only taskoid-rehearsal* is allowed'],
+  ])('refuses %s', (_name, args, extra, message) => {
+    const result = run(script, args, extra);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(message);
+    expect(calls()).toEqual([]);
+  });
+});
+
+describe('backup hand-off between the dump and the uploader', () => {
+  let scripts: string;
+  let handoff: string;
+
+  beforeEach(() => {
+    scripts = join(box.root, 'scripts');
+    handoff = join(box.root, 'work');
+    mkdirSync(scripts);
+    mkdirSync(handoff);
+    for (const name of ['run-backup.sh', 'upload.sh']) cpSync(join(repoRoot, 'ops/k8s/base/data/scripts', name), join(scripts, name));
+    writeFileSync(join(scripts, 'backup.sh'), `[ -z "\${STUB_BACKUP_FAIL:-}" ] || exit 3\nprintf '/backups/%s\\n' '${ARTIFACT}'\n`);
+    stub('rclone', '[ -z "${STUB_RCLONE_FAIL:-}" ] || exit 5');
+  });
+
+  const handoffEnv = (extra: Record<string, string> = {}): Record<string, string> =>
+    ({ BACKUP_HANDOFF_DIR: handoff, BACKUP_DIR: '/backups', S3_BUCKET: 'bucket', S3_PREFIX: 'taskoid/prod/', ...extra });
+
+  it('uploads the dump and its checksum once, without overwriting, and both sides finish', async () => {
+    const backup = spawn('sh', [join(scripts, 'run-backup.sh')], { env: env(handoffEnv()), stdio: 'ignore' });
+    const finished = once(backup, 'exit');
+    const upload = run(join(scripts, 'upload.sh'), [], handoffEnv());
+    expect(upload.status, upload.stderr).toBe(0);
+    expect(await finished).toEqual([0, null]);
+    expect(calls().filter((line) => line.startsWith('rclone'))).toEqual([
+      `rclone copyto /backups/${ARTIFACT} offsite:bucket/taskoid/prod/${ARTIFACT} --immutable --s3-no-check-bucket --transfers 1`,
+      `rclone copyto /backups/${ARTIFACT}.sha256 offsite:bucket/taskoid/prod/${ARTIFACT}.sha256 --immutable --s3-no-check-bucket --transfers 1`,
+    ]);
+    expect(readdirSync(handoff).sort()).toEqual(['artifact', 'ready', 'uploaded']);
+  });
+
+  it('fails both containers when the dump fails', () => {
+    expect(run(join(scripts, 'run-backup.sh'), [], handoffEnv({ STUB_BACKUP_FAIL: '1' })).status).toBe(1);
+    expect(run(join(scripts, 'upload.sh'), [], handoffEnv()).status).toBe(1);
+    expect(readdirSync(handoff).sort()).toEqual(['backup-failed', 'upload-failed']);
+    expect(calls().filter((line) => line.startsWith('rclone'))).toEqual([]);
+  });
+
+  it('fails both containers when the upload fails', () => {
+    writeFileSync(join(handoff, 'artifact'), `${ARTIFACT}\n`);
+    writeFileSync(join(handoff, 'ready'), '');
+    expect(run(join(scripts, 'upload.sh'), [], handoffEnv({ STUB_RCLONE_FAIL: '1' })).status).toBe(5);
+    expect(run(join(scripts, 'run-backup.sh'), [], handoffEnv()).status).toBe(1);
+    expect(readdirSync(handoff).sort()).toEqual(['artifact', 'ready', 'upload-failed']);
+  });
+});
+
+describe('restore drill steps', () => {
+  const drillScript = (name: string): string => join(repoRoot, 'ops/k8s/base/drill/scripts', name);
+  let restoreDir: string;
+  let scripts: string;
+
+  beforeEach(() => {
+    restoreDir = join(box.root, 'restore');
+    scripts = join(box.root, 'drill');
+    mkdirSync(restoreDir);
+    mkdirSync(scripts);
+    cpSync(drillScript('verify-restore.sh'), join(scripts, 'verify-restore.sh'));
+    writeFileSync(join(scripts, 'restore.sh'), 'printf \'inner-restore %s\\n\' "$1" >>"$STUB_LOG"\n');
+    stub('rclone', 'if [ "$1" = lsf ]; then printf \'%s\' "${STUB_LISTING:-}"; fi');
+    stub('psql', 'case "$*" in *table-counts.sql) printf \'%s\\n\' "$STUB_COUNTS" ;; *freshness.sql) printf \'%s\\n\' "$STUB_VERDICT" ;; esac');
+  });
+
+  const COUNTS = 'public.tasks 3\npublic.audit_events 29\npublic.labels 0';
+  const verifyEnv = (extra: Record<string, string> = {}): Record<string, string> => ({
+    DRILL_RESTORE_DIR: restoreDir,
+    RESTORE_DATABASE: 'taskoid_drill',
+    DRILL_CORE_TABLES: 'tasks audit_events',
+    STUB_COUNTS: COUNTS,
+    STUB_VERDICT: 'dump-fresh audit-fresh',
+    ...extra,
+  });
+
+  it('fetches the newest off-site dump with its checksum', () => {
+    const older = 'taskoid-20261218T030000Z-ffffff.dump.gpg';
+    const result = run(drillScript('fetch.sh'), [], { DRILL_RESTORE_DIR: restoreDir, S3_BUCKET: 'bucket', S3_PREFIX: 'taskoid/prod', STUB_LISTING: `${ARTIFACT}\n${older}\n` });
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(join(restoreDir, 'artifact'), 'utf8')).toBe(`${ARTIFACT}\n`);
+    expect(calls()).toEqual([
+      'rclone lsf offsite:bucket/taskoid/prod --files-only --include /taskoid-*.dump.gpg',
+      `rclone copyto offsite:bucket/taskoid/prod/${ARTIFACT} ${restoreDir}/${ARTIFACT} --transfers 1`,
+      `rclone copyto offsite:bucket/taskoid/prod/${ARTIFACT}.sha256 ${restoreDir}/${ARTIFACT}.sha256 --transfers 1`,
+    ]);
+  });
+
+  it('fails the fetch when the off-site prefix holds no dump', () => {
+    const result = run(drillScript('fetch.sh'), [], { DRILL_RESTORE_DIR: restoreDir, S3_BUCKET: 'bucket' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('holds no taskoid-*.dump.gpg object');
+    expect(existsSync(join(restoreDir, 'artifact'))).toBe(false);
+  });
+
+  it('passes a restored dump with populated core tables and fresh data', () => {
+    writeFileSync(join(restoreDir, 'artifact'), `${ARTIFACT}\n`);
+    const result = run(join(scripts, 'verify-restore.sh'), [], verifyEnv({ DRILL_AUDIT_WINDOW_SECONDS: '900' }));
+    expect(result.status, result.stderr).toBe(0);
+    expect(calls()[0]).toBe(`inner-restore ${restoreDir}/${ARTIFACT}`);
+    const freshness = calls().find((line) => line.endsWith('freshness.sql')) ?? '';
+    expect(freshness).toContain('--set dump_stamp=20261219T030000 --set max_dump_age_seconds=7200 --set audit_window_seconds=900');
+    expect(result.stdout).toContain('passed the row and freshness checks');
+  });
+
+  it.each([
+    ['a missing core table', { DRILL_CORE_TABLES: 'tasks members' }, 'the core table members is missing'],
+    ['an empty core table', { DRILL_CORE_TABLES: 'tasks labels' }, 'the core table labels is empty'],
+    ['a stale off-site dump', { STUB_VERDICT: 'dump-stale audit-fresh' }, 'is older than 7200s'],
+    ['audit rows that stop long before the dump', { STUB_VERDICT: 'dump-fresh audit-stale' }, 'more than 3600s older than the dump'],
+    ['no verdict at all', { STUB_VERDICT: '' }, 'more than 3600s older than the dump'],
+  ])('fails the drill on %s', (_name, extra, message) => {
+    writeFileSync(join(restoreDir, 'artifact'), `${ARTIFACT}\n`);
+    const result = run(join(scripts, 'verify-restore.sh'), [], verifyEnv(extra));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(message);
+  });
+
+  it('fails the drill before restoring when the artifact name carries no dump time', () => {
+    writeFileSync(join(restoreDir, 'artifact'), 'taskoid-latest.dump.gpg\n');
+    const result = run(join(scripts, 'verify-restore.sh'), [], verifyEnv());
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('cannot read the dump time');
+    expect(calls()).toEqual([]);
+  });
+
+  it('boots the release with a throwaway auth secret and waits for readiness', () => {
+    const seen = join(box.root, 'node.env');
+    stub('node', `if [ "$1" = -e ]; then exit "\${STUB_READY_STATUS:-0}"; fi\nprintf '%s %s\\n' "\${#BETTER_AUTH_SECRET}" "$1" >"${seen}"\nexec "${realSleep}" 30`);
+    const ready = run(drillScript('app-check.sh'), [], { PORT: '29417' });
+    expect(ready.status, ready.stderr).toBe(0);
+    expect(ready.stdout).toContain('reported ready');
+    expect(readFileSync(seen, 'utf8')).toBe('96 server/app/entry.node.js\n');
+    expect(calls().find((line) => line.startsWith('node -e')) ?? '').toContain('http://127.0.0.1:29417/api/health/ready');
+
+    const never = run(drillScript('app-check.sh'), [], { STUB_READY_STATUS: '1', DRILL_READY_ATTEMPTS: '2' });
+    expect(never.status).toBe(1);
+    expect(never.stderr).toContain('did not report ready');
+    expect(calls().filter((line) => line.startsWith('node -e'))).toHaveLength(3);
+  });
+});

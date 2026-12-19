@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: taskoid-web
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: taskoid
+    app.kubernetes.io/component: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
