@@ -24,10 +24,10 @@ import { baseDeps } from './testing.js';
 import { buildApp } from './app.js';
 import { registerEpicRoutes } from './epic-routes.js';
 
-const base = process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
-const url = new URL(base); url.pathname = '/taskoid_epics_itest';
-const admin = new pg.Client({ connectionString: base });
-const pool = new pg.Pool({ connectionString: url.toString() });
+import { testDatabase } from '../../scripts/test-database.js';
+
+const itest = testDatabase('taskoid_epics_itest');
+const pool = itest.guard(new pg.Pool({ connectionString: itest.url }));
 const db = drizzle(pool, { schema });
 const deps = baseDeps();
 deps.ids = createUuidV7Generator();
@@ -85,9 +85,7 @@ const restricted = (patch: Partial<Identity>) => {
 const writeRequest = { requestId: 'revert', source: 'api' as const, host: null, sessionId: 'test-session', actorUserId: 'writer', principal: 'user:writer', idempotencyKey: null, requestHash: 'revert', dryRun: false };
 
 beforeAll(async () => {
-  await admin.connect();
-  await admin.query('DROP DATABASE IF EXISTS taskoid_epics_itest WITH (FORCE)');
-  await admin.query('CREATE DATABASE taskoid_epics_itest');
+  await itest.create();
   await migrate(db, { migrationsFolder: 'server/drizzle' });
 }, 30_000);
 beforeEach(async () => {
@@ -98,7 +96,13 @@ beforeEach(async () => {
     await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES($1 || '-grant',$1,'writer','owner')", [id]);
   }
 });
-afterAll(async () => { await pool.end(); await admin.query('DROP DATABASE IF EXISTS taskoid_epics_itest'); await admin.end(); });
+afterAll(async () => {
+  try {
+    await pool.end();
+  } finally {
+    await itest.drop();
+  }
+});
 
 describe('US-092 epics API', () => {
   it('sums maximum root task estimates in epic progress and the sync snapshot', async () => {

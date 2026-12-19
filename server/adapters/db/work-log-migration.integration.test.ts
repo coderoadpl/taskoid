@@ -9,28 +9,18 @@ import { z } from 'zod';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { encodePublicId, type PublicIdPrefix } from '@taskoid/domain';
 
-const baseDatabaseUrl =
-  process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
-const migrationsFolder = 'server/drizzle';
-const admin = new pg.Pool({ connectionString: baseDatabaseUrl });
-const createdDatabases: string[] = [];
-let closing = false;
+import { testDatabase, type TestDatabase } from '../../../scripts/test-database.js';
 
-const isTerminatedByAdmin = (error: unknown) => typeof error === 'object' && error !== null && 'code' in error && error.code === '57P01';
-const databasePool = (prefix: string) => {
-  const name = `${prefix}_${randomUUID().replaceAll('-', '')}`;
-  const url = new URL(baseDatabaseUrl);
-  url.pathname = `/${name}`;
-  const created = new pg.Pool({ connectionString: url.toString() });
-  created.on('error', (error: unknown) => {
-    if (!closing || !isTerminatedByAdmin(error)) throw error;
-  });
-  return { name, pool: created };
-};
-const migrated = databasePool('taskoid_0028');
-const populated = databasePool('taskoid_0028_data');
-const audited = databasePool('taskoid_0031_data');
-const pool = migrated.pool;
+const migrationsFolder = 'server/drizzle';
+const schemaDatabase = testDatabase('taskoid_worklog_schema_itest');
+const dedupeDatabase = testDatabase('taskoid_worklog_dedupe_itest');
+const taintDatabase = testDatabase('taskoid_worklog_taint_itest');
+const databases = [schemaDatabase, dedupeDatabase, taintDatabase];
+const poolFor = (database: TestDatabase) => database.guard(new pg.Pool({ connectionString: database.url }));
+const pool = poolFor(schemaDatabase);
+const populated = poolFor(dedupeDatabase);
+const audited = poolFor(taintDatabase);
+const pools = [pool, populated, audited];
 
 const WORK_LOG_MIGRATIONS = ['0025_work_logs.sql', '0026_work_log_indexes.sql', '0027_tailscale_actor_attribution.sql', '0028_work_logs_api.sql', '0031_agent_feed_indexes.sql'];
 
@@ -52,21 +42,30 @@ const catalog = async () => {
 
 const journalSchema = z.object({ entries: z.array(z.object({ tag: z.string() })) });
 
-beforeAll(async () => {
-  for (const { name } of [migrated, populated, audited]) {
-    await admin.query(`CREATE DATABASE ${name}`);
-    createdDatabases.push(name);
+const replayUpTo = async (data: pg.Pool, targetTag: string) => {
+  const journal = journalSchema.parse(JSON.parse(await readFile(join(migrationsFolder, 'meta/_journal.json'), 'utf8')));
+  const tags = journal.entries.map((entry) => entry.tag);
+  const target = tags.indexOf(targetTag);
+  expect(target).toBeGreaterThan(0);
+  for (const tag of tags.slice(0, target)) {
+    for (const statement of await statementsOf(`${tag}.sql`)) await data.query(statement);
   }
-  await migrateNodePg(drizzleNodePg(pool), { migrationsFolder });
+};
+
+beforeAll(async () => {
+  await Promise.all(databases.map((database) => database.create()));
+  await Promise.all([
+    migrateNodePg(drizzleNodePg(pool), { migrationsFolder }),
+    replayUpTo(populated, '0028_work_logs_api'),
+    replayUpTo(audited, '0031_agent_feed_indexes'),
+  ]);
 }, 60_000);
 
 afterAll(async () => {
   try {
-    closing = true;
-    await Promise.all([migrated.pool.end(), populated.pool.end(), audited.pool.end()]);
-    for (const name of createdDatabases) await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
+    await Promise.all(pools.map((created) => created.end()));
   } finally {
-    await admin.end();
+    await Promise.all(databases.map((database) => database.drop()));
   }
 });
 
@@ -101,15 +100,7 @@ it('keeps one work log per session identity and one event per source event id af
 });
 
 it('migrates duplicate legacy sessions without losing a row or a task link', async () => {
-  const data = populated.pool;
-  const journal = journalSchema.parse(JSON.parse(await readFile(join(migrationsFolder, 'meta/_journal.json'), 'utf8')));
-  const tags = journal.entries.map((entry) => entry.tag);
-  const target = tags.indexOf('0028_work_logs_api');
-  expect(target).toBeGreaterThan(0);
-  for (const tag of tags.slice(0, target)) {
-    for (const statement of await statementsOf(`${tag}.sql`)) await data.query(statement);
-  }
-
+  const data = populated;
   const [projectId, taskId, olderId, newerId] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
   await data.query(`INSERT INTO tenants (id, slug, name, created_at) VALUES ('legacy', 'legacy', 'Legacy', now()::text)`);
   await data.query(`INSERT INTO projects (id, tenant_id, key, name) VALUES ($1, 'legacy', 'LEG', 'Legacy')`, [projectId]);
@@ -136,15 +127,7 @@ it('migrates duplicate legacy sessions without losing a row or a task link', asy
 });
 
 it('reconstructs the sensitive taint of pre-0031 work logs from the audit history of purged tasks', async () => {
-  const data = audited.pool;
-  const journal = journalSchema.parse(JSON.parse(await readFile(join(migrationsFolder, 'meta/_journal.json'), 'utf8')));
-  const tags = journal.entries.map((entry) => entry.tag);
-  const target = tags.indexOf('0031_agent_feed_indexes');
-  expect(target).toBeGreaterThan(0);
-  for (const tag of tags.slice(0, target)) {
-    for (const statement of await statementsOf(`${tag}.sql`)) await data.query(statement);
-  }
-
+  const data = audited;
   const [normalProject, sensitiveProject, sensitiveTask, normalTask, unknownTask] = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()];
   const [movedOutTask, unfinishedTask, unplacedTask] = [randomUUID(), randomUUID(), randomUUID()];
   const [sensitiveLog, normalLog, unknownLog, movedOutLog, unfinishedLog, unplacedLog] = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()];

@@ -24,12 +24,10 @@ import { listChanges, readSyncSnapshot, type Ctx } from '#core/index.js';
 import { buildApp } from './app.js';
 import { baseDeps } from './testing.js';
 
-const base = process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
-const url = new URL(base);
-const dbName = 'taskoid_changes_itest';
-url.pathname = '/' + dbName;
-const admin = new pg.Client({ connectionString: base });
-const pool = new pg.Pool({ connectionString: url.toString() });
+import { testDatabase } from '../../scripts/test-database.js';
+
+const itest = testDatabase('taskoid_changes_itest');
+const pool = itest.guard(new pg.Pool({ connectionString: itest.url }));
 const db = drizzle(pool, { schema });
 const tenant = 'changes-main';
 const other = 'changes-other';
@@ -120,9 +118,7 @@ const sse = (response: Response) => {
 };
 
 beforeAll(async () => {
-  await admin.connect();
-  await admin.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
-  await admin.query(`CREATE DATABASE ${dbName}`);
+  await itest.create();
   await migrate(db, { migrationsFolder: 'server/drizzle' });
 }, 30_000);
 beforeEach(async () => {
@@ -135,7 +131,13 @@ beforeEach(async () => {
   }
   await pool.query("INSERT INTO actors(id,tenant_id,kind,display_name,agent_kind,host_label,color) VALUES($1,$2,'agent','Claude','claude-code','dev-box','amber')", [agent, tenant]);
 });
-afterAll(async () => { await pool.end(); await admin.query(`DROP DATABASE IF EXISTS ${dbName}`); await admin.end(); });
+afterAll(async () => {
+  try {
+    await pool.end();
+  } finally {
+    await itest.drop();
+  }
+});
 
 describe('the sync snapshot with Postgres', () => {
   it.each([0x13579bdf, 0x2468ace1, 0xd15c0])('converges after randomized disconnects and a stale cursor (seed %i)', async (seed) => {

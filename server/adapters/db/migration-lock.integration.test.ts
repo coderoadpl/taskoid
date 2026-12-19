@@ -6,37 +6,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { MIGRATION_LOCK_KEY, withMigrationLock } from './migration-lock.js';
 
-const LOCK_DB = 'taskoid_migration_lock_itest';
-const RACE_DB = 'taskoid_migration_race_itest';
-const baseDatabaseUrl = process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
-const databaseUrl = (database: string): string => {
-  const url = new URL(baseDatabaseUrl);
-  url.pathname = `/${database}`;
-  return url.toString();
-};
+import { testDatabase } from '../../../scripts/test-database.js';
+
+const lockDb = testDatabase('taskoid_migration_lock_itest');
+const raceDb = testDatabase('taskoid_migration_race_itest');
 const tsxBin = join(process.cwd(), 'node_modules/.bin/tsx');
 
-const withAdmin = async (run: (admin: pg.Client) => Promise<void>): Promise<void> => {
-  const admin = new pg.Client({ connectionString: baseDatabaseUrl });
-  await admin.connect();
-  try {
-    await run(admin);
-  } finally {
-    await admin.end();
-  }
-};
-
-const dropDatabase = (database: string) => withAdmin(async (admin) => {
-  await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
-});
-
-const recreateDatabase = (database: string) => withAdmin(async (admin) => {
-  await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
-  await admin.query(`CREATE DATABASE ${database}`);
-});
-
-const connect = async (database: string): Promise<pg.Client> => {
-  const client = new pg.Client({ connectionString: databaseUrl(database) });
+const connect = async (url: string): Promise<pg.Client> => {
+  const client = new pg.Client({ connectionString: url });
   await client.connect();
   return client;
 };
@@ -50,7 +27,7 @@ const tryLock = async (client: pg.Client): Promise<boolean> => {
 const runMigrate = (): Promise<{ code: number | null; output: string }> =>
   new Promise((resolve) => {
     const child = spawn(tsxBin, ['server/adapters/db/migrate.ts'], {
-      env: { ...process.env, DB_DRIVER: 'node-postgres', DATABASE_URL: databaseUrl(RACE_DB) },
+      env: { ...process.env, DB_DRIVER: 'node-postgres', DATABASE_URL: raceDb.url },
     });
     let output = '';
     child.stdout.on('data', (chunk: Buffer) => { output += chunk.toString(); });
@@ -59,20 +36,21 @@ const runMigrate = (): Promise<{ code: number | null; output: string }> =>
   });
 
 describe('migration advisory lock against PostgreSQL', () => {
-  let holder: pg.Client;
-  let observer: pg.Client;
+  const holder = new pg.Client({ connectionString: lockDb.url });
+  const observer = new pg.Client({ connectionString: lockDb.url });
 
   beforeAll(async () => {
-    await recreateDatabase(LOCK_DB);
-    holder = await connect(LOCK_DB);
-    observer = await connect(LOCK_DB);
+    await lockDb.create();
+    await holder.connect();
+    await observer.connect();
   });
 
   afterAll(async () => {
-    await holder.end();
-    await observer.end();
-    await dropDatabase(LOCK_DB);
-    await dropDatabase(RACE_DB);
+    try {
+      await Promise.all([holder.end(), observer.end()]);
+    } finally {
+      await Promise.all([lockDb.drop(), raceDb.drop()]);
+    }
   });
 
   it('holds the lock while migrating and releases it after success', async () => {
@@ -104,10 +82,10 @@ describe('migration advisory lock against PostgreSQL', () => {
   });
 
   it('applies every migration once when two migrate processes start together on an empty database', async () => {
-    await recreateDatabase(RACE_DB);
+    await raceDb.create();
     const results = await Promise.all([runMigrate(), runMigrate()]);
     for (const { code, output } of results) expect(code, output).toBe(0);
-    const client = await connect(RACE_DB);
+    const client = await connect(raceDb.url);
     try {
       const { rows } = await client.query<{ total: string; distinct_hashes: string }>(
         'SELECT count(*) AS total, count(DISTINCT hash) AS distinct_hashes FROM drizzle.__drizzle_migrations',

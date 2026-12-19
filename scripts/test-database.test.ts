@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { globSync, readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
@@ -193,5 +194,53 @@ describe('helpers', () => {
   it('treats only a missing process as dead', () => {
     expect(isProcessAlive(process.pid)).toBe(true);
     expect(isProcessAlive(2 ** 22 + 1)).toBe(false);
+  });
+});
+
+const STATIC_DATABASE_NAME = [
+  /\b(?:CREATE|DROP) DATABASE (?:IF EXISTS )?(?!IF EXISTS)"?[a-z_]\w*/gi,
+  /(?<!\b(?:testDatabase|startSeededServer)\(\s*)(['"`])\/?taskoid_\w*\1/g,
+  /\btestDatabase\([^)]*\boverride\s*:/g,
+];
+
+const staticDatabaseNames = (source: string): string[] => {
+  const constants = new Set([...source.matchAll(/\bconst (\w+)\s*=\s*(?:(['"])[^'"`\n]*\2|`[^`$\n]*`)/g)].map((match) => match[1]));
+  const interpolated = [...source.matchAll(/\b(?:CREATE|DROP) DATABASE (?:IF EXISTS )?"?\$\{(\w+)\}/g)]
+    .filter((match) => constants.has(match[1]))
+    .map((match) => match[0]);
+  return [...STATIC_DATABASE_NAME.flatMap((pattern) => [...source.matchAll(pattern)].map((match) => match[0])), ...interpolated];
+};
+
+describe('integration test databases', () => {
+  it('accepts per-run names and flags every fixed one', () => {
+    expect(staticDatabaseNames([
+      "const itest = testDatabase('taskoid_jobs_itest');",
+      "const other = testDatabase(\n  'taskoid_other_itest',\n);",
+      "server = await startSeededServer('taskoid_cli_goldens', { AUTH_RATE_LIMIT: 'off' });",
+      "const database = `taskoid_mcp_itest_${randomUUID().replaceAll('-', '')}`;",
+      'await admin.query(`CREATE DATABASE ${database}`);',
+      'await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);',
+      "const link = (override: Partial<Target> = {}) => link({ ...override });",
+    ].join('\n'))).toEqual([]);
+
+    expect(staticDatabaseNames("await admin.query('CREATE DATABASE taskoid_epics_itest');")).toEqual(['CREATE DATABASE taskoid_epics_itest']);
+    expect(staticDatabaseNames("await admin.query('DROP DATABASE IF EXISTS fixed WITH (FORCE)');")).toEqual(['DROP DATABASE IF EXISTS fixed']);
+    expect(staticDatabaseNames("url.pathname = '/taskoid_workspace_itest';")).toEqual(["'/taskoid_workspace_itest'"]);
+    expect(staticDatabaseNames("const LOCK_DB = 'migration_lock';\nawait admin.query(`CREATE DATABASE ${LOCK_DB}`);"))
+      .toEqual(['CREATE DATABASE ${LOCK_DB}']);
+    expect(staticDatabaseNames('const name = `fixed`;\nawait admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);'))
+      .toEqual(['DROP DATABASE IF EXISTS ${name}']);
+    expect(staticDatabaseNames("server = await startSeededServerOn('taskoid_fixed');")).toEqual(["'taskoid_fixed'"]);
+    expect(staticDatabaseNames("const itest = testDatabase('taskoid_seed_itest', { override: process.env['NAME'] });"))
+      .toEqual(["testDatabase('taskoid_seed_itest', { override:"]);
+  });
+
+  it('gives every Postgres integration test a database of its own per run', () => {
+    const files = globSync('server/**/*.integration.test.ts');
+    expect(files.length).toBeGreaterThan(30);
+    const offenders = Object.fromEntries(files
+      .map((file) => [file, staticDatabaseNames(readFileSync(file, 'utf8'))] as const)
+      .filter(([, names]) => names.length > 0));
+    expect(offenders).toEqual({});
   });
 });
