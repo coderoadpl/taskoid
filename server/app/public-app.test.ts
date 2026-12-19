@@ -38,6 +38,11 @@ const depsWith = (findBySlug: AppDeps['tenants']['findBySlug']): AppDeps => ({
   catalog: { findLabel: async () => null, listLabels: async () => [], labelNameExists: async () => false, recordReceipt: async (_tenantId, _revision, _resultingIds, _request, response) => ({ ok: true, value: { response, replayed: false } }), findProject: async () => null, listProjects: async () => [], findChild: async () => null, listChildren: async () => [], replay: async () => ({ ok: true, value: null }), snapshot: async () => catalogSnapshotSchema.parse({ revision: 0, projects: [], statuses: [], sections: [] }), statusReferences: async () => 0, apply: async (plan) => ({ ok: true, value: { response: plan.response, replayed: false } }) },
   workspaces: { applyHumanActor: async (plan) => ({ ok: true, value: plan.result }), find: async () => null, findActor: async (tenantId, userId) => ({ id: '018f1234-5678-7000-8000-000000000001', tenantId, userId, displayName: userId, kind: 'human', agentKind: null, hostLabel: null, color: 'gray', disabledAt: null }), findInbox: async () => null, applyUpdate: async (plan) => ({ ok: true, value: { response: plan.response, replayed: false } }), applyProvision: async (plan) => ({ ok: true, value: { response: plan.response, replayed: false } }) },
   authPort: { getAuthenticatedUser: async () => null },
+  apiTokens: {
+    findPrincipal: async () => null, listForUser: async () => [], findForUser: async () => null, countExistingProjects: async () => 0,
+    insert: async () => { throw new Error('Not used'); }, rotate: async () => { throw new Error('Not used'); }, revoke: async () => null, touch: async () => {},
+  },
+  apiTokenSettings: null,
   email: { sendMail: async () => {} },
   googleEnabled: false,
   signIn: { policy: 'open', together: false },

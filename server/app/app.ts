@@ -8,6 +8,8 @@ import { registerTaskRelationRoutes } from './task-relation-routes.js';
 import { registerProjectRoutes } from './project-routes.js';
 import { registerLiveRoutes } from './live-routes.js';
 import { registerWorkLogRoutes } from './work-log-routes.js';
+import { registerApiTokenRoutes } from './api-token-routes.js';
+import { apiTokenRouteGate, apiTokenScopeGate } from './api-token-auth.js';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
@@ -35,6 +37,7 @@ import {
   domainCheckInputSchema,
   domainRemoveInputSchema,
   err,
+  forbidden,
   internal,
   notFound,
   ok,
@@ -179,6 +182,8 @@ export const buildApp = (deps: AppDeps) => {
 
   registerMcpRoute(app, deps);
 
+  if (!tailscaleOwner) app.use('/api/*', apiTokenRouteGate());
+
   if (auth && !tailscaleOwner) app.on(['GET', 'POST'], BETTER_AUTH_API_PATH_PATTERN, (c) => auth.handler(c.req.raw));
 
   // Unauthenticated client config (which optional auth methods are wired), read
@@ -225,6 +230,7 @@ export const buildApp = (deps: AppDeps) => {
   if (!tailscaleOwner) app.get(API_PATHS.tenants, async (c) => {
     const user = await deps.authPort.getAuthenticatedUser(c.req.raw.headers);
     if (!user) return respond(c.req, err(unauthorized()));
+    if (user.apiToken) return respond(c.req, err(forbidden('This route does not accept API tokens')));
     const ctx = await tenantCreationContext(user, deps.tenantCreationMode, deps);
     const result = await listMyTenants(ctx, deps);
     return respond(c.req, result.ok ? ok(result.value) : result);
@@ -233,6 +239,7 @@ export const buildApp = (deps: AppDeps) => {
   if (!tailscaleOwner) app.post(API_PATHS.tenants, async (c) => {
     const user = await deps.authPort.getAuthenticatedUser(c.req.raw.headers);
     if (!user) return respond(c.req, err(unauthorized()));
+    if (user.apiToken) return respond(c.req, err(forbidden('This route does not accept API tokens')));
     const body: unknown = await c.req.json().catch(() => null);
     const parsed = tenantCreateInputSchema.safeParse(body);
     if (!parsed.success) {
@@ -264,6 +271,9 @@ export const buildApp = (deps: AppDeps) => {
     c.set('sessionId', user?.sessionId ?? null);
     await next();
   });
+
+  if (!tailscaleOwner) app.use('/api/*', apiTokenScopeGate());
+  if (!tailscaleOwner) registerApiTokenRoutes(app, deps);
 
   registerProjectRoutes(app, deps);
   registerLabelRoutes(app, deps);

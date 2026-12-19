@@ -232,6 +232,13 @@
       "when": 1797647369882,
       "tag": "0032_account_provider_subject_unique",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797658368836,
+      "tag": "0033_api_tokens",
+      "breakpoints": true
     }
   ]
 }

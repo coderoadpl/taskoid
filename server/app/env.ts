@@ -5,6 +5,7 @@ import {
   DEV_ONLY_SECRET,
   missingTogetherOidcKeys,
   parseTogetherOidcBlock,
+  parseTokenPeppers,
   serverEnvSchema,
   togetherOidcBlockState,
   type ServerEnvParsed,
@@ -110,6 +111,9 @@ export const readTogetherSettings = (env: Env) => {
 // harnesses (neither set) are never subject to these rules.
 const envSchema = serverEnvSchema.superRefine((data, ctx) => {
   refineUpstreamSignIn(data, ctx);
+  if (data.TOKEN_PEPPERS !== undefined && parseTokenPeppers(data.TOKEN_PEPPERS) === null) {
+    ctx.addIssue({ code: 'custom', path: ['TOKEN_PEPPERS'], message: 'TOKEN_PEPPERS must be unique comma-separated <version>:<secret of 32+ characters> entries' });
+  }
   if (data.TASKOID_AUTH_MODE === 'tailscale-single-owner') {
     const settings = tailscaleSettings.safeParse(data);
     if (!settings.success) for (const { path, message } of settings.error.issues) ctx.addIssue({ code: 'custom', path: [...path], message });
