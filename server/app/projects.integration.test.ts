@@ -15,10 +15,11 @@ import { buildApp } from './app.js';
 import { createDeps, type AppDeps } from './composition.js';
 import { parseEnv } from './env.js';
 
-const base = process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
-const url = new URL(base); url.pathname = '/taskoid_catalog_itest';
-const admin = new pg.Client({ connectionString: base });
-const pool = new pg.Pool({ connectionString: url.toString() });
+import { testDatabase } from '../../scripts/test-database.js';
+
+const itest = testDatabase('taskoid_catalog_itest');
+const url = new URL(itest.url);
+const pool = itest.guard(new pg.Pool({ connectionString: url.toString() }));
 let app: ReturnType<typeof buildApp>;
 let headers: Record<string, string>;
 let tenantId: string;
@@ -48,9 +49,7 @@ const section = async (projectId: string, name: string) => {
   return parsed.data;
 };
 beforeAll(async () => {
-  await admin.connect();
-  await admin.query('DROP DATABASE IF EXISTS taskoid_catalog_itest WITH (FORCE)');
-  await admin.query('CREATE DATABASE taskoid_catalog_itest');
+  await itest.create();
   const db = drizzle(pool, { schema, logger: { logQuery: (query, params) => { queries.push({ query, params }); } } });
   const folder = mkdtempSync(join(tmpdir(), 'taskoid-catalog-migrations-'));
   try {
@@ -77,7 +76,13 @@ beforeAll(async () => {
   if (!workspace) throw new Error('No workspace');
   headers = { authorization: 'Bearer ' + account.token, 'x-tenant': workspace.slug, 'content-type': 'application/json' };
 }, 30_000);
-afterAll(async () => { await pool.end(); await admin.query('DROP DATABASE IF EXISTS taskoid_catalog_itest'); await admin.end(); });
+afterAll(async () => {
+  try {
+    await pool.end();
+  } finally {
+    await itest.drop();
+  }
+});
 
 describe('project catalog atomic persistence', () => {
   it('provisions Inbox defaults and creates six audited statuses with a replayable project', async () => {
