@@ -1,4 +1,4 @@
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 import {
   pgTable,
   text,
@@ -70,6 +70,9 @@ export const account = pgTable(
       table.providerId,
       table.accountId,
     ),
+    uniqueIndex("account_together_user_uidx")
+      .on(table.providerId, table.userId)
+      .where(sql`${table.providerId} = 'together'`),
   ],
 );
 
