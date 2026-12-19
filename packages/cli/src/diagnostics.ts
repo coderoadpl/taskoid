@@ -247,7 +247,7 @@ interface DoctorCheck {
   httpStatus: number | null;
 }
 
-export type TokenExpiry = { kind: 'expires'; at: string } | { kind: 'not_applicable'; reason: string };
+export type TokenExpiry = { kind: 'expires'; at: string } | { kind: 'renewing'; at: string } | { kind: 'not_applicable'; reason: string };
 
 export interface DoctorInput extends DiagnosticsInput {
   originSource: string;
@@ -303,6 +303,7 @@ const authCheck = async (input: DoctorInput, timeoutMs: number): Promise<DoctorC
 
 const tokenExpiryCheck = (expiry: TokenExpiry, now: Date): DoctorCheck => {
   if (expiry.kind === 'not_applicable') return check('token-expiry', 'not_applicable', expiry.reason);
+  if (expiry.kind === 'renewing') return check('token-expiry', 'pass', `the OAuth access token is valid until ${expiry.at} and renews automatically`);
   const daysLeft = Math.ceil((Date.parse(expiry.at) - now.getTime()) / DAY_MS);
   if (daysLeft <= 0) return check('token-expiry', 'fail', `the token expired on ${expiry.at}`, 'mint a new token and sign in again', 'unauthorized');
   const threshold = TOKEN_EXPIRY_WARNING_DAYS.find((days) => daysLeft <= days);
