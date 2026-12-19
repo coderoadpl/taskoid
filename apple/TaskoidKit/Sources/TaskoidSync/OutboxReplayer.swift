@@ -151,7 +151,7 @@ struct OutboxReplayer: Sendable {
 
     private static func retryable(_ error: SyncError) -> Bool {
         switch error {
-        case .network, .httpDenial(status: 401), .invalidResponse: true
+        case .network, .httpDenial(status: 401), .invalidResponse, .signInRequired: true
         case .problem(let problem): SyncCodes.retryable.contains(problem.code)
         default: false
         }
@@ -163,6 +163,7 @@ struct OutboxReplayer: Sendable {
         case .problem(let problem): problem.code
         case .invalidCommand: "validation"
         case .httpDenial(status: 401): "unauthorized"
+        case .signInRequired: "auth_required"
         case .httpDenial(status: 403): "forbidden"
         case .network: "network"
         default: "internal"

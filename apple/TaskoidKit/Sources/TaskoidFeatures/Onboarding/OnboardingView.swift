@@ -1,8 +1,10 @@
+import AuthenticationServices
 import SwiftUI
 
 public struct OnboardingView: View {
     private let workspace: MacWorkspaceModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @Environment(\.openURL) private var openURL
     @State private var verifyID: UUID?
 
@@ -52,8 +54,12 @@ public struct OnboardingView: View {
             HStack {
                 Button("Cancel", role: .cancel) { dismiss() }
                 Spacer()
-                if model.phase == .checking { ProgressView().controlSize(.small).accessibilityLabel("Checking connection") }
-                if case .verified = model.phase {
+                if model.phase == .checking || model.phase == .signingIn {
+                    ProgressView().controlSize(.small).accessibilityLabel("Checking connection")
+                }
+                if case .signInAvailable = model.phase {
+                    Button("Sign in with Taskoid", action: signIn).keyboardShortcut(.defaultAction)
+                } else if case .verified = model.phase {
                     Button("Use this workspace") {
                         Task {
                             await workspace.pinWorkspace()
@@ -78,6 +84,22 @@ public struct OnboardingView: View {
         .accessibilityIdentifier("workspace-onboarding")
         .task(id: verifyID) {
             if verifyID != nil { await model.verify() }
+        }
+    }
+
+    private func signIn() {
+        let session = webAuthenticationSession
+        Task {
+            await workspace.onboarding.signIn { url in
+                do {
+                    return try await session.authenticate(
+                        using: url, callback: .customScheme(OnboardingModel.oauthCallbackScheme),
+                        preferredBrowserSession: .shared, additionalHeaderFields: [:]
+                    )
+                } catch ASWebAuthenticationSessionError.canceledLogin {
+                    throw CancellationError()
+                }
+            }
         }
     }
 
