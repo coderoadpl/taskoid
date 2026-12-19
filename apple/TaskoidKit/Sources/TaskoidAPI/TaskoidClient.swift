@@ -107,9 +107,12 @@ package struct TaskoidClient: Sendable {
     private let host: String
     private let source: TaskoidSource
     private let transport: URLSessionTransport
+    private let authorizer: (any TaskoidBearerAuthorizer)?
 
-    package init(serverURL: URL, workspaceSlug: String?, sessionID: UUID, host: String, session: URLSession, source: TaskoidSource = .platformDefault) {
+    package init(serverURL: URL, workspaceSlug: String?, sessionID: UUID, host: String, session: URLSession,
+                 source: TaskoidSource = .platformDefault, authorizer: (any TaskoidBearerAuthorizer)? = nil) {
         self.serverURL = serverURL
+        self.authorizer = authorizer
         self.workspaceSlug = workspaceSlug
         self.sessionID = sessionID
         self.host = host
@@ -122,7 +125,8 @@ package struct TaskoidClient: Sendable {
     ) async throws -> TaskoidResponse<Envelope.Payload> {
         let metadata = ResponseMetadataCapture()
         let middleware = TaskoidMiddleware(workspaceSlug: workspaceSlug, sessionID: sessionID, host: host, source: source, write: write, ifMatch: ifMatch, metadata: metadata)
-        let client = Client(serverURL: serverURL, configuration: .init(dateTranscoder: DateTranscoding()), transport: transport, middlewares: [middleware])
+        let middlewares: [any ClientMiddleware] = [middleware] + (authorizer.map { [BearerMiddleware(authorizer: $0)] } ?? [])
+        let client = Client(serverURL: serverURL, configuration: .init(dateTranscoder: DateTranscoding()), transport: transport, middlewares: middlewares)
         do {
             let response = try await operation(client)
             guard response.ok else { throw TaskoidProtocolError.invalidSuccessEnvelope }

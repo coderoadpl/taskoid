@@ -62,14 +62,14 @@ const splitList = (values: readonly string[] | undefined): string[] => (values ?
 export const tokenCreateOptionsSchema = z.object({
   name: z.string(),
   scope: z.array(z.string()).optional(),
-  project: z.string().optional(),
+  project: z.array(z.string()).optional(),
   expiresInDays: z.string().optional(),
   agentKind: z.string().optional(),
   agentHost: z.string().optional(),
 });
 export type TokenCreateOptions = z.output<typeof tokenCreateOptionsSchema>;
 
-export const tokenProjectRefs = (options: TokenCreateOptions): string[] => splitList(options.project === undefined ? [] : [options.project]);
+export const tokenProjectRefs = (options: TokenCreateOptions): string[] => splitList(options.project);
 
 export const tokenCreateInput = (options: TokenCreateOptions, projectIds: readonly string[]): Result<ApiTokenCreateInput, AppError> => {
   const expires = optionalNumber(options.expiresInDays);

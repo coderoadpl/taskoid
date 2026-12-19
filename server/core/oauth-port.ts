@@ -26,6 +26,11 @@ export interface OAuthGrantRecord {
   revokedAt: Date | null;
 }
 
+export interface OAuthGrantView extends OAuthGrantRecord {
+  client: { clientId: string; name: string };
+  lastUsedAt: Date | null;
+}
+
 export interface OAuthSecretRecord {
   id: string;
   grant: OAuthGrantRecord;
@@ -83,6 +88,9 @@ export interface OAuthRepository {
   issueTokens(pair: OAuthTokenPair): Promise<boolean>;
   revokeGrant(grantId: string, now: Date, reason: string): Promise<void>;
   revokeAccessToken(id: string, now: Date): Promise<void>;
+  listGrantsForUser(tenantId: string, userId: string): Promise<OAuthGrantView[]>;
+  findGrantForUser(tenantId: string, userId: string, grantId: string): Promise<OAuthGrantView | null>;
+  revokeGrantAccessTokens(grantId: string, now: Date): Promise<void>;
 }
 
 export interface OAuthCrypto {

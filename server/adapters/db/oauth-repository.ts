@@ -1,7 +1,7 @@
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, max, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { actorSchema, apiTokenScopeSchema } from '@taskoid/domain';
-import { OAUTH_RESOURCES, type NewOAuthSecret, type OAuthGrantRecord, type OAuthRepository } from '#core/oauth-port.js';
+import { OAUTH_RESOURCES, type NewOAuthSecret, type OAuthGrantRecord, type OAuthGrantView, type OAuthRepository } from '#core/oauth-port.js';
 import type { Db } from './client.js';
 import { actors, oauthAccessTokens, oauthAuthorizationCodes, oauthClients, oauthGrants, oauthRefreshTokens, user } from './schema.js';
 
@@ -19,6 +19,22 @@ const toGrant = (row: typeof oauthGrants.$inferSelect): OAuthGrantRecord => ({
   createdAt: row.createdAt,
   revokedAt: row.revokedAt,
 });
+
+const grantViews = (db: Db, tenantId: string, userId: string, grantId?: string): Promise<OAuthGrantView[]> => {
+  const lastIssued = db.select({ grantId: oauthAccessTokens.grantId, at: max(oauthAccessTokens.createdAt).as('last_issued_at') })
+    .from(oauthAccessTokens).groupBy(oauthAccessTokens.grantId).as('last_issued');
+  return db.select({ grant: oauthGrants, clientId: oauthClients.clientId, clientName: oauthClients.name, lastUsedAt: lastIssued.at })
+    .from(oauthGrants)
+    .innerJoin(oauthClients, eq(oauthClients.id, oauthGrants.clientId))
+    .leftJoin(lastIssued, eq(lastIssued.grantId, oauthGrants.id))
+    .where(and(eq(oauthGrants.tenantId, tenantId), eq(oauthGrants.userId, userId), grantId === undefined ? undefined : eq(oauthGrants.id, grantId)))
+    .orderBy(desc(oauthGrants.createdAt), desc(oauthGrants.id))
+    .then((rows) => rows.map((row) => ({
+      ...toGrant(row.grant),
+      client: { clientId: row.clientId, name: row.clientName },
+      lastUsedAt: row.lastUsedAt,
+    })));
+};
 
 const secretOf = (row: { id: string; selector: string; secretDigest: string; pepperVersion: number; createdAt: Date; expiresAt: Date }) => ({
   id: row.id, selector: row.selector, secretDigest: row.secretDigest, pepperVersion: row.pepperVersion, createdAt: row.createdAt, expiresAt: row.expiresAt,
@@ -113,5 +129,11 @@ export const createOAuthRepository = (db: Db): OAuthRepository => ({
   revokeAccessToken: async (id, now) => {
     await db.update(oauthAccessTokens).set({ revokedAt: now })
       .where(and(eq(oauthAccessTokens.id, id), isNull(oauthAccessTokens.revokedAt)));
+  },
+  listGrantsForUser: (tenantId, userId) => grantViews(db, tenantId, userId),
+  findGrantForUser: async (tenantId, userId, grantId) => (await grantViews(db, tenantId, userId, grantId))[0] ?? null,
+  revokeGrantAccessTokens: async (grantId, now) => {
+    await db.update(oauthAccessTokens).set({ revokedAt: now })
+      .where(and(eq(oauthAccessTokens.grantId, grantId), isNull(oauthAccessTokens.revokedAt)));
   },
 });

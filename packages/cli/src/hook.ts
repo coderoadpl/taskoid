@@ -314,6 +314,7 @@ const flushWith = (outbox: HookOutbox, config: CliConfig, target: FlushTarget, d
     const profile = config.profiles[entry.origin] ?? { token: null, tenant: null };
     const native = profile.authMode === 'tailscale-single-owner';
     const tenant = entry.workspace ?? profile.tenant;
+    const bearer = profile.token ?? profile.oauth?.accessToken ?? null;
     const api = createApiClient({
       baseUrl: entry.origin,
       ...(deps.fetchImpl === undefined ? {} : { fetchImpl: deps.fetchImpl }),
@@ -322,7 +323,7 @@ const flushWith = (outbox: HookOutbox, config: CliConfig, target: FlushTarget, d
       } } : {}),
       headers: () => ({
         'Taskoid-Source': 'hook', ...(native ? {} : { 'Taskoid-Host': host }),
-        ...(!native && profile.token !== null ? { authorization: `Bearer ${profile.token}` } : {}),
+        ...(!native && bearer !== null ? { authorization: `Bearer ${bearer}` } : {}),
         ...(tenant === null ? {} : { [TENANT_HEADER]: tenant }),
       }),
     });
@@ -331,7 +332,7 @@ const flushWith = (outbox: HookOutbox, config: CliConfig, target: FlushTarget, d
   };
   const fingerprintFor = (origin: string): string => {
     const profile = config.profiles[origin];
-    return hookDigest([origin, profile?.authMode ?? '', profile?.token ?? ''].join('|'));
+    return hookDigest([origin, profile?.authMode ?? '', profile?.token ?? profile?.oauth?.accessToken ?? ''].join('|'));
   };
   return flushHookOutbox({
     outbox, clientFor, fingerprintFor, deadline: target.deadline, monotonic: deps.monotonic ?? (() => performance.now()), now: deps.now, signal: target.signal,

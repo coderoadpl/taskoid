@@ -8,6 +8,7 @@ import { actions } from '../../api.js';
 import { PageColumn } from '../../components/layout/PageColumn.js';
 import { ThemeSwitcher } from '../../components/ui/ThemeSwitcher.js';
 import { BuildInfoSection } from './BuildInfoSection.js';
+import { ConnectedAppsSection } from './ConnectedAppsSection.js';
 import { CreateTenantForm } from './CreateTenantForm.js';
 import { PasskeySection } from './PasskeySection.js';
 import { PasswordSection } from './PasswordSection.js';
@@ -106,6 +107,7 @@ export const SettingsPage = () => {
       <TwoFactorSection />
       <PasskeySection />
       {tenant ? <TokensSection /> : null}
+      <ConnectedAppsSection />
       <BuildInfoSection />
     </PageColumn>
   );

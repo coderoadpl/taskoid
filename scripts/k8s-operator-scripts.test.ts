@@ -619,7 +619,20 @@ describe('restore drill steps', () => {
 
   it('boots the release with a throwaway auth secret and waits for readiness', () => {
     const seen = join(box.root, 'node.env');
-    stub('node', `if [ "$1" = -e ]; then exit "\${STUB_READY_STATUS:-0}"; fi\nprintf '%s %s\\n' "\${#BETTER_AUTH_SECRET}" "$1" >"${seen}"\nexec "${realSleep}" 30`);
+    stub('node', [
+      'if [ "$1" = -e ]; then',
+      '  waited=0',
+      `  until [ -e "${seen}" ]; do`,
+      '    [ "$waited" -lt 60 ] || exit 1',
+      '    waited=$((waited + 1))',
+      `    "${realSleep}" 0.05`,
+      '  done',
+      '  exit "${STUB_READY_STATUS:-0}"',
+      'fi',
+      `printf '%s %s\\n' "\${#BETTER_AUTH_SECRET}" "$1" >"${seen}.tmp"`,
+      `mv "${seen}.tmp" "${seen}"`,
+      `exec "${realSleep}" 30`,
+    ].join('\n'));
     const ready = run(drillScript('app-check.sh'), [], { PORT: '29417' });
     expect(ready.status, ready.stderr).toBe(0);
     expect(ready.stdout).toContain('reported ready');

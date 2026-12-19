@@ -586,10 +586,32 @@ describe('migrateTodoistJson', () => {
     }
     expect(report.counts).toMatchObject({ convert: 1, invalid: 2, written: 1 });
     expect(report.items).toEqual([
-      expect.objectContaining({ status: 'invalid', write: 'skipped', source: brokenLink, error: expect.objectContaining({ message: '.claude/todoist.json is not a regular file' }) }),
+      expect.objectContaining({ status: 'invalid', write: 'skipped', source: brokenLink, target: join(blockedDir, '.taskoid.json'), error: expect.objectContaining({ message: '.claude/todoist.json is not a regular file' }) }),
       expect.objectContaining({ status: 'convert', write: 'written', target: join(valid, '.taskoid.json') }),
       expect.objectContaining({ status: 'invalid', write: 'skipped', source: blockedDir, target: blockedDir, error: expect.objectContaining({ message: 'Directory is not readable' }) }),
     ]);
     expect(existsSync(join(valid, '.taskoid.json'))).toBe(true);
+  });
+
+  it.skipIf(process.geteuid?.() === 0)('refuses a readable todoist.json inside an execute-only repository directory without guessing its target', () => {
+    const blockedRepo = join(root, 'blocked-repo');
+    initRepo(blockedRepo, 'git@github.com:acme/blocked.git');
+    const source = todoist(blockedRepo, { projectId: 'a' });
+
+    chmodSync(blockedRepo, 0o311);
+    let report: ReturnType<typeof migrateTodoistJson>;
+    try {
+      report = migrateTodoistJson([source], { ...options, projectMap, write: true });
+    } finally {
+      chmodSync(blockedRepo, 0o755);
+    }
+    expect(report.counts).toMatchObject({ convert: 0, invalid: 1, written: 0 });
+    expect(report.items).toEqual([
+      expect.objectContaining({
+        status: 'invalid', write: 'skipped', source, target: join(blockedRepo, '.taskoid.json'),
+        error: expect.objectContaining({ message: 'Directory is not readable; no .taskoid.json target is safe' }),
+      }),
+    ]);
+    expect(existsSync(join(blockedRepo, '.taskoid.json'))).toBe(false);
   });
 });

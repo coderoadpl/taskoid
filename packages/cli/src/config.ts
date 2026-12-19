@@ -13,6 +13,8 @@ import { z } from 'zod';
 
 import { DEFAULT_DEV_PORT } from '@taskoid/contract';
 
+import { oauthCredentialsSchema } from './oauth-credentials.js';
+
 export const DEFAULT_DEV_API_URL = `http://localhost:${String(DEFAULT_DEV_PORT)}`;
 
 export const cliAuthModeSchema = z.enum(['better-auth', 'tailscale-single-owner']);
@@ -22,6 +24,7 @@ const profileSchema = z
     token: z.string().nullable(),
     tenant: z.string().nullable(),
     authMode: cliAuthModeSchema.optional(),
+    oauth: oauthCredentialsSchema.nullable().optional(),
   })
   .strict();
 
@@ -88,7 +91,7 @@ export const apiOrigin = (apiUrl: string): string => new URL(apiUrl).origin;
 
 const atomicWriteConfig = (config: CliConfig): void => {
   const configDir = dirname(configFile);
-  mkdirSync(configDir, { recursive: true });
+  mkdirSync(configDir, { recursive: true, mode: 0o700 });
   const tempFile = join(configDir, `.config.json.${String(process.pid)}.${randomUUID()}.tmp`);
   try {
     writeFileSync(tempFile, `${JSON.stringify(config, null, 2)}\n`, {

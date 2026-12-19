@@ -236,7 +236,7 @@ struct DeepLinkRouterTests {
         let suite = "taskoid-deeplink-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let workspace = try makeWorkspace(fixture, defaults: defaults)
+        let workspace = try await makeWorkspace(fixture, defaults: defaults)
         let tasks = try #require(workspace.tasks)
         var snapshot = try WorkspaceFixture.snapshot()
         snapshot.snapshot.tasks[0].ref = "INB-7"
