@@ -5,7 +5,7 @@ description: Keep Taskoid in step with agent work on any fleet host. Load when a
 
 # taskoid-sync
 
-Template for the fleet skill that replaces `todoist-sync`. Copy it into the fleet skills directory and adjust the host table; the commands are the `taskoid` CLI shipped with this repository. The CLI is the only agent interface today: `/llms.txt` on the server lists what is live, and an MCP server is planned, not served.
+Template for the fleet skill that replaces `todoist-sync`. Copy it into the fleet skills directory and adjust the host table; the commands are the `taskoid` CLI shipped with this repository. The CLI and the MCP server (remote Streamable HTTP and local stdio, see [MCP](#mcp)) are the agent interfaces; `/llms.txt` on the server lists what this instance serves.
 
 ## Reaching the server from every host
 
@@ -26,6 +26,25 @@ Once per host:
 3. `taskoid --origin <url> --workspace <slug> t3 map-host <host-label> <t3-environment>` so WorkLogs of this host open their T3 Code thread.
 
 Writes over Tailscale carry an attribution: set `TASKOID_ACTOR=<agent-kind>` and `TASKOID_SESSION=<session-id>` for the session (or pass `--actor` and `--session`). Without both, a write fails with validation (exit 2) before anything is sent. The host label comes from the machine's hostname and must match the agent registered for it; a tagged node writes only as the agent registered for its tag, and a write from an unregistered `(agent kind, host)` pair is refused (exit 4). The session id is for the audit log only: never put a secret in it.
+
+### Instances with accounts
+
+An instance in the default `better-auth` mode has accounts; a person signs in with email and password, a passkey, a magic link or, when the server sets the `TOGETHER_OIDC_*` block, through Together OIDC ([ADR-0022](../../decisions/0022-together-oidc-upstream-sign-in.md)). The CLI signs in once per host and profile ([ADR-0014](../../decisions/0014-oauth-authorization-server-and-pats.md)):
+
+- `taskoid origin use <url>` registers the origin; without `--auth-mode` the profile uses `better-auth`.
+- `taskoid login` signs in through the browser with OAuth 2.1 and PKCE when the instance runs its OAuth server (`OAUTH_SERVER=on`); on a headless host or over SSH, `taskoid login --device` prints a short code to approve in a browser on another device. Without the OAuth server, `taskoid login --email <email> --password <password>` stores a session.
+- For an agent that should not hold a person's sign-in, mint a scoped personal access token: `taskoid token create --name <name> --scope <scope...> [--project <KEY>] [--expires-in-days <days>]` from a signed-in session, or `taskoid token create --self-issue --name <name> --scope <scope...> [--device] [--save]` from a one-shot OAuth sign-in with the `pat:issue` scope. The secret is printed once; `--save` also stores it as the profile's credential.
+- On the agent host, `taskoid login --token` reads that token from stdin (`--token-file <path>` or `--token-env <name>` read it from a file or an environment variable); never pass the token as an argument.
+- `taskoid token list`, `taskoid token rotate <id>` and `taskoid token revoke <id>` manage tokens from a signed-in session; a token cannot manage tokens.
+
+API tokens need `TOKEN_PEPPERS` on the server, and the OAuth server needs `OAUTH_SERVER=on`; neither runs in `tailscale-single-owner` mode. `T doctor` reports the sign-in and the token expiry.
+
+## MCP
+
+The MCP tools (`get_context`, `find_tasks`, `update_tasks`, `append_session_event`, …) call the same REST API as the CLI, under the same credential, scopes and audit attribution.
+
+- **Local stdio:** register `taskoid mcp` as the MCP server command. It uses the active profile's origin, workspace and credential (OAuth sign-in, token or session); pass `--origin <url>` and `--workspace <slug>` before `mcp` when the profile alone does not pin them. On a Tailscale profile it needs `TASKOID_ACTOR` and `TASKOID_SESSION` in its environment, as the CLI does.
+- **Remote Streamable HTTP:** `POST <origin>/mcp`. It accepts a session, a personal access token (`Authorization: Bearer taskoid_…`) or an OAuth access token issued for the MCP server; an MCP client discovers the authorization server from `<origin>/.well-known/oauth-protected-resource/mcp`, which a 401 names in its `WWW-Authenticate` header. A request that sends an `Origin` header must send this instance's own origin; on a Tailscale single-owner instance Tailscale Serve identifies the caller.
 
 ## Session lifecycle
 
