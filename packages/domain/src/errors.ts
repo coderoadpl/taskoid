@@ -5,6 +5,7 @@ export const ERROR_CODES = [
   'forbidden',
   'insufficient_scope',
   'proposal_required',
+  'sign_in_denied',
   'not_found',
   'workspace_not_found',
   'conflict',
@@ -17,6 +18,7 @@ export const ERROR_CODES = [
   'quota_exceeded',
   'rate_limited',
   'unavailable',
+  'sign_in_unavailable',
   'internal',
 ] as const;
 

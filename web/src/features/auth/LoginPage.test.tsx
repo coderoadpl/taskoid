@@ -127,7 +127,7 @@ describe('LoginPage', () => {
 
   it('shows the Google button only when the server reports it enabled (FR-26)', async () => {
     server.use(
-      http.get('*/api/config', () => HttpResponse.json({ ok: true, data: { googleEnabled: true } })),
+      http.get('*/api/config', () => HttpResponse.json({ ok: true, data: { googleEnabled: true, signIn: { policy: 'open', together: false } } })),
     );
 
     await renderLoginPage();

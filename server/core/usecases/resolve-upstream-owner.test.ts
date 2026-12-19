@@ -43,7 +43,7 @@ describe('resolveUpstreamOwner', () => {
 
   it('denies another issuer before any lookup', async () => {
     const { result, asked } = await denialOf({ ...owner, issuer: 'https://id.together.example/' }, {}, 'owner-fixture');
-    expect(result).toMatchObject({ ok: false, error: { code: 'forbidden', details: { reason: 'issuer' } } });
+    expect(result).toMatchObject({ ok: false, error: { code: 'sign_in_denied', details: { reason: 'issuer' } } });
     expect(asked).toEqual([]);
   });
 
@@ -51,7 +51,7 @@ describe('resolveUpstreamOwner', () => {
     'denies the subject %j before any lookup',
     async (subject) => {
       const { result, asked } = await denialOf({ ...owner, subject }, {}, 'owner-fixture');
-      expect(result).toMatchObject({ ok: false, error: { code: 'forbidden', details: { reason: 'subject' } } });
+      expect(result).toMatchObject({ ok: false, error: { code: 'sign_in_denied', details: { reason: 'subject' } } });
       expect(asked).toEqual([]);
     },
   );
@@ -73,7 +73,7 @@ describe('resolveUpstreamOwner', () => {
     ['a duplicated link to the owner', ['owner-fixture', 'owner-fixture']],
   ])('denies %s', async (_label, linked) => {
     const { result } = await denialOf(owner, {}, ...linked);
-    expect(result).toMatchObject({ ok: false, error: { code: 'forbidden', details: { reason: 'link' } } });
+    expect(result).toMatchObject({ ok: false, error: { code: 'sign_in_denied', details: { reason: 'link' } } });
   });
 
   it('accepts required claims that match exactly', async () => {
@@ -97,7 +97,7 @@ describe('resolveUpstreamOwner', () => {
       { requiredClaims: { workspace: 'acme' } },
       'owner-fixture',
     );
-    expect(result).toMatchObject({ ok: false, error: { code: 'forbidden', details: { reason: 'claim' } } });
+    expect(result).toMatchObject({ ok: false, error: { code: 'sign_in_denied', details: { reason: 'claim' } } });
     expect(asked).toEqual([]);
   });
 

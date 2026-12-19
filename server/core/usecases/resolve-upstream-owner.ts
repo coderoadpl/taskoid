@@ -17,7 +17,7 @@ export interface ResolveUpstreamOwnerDeps {
 type UpstreamDenialReason = 'issuer' | 'subject' | 'claim' | 'link';
 
 const denied = (reason: UpstreamDenialReason): Result<never, AppError> =>
-  err(appError('forbidden', 'Upstream identity is not the pinned owner', { reason }));
+  err(appError('sign_in_denied', 'Upstream identity is not the pinned owner', { reason }));
 
 export const resolveUpstreamOwner = async (
   identity: UpstreamIdentity,

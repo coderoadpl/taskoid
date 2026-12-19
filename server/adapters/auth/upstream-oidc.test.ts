@@ -47,7 +47,7 @@ const signIn = async ({ issuer, upstream }: Harness) => {
 const signInWith = (faults: MockIssuerFaults, settings: Partial<UpstreamOidcSettings> = {}) =>
   signIn(harness(settings, faults));
 
-const refusal = (code: 'unauthorized' | 'unavailable', reason: string) => ({
+const refusal = (code: 'unauthorized' | 'sign_in_unavailable', reason: string) => ({
   ok: false,
   error: { code, message: 'Upstream sign-in failed', details: { reason } },
 });
@@ -176,14 +176,14 @@ describe('SEC-01 — the discovery document must name the pinned issuer byte for
   ])('refuses %s', async (_label, discoveryIssuer) => {
     const h = harness({}, { discoveryIssuer });
 
-    expect(await h.upstream.begin()).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    expect(await h.upstream.begin()).toMatchObject({ ok: false, error: { code: 'sign_in_unavailable' } });
     expect(h.issuer.requests.authorization).toBe(0);
   });
 
   it('names the mismatch when only the spelling differs', async () => {
     const h = harness({}, { discoveryIssuer: `${ISSUER}/` });
 
-    expect(await h.upstream.begin()).toEqual(refusal('unavailable', 'issuer_mismatch'));
+    expect(await h.upstream.begin()).toEqual(refusal('sign_in_unavailable', 'issuer_mismatch'));
   });
 });
 
@@ -199,7 +199,7 @@ describe('SEC-02 — every endpoint is HTTPS, on the issuer origin and never red
   ])('refuses a discovery document whose %s is %s', async (name, value) => {
     const h = harness({}, { endpointOverrides: { [name]: value } });
 
-    expect(await h.upstream.begin()).toEqual(refusal('unavailable', 'endpoint_off_origin'));
+    expect(await h.upstream.begin()).toEqual(refusal('sign_in_unavailable', 'endpoint_off_origin'));
   });
 
   it.each([['token_endpoint'], ['jwks_uri'], ['authorization_endpoint']])(
@@ -207,14 +207,14 @@ describe('SEC-02 — every endpoint is HTTPS, on the issuer origin and never red
     async (name) => {
       const h = harness({}, { endpointOverrides: { [name]: 'not a url' } });
 
-      expect(await h.upstream.begin()).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+      expect(await h.upstream.begin()).toMatchObject({ ok: false, error: { code: 'sign_in_unavailable' } });
     },
   );
 
   it('refuses a plain-http issuer outright on a deployed instance, before any request', async () => {
     const h = harness({ issuer: 'http://id.together.example' });
 
-    expect(await h.upstream.begin()).toEqual(refusal('unavailable', 'oauth_http_request_forbidden'));
+    expect(await h.upstream.begin()).toEqual(refusal('sign_in_unavailable', 'oauth_http_request_forbidden'));
     expect(h.issuer.requests.discovery).toBe(0);
   });
 
@@ -227,14 +227,14 @@ describe('SEC-02 — every endpoint is HTTPS, on the issuer origin and never red
   it('does not follow a redirect on discovery', async () => {
     const h = harness({}, { discoveryRedirect: 'https://evil.example/.well-known/openid-configuration' });
 
-    expect(await h.upstream.begin()).toEqual(refusal('unavailable', 'redirect_refused'));
+    expect(await h.upstream.begin()).toEqual(refusal('sign_in_unavailable', 'redirect_refused'));
     expect(h.issuer.requests.discovery).toBe(1);
   });
 
   it('does not follow a same-origin redirect on discovery either', async () => {
     const h = harness({}, { discoveryRedirect: `${ISSUER}/elsewhere` });
 
-    expect(await h.upstream.begin()).toEqual(refusal('unavailable', 'redirect_refused'));
+    expect(await h.upstream.begin()).toEqual(refusal('sign_in_unavailable', 'redirect_refused'));
   });
 
   it('does not follow a redirect on the token endpoint', async () => {
@@ -245,27 +245,27 @@ describe('SEC-02 — every endpoint is HTTPS, on the issuer origin and never red
     h.issuer.faults = { tokenRedirect: 'https://evil.example/token' };
 
     expect(await h.upstream.complete(callback.searchParams, started.value.transaction)).toEqual(
-      refusal('unavailable', 'redirect_refused'),
+      refusal('sign_in_unavailable', 'redirect_refused'),
     );
     expect(h.issuer.tokenRequests).toHaveLength(0);
   });
 
   it('does not follow a redirect on the key set', async () => {
     expect(await signInWith({ jwksRedirect: 'https://evil.example/jwks' })).toEqual(
-      refusal('unavailable', 'redirect_refused'),
+      refusal('sign_in_unavailable', 'redirect_refused'),
     );
   });
 
   it('refuses a response larger than the size limit', async () => {
     const h = harness({}, { discoveryPaddingBytes: UPSTREAM_OIDC_POLICY.responseLimitBytes });
 
-    expect(await h.upstream.begin()).toEqual(refusal('unavailable', 'response_too_large'));
+    expect(await h.upstream.begin()).toEqual(refusal('sign_in_unavailable', 'response_too_large'));
   });
 
   it('gives up on an issuer that does not answer in time', async () => {
     const h = harness({ requestTimeoutMs: 20 }, { delayMs: 2_000 });
 
-    expect(await h.upstream.begin()).toEqual(refusal('unavailable', 'oauth_timeout'));
+    expect(await h.upstream.begin()).toEqual(refusal('sign_in_unavailable', 'oauth_timeout'));
   });
 
   it('pins a five second timeout and a bounded response', () => {
@@ -320,7 +320,7 @@ describe('SEC-04 — PKCE S256 always', () => {
   it.each([[['plain']], [[]]])('refuses an issuer that advertises %j as its challenge methods', async (methods) => {
     const h = harness({}, { codeChallengeMethods: methods });
 
-    expect(await h.upstream.begin()).toEqual(refusal('unavailable', 'pkce_s256_unsupported'));
+    expect(await h.upstream.begin()).toEqual(refusal('sign_in_unavailable', 'pkce_s256_unsupported'));
   });
 
   it('sends the verifier that matches the challenge', async () => {
@@ -426,7 +426,7 @@ describe('SEC-07 — the client always authenticates with its secret', () => {
     async (tokenAuthMethods) => {
       const h = harness({}, { tokenAuthMethods });
 
-      expect(await h.upstream.begin()).toEqual(refusal('unavailable', 'client_authentication_unsupported'));
+      expect(await h.upstream.begin()).toEqual(refusal('sign_in_unavailable', 'client_authentication_unsupported'));
       expect(h.issuer.requests.authorization).toBe(0);
     },
   );
@@ -486,7 +486,7 @@ describe('SEC-08 — the ID token signature', () => {
     async (signingAlgs) => {
       const h = harness({}, { signingAlgs });
 
-      expect(await h.upstream.begin()).toEqual(refusal('unavailable', 'signing_algorithm_unsupported'));
+      expect(await h.upstream.begin()).toEqual(refusal('sign_in_unavailable', 'signing_algorithm_unsupported'));
     },
   );
 
@@ -644,7 +644,7 @@ describe('SEC-10 — key set and discovery caching', () => {
     h.issuer.faults = { endpointOverrides: { token_endpoint: 'https://evil.example/token' } };
     vi.setSystemTime(new Date('2026-12-18T11:00:01Z'));
 
-    expect(await h.upstream.begin()).toEqual(refusal('unavailable', 'endpoint_off_origin'));
+    expect(await h.upstream.begin()).toEqual(refusal('sign_in_unavailable', 'endpoint_off_origin'));
   });
 });
 
@@ -652,7 +652,7 @@ describe('SEC-19 — the issuer is down', () => {
   it('fails a new login without throwing', async () => {
     const h = harness({}, { unreachable: true });
 
-    expect(await h.upstream.begin()).toEqual(refusal('unavailable', 'unreachable'));
+    expect(await h.upstream.begin()).toEqual(refusal('sign_in_unavailable', 'unreachable'));
   });
 
   it('fails a login whose token exchange cannot reach the issuer', async () => {
@@ -663,7 +663,7 @@ describe('SEC-19 — the issuer is down', () => {
     h.issuer.faults = { unreachable: true };
 
     expect(await h.upstream.complete(callback.searchParams, started.value.transaction)).toEqual(
-      refusal('unavailable', 'unreachable'),
+      refusal('sign_in_unavailable', 'unreachable'),
     );
   });
 
@@ -681,13 +681,13 @@ describe('SEC-21 — the issuer rejects the client', () => {
   it.each([[false], [true]])('reports invalid_client as its own reason (challenge header: %s)', async (tokenChallenge) => {
     const result = await signInWith({ tokenError: 'invalid_client', tokenChallenge });
 
-    expect(result).toEqual(refusal('unavailable', 'invalid_client'));
+    expect(result).toEqual(refusal('sign_in_unavailable', 'invalid_client'));
   });
 
   it('reports invalid_client when the configured secret is wrong', async () => {
     const result = await signIn(harness({ clientSecret: 'a-secret-the-issuer-does-not-know' }));
 
-    expect(result).toEqual(refusal('unavailable', 'invalid_client'));
+    expect(result).toEqual(refusal('sign_in_unavailable', 'invalid_client'));
   });
 
   it('keeps other token errors apart and never echoes an unsafe error code', async () => {

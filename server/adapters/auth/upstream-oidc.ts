@@ -23,7 +23,7 @@ export const UPSTREAM_OIDC_POLICY = {
   responseLimitBytes: 256 * 1024,
 } as const;
 
-type FailureCode = 'unauthorized' | 'unavailable';
+type FailureCode = 'unauthorized' | 'sign_in_unavailable';
 
 class UpstreamRefusal extends Error {
   readonly failure: FailureCode;
@@ -34,7 +34,7 @@ class UpstreamRefusal extends Error {
   }
 }
 
-const providerRefused = (reason: string): UpstreamRefusal => new UpstreamRefusal(reason, 'unavailable');
+const providerRefused = (reason: string): UpstreamRefusal => new UpstreamRefusal(reason, 'sign_in_unavailable');
 const responseRefused = (reason: string): UpstreamRefusal => new UpstreamRefusal(reason, 'unauthorized');
 
 interface Failure {
@@ -58,18 +58,18 @@ const describeFailure = (error: unknown): Failure => {
   if (refusal) return { failure: refusal.failure, reason: refusal.message };
   if (error instanceof oidc.ResponseBodyError) {
     return error.error === 'invalid_client'
-      ? { failure: 'unavailable', reason: 'invalid_client' }
+      ? { failure: 'sign_in_unavailable', reason: 'invalid_client' }
       : { failure: 'unauthorized', reason: `token_${safeReason(error.error, 'error')}` };
   }
   if (error instanceof oidc.WWWAuthenticateChallengeError) {
-    return { failure: 'unavailable', reason: error.status === 401 ? 'invalid_client' : 'challenge' };
+    return { failure: 'sign_in_unavailable', reason: error.status === 401 ? 'invalid_client' : 'challenge' };
   }
   if (error instanceof oidc.AuthorizationResponseError) return { failure: 'unauthorized', reason: 'authorization_error' };
   if (error instanceof oidc.ClientError) {
     const reason = safeReason(error.code, 'client_error');
-    return { failure: reason === 'oauth_timeout' ? 'unavailable' : 'unauthorized', reason };
+    return { failure: reason === 'oauth_timeout' ? 'sign_in_unavailable' : 'unauthorized', reason };
   }
-  return { failure: 'unavailable', reason: 'unreachable' };
+  return { failure: 'sign_in_unavailable', reason: 'unreachable' };
 };
 
 const failureOf = (error: unknown): Result<never, AppError> => {

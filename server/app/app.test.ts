@@ -189,6 +189,25 @@ describe('buildApp routes', () => {
     expect(body).toMatchObject({ ok: true, data: { googleEnabled: true } });
   });
 
+  it('reports a dormant sign-in block when no upstream provider is configured', async () => {
+    const res = await buildApp(baseDeps()).request(API_PATHS.config);
+    const body = looseEnvelopeSchema.parse(await res.json());
+    expect(body).toMatchObject({
+      ok: true,
+      data: { googleEnabled: false, signIn: { policy: 'open', together: false } },
+    });
+  });
+
+  it('reports the configured sign-in policy and nothing else about the provider', async () => {
+    const deps = baseDeps();
+    deps.signIn = { policy: 'together-only', together: true };
+    const res = await buildApp(deps).request(API_PATHS.config);
+    expect(res.status).toBe(200);
+    const body = looseEnvelopeSchema.parse(await res.json());
+    expect(body.ok).toBe(true);
+    if (body.ok) expect(body.data).toEqual({ googleEnabled: false, signIn: { policy: 'together-only', together: true } });
+  });
+
   it('mounts the Vercel backfill route only with a secret and gates it on that secret', async () => {
     // No secret → the route is never registered, so the request falls through to
     // the authenticated /api/* middleware (401), not the backfill handler.

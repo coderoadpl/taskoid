@@ -699,6 +699,7 @@ One use-case layer serves REST, CLI and MCP; plugins and hooks are thin adapters
 | `forbidden` | 403 | 4 | Principal lacks access to the resource |
 | `insufficient_scope` | 403 | 4 | Token lacks a scope; `details.required` |
 | `proposal_required` | 403 | 11 | Agent must submit a Plan; `details.hint` |
+| `sign_in_denied` | 403 | 4 | Upstream identity is not the pinned owner; `details.reason` |
 | `not_found` | 404 | 5 | Also used for resources outside the token's allow-list |
 | `workspace_not_found` | 404 | 7 | Unknown workspace (renamed foundation code) |
 | `conflict` | 409 | 6 | Natural-key or state conflict (`details.reason`, e.g. `open_subtasks`) |
@@ -711,6 +712,7 @@ One use-case layer serves REST, CLI and MCP; plugins and hooks are thin adapters
 | `quota_exceeded` | 402 | 13 | Hosted plan quota |
 | `rate_limited` | 429 | 9 | `Retry-After` set |
 | `unavailable` | 503 | 8 | Dependency down / readiness false |
+| `sign_in_unavailable` | 503 | 8 | Upstream identity provider cannot complete the sign-in; `details.reason` |
 | `internal` | 500 | 10 | Bug; reported to the error sink |
 
 11. **Dry run**: every write accepts `?dryRun=true` and returns `data: {dryRun: true, result, changes: [{entity, id, field, before, after}], warnings}` without committing. Implementation: each use-case is split into `plan(input) → ChangeSet` (pure, reads only) and `apply(ChangeSet)` (single atomic statement or batch, honoring the foundation's MUST-ATOMIC rule [R09 "Transactions"]). Plans (§8.10) reuse the same ChangeSets.

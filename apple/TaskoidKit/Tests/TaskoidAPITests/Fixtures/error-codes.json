@@ -24,6 +24,10 @@
     "status": 403
   },
   {
+    "code": "sign_in_denied",
+    "status": 403
+  },
+  {
     "code": "not_found",
     "status": 404
   },
@@ -69,6 +73,10 @@
   },
   {
     "code": "unavailable",
+    "status": 503
+  },
+  {
+    "code": "sign_in_unavailable",
     "status": 503
   },
   {

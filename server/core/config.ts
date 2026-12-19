@@ -248,6 +248,20 @@ export const seedEnvSchema = z.object({
   BETTER_AUTH_SECRET: z.string().default(DEV_ONLY_SECRET),
 });
 
+export const linkOwnerEnvSchema = serverEnvSchema
+  .pick({
+    DATABASE_URL: true,
+    DB_DRIVER: true,
+    TOGETHER_OIDC_ISSUER: true,
+    TOGETHER_OIDC_CLIENT_ID: true,
+    TOGETHER_OIDC_CLIENT_SECRET: true,
+    TOGETHER_OIDC_OWNER_SUBJECT: true,
+    TOGETHER_OIDC_OWNER_USER_ID: true,
+    TOGETHER_OIDC_OWNER_WORKSPACE_ID: true,
+    TOGETHER_OIDC_REQUIRED_CLAIMS: true,
+  })
+  .extend({ APP_BASE_URL: z.url() });
+
 /**
  * Observability subset. All optional — absent = no-op (dev/CI untouched):
  * an OTLP endpoint gates the tracer provider; `SENTRY_DSN` gates the Sentry

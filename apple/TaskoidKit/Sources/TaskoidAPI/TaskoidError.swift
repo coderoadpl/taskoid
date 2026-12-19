@@ -17,6 +17,7 @@ package enum TaskoidError: Error, Equatable {
     case forbidden
     case insufficientScope
     case proposalRequired
+    case signInDenied
     case notFound
     case workspaceNotFound
     case conflict
@@ -29,6 +30,7 @@ package enum TaskoidError: Error, Equatable {
     case quotaExceeded
     case rateLimited
     case unavailable
+    case signInUnavailable
     case internalError
     case tailnetIdentityUnavailable
     case unknown(String)
@@ -38,6 +40,7 @@ package enum TaskoidError: Error, Equatable {
         case authRequired = "auth_required"
         case insufficientScope = "insufficient_scope"
         case proposalRequired = "proposal_required"
+        case signInDenied = "sign_in_denied"
         case notFound = "not_found"
         case workspaceNotFound = "workspace_not_found"
         case idempotencyInProgress = "idempotency_in_progress"
@@ -48,6 +51,7 @@ package enum TaskoidError: Error, Equatable {
         case sensitiveContentRejected = "sensitive_content_rejected"
         case quotaExceeded = "quota_exceeded"
         case rateLimited = "rate_limited"
+        case signInUnavailable = "sign_in_unavailable"
         case internalError = "internal"
     }
 
@@ -59,6 +63,7 @@ package enum TaskoidError: Error, Equatable {
         case .forbidden: .forbidden
         case .insufficientScope: .insufficientScope
         case .proposalRequired: .proposalRequired
+        case .signInDenied: .signInDenied
         case .notFound: .notFound
         case .workspaceNotFound: .workspaceNotFound
         case .conflict: .conflict
@@ -71,6 +76,7 @@ package enum TaskoidError: Error, Equatable {
         case .quotaExceeded: .quotaExceeded
         case .rateLimited: .rateLimited
         case .unavailable: Self.isTailnetIdentityProblem(problem) ? .tailnetIdentityUnavailable : .unavailable
+        case .signInUnavailable: .signInUnavailable
         case .internalError: .internalError
         case nil: .unknown(problem.code)
         }
@@ -84,6 +90,7 @@ package enum TaskoidError: Error, Equatable {
         case .forbidden: Code.forbidden.rawValue
         case .insufficientScope: Code.insufficientScope.rawValue
         case .proposalRequired: Code.proposalRequired.rawValue
+        case .signInDenied: Code.signInDenied.rawValue
         case .notFound: Code.notFound.rawValue
         case .workspaceNotFound: Code.workspaceNotFound.rawValue
         case .conflict: Code.conflict.rawValue
@@ -96,6 +103,7 @@ package enum TaskoidError: Error, Equatable {
         case .quotaExceeded: Code.quotaExceeded.rawValue
         case .rateLimited: Code.rateLimited.rawValue
         case .unavailable, .tailnetIdentityUnavailable: Code.unavailable.rawValue
+        case .signInUnavailable: Code.signInUnavailable.rawValue
         case .internalError: Code.internalError.rawValue
         case .unknown(let code): code
         }
