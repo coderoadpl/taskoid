@@ -1,8 +1,12 @@
+import { Hono } from 'hono';
 import { describe, expect, it, vi } from 'vitest';
 import { API_PATHS, TENANT_HEADER, changesPageSchema, looseEnvelopeSchema } from '@taskoid/contract';
+import type { Identity } from '@taskoid/domain';
 import type { AuthenticatedUser, ChangeFeed, ChangeRecord } from '#core/index.js';
 import { buildApp } from './app.js';
 import { LIVE_STREAM_DEFAULTS, type AppDeps, type LiveStreamSettings } from './composition.js';
+import { registerLiveRoutes } from './live-routes.js';
+import { createStreamGate } from './stream-gate.js';
 import { baseDeps } from './testing.js';
 
 const acme = { id: 't-acme', slug: 'acme', name: 'Acme Inc' };
@@ -338,5 +342,131 @@ describe('GET /api/v1/events/stream', () => {
       expect(again.status).toBe(200);
       await sse(again).cancel();
     });
+  });
+});
+
+const identityOf = (userId: string): Identity => ({
+  userId, email: `${userId}@example.test`, name: userId, emailVerified: true,
+  tenantId: 't-acme', tenantSlug: 'acme', tenantName: 'Acme', staffRole: 'owner', memberId: null,
+});
+
+const gated = (capacity: number, maxPerIdentity = 6) => {
+  const feed = { failing: false };
+  const deps: AppDeps = {
+    ...baseDeps(),
+    changes: {
+      head: async () => {
+        if (feed.failing) throw new Error('feed down');
+        return '0';
+      },
+      replay: async () => ({ head: '0', expired: false, rows: [] }),
+    },
+    liveStream: { pollMs: 5, heartbeatMs: 60_000, retryMs: 2500, maxPerIdentity, recheckMs: 60_000, maxQueuedBytes: 1024 * 1024 },
+  };
+  const gate = createStreamGate(capacity);
+  const app = new Hono<{ Variables: { identity: Identity; sessionId: string | null } }>();
+  app.use(async (c, next) => {
+    c.set('identity', identityOf(c.req.header('x-user') ?? 'user-1'));
+    c.set('sessionId', null);
+    await next();
+  });
+  app.onError(() => new Response(null, { status: 500 }));
+  registerLiveRoutes(app, deps, gate);
+  const open = (user = 'user-1', signal?: AbortSignal, query = '') =>
+    app.request(`${API_PATHS.eventsStream}${query}`, { headers: { 'x-user': user }, ...(signal === undefined ? {} : { signal }) });
+  return { gate, feed, open };
+};
+
+const opened = async (response: Response) => {
+  expect(response.status).toBe(200);
+  const body = response.body;
+  if (body === null) throw new Error('stream has no body');
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  while (!text.includes('event: ready')) {
+    const chunk = await reader.read();
+    if (chunk.done) throw new Error('stream closed before ready');
+    text += decoder.decode(chunk.value);
+  }
+  return {
+    cancel: () => reader.cancel(),
+    end: async () => {
+      while (!(await reader.read()).done);
+    },
+  };
+};
+
+describe('global live stream limit', () => {
+  it('opens streams up to the limit and refuses the next with 503 and Retry-After', async () => {
+    const live = gated(2);
+    const streams = [await opened(await live.open('user-1')), await opened(await live.open('user-2'))];
+    expect(live.gate.open).toBe(2);
+
+    const refused = await live.open('user-3');
+    expect(refused.status).toBe(503);
+    expect(refused.headers.get('retry-after')).toBe('3');
+    expect(looseEnvelopeSchema.parse(await refused.json())).toMatchObject({ ok: false, code: 'unavailable' });
+    expect(live.gate.open).toBe(2);
+
+    await Promise.all(streams.map((stream) => stream.cancel()));
+    await vi.waitFor(() => expect(live.gate.open).toBe(0));
+  });
+
+  it('frees the slot as soon as a stream is cancelled', async () => {
+    const live = gated(1);
+    const first = await opened(await live.open());
+    expect((await live.open('user-2')).status).toBe(503);
+    await first.cancel();
+    await vi.waitFor(() => expect(live.gate.open).toBe(0));
+    const second = await opened(await live.open('user-2'));
+    expect(live.gate.open).toBe(1);
+    await second.cancel();
+  });
+
+  it('frees the slot when the client aborts the request', async () => {
+    const live = gated(1);
+    const aborter = new AbortController();
+    await opened(await live.open('user-1', aborter.signal));
+    expect(live.gate.open).toBe(1);
+    aborter.abort();
+    await vi.waitFor(() => expect(live.gate.open).toBe(0));
+    expect((await live.open('user-2', AbortSignal.abort())).status).toBe(200);
+  });
+
+  it('frees the slot when the feed fails mid-stream', async () => {
+    const live = gated(1);
+    const stream = await opened(await live.open());
+    live.feed.failing = true;
+    await stream.end();
+    await vi.waitFor(() => expect(live.gate.open).toBe(0));
+  });
+
+  it('takes no slot for a request refused before the stream opens', async () => {
+    const live = gated(1, 1);
+    const held = await opened(await live.open());
+    expect((await live.open('user-1')).status).toBe(429);
+    expect((await live.open('user-2', undefined, '?since=abc')).status).toBe(400);
+    expect(live.gate.open).toBe(1);
+    await held.cancel();
+    await vi.waitFor(() => expect(live.gate.open).toBe(0));
+
+    live.feed.failing = true;
+    expect((await live.open('user-2')).status).toBe(500);
+    expect(live.gate.open).toBe(0);
+  });
+});
+
+describe('createStreamGate', () => {
+  it('releases each slot once, however often its release runs', () => {
+    const gate = createStreamGate(1);
+    const release = gate.tryAcquire();
+    expect(gate.tryAcquire()).toBeNull();
+    release?.();
+    release?.();
+    expect(gate.open).toBe(0);
+    const next = gate.tryAcquire();
+    expect(next).not.toBeNull();
+    expect(gate.tryAcquire()).toBeNull();
   });
 });

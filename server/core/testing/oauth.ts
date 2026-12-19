@@ -1,0 +1,133 @@
+import { API_TOKEN_SCOPES, type Actor } from '@taskoid/domain';
+import type {
+  OAuthAccessPrincipal, OAuthClient, OAuthCodeRecord, OAuthCrypto, OAuthGrantRecord, OAuthRefreshRecord, OAuthRepository, OAuthSettings,
+} from '../oauth-port.js';
+import type { OAuthDeps } from '../usecases/oauth-server.js';
+
+export const OAUTH_TEST_ISSUER = 'http://localhost';
+export const OAUTH_TEST_TENANT = 'tenant-a';
+export const OAUTH_TEST_USER = 'user-a';
+
+const fnvHex = (input: string): string => {
+  let out = '';
+  for (let round = 0; round < 8; round += 1) {
+    let hash = 0x811c9dc5 ^ round;
+    for (const char of input) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0;
+    out += hash.toString(16).padStart(8, '0');
+  }
+  return out;
+};
+
+export const fakeOAuthCrypto = (): OAuthCrypto => {
+  let counter = 0;
+  return {
+    currentPepperVersion: 1,
+    newSelector: () => (counter += 1).toString(16).padStart(24, '0'),
+    newSecret: () => `S${String(counter)}`.padEnd(43, 'x'),
+    digest: (kind, version, selector, secret) => (version === 1 ? fnvHex(`${kind}|${selector}|${secret}`) : null),
+    equals: (left, right) => left === right,
+    s256: (verifier) => fnvHex(verifier).slice(0, 43),
+  };
+};
+
+export const oauthTestActor: Actor = {
+  id: '00000000-0000-4000-8000-0000000000c1', tenantId: OAUTH_TEST_TENANT, kind: 'human', displayName: 'Ada',
+  userId: OAUTH_TEST_USER, agentKind: null, hostLabel: null, color: 'blue', disabledAt: null,
+};
+
+export const oauthTestClient: OAuthClient = {
+  id: '00000000-0000-4000-8000-0000000000d1',
+  clientId: 'taskoid-cli',
+  name: 'Taskoid CLI',
+  redirectUris: ['http://127.0.0.1/callback', 'taskoid://oauth/callback'],
+  scopes: API_TOKEN_SCOPES,
+  resources: ['api', 'mcp'],
+  disabledAt: null,
+};
+
+const otherClient: OAuthClient = { ...oauthTestClient, id: '00000000-0000-4000-8000-0000000000d2', clientId: 'other-app', name: 'Other' };
+const disabledClient: OAuthClient = { ...oauthTestClient, id: '00000000-0000-4000-8000-0000000000d3', clientId: 'retired-app', disabledAt: new Date(0) };
+
+export const createOAuthFixture = (start = '2026-12-19T10:00:00.000Z') => {
+  const grants = new Map<string, OAuthGrantRecord>();
+  const codes = new Map<string, Omit<OAuthCodeRecord, 'grant'> & { grantId: string; consumedAt: Date | null }>();
+  const refreshTokens = new Map<string, Omit<OAuthRefreshRecord, 'grant'> & { grantId: string; usedAt: Date | null }>();
+  const accessTokens = new Map<string, Omit<OAuthAccessPrincipal, 'grant' | 'actor' | 'user'> & { grantId: string }>();
+  let actor = oauthTestActor;
+  let now = start;
+  let nextId = 0;
+  const grantOf = (id: string): OAuthGrantRecord => {
+    const grant = grants.get(id);
+    if (grant === undefined) throw new Error(`No grant ${id}`);
+    return grant;
+  };
+  const bySelector = <T extends { selector: string }>(rows: Map<string, T>, selector: string): T | null =>
+    [...rows.values()].find((row) => row.selector === selector) ?? null;
+
+  const repository: OAuthRepository = {
+    findClient: (clientId) => Promise.resolve([oauthTestClient, otherClient, disabledClient].find((client) => client.clientId === clientId) ?? null),
+    createGrant: ({ grant, code }) => {
+      grants.set(grant.id, { ...grant, revokedAt: null });
+      codes.set(code.id, { ...code, grantId: grant.id, consumedAt: null });
+      return Promise.resolve();
+    },
+    findCode: (selector) => {
+      const row = bySelector(codes, selector);
+      return Promise.resolve(row === null ? null : { ...row, grant: grantOf(row.grantId) });
+    },
+    consumeCode: (id, at) => {
+      const row = codes.get(id);
+      if (row === undefined || row.consumedAt !== null) return Promise.resolve(false);
+      row.consumedAt = at;
+      return Promise.resolve(true);
+    },
+    findRefreshToken: (selector) => {
+      const row = bySelector(refreshTokens, selector);
+      return Promise.resolve(row === null ? null : { ...row, grant: grantOf(row.grantId) });
+    },
+    useRefreshToken: (id, at) => {
+      const row = refreshTokens.get(id);
+      if (row === undefined || row.usedAt !== null) return Promise.resolve(false);
+      row.usedAt = at;
+      return Promise.resolve(true);
+    },
+    findAccessPrincipal: (selector) => {
+      const row = bySelector(accessTokens, selector);
+      return Promise.resolve(row === null ? null : {
+        ...row, grant: grantOf(row.grantId), actor, user: { id: OAUTH_TEST_USER, email: 'ada@example.test', name: 'Ada', emailVerified: true },
+      });
+    },
+    issueTokens: ({ grantId, access, refresh }) => {
+      if (grantOf(grantId).revokedAt !== null) return Promise.resolve(false);
+      accessTokens.set(access.id, { ...access, grantId, revokedAt: null });
+      refreshTokens.set(refresh.id, { ...refresh, grantId, usedAt: null });
+      return Promise.resolve(true);
+    },
+    revokeGrant: (grantId, at) => {
+      const grant = grantOf(grantId);
+      if (grant.revokedAt === null) grants.set(grantId, { ...grant, revokedAt: at });
+      return Promise.resolve();
+    },
+    revokeAccessToken: (id, at) => {
+      const row = accessTokens.get(id);
+      if (row !== undefined && row.revokedAt === null) row.revokedAt = at;
+      return Promise.resolve();
+    },
+  };
+
+  const settings: OAuthSettings = { issuer: OAUTH_TEST_ISSUER, crypto: fakeOAuthCrypto() };
+  const deps: OAuthDeps = {
+    oauth: repository,
+    oauthSettings: settings,
+    clock: { nowIso: () => now },
+    ids: { nextId: () => `00000000-0000-4000-8000-${(nextId += 1).toString(16).padStart(12, '0')}` },
+  };
+  return {
+    deps,
+    settings,
+    grants,
+    accessTokens,
+    setNow: (iso: string) => { now = iso; },
+    disableActor: () => { actor = { ...actor, disabledAt: '2026-12-19T00:00:00.000Z' }; },
+  };
+};

@@ -1,6 +1,7 @@
 import Foundation
 import GRDB
 import SQLite3
+import Synchronization
 
 package struct StoreOptions: Hashable, Sendable {
     package var observesSuspensionNotifications: Bool
@@ -14,6 +15,7 @@ package enum StoreError: Error, Equatable, Sendable {
     case identityMismatch
     case schemaTooNew
     case coordinationFailed(String)
+    case coordinationTimedOut
 }
 
 package enum StoreFailure: Equatable, Sendable {
@@ -109,6 +111,38 @@ enum FileCoordination {
             outcome = Result { try body(url) }
         }
         return try unwrap(outcome, coordinationError)
+    }
+
+    static func write<T>(_ url: URL, within timeout: TimeInterval, _ body: (URL) throws -> T) throws -> T {
+        try coordinate(.writingIntent(with: url, options: .forMerging), within: timeout, body)
+    }
+
+    static func read<T>(_ url: URL, within timeout: TimeInterval, _ body: (URL) throws -> T) throws -> T {
+        try coordinate(.readingIntent(with: url, options: .withoutChanges), within: timeout, body)
+    }
+
+    private static func coordinate<T>(_ intent: NSFileAccessIntent, within timeout: TimeInterval,
+                                      _ body: (URL) throws -> T) throws -> T {
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        let granted = DispatchSemaphore(value: 0)
+        let released = DispatchSemaphore(value: 0)
+        let refusal = Mutex<(any Error)?>(nil)
+        coordinator.coordinate(with: [intent], queue: OperationQueue()) { error in
+            refusal.withLock { $0 = error }
+            granted.signal()
+            if error == nil { released.wait() }
+        }
+        var timedOut = false
+        if granted.wait(timeout: .now() + max(timeout, 0)) == .timedOut {
+            timedOut = true
+            coordinator.cancel()
+            granted.wait()
+        }
+        if let error = refusal.withLock({ $0 }) {
+            throw timedOut ? StoreError.coordinationTimedOut : error
+        }
+        defer { released.signal() }
+        return try body(intent.url)
     }
 
     private static func unwrap<T>(_ outcome: Result<T, any Error>?, _ coordinationError: NSError?) throws -> T {

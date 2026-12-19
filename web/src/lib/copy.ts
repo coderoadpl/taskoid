@@ -55,6 +55,11 @@ const en = {
   waitingPasskey: "waiting for passkey…",
   continuePasskey: "continue with a passkey",
   continueGoogle: "continue with Google",
+  continueTogether: "continue with Together",
+  togetherSignInFailed: "Sign-in with Together did not complete. Try again.",
+  togetherSignInDenied: "This Together account cannot sign in to this instance.",
+  togetherSignInUnavailable: "Sign-in with Together is unavailable right now. Try again in a moment.",
+  togetherSubject: "Your Together account id",
   forgotPassword: "forgot password?",
   signInLinkSent: "Check your email for a sign-in link. In dev the send is captured by Mailpit — open its inbox to follow the link.",
   demoAccount: "demo account:",
@@ -559,6 +564,7 @@ const en = {
   copyToken: "copy token",
   tokenCopied: "Copied to the clipboard.",
   tokenCopyFailed: "Copy failed. Select the token and copy it by hand.",
+  tokenRecentAuth: "Sign out and sign in again to create or rotate a token: this needs a sign-in from the last five minutes.",
   tokenRevealDone: "I have stored it",
 };
 
@@ -621,6 +627,11 @@ const pl: Record<Message, string> = {
   waitingPasskey: "Oczekiwanie na klucz dostępu…",
   continuePasskey: "Zaloguj się kluczem dostępu",
   continueGoogle: "Zaloguj się przez Google",
+  continueTogether: "Zaloguj się przez Together",
+  togetherSignInFailed: "Logowanie przez Together nie powiodło się. Spróbuj ponownie.",
+  togetherSignInDenied: "To konto Together nie może logować się do tej instancji.",
+  togetherSignInUnavailable: "Logowanie przez Together jest teraz niedostępne. Spróbuj ponownie za chwilę.",
+  togetherSubject: "Identyfikator Twojego konta Together",
   forgotPassword: "Nie pamiętasz hasła?",
   signInLinkSent: "Sprawdź pocztę. Wysłaliśmy Ci link do logowania. W środowisku deweloperskim znajdziesz go w skrzynce Mailpit.",
   demoAccount: "Konto demonstracyjne:",
@@ -1125,6 +1136,7 @@ const pl: Record<Message, string> = {
   copyToken: "kopiuj token",
   tokenCopied: "Skopiowano do schowka.",
   tokenCopyFailed: "Nie udało się skopiować. Zaznacz token i skopiuj go ręcznie.",
+  tokenRecentAuth: "Wyloguj się i zaloguj ponownie, aby utworzyć lub odnowić token: wymaga to logowania z ostatnich pięciu minut.",
   tokenRevealDone: "Zapisałem go",
 };
 

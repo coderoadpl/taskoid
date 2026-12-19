@@ -415,6 +415,7 @@ export const createAuthPort = (auth: Auth, onAuthenticated?: (user: { id: string
         email: session.user.email,
         name: session.user.name,
         emailVerified: session.user.emailVerified,
+        authenticatedAt: new Date(session.session.createdAt).toISOString(),
       };
     },
   };

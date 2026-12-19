@@ -4,6 +4,8 @@ import type { Identity } from '@taskoid/domain';
 import type { AuthPort } from '#core/ports.js';
 import { apiTokenRouteGate, apiTokenScopeGate, createApiTokenAuthPort } from './api-token-auth.js';
 import { BETTER_AUTH_API_PATH_PATTERN } from '#adapters/auth/create-auth.js';
+import { createOAuthFixture } from '#core/testing/oauth.js';
+import { emptyOAuthRepository } from './testing.js';
 
 const PAT = `taskoid_self_v1_${'a'.repeat(24)}_${'b'.repeat(43)}_00000000`;
 
@@ -39,6 +41,11 @@ describe('API token route gate', () => {
       expect(response.status, `${method} ${path}`).toBe(403);
       expect(await response.json()).toMatchObject({ ok: false, code: 'forbidden' });
     }
+  });
+
+  it('treats an OAuth access token as an API token', async () => {
+    const response = await gated(['tasks:read']).request('/api/v1/tokens', bearer(`tkat_${'a'.repeat(24)}_${'b'.repeat(43)}`));
+    expect(response.status).toBe(403);
   });
 
   it('lets sessions and non-token bearers through untouched', async () => {
@@ -84,6 +91,8 @@ describe('createApiTokenAuthPort', () => {
       listForUser: vi.fn(), findForUser: vi.fn(), countExistingProjects: vi.fn(), insert: vi.fn(), rotate: vi.fn(), revoke: vi.fn(), touch: vi.fn(),
     },
     apiTokenSettings: null,
+    oauth: emptyOAuthRepository,
+    oauthSettings: null,
     clock: { nowIso: () => '2026-12-19T10:00:00.000Z' },
   };
 
@@ -92,6 +101,16 @@ describe('createApiTokenAuthPort', () => {
     const auth = createApiTokenAuthPort(port, tokenDeps);
     expect(await auth.getAuthenticatedUser(new Headers({ authorization: `Bearer ${PAT}` }))).toBeNull();
     expect(await auth.getAuthenticatedUser(new Headers({ authorization: 'Bearer taskoid_bogus', cookie: 'session=1' }))).toBeNull();
+    expect(port.getAuthenticatedUser).not.toHaveBeenCalled();
+  });
+
+  it('routes an OAuth access token to the OAuth server only', async () => {
+    const port = session();
+    const findAccessPrincipal = vi.fn(() => Promise.resolve(null));
+    const auth = createApiTokenAuthPort(port, { ...tokenDeps, oauth: { ...emptyOAuthRepository, findAccessPrincipal }, oauthSettings: createOAuthFixture().settings });
+    expect(await auth.getAuthenticatedUser(new Headers({ authorization: `Bearer tkat_${'a'.repeat(24)}_${'b'.repeat(43)}` }))).toBeNull();
+    expect(findAccessPrincipal).toHaveBeenCalledWith('a'.repeat(24));
+    expect(tokenDeps.apiTokens.findPrincipal).not.toHaveBeenCalled();
     expect(port.getAuthenticatedUser).not.toHaveBeenCalled();
   });
 

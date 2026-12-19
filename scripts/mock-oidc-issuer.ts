@@ -1,5 +1,5 @@
 import { createHash, createHmac, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 
 type PublishedAlg = 'RS256' | 'ES256';
 type IdTokenAlg = PublishedAlg | 'HS256' | 'none';
@@ -312,6 +312,34 @@ export const createMockOidcIssuer = (options: MockIssuerOptions) => {
 
 export type MockOidcIssuer = ReturnType<typeof createMockOidcIssuer>;
 
+export const readBody = (incoming: IncomingMessage): Promise<Buffer<ArrayBuffer>> =>
+  new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    incoming.on('data', (chunk: Buffer) => chunks.push(chunk));
+    incoming.on('end', () => resolve(Buffer.concat(chunks)));
+    incoming.on('error', reject);
+  });
+
+export const serveFromIssuer = async (
+  issuer: MockOidcIssuer,
+  incoming: IncomingMessage,
+  outgoing: ServerResponse,
+): Promise<void> => {
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(incoming.headers)) {
+    if (typeof value === 'string') headers.set(name, value);
+  }
+  const method = incoming.method ?? 'GET';
+  const body = await readBody(incoming);
+  const response = await issuer.fetch(new URL(incoming.url ?? '/', issuer.issuer), {
+    method,
+    headers,
+    ...(method === 'GET' || method === 'HEAD' ? {} : { body }),
+  });
+  outgoing.writeHead(response.status, Object.fromEntries(response.headers));
+  outgoing.end(Buffer.from(await response.arrayBuffer()));
+};
+
 export const startMockOidcIssuer = async (options: Omit<MockIssuerOptions, 'issuer'>) => {
   const server = createServer();
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -319,25 +347,8 @@ export const startMockOidcIssuer = async (options: Omit<MockIssuerOptions, 'issu
   if (address === null || typeof address === 'string') throw new Error('Mock issuer has no TCP address');
   const issuer = createMockOidcIssuer({ ...options, issuer: `http://127.0.0.1:${address.port}` });
   server.on('request', (incoming, outgoing) => {
-    const chunks: Buffer[] = [];
-    incoming.on('data', (chunk: Buffer) => chunks.push(chunk));
-    incoming.on('end', () => {
-      void (async () => {
-        const headers = new Headers();
-        for (const [name, value] of Object.entries(incoming.headers)) {
-          if (typeof value === 'string') headers.set(name, value);
-        }
-        const method = incoming.method ?? 'GET';
-        const response = await issuer.fetch(new URL(incoming.url ?? '/', issuer.issuer), {
-          method,
-          headers,
-          ...(method === 'GET' || method === 'HEAD' ? {} : { body: Buffer.concat(chunks) }),
-        });
-        outgoing.writeHead(response.status, Object.fromEntries(response.headers));
-        outgoing.end(Buffer.from(await response.arrayBuffer()));
-      })().catch(() => {
-        outgoing.destroy();
-      });
+    serveFromIssuer(issuer, incoming, outgoing).catch(() => {
+      outgoing.destroy();
     });
   });
   return {

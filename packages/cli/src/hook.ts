@@ -43,6 +43,7 @@ export interface HookRequest {
   workspace?: string | undefined;
   signal?: AbortSignal | undefined;
   flush?: boolean | undefined;
+  waitForGit?: boolean | undefined;
 }
 
 type HookSkipReason = 'git' | 'origin' | 'workspace' | 'busy' | 'outbox-full';
@@ -375,9 +376,8 @@ export const runHook = async (request: HookRequest, deps: HookDeps): Promise<Hoo
   const payload = parsePayload(await deps.readStdin(Math.max(0, Math.min(HOOK_STDIN_TIMEOUT_MS, Math.floor(request.budgetMs / 3)))));
   const session = normalizeHook(harness, event, payload, deps.env);
   if (!session.ok) return result('ignored');
-  const { route: located, resolution } = await resolveRoute(
-    session.value.cwd ?? session.value.repoRoot ?? deps.cwd, Math.min(deadline, monotonic() + HOOK_GIT_TIMEOUT_MS), monotonic, request.signal,
-  );
+  const gitDeadline = request.waitForGit === true ? Number.POSITIVE_INFINITY : Math.min(deadline, monotonic() + HOOK_GIT_TIMEOUT_MS);
+  const { route: located, resolution } = await resolveRoute(session.value.cwd ?? session.value.repoRoot ?? deps.cwd, gitDeadline, monotonic, request.signal);
   if (located.kind === 'declined') return result('declined');
   if (located.kind === 'unrouted' && located.reason === 'git') {
     const lines = event === 'SessionStart' ? renderHookContext({ kind: 'session-start', route: located }, { workLogId: null, pending: 0 }) : [];

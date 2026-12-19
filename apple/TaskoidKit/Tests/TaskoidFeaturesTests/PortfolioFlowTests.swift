@@ -121,7 +121,7 @@ struct PortfolioFlowTests {
         let workspace = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel()) { _ in
             try fixture.repository(transport: transport)
         }
-        try workspace.install(fixture.connection, persist: true)
+        try await workspace.install(fixture.connection, persist: true)
         let navigation = IOSWorkspaceNavigation(workspace: workspace)
         let portfolio = try #require(workspace.portfolio)
         #expect(navigation.tab == .portfolio)
@@ -167,7 +167,7 @@ struct PortfolioFlowTests {
                                                          clock: .init { WorkspaceFixture.now }, activeStore: activeStore, effects: effects), scheduler)
         })
         let now = try Date.ISO8601FormatStyle().parse("2026-12-10T12:00:00Z")
-        try workspace.install(connection, persist: true, now: { now })
+        try await workspace.install(connection, persist: true, now: { now })
         let navigation = IOSWorkspaceNavigation(workspace: workspace)
         let portfolio = try #require(workspace.portfolio)
         let tasks = try #require(workspace.tasks)
@@ -254,7 +254,7 @@ struct PortfolioFlowTests {
             try (PortfolioRepository(store: reopened, transport: replay),
                  WorkspaceRepository(store: reopened, transport: replay, timezone: "UTC", clock: .init { WorkspaceFixture.now }))
         }
-        try reconnected.install(connection, persist: true)
+        try await reconnected.install(connection, persist: true)
         let repository = try #require(reconnected.tasks?.repository)
         try await repository.synchronize(poll: false)
         #expect(try await reopened.outbox.entries().isEmpty)
@@ -400,6 +400,9 @@ struct PortfolioFlowTests {
         await workspace.pinWorkspace()
         #expect(workspace.workspaceSlug == "pinned" && workspace.portfolio != nil)
         let relaunched = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(), makeRepository: makeRepository)
+        #expect(relaunched.isStarting && !relaunched.requiresOnboarding)
+        await relaunched.waitUntilStarted()
+        #expect(relaunched.startup == .ready)
         #expect(relaunched.originAddress == "https://taskoid.invalid")
         #expect(relaunched.workspaceName == "Pinned Workspace" && relaunched.portfolio != nil)
     }

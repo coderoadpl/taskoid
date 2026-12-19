@@ -40,41 +40,30 @@ final class ShareViewController: UIViewController {
     }
 
     private static func payload(from items: [NSExtensionItem]) async throws -> SharePayload {
+        var inputs: [SharePayloadExtractor.Input] = []
         for item in items {
+            let text = item.attributedContentText?.string
             if let provider = item.attachments?.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.url.identifier) }) {
-                let url = try await withCheckedThrowingContinuation { (reply: CheckedContinuation<URL, any Error>) in
+                let url = await withCheckedContinuation { (reply: CheckedContinuation<URL?, Never>) in
                     _ = provider.loadObject(ofClass: NSURL.self) { url, _ in
-                        if let url = url as? NSURL { reply.resume(returning: url as URL) }
-                        else { reply.resume(throwing: SharePayloadExtractor.Failure.unsupportedURL) }
+                        reply.resume(returning: (url as? NSURL).map { $0 as URL })
                     }
                 }
-                return try SharePayloadExtractor.extract(title: item.attributedTitle?.string, url: url, text: item.attributedContentText?.string)
-            }
-        }
-        for item in items {
-            if let text = item.attributedContentText?.string {
-                do { return try SharePayloadExtractor.extract(text: text) }
-                catch SharePayloadExtractor.Failure.empty { }
+                inputs.append(.link(title: item.attributedTitle?.string, url: url, text: text))
+            } else {
+                if let text { inputs.append(.text(text)) }
+                if let title = item.attributedTitle?.string { inputs.append(.title(title)) }
             }
             for provider in item.attachments ?? [] where provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-                let text = await withCheckedContinuation { (reply: CheckedContinuation<String?, Never>) in
+                let shared = await withCheckedContinuation { (reply: CheckedContinuation<String?, Never>) in
                     _ = provider.loadObject(ofClass: NSString.self) { text, _ in
                         reply.resume(returning: (text as? NSString).map { $0 as String })
                     }
                 }
-                if let text {
-                    do { return try SharePayloadExtractor.extract(text: text) }
-                    catch SharePayloadExtractor.Failure.empty { }
-                }
+                if let shared { inputs.append(.text(shared)) }
             }
         }
-        for item in items {
-            if let title = item.attributedTitle?.string {
-                do { return try SharePayloadExtractor.extract(title: title) }
-                catch SharePayloadExtractor.Failure.empty { }
-            }
-        }
-        throw SharePayloadExtractor.Failure.empty
+        return try SharePayloadExtractor.extract(from: inputs)
     }
 }
 

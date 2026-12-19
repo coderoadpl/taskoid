@@ -1,0 +1,181 @@
+#!/bin/sh
+set -eu
+umask 077
+
+usage() {
+  cat >&2 <<'USAGE'
+Usage: promote.sh --digest sha256:<64 hex> --sha <40 hex commit> --params <file>
+                  --auth-stage baseline|cutover [--with-tailnet] [--no-push]
+
+Run it inside a clone of the production repository. It renders the prod-1
+overlay of this checkout into clusters/prod-1/taskoid/{data,migrate,app,drill},
+makes one signed commit and pushes it. The parameter file holds non-secret
+values only (see overlays/prod-1/params.example.env). --auth-stage picks the
+app and migrate overlays: baseline renders overlays/prod-1/app (public web
+stopped) and overlays/prod-1/migrate (migrations only); cutover renders
+overlays/prod-1/app-cutover (Together sign-in, OAuth server on) and
+overlays/prod-1/migrate-cutover (migrations, then db:link-owner), and refuses a
+placeholder OWNER_SUBJECT.
+USAGE
+  exit 2
+}
+
+die() {
+  printf 'promote: %s\n' "$*" >&2
+  exit 1
+}
+
+hash_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum | cut -d ' ' -f 1
+  else
+    shasum -a 256 | cut -d ' ' -f 1
+  fi
+}
+
+digest=''
+release_sha=''
+params=''
+auth_stage=''
+with_tailnet=''
+push=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --digest) [ $# -ge 2 ] || usage; digest="$2"; shift 2 ;;
+    --sha) [ $# -ge 2 ] || usage; release_sha="$2"; shift 2 ;;
+    --params) [ $# -ge 2 ] || usage; params="$2"; shift 2 ;;
+    --auth-stage) [ $# -ge 2 ] || usage; auth_stage="$2"; shift 2 ;;
+    --with-tailnet) with_tailnet=1; shift ;;
+    --no-push) push=''; shift ;;
+    *) usage ;;
+  esac
+done
+[ -n "$digest" ] && [ -n "$release_sha" ] && [ -n "$params" ] && [ -n "$auth_stage" ] || usage
+case "$auth_stage" in
+  baseline) app_overlay=app; migrate_overlay=migrate ;;
+  cutover) app_overlay=app-cutover; migrate_overlay=migrate-cutover ;;
+  *) die '--auth-stage must be baseline or cutover' ;;
+esac
+
+app_digest="${digest#sha256:}"
+[ "$app_digest" != "$digest" ] || die '--digest must look like sha256:<64 hex>'
+case "$app_digest" in
+  *[!0-9a-f]* | '') die '--digest must look like sha256:<64 hex>' ;;
+esac
+[ "${#app_digest}" -eq 64 ] || die '--digest must look like sha256:<64 hex>'
+case "$release_sha" in
+  *[!0-9a-f]* | '') die '--sha must be a full 40-character commit id' ;;
+esac
+[ "${#release_sha}" -eq 40 ] || die '--sha must be a full 40-character commit id'
+[ -r "$params" ] || die "cannot read the parameter file ${params}"
+
+substitutions="$(mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
+rendered_raw="$(mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
+staging="$(mktemp -d "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
+trap 'rm -rf -- "$substitutions" "$rendered_raw" "$staging"' EXIT
+trap 'exit 1' HUP INT TERM
+
+placeholder_subject() {
+  printf '%s\n' "$1" | tr 'A-Z' 'a-z' | tr -cs 'a-z0-9\n' '\n' |
+    grep -qxE 'example|placeholder|pending|todo|tbd|changeme|unknown|dummy|fake|sample|unset|none|null|enrolment|enrollment'
+}
+
+owner_subject=''
+seen_keys=' '
+line_number=0
+while IFS= read -r line || [ -n "$line" ]; do
+  line_number=$((line_number + 1))
+  [ -n "$line" ] || continue
+  key="${line%%=*}"
+  value="${line#*=}"
+  [ "$key" != "$line" ] || die "line ${line_number} of the parameter file is not KEY=value"
+  case "$key" in
+    '' | *[!A-Z0-9_]*) die "line ${line_number} of the parameter file has an invalid key" ;;
+    APP_DIGEST | RELEASE_SHA | CONFIG_REVISION) die "${key} is set by promote.sh, remove it from the parameter file" ;;
+  esac
+  case "$seen_keys" in
+    *" ${key} "*) die "${key} is set more than once in the parameter file (again on line ${line_number}); keep exactly one value" ;;
+  esac
+  seen_keys="${seen_keys}${key} "
+  case "$value" in
+    '' | *[!A-Za-z0-9._:/@=,+-]*) die "the value of ${key} is empty or holds a character outside A-Za-z0-9._:/@=,+-" ;;
+  esac
+  [ "$key" != OWNER_SUBJECT ] || owner_subject="$value"
+  printf 's|<%s>|%s|g\n' "$key" "$value" >>"$substitutions"
+done <"$params"
+if [ "$auth_stage" = cutover ]; then
+  [ -n "$owner_subject" ] || die '--auth-stage cutover runs db:link-owner and needs OWNER_SUBJECT in the parameter file'
+  if placeholder_subject "$owner_subject"; then
+    die 'OWNER_SUBJECT looks like a placeholder; db:link-owner would pin it for good. Read the real subject first (ops/k8s/README.md §12 step 11)'
+  fi
+fi
+printf 's|<APP_DIGEST>|%s|g\ns|<RELEASE_SHA>|%s|g\n' "$app_digest" "$release_sha" >>"$substitutions"
+
+command -v kubectl >/dev/null 2>&1 || die 'kubectl is missing'
+command -v git >/dev/null 2>&1 || die 'git is missing'
+
+script_dir="$(cd "$(dirname -- "$0")" && pwd)"
+source_root="$(git -C "$script_dir" rev-parse --show-toplevel)"
+target_root="$(git rev-parse --show-toplevel 2>/dev/null)" || die 'run promote.sh inside a clone of the production repository'
+[ "$target_root" != "$source_root" ] || die 'run promote.sh inside a clone of the production repository, not inside the Taskoid checkout'
+[ -z "$(git -C "$source_root" status --porcelain -- ops/k8s ops/backup)" ] || die 'the Taskoid checkout has uncommitted changes under ops/k8s or ops/backup'
+source_commit="$(git -C "$source_root" rev-parse HEAD)"
+
+render() {
+  kubectl kustomize --load-restrictor LoadRestrictionsNone "${source_root}/ops/k8s/overlays/prod-1/$1" >"$rendered_raw" ||
+    die "cannot render overlays/prod-1/$1"
+  [ -s "$rendered_raw" ] || die "overlays/prod-1/$1 rendered nothing"
+  sed -f "$substitutions" "$rendered_raw" >"${staging}/$2"
+}
+
+parts='data migrate app drill'
+for part in $parts; do
+  mkdir -p "${staging}/${part}"
+  overlay="$part"
+  [ "$part" != app ] || overlay="$app_overlay"
+  [ "$part" != migrate ] || overlay="$migrate_overlay"
+  render "$overlay" "${part}/manifests.yaml"
+done
+if [ -n "$with_tailnet" ]; then
+  render tailnet app/tailnet.yaml
+fi
+
+config_revision="$(find "$staging" -type f | LC_ALL=C sort | xargs cat | hash_of | cut -c 1-16)"
+find "$staging" -type f | while IFS= read -r rendered; do
+  sed "s|<CONFIG_REVISION>|${config_revision}|g" "$rendered" >"${rendered}.next"
+  mv -- "${rendered}.next" "$rendered"
+done
+
+if leftover="$(grep -rhoE '<[A-Z0-9_]+>' "$staging" | LC_ALL=C sort -u | tr '\n' ' ')" && [ -n "$leftover" ]; then
+  die "the parameter file leaves these placeholders unset: ${leftover}"
+fi
+if grep -rqE '^kind: Secret$' "$staging"; then
+  die 'the rendered output holds a Secret object'
+fi
+
+destination="${target_root}/clusters/prod-1/taskoid"
+for part in $parts; do
+  rm -rf -- "${destination:?}/${part}"
+  mkdir -p "${destination}/${part}"
+  cp -- "${staging}/${part}"/*.yaml "${destination}/${part}/"
+done
+chmod -R u=rwX,go=rX "$destination"
+
+git -C "$target_root" add --all -- clusters/prod-1/taskoid
+if git -C "$target_root" diff --cached --quiet -- clusters/prod-1/taskoid; then
+  printf 'promote: clusters/prod-1/taskoid already matches %s, nothing to commit\n' "$digest"
+  exit 0
+fi
+git -C "$target_root" commit --quiet --gpg-sign \
+  --message "Promote taskoid ${release_sha}" \
+  --message "Image digest: ${digest}
+Config revision: ${config_revision}
+Auth stage: ${auth_stage}
+Manifests from: ${source_commit}" -- clusters/prod-1/taskoid
+printf 'promote: committed %s (config revision %s, auth stage %s)\n' "$(git -C "$target_root" rev-parse HEAD)" "$config_revision" "$auth_stage"
+if [ -n "$push" ]; then
+  git -C "$target_root" push --quiet origin HEAD
+  printf 'promote: pushed, Flux picks the commit up after it verifies the signature\n'
+else
+  printf 'promote: not pushed (--no-push)\n'
+fi

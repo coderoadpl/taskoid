@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { appError, err, taskSchema } from '@taskoid/domain';
+import { appError, err, ok, taskSchema } from '@taskoid/domain';
 import { taskCatalogFixture } from '../testing/task-catalog.js';
 import { serializeTestWrite, writeRequest } from '../testing/write.js';
 import { addTask, getTask, listTasks, planTask } from './tasks.js';
 import { writeLabel } from './labels.js';
 import { writeProject } from './projects.js';
 import { writeSection } from './sections.js';
+import { writeTask } from './task-update.js';
+import { trashTask } from './task-trash.js';
 
 const create = (f: ReturnType<typeof taskCatalogFixture>, input: unknown = { title: 'Task' }) => addTask(f.ctx, input, f.deps, writeRequest, serializeTestWrite);
 
@@ -123,6 +125,119 @@ describe('tasks plan/apply', () => {
     await create(f, { title: 'Second', externalRefs: [{ source: 'test', id: 'two' }] });
     expect(await create(f, { title: 'Ambiguous', externalRefs: [{ source: 'test', id: 'one' }, { source: 'test', id: 'two' }] })).toMatchObject({ ok: false, error: { code: 'conflict' } });
     expect(await addTask(f.ctx, input, f.deps, { ...writeRequest, dryRun: true }, serializeTestWrite)).toMatchObject({ ok: true, value: { dryRun: true, changes: [] } });
+  });
+  it('answers an external-ref match only inside the token projects and with its body only for tasks:read', async () => {
+    const f = taskCatalogFixture();
+    const input = { title: 'External', description: 'Private body', externalRefs: [{ source: 'test', id: 'one' }] };
+    await create(f, input);
+    const owner = f.publicId('tsk', f.state.tasks[0]?.id);
+    expect(await writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    const away = f.state.projects.at(-1)?.id ?? '';
+    const token = (scopes: string[], projectId: string) => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes, projectAccess: { mode: 'listed' as const, projectIds: [projectId] } } });
+    const writes = f.writes.length;
+    for (const dryRun of [false, true]) {
+      const outside = await addTask(token(['tasks:create', 'tasks:read'], away), { ...input, projectId: f.publicId('prj', away) }, f.deps, { ...writeRequest, dryRun }, serializeTestWrite);
+      expect(outside).toMatchObject({ ok: false, error: { code: 'not_found' } });
+      expect(JSON.stringify(outside)).not.toContain(owner);
+      const capture = await addTask(token(['tasks:create'], f.project.id), input, f.deps, { ...writeRequest, dryRun }, serializeTestWrite);
+      expect(capture).toMatchObject({ ok: false, error: { code: 'conflict', details: { reason: 'external_ref_exists' } } });
+      expect(JSON.stringify(capture)).not.toContain('Private body');
+    }
+    expect(await addTask(token(['tasks:create', 'tasks:read'], f.project.id), input, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true, value: { response: { status: 200 } } });
+    expect(f.writes).toHaveLength(writes);
+  });
+  it('redacts sensitive project tasks for a token without sensitive:read', async () => {
+    const f = taskCatalogFixture();
+    await create(f, { title: 'Secret', description: 'Private body', externalRefs: [{ source: 'test', id: 'inv-1' }] });
+    f.project.sensitivity = 'sensitive';
+    const token = (scopes: string[]) => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes, projectAccess: { mode: 'all_including_future' as const } } });
+    const blind = token(['tasks:read']);
+    expect(await getTask(blind, 'INB-1', f.deps)).toMatchObject({ ok: true, value: { task: { title: 'Secret', description: '[sensitive]', externalRefs: [] } } });
+    const listed = await listTasks(blind, {}, f.deps);
+    expect(listed).toMatchObject({ ok: true, value: { items: [{ title: 'Secret', externalRefs: [] }] } });
+    expect(JSON.stringify(listed)).not.toContain('inv-1');
+    expect(await getTask(token(['tasks:read', 'sensitive:read']), 'INB-1', f.deps)).toMatchObject({ ok: true, value: { task: { description: 'Private body' } } });
+    expect(await getTask(f.ctx, 'INB-1', f.deps)).toMatchObject({ ok: true, value: { task: { description: 'Private body' } } });
+  });
+  it('redacts a sensitive create preview for a token without sensitive:read', async () => {
+    const f = taskCatalogFixture();
+    f.project.sensitivity = 'sensitive';
+    const token = (scopes: string[]) => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes, projectAccess: { mode: 'all_including_future' as const } } });
+    const input = { title: 'Secret', description: 'Private body', blocked: true, blockedReason: 'Private reason', externalRefs: [{ source: 'test', id: 'inv-1' }] };
+    const preview = (ctx: typeof f.ctx) => addTask(ctx, input, f.deps, { ...writeRequest, dryRun: true }, serializeTestWrite);
+    const blind = await preview(token(['tasks:create']));
+    expect(blind).toMatchObject({ ok: true, value: { dryRun: true, changes: expect.arrayContaining([
+      expect.objectContaining({ field: 'title', after: 'Secret' }), expect.objectContaining({ field: 'description', before: null, after: '[sensitive]' }),
+      expect.objectContaining({ field: 'blockedReason', after: '[sensitive]' }), expect.objectContaining({ field: 'externalRefs', after: [] })]) } });
+    for (const secret of ['Private body', 'Private reason', 'inv-1']) expect(JSON.stringify(blind)).not.toContain(secret);
+    for (const ctx of [token(['tasks:create', 'sensitive:read']), f.ctx]) {
+      const seen = JSON.stringify(await preview(ctx));
+      for (const secret of ['Private body', 'Private reason', 'inv-1']) expect(seen).toContain(secret);
+    }
+    expect(f.writes).toHaveLength(0);
+  });
+  it('replays a stored create only inside the token projects and redacts it once the project is sensitive', async () => {
+    const f = taskCatalogFixture();
+    expect(await writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    const away = f.state.projects.at(-1)?.id ?? '';
+    const token = { ...f.ctx, identity: { ...f.ctx.identity, scopes: ['tasks:create', 'tasks:read'], projectAccess: { mode: 'listed' as const, projectIds: [f.project.id] } } };
+    const input = { title: 'Secret', description: 'Private body', externalRefs: [{ source: 'test', id: 'inv-1' }] };
+    const request = { ...writeRequest, principal: 'token:t1', idempotencyKey: 'create-key' };
+    const replay = () => addTask(token, input, f.deps, request, serializeTestWrite);
+    expect(await replay()).toMatchObject({ ok: true, value: { replayed: false } });
+    expect(JSON.stringify(await replay())).toContain('Private body');
+    f.project.sensitivity = 'sensitive';
+    const redacted = await replay();
+    if (!redacted.ok || 'dryRun' in redacted.value) throw new Error('Expected a replay');
+    expect(redacted.value.replayed).toBe(true);
+    expect(JSON.parse(redacted.value.response.body).data.task).toMatchObject({ title: 'Secret', description: '[sensitive]', externalRefs: [] });
+    expect(redacted.value.response.body).not.toMatch(/Private body|inv-1/);
+    const id = f.publicId('tsk', f.state.tasks[0]?.id);
+    expect(await writeTask(f.ctx, 'update', id, { projectId: f.publicId('prj', away) }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    const writes = f.writes.length;
+    expect(await replay()).toEqual({ ok: false, error: { code: 'not_found', message: 'Task not found' } });
+    expect(f.state.tasks).toHaveLength(1);
+    expect(f.writes).toHaveLength(writes);
+  });
+  it('refuses a stored task replay to a mutation-only token without applying the write again', async () => {
+    const f = taskCatalogFixture();
+    const token = (scopes: string[]) => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes, projectAccess: { mode: 'all_including_future' as const } } });
+    const refused = { ok: false, error: { code: 'conflict', message: 'This request was already applied; the token cannot read the stored task', details: { reason: 'already_applied' } } };
+    const input = { title: 'Captured', description: 'Private body' };
+    const createRequest = { ...writeRequest, principal: 'token:capture', idempotencyKey: 'capture-key' };
+    const capture = () => addTask(token(['tasks:create']), input, f.deps, createRequest, serializeTestWrite);
+    const created = await capture();
+    if (!created.ok || 'dryRun' in created.value) throw new Error('Expected a stored create');
+    expect(created.value.replayed).toBe(false);
+    expect(await capture()).toEqual(refused);
+    const id = f.publicId('tsk', f.state.tasks[0]?.id);
+    const updateRequest = { ...writeRequest, principal: 'token:update', idempotencyKey: 'update-key' };
+    const rename = (scopes: string[]) => writeTask(token(scopes), 'update', id, { description: 'Renamed body' }, f.deps, updateRequest, serializeTestWrite);
+    const renamed = await rename(['tasks:update']);
+    if (!renamed.ok || 'dryRun' in renamed.value) throw new Error('Expected a stored update');
+    expect(renamed.value.replayed).toBe(false);
+    expect(await rename(['tasks:update'])).toEqual(refused);
+    vi.spyOn(f.deps.catalog, 'replay').mockResolvedValueOnce(ok(null));
+    vi.spyOn(f.deps.catalog, 'apply').mockResolvedValueOnce(ok({ response: renamed.value.response, replayed: true }));
+    expect(await rename(['tasks:update'])).toEqual(refused);
+    const writes = f.writes.length;
+    expect(await rename(['tasks:update', 'tasks:read'])).toMatchObject({ ok: true, value: { replayed: true, response: { body: expect.stringContaining('Renamed body') } } });
+    expect(await addTask(token(['tasks:create', 'tasks:read']), input, f.deps, createRequest, serializeTestWrite)).toMatchObject({ ok: true, value: { replayed: true } });
+    expect(f.state.tasks).toHaveLength(1);
+    expect(f.writes).toHaveLength(writes);
+  });
+  it('answers not_found for a trashed external-ref owner outside the token projects', async () => {
+    const f = taskCatalogFixture();
+    expect(await writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    const away = f.state.projects.at(-1)?.id ?? '';
+    expect(await create(f, { title: 'Owner', externalRefs: [{ source: 'gh', id: '9' }] })).toMatchObject({ ok: true });
+    expect(await trashTask(f.ctx, 'delete', 'INB-1', {}, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    const token = (projectId: string) => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes: ['tasks:create', 'tasks:read'], projectAccess: { mode: 'listed' as const, projectIds: [projectId] } } });
+    const again = (projectId: string) => addTask(token(projectId), { title: 'Again', projectId: f.publicId('prj', projectId), externalRefs: [{ source: 'gh', id: '9' }] }, f.deps, writeRequest, serializeTestWrite);
+    const outside = await again(away);
+    expect(outside).toEqual({ ok: false, error: { code: 'not_found', message: 'Task not found' } });
+    expect(await again(f.project.id)).toMatchObject({ ok: false, error: { code: 'conflict', details: { reason: 'external_ref_trashed' } } });
+    expect(f.state.tasks).toHaveLength(1);
   });
   it('replays idempotent writes and retries a revision conflict', async () => {
     const f = taskCatalogFixture();

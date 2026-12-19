@@ -25,6 +25,7 @@ final class MacQuickAddShortcut: NSObject, NSApplicationDelegate {
     private let hotKey = CarbonHotKey()
     private var panel: NSPanel?
     private var notificationDelegate: MacNotificationDelegate?
+    private var syncTriggers: MacSyncTriggers?
     var openWorkspaceWindow: (() -> Void)?
 
     override init() {
@@ -78,12 +79,20 @@ final class MacQuickAddShortcut: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let triggers = MacSyncTriggers(workspace: workspace)
+        triggers.start()
+        syncTriggers = triggers
         guard !Self.isHostedTest else { return }
         workspace.setQuickAddForegroundActive(true)
         register(binding)
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        syncTriggers?.didBecomeActive()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        syncTriggers?.stop()
         hotKey.unbind()
         removeTestDefaults()
     }

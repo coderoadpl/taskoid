@@ -1,0 +1,167 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: taskoid-reconciler
+  namespace: taskoid-gitops
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: taskoid-reconciler
+  namespace: taskoid
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets"]
+    verbs: ["create"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["taskoid-web", "taskoid-tailnet"]
+    verbs: ["get", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    resourceNames: ["taskoid-postgres"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["create"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    resourceNames: ["taskoid-migrate"]
+    verbs: ["get", "update", "patch", "delete"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    resourceNames: ["taskoid-postgres-backup"]
+    verbs: ["get", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["services", "configmaps", "persistentvolumeclaims"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["services"]
+    resourceNames: ["taskoid-web", "taskoid-postgres"]
+    verbs: ["get", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["taskoid-web-config", "taskoid-migrate-config", "taskoid-tailnet-config", "taskoid-backup-scripts"]
+    verbs: ["get", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    resourceNames: ["taskoid-postgres-data", "taskoid-backups"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses", "networkpolicies"]
+    verbs: ["create"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    resourceNames: ["taskoid-web"]
+    verbs: ["get", "update", "patch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    resourceNames: ["default-deny", "allow-dns", "web-ingress", "web-egress", "postgres-ingress", "db-clients-egress", "backup-egress", "tailnet-egress", "acme-solver-ingress"]
+    verbs: ["get", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: taskoid-reconciler
+  namespace: taskoid
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: taskoid-reconciler
+subjects:
+  - kind: ServiceAccount
+    name: taskoid-reconciler
+    namespace: taskoid-gitops
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: taskoid-reconciler
+  namespace: taskoid-drill
+rules:
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    verbs: ["create"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    resourceNames: ["taskoid-restore-verify"]
+    verbs: ["get", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["taskoid-drill-scripts"]
+    verbs: ["get", "update", "patch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["create"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    resourceNames: ["default-deny", "allow-dns", "restore-verify-egress"]
+    verbs: ["get", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: taskoid-reconciler
+  namespace: taskoid-drill
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: taskoid-reconciler
+subjects:
+  - kind: ServiceAccount
+    name: taskoid-reconciler
+    namespace: taskoid-gitops
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: taskoid-tailnet
+  namespace: taskoid
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: taskoid-tailnet
+  namespace: taskoid
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["taskoid-tailscale-state"]
+    verbs: ["get", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: taskoid-tailnet
+  namespace: taskoid
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: taskoid-tailnet
+subjects:
+  - kind: ServiceAccount
+    name: taskoid-tailnet
+    namespace: taskoid
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: taskoid
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: taskoid-drill
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]

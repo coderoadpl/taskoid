@@ -83,7 +83,7 @@ describe('quick add use-case', () => {
     const body = { text: 'Raz #Kamper', mode: 'create', referenceInstant: REFERENCE };
     expect(await quickAddTask(f.ctx, body, deps, keyed, serializeTestWrite)).toMatchObject({ ok: true, value: { replayed: false } });
     const narrowed = (projectIds: string[]) => ({ ...f.ctx, identity: { ...f.ctx.identity, projectAccess: { mode: 'listed' as const, projectIds } } });
-    expect(await quickAddTask(narrowed([]), body, deps, keyed, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(await quickAddTask(narrowed([]), body, deps, keyed, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'not_found' } });
     expect(await quickAddTask(narrowed([kamper?.id ?? '']), body, deps, keyed, serializeTestWrite)).toMatchObject({ ok: true, value: { replayed: true } });
     expect(f.state.tasks).toHaveLength(1);
   });
@@ -95,7 +95,7 @@ describe('quick add use-case', () => {
     expect(await quickAddTask(f.ctx, { text: 'Raz #Kamper', mode: 'create', referenceInstant: REFERENCE }, deps, keyed, serializeTestWrite)).toMatchObject({ ok: true, value: { replayed: false } });
     const narrowed = { ...f.ctx, identity: { ...f.ctx.identity, projectAccess: { mode: 'listed' as const, projectIds: [garage?.id ?? ''] } } };
     const replay = vi.spyOn(f.deps.catalog, 'replay').mockResolvedValueOnce({ ok: true, value: null });
-    expect(await quickAddTask(narrowed, { text: 'Raz #Garaż', mode: 'create', referenceInstant: REFERENCE }, deps, keyed, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(await quickAddTask(narrowed, { text: 'Raz #Garaż', mode: 'create', referenceInstant: REFERENCE }, deps, keyed, serializeTestWrite)).toMatchObject({ ok: false, error: { code: 'not_found' } });
     expect(replay).toHaveBeenCalledTimes(2);
     expect(f.state.tasks).toHaveLength(1);
   });

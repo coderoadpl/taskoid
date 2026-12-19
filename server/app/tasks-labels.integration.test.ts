@@ -21,10 +21,11 @@ import { run, tsxBin } from '../../scripts/smoke-cli.js';
 import { baseDeps } from './testing.js';
 import { buildApp } from './app.js';
 
-const base = process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
-const url = new URL(base); url.pathname = '/taskoid_tasks_itest';
-const admin = new pg.Client({ connectionString: base });
-const pool = new pg.Pool({ connectionString: url.toString() });
+import { testDatabase } from '../../scripts/test-database.js';
+
+const itest = testDatabase('taskoid_tasks_itest');
+const url = new URL(itest.url);
+const pool = itest.guard(new pg.Pool({ connectionString: url.toString() }));
 const db = drizzle(pool, { schema });
 const deps = baseDeps();
 deps.ids = createUuidV7Generator();
@@ -54,9 +55,7 @@ const taskList = async (query = '') => {
 };
 const legacyIds = [randomUUID(), randomUUID(), randomUUID()];
 beforeAll(async () => {
-  await admin.connect();
-  await admin.query('DROP DATABASE IF EXISTS taskoid_tasks_itest WITH (FORCE)');
-  await admin.query('CREATE DATABASE taskoid_tasks_itest');
+  await itest.create();
   const folder = mkdtempSync(join(tmpdir(), 'taskoid-task-migrations-'));
   try {
     cpSync('server/drizzle', folder, { recursive: true });
@@ -81,7 +80,13 @@ beforeEach(async () => {
   await pool.query("INSERT INTO actors(id,tenant_id,kind,display_name,user_id) VALUES('019b0000-0000-7000-8000-000000000001',$1,'human','Writer','writer')", [tenantId]);
   await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES('task-grant',$1,'writer','owner')", [tenantId]);
 });
-afterAll(async () => { await pool.end(); await admin.query('DROP DATABASE IF EXISTS taskoid_tasks_itest'); await admin.end(); });
+afterAll(async () => {
+  try {
+    await pool.end();
+  } finally {
+    await itest.drop();
+  }
+});
 
 describe('US-011 and US-015 persistence', () => {
   it('backfills M0 tasks into Inbox in created_at order without replacing existing columns', async () => {

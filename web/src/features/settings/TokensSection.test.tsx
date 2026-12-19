@@ -31,7 +31,7 @@ const token = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-const problem = (code: 'not_found' | 'unavailable' | 'internal') =>
+const problem = (code: 'not_found' | 'unavailable' | 'internal' | 'recent_auth_required') =>
   HttpResponse.json(
     toProblem({ code, message: code }, { instance: '/api/v1/tokens', requestId: 'req-1' }),
     { status: HTTP_STATUS_BY_ERROR_CODE[code], headers: { 'content-type': 'application/problem+json' } },
@@ -194,6 +194,27 @@ describe('TokensSection', () => {
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Rotate' }));
     await screen.findByRole('dialog', { name: 'Copy your new token' });
     expect(bodies).toEqual([{}]);
+  });
+
+  it('asks for a fresh sign-in when create or rotate needs recent authentication', async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get('*/api/v1/tokens', () => HttpResponse.json({ ok: true, data: { items: [token()] } })),
+      http.post('*/api/v1/tokens', () => problem('recent_auth_required')),
+      http.post('*/api/v1/tokens/:id/rotate', () => problem('recent_auth_required')),
+    );
+
+    renderWithProviders(<TokensSection />);
+
+    await user.type(await screen.findByLabelText('token name'), 'Stale session');
+    await user.click(screen.getByRole('button', { name: 'create token' }));
+    expect(await screen.findByText(/sign in again to create or rotate a token/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'rotate' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Rotate this token?' });
+    await user.click(within(confirm).getByRole('button', { name: 'Rotate' }));
+    expect(await within(confirm).findByText(/sign in again to create or rotate a token/)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Copy your new token' })).not.toBeInTheDocument();
   });
 
   it('revokes a token only after the confirmation', async () => {

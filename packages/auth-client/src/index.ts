@@ -131,6 +131,13 @@ export const followMagicLink = async (url: string): Promise<Result<{ token: stri
   return ok({ token: response.headers.get('set-auth-token') });
 };
 
+const upstreamUrlSchema = z.object({
+  url: z.url({ protocol: /^https?$/ }),
+});
+
+const upstreamUnavailable = () =>
+  err(appError('sign_in_unavailable', 'Sign-in with Together is temporarily unavailable'));
+
 const socialUrlSchema = z.object({ url: z.string().optional(), redirect: z.boolean().optional() });
 const totpEnableSchema = z.object({ totpURI: z.string(), backupCodes: z.array(z.string()) });
 const tokenSchema = z.object({ token: z.string().nullable() });
@@ -201,6 +208,17 @@ export const createBetterAuthClientAdapter = (baseUrl: string): AuthClientPort =
       if (response.error) return toResult({ url: null }, response.error);
       const parsed = socialUrlSchema.safeParse(response.data);
       return ok({ url: parsed.success ? (parsed.data.url ?? null) : null });
+    },
+    signInUpstream: async ({ callbackURL }) => {
+      const response = await client.$fetch('/sign-in/together', {
+        method: 'POST',
+        body: { callbackURL },
+      });
+      if (response.error) {
+        return response.error.status === 503 ? upstreamUnavailable() : toResult({ url: '' }, response.error);
+      }
+      const parsed = upstreamUrlSchema.safeParse(response.data);
+      return parsed.success ? ok({ url: parsed.data.url }) : upstreamUnavailable();
     },
     enableTwoFactor: async ({ password }) => {
       const response = await client.twoFactor.enable({ password });
@@ -339,6 +357,8 @@ export const createCliAuthAdapter = (
       const parsed = socialUrlSchema.safeParse(result.value);
       return ok({ url: parsed.success ? (parsed.data.url ?? null) : null });
     },
+    signInUpstream: async () =>
+      err(appError('validation', 'Sign in with Together from the web app.')),
     enableTwoFactor: async ({ password }) => {
       const result = await postCliAuth(baseUrl, '/api/auth/two-factor/enable', { password }, token());
       if (!result.ok) return result;

@@ -1,5 +1,6 @@
 import { ok, type AppError, type AuditSource, type FieldChange, type Result } from '@taskoid/domain';
 import type { JobRequest } from './jobs.js';
+import { redactTaskChange } from './task-redaction.js';
 
 interface AuditEntry {
   id: string;
@@ -21,6 +22,7 @@ export interface ChangeSet<T> {
   jobs?: JobRequest[];
   warnings?: string[];
   concealed?: readonly string[];
+  redacted?: readonly string[];
   auditOnly?: true;
 }
 export interface WriteRequest {
@@ -69,7 +71,8 @@ export const executePlan = async <T, O>(
   if (request.dryRun) return ok({
     dryRun: true, result,
     changes: auditEntries(plan).filter((event) => !plan.concealed?.includes(event.entityId))
-      .flatMap((event) => event.changes.map((change) => ({ entity: event.entityType, id: event.entityId, ...change }))),
+      .flatMap((event) => event.changes.map((change) => ({ entity: event.entityType, id: event.entityId,
+        ...(plan.redacted?.includes(event.entityId) ? redactTaskChange(change) : change) }))),
     warnings: plan.warnings ?? [],
   });
   return apply({ ...plan, request, response: serialize(result) });
