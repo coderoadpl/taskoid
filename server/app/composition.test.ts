@@ -1,12 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { togetherRedirectUri } from '#adapters/auth/together-plugin.js';
 import { serverEnvSchema } from '#core/config.js';
 
+import { createMockOidcIssuer } from '../../scripts/mock-oidc-issuer.js';
 import {
   selectDomainPort,
   selectEmailPort,
   selectGoogleSettings,
+  selectTogetherSettings,
   tenantOriginSchemes,
+  writeSignInEvent,
 } from './composition.js';
 import type { Env } from './env.js';
 
@@ -103,6 +107,113 @@ describe('selectGoogleSettings', () => {
   it('wires Google when both keys are present', () => {
     const google = selectGoogleSettings(env({ GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: 'secret' }));
     expect(google).toEqual({ clientId: 'id', clientSecret: 'secret' });
+  });
+});
+
+describe('selectGoogleSettings under the together-only policy', () => {
+  it('leaves Google unwired even when both keys are present', () => {
+    const keys = { GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: 'secret' };
+
+    expect(selectGoogleSettings(env({ ...keys, SIGN_IN_POLICY: 'together-only' }))).toBeUndefined();
+  });
+});
+
+describe('selectTogetherSettings', () => {
+  const block = {
+    TOGETHER_OIDC_ISSUER: 'https://id.together.example',
+    TOGETHER_OIDC_CLIENT_ID: 'taskoid-owner-instance',
+    TOGETHER_OIDC_CLIENT_SECRET: 'fixture-client-secret-value',
+    TOGETHER_OIDC_OWNER_SUBJECT: 'subject-of-the-owner',
+    TOGETHER_OIDC_OWNER_USER_ID: 'owner-fixture',
+    TOGETHER_OIDC_OWNER_WORKSPACE_ID: 'wsp_01kc000000e008000000000022',
+  };
+  const deployed = { APP_BASE_URL: 'https://taskoid.example', SECURE_COOKIES: true };
+
+  it('stays dormant without the block', () => {
+    expect(selectTogetherSettings(env({}))).toBeUndefined();
+  });
+
+  it('stays dormant in the tailscale mode, which has no sign-in at all', () => {
+    expect(selectTogetherSettings(env({ ...block, TASKOID_AUTH_MODE: 'tailscale-single-owner' }))).toBeUndefined();
+  });
+
+  it('pins the owner by issuer, subject, user and required claims', () => {
+    const settings = selectTogetherSettings(env({ ...block, TOGETHER_OIDC_REQUIRED_CLAIMS: '{"role":"owner"}' }));
+
+    expect(settings?.owner).toEqual({
+      issuer: block.TOGETHER_OIDC_ISSUER,
+      subject: block.TOGETHER_OIDC_OWNER_SUBJECT,
+      userId: block.TOGETHER_OIDC_OWNER_USER_ID,
+      requiredClaims: { role: 'owner' },
+    });
+    expect(settings?.report).toBe(writeSignInEvent);
+  });
+
+  it('refuses a block the boot gate would have refused', () => {
+    expect(() => selectTogetherSettings(env({ ...block, TOGETHER_OIDC_ISSUER: 'not-a-url' }))).toThrow(
+      'Invalid TOGETHER_OIDC_* block',
+    );
+  });
+
+  it('sends the browser to the issuer with the callback of the configured base URL', async () => {
+    const redirectUri = togetherRedirectUri(deployed.APP_BASE_URL);
+    const issuer = createMockOidcIssuer({
+      issuer: block.TOGETHER_OIDC_ISSUER,
+      clientId: block.TOGETHER_OIDC_CLIENT_ID,
+      clientSecret: block.TOGETHER_OIDC_CLIENT_SECRET,
+      redirectUri,
+    });
+    vi.stubGlobal('fetch', issuer.fetch);
+    try {
+      const settings = selectTogetherSettings(env({ ...block, ...deployed }));
+      const started = await settings?.upstream.begin();
+      if (started?.ok !== true) throw new Error('The upstream sign-in did not start');
+      const authorizationUrl = new URL(started.value.authorizationUrl);
+      const callback = await issuer.authorize(started.value.authorizationUrl);
+
+      expect(authorizationUrl.searchParams.get('redirect_uri')).toBe(redirectUri);
+      expect(authorizationUrl.searchParams.get('client_id')).toBe(block.TOGETHER_OIDC_CLIENT_ID);
+      expect(await settings?.upstream.complete(callback.searchParams, started.value.transaction)).toMatchObject({
+        ok: true,
+        value: { issuer: block.TOGETHER_OIDC_ISSUER, subject: 'mock-subject' },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('refuses a plain-http issuer on a deployed instance', async () => {
+    const settings = selectTogetherSettings(
+      env({ ...block, ...deployed, TOGETHER_OIDC_ISSUER: 'http://id.together.example' }),
+    );
+
+    expect(await settings?.upstream.begin()).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+  });
+});
+
+describe('writeSignInEvent', () => {
+  const written = (event: Parameters<typeof writeSignInEvent>[0]): string => {
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      writeSignInEvent(event);
+      return String(write.mock.calls[0]?.[0]);
+    } finally {
+      write.mockRestore();
+    }
+  };
+
+  it('writes one JSON line per event', () => {
+    expect(written({ event: 'auth.upstream.signed_in', subjectHash: 'hash' })).toBe(
+      '{"level":"info","event":"auth.upstream.signed_in","subjectHash":"hash"}\n',
+    );
+  });
+
+  it.each([
+    [{ event: 'auth.upstream.denied', reason: 'subject', subjectHash: 'hash' }, 'warn'],
+    [{ event: 'auth.upstream.failed', stage: 'callback', reason: 'state_unknown' }, 'warn'],
+    [{ event: 'auth.upstream.client_rejected', stage: 'callback', reason: 'invalid_client' }, 'error'],
+  ] as const)('marks %j as %s', (event, level) => {
+    expect(JSON.parse(written(event))).toEqual({ level, ...event });
   });
 });
 

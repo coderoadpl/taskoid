@@ -34,7 +34,9 @@ import {
   createTodoRepository,
 } from '#adapters/db/repositories.js';
 import { createBackfillRepository } from '#adapters/db/backfill-repository.js';
-import { createAuth, createAuthPort, type Auth, type GoogleSettings } from '#adapters/auth/create-auth.js';
+import { createAuth, createAuthPort, type Auth, type GoogleSettings, type TogetherSettings } from '#adapters/auth/create-auth.js';
+import { togetherRedirectUri, type TogetherSignInEvent } from '#adapters/auth/together-plugin.js';
+import { createUpstreamOidc } from '#adapters/auth/upstream-oidc.js';
 import { createSesEmailPort } from '#adapters/email/ses.js';
 import { createSmtpEmailPort } from '#adapters/email/smtp.js';
 import { createCaddyDomainPort } from '#adapters/domain-provisioning/caddy.js';
@@ -67,7 +69,7 @@ import type {
 import { createTailscaleOwnerReader } from '#adapters/db/tailscale-owner-repository.js';
 import { createLocalApiPeerLookup } from '#adapters/tailscale/local-api-peer-lookup.js';
 import type { TailnetPeerLookup } from '#core/tailnet-peer-port.js';
-import { readTailscaleSettings, type Env } from './env.js';
+import { readTailscaleSettings, readTogetherSettings, type Env } from './env.js';
 import { AUTH_TRUSTED_PROXIES } from './auth-network.js';
 import type { TailscaleOwner } from './tailscale-owner.js';
 
@@ -216,9 +218,41 @@ export const tenantOriginSchemes = (baseDomain: string): readonly string[] =>
 
 /** Google is wired only when BOTH keys are present (FR-26), else it stays dormant. */
 export const selectGoogleSettings = (env: Env): GoogleSettings | undefined =>
-  env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
+  env.SIGN_IN_POLICY === 'open' && env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
     ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET }
     : undefined;
+
+const SIGN_IN_EVENT_LEVEL = {
+  'auth.upstream.signed_in': 'info',
+  'auth.upstream.denied': 'warn',
+  'auth.upstream.failed': 'warn',
+  'auth.upstream.client_rejected': 'error',
+} as const satisfies Record<TogetherSignInEvent['event'], string>;
+
+export const writeSignInEvent = (event: TogetherSignInEvent): void => {
+  process.stderr.write(`${JSON.stringify({ level: SIGN_IN_EVENT_LEVEL[event.event], ...event })}\n`);
+};
+
+export const selectTogetherSettings = (env: Env): TogetherSettings | undefined => {
+  const block = readTogetherSettings(env);
+  if (block === null) return undefined;
+  return {
+    upstream: createUpstreamOidc({
+      issuer: block.issuer,
+      clientId: block.clientId,
+      clientSecret: block.clientSecret,
+      redirectUri: togetherRedirectUri(env.APP_BASE_URL),
+      insecureIssuerAllowed: block.insecureIssuerAllowed,
+    }),
+    owner: {
+      issuer: block.issuer,
+      subject: block.ownerSubject,
+      userId: block.ownerUserId,
+      requiredClaims: block.requiredClaims,
+    },
+    report: writeSignInEvent,
+  };
+};
 
 export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort; peers?: TailnetPeerLookup } = {}): AppDeps => {
   const tailscale = readTailscaleSettings(env);
@@ -227,6 +261,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort; pe
   const domainPort = selectDomainPort(env);
   const email = overrides.email ?? selectEmailPort(env);
   const google = tailscale ? undefined : selectGoogleSettings(env);
+  const together = selectTogetherSettings(env);
 
   const schemes = tenantOriginSchemes(env.APP_BASE_DOMAIN);
   const baseTrustedOrigins = [
@@ -259,6 +294,9 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort; pe
     trustedProxies: AUTH_TRUSTED_PROXIES,
     email,
     ...(google ? { google } : {}),
+    ...(together ? { together } : {}),
+    signInPolicy: env.SIGN_IN_POLICY,
+    sessionCookieScope: env.SESSION_COOKIE_SCOPE,
     trustedOrigins: async () => {
       const domains = await tenantDomains.listVerifiedDomains();
       return [

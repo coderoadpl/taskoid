@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { AUTH_POLICY, createAuth } from '../server/adapters/auth/create-auth.js';
+import { AUTH_POLICY, TOGETHER_ONLY_AUTH_PATHS, createAuth } from '../server/adapters/auth/create-auth.js';
+import { togetherRedirectUri } from '../server/adapters/auth/together-plugin.js';
+import { createUpstreamOidc } from '../server/adapters/auth/upstream-oidc.js';
 import { createDb } from '../server/adapters/db/client.js';
+import { DEV_ONLY_SECRET, parseEnv } from '../server/app/env.js';
 import { PASSWORD_MIN_LENGTH } from '@taskoid/domain';
 
 /**
@@ -12,19 +15,62 @@ import { PASSWORD_MIN_LENGTH } from '@taskoid/domain';
  * bump that moves a default the app relies on, fails `check` instead of shipping.
  * `createDb` opens no connection until a query runs, so this stays database-free.
  */
-const auth = createAuth(
-  createDb('node-postgres', 'postgresql://probe:probe@localhost:1/probe'),
-  {
-    secret: 'auth-policy-probe-secret-32-characters',
-    baseUrl: 'http://localhost:46317',
-    baseDomain: 'localhost',
-    trustedOrigins: ['http://localhost:46317'],
-    secureCookies: false,
-    rateLimitEnabled: false,
-    trustedProxies: [],
-    email: { sendMail: async () => {} },
-  },
-);
+const probeDb = createDb('node-postgres', 'postgresql://probe:probe@localhost:1/probe');
+
+const probeSettings = {
+  secret: 'auth-policy-probe-secret-32-characters',
+  baseUrl: 'http://localhost:46317',
+  baseDomain: 'localhost',
+  trustedOrigins: ['http://localhost:46317'],
+  secureCookies: false,
+  rateLimitEnabled: false,
+  trustedProxies: [],
+  email: { sendMail: async () => {} },
+};
+
+const auth = createAuth(probeDb, probeSettings);
+
+const TOGETHER_ISSUER = 'https://id.together.example';
+
+const together = {
+  upstream: createUpstreamOidc({
+    issuer: TOGETHER_ISSUER,
+    clientId: 'auth-policy-probe',
+    clientSecret: 'auth-policy-probe-client-secret',
+    redirectUri: togetherRedirectUri(probeSettings.baseUrl),
+    insecureIssuerAllowed: false,
+  }),
+  owner: { issuer: TOGETHER_ISSUER, subject: 'probe-subject', userId: 'probe-owner', requiredClaims: {} },
+  report: () => {},
+};
+
+const withTogether = createAuth(probeDb, { ...probeSettings, together });
+const togetherOnly = createAuth(probeDb, { ...probeSettings, together, signInPolicy: 'together-only' });
+
+const pluginIds = (composed: { options: { plugins: readonly { id: string }[] } }): string[] =>
+  composed.options.plugins.map((plugin) => plugin.id);
+
+const togetherBlock = {
+  TOGETHER_OIDC_ISSUER: TOGETHER_ISSUER,
+  TOGETHER_OIDC_CLIENT_ID: 'auth-policy-probe',
+  TOGETHER_OIDC_CLIENT_SECRET: 'auth-policy-probe-client-secret',
+  TOGETHER_OIDC_OWNER_SUBJECT: 'probe-subject',
+  TOGETHER_OIDC_OWNER_USER_ID: 'probe-owner',
+  TOGETHER_OIDC_OWNER_WORKSPACE_ID: 'wsp_01kc000000e008000000000022',
+};
+
+const hardenedEnv = {
+  DB_DRIVER: 'node-postgres',
+  BETTER_AUTH_SECRET: 'a-real-production-secret-value',
+  SECURE_COOKIES: 'true',
+  APP_BASE_URL: 'https://taskoid.example',
+  TENANT_CREATION: 'closed',
+};
+
+const refusedEnvKeys = (source: NodeJS.ProcessEnv): string[] => {
+  const result = parseEnv(source);
+  return result.success ? [] : Object.keys(result.error.flatten().fieldErrors).sort();
+};
 
 const twoFactorSchema = z.object({
   id: z.literal('two-factor'),
@@ -76,5 +122,59 @@ describe('password and email-verification policy', () => {
     expect(auth.options.emailAndPassword?.requireEmailVerification).toBe(false);
     expect(auth.options.emailVerification?.sendOnSignUp).toBe(true);
     expect(auth.options.emailVerification?.sendVerificationEmail).toBeTypeOf('function');
+  });
+});
+
+describe('upstream sign-in policy', () => {
+  it('stays dormant without the Together block', () => {
+    expect(pluginIds(auth)).not.toContain('together-sign-in');
+    expect(pluginIds(auth)).not.toContain('together-only-routes');
+    expect(auth.options.databaseHooks.session).toBeUndefined();
+    expect(parseEnv({ DB_DRIVER: 'node-postgres', BETTER_AUTH_SECRET: DEV_ONLY_SECRET }).success).toBe(true);
+  });
+
+  it('mounts the sign-in and a thirty-day absolute session limit with the block', () => {
+    expect(AUTH_POLICY.upstreamSessionMaxAgeSeconds).toBe(60 * 60 * 24 * 30);
+    expect(pluginIds(withTogether)).toContain('together-sign-in');
+    expect(pluginIds(withTogether)).not.toContain('together-only-routes');
+    expect(withTogether.options.databaseHooks.session?.update.before).toBeTypeOf('function');
+  });
+
+  it('serves nothing but the session, second factor and Together routes under together-only', () => {
+    expect(pluginIds(togetherOnly)).toContain('together-only-routes');
+    expect(TOGETHER_ONLY_AUTH_PATHS).toEqual([
+      '/ok',
+      '/error',
+      '/get-session',
+      '/sign-out',
+      '/list-sessions',
+      '/revoke-session',
+      '/revoke-sessions',
+      '/revoke-other-sessions',
+      '/update-user',
+      '/sign-in/together',
+      '/together/callback',
+    ]);
+  });
+
+  it('refuses to boot on a partial block', () => {
+    expect(
+      refusedEnvKeys({
+        DB_DRIVER: 'node-postgres',
+        BETTER_AUTH_SECRET: DEV_ONLY_SECRET,
+        TOGETHER_OIDC_ISSUER: TOGETHER_ISSUER,
+      }),
+    ).toEqual([
+      'TOGETHER_OIDC_CLIENT_ID',
+      'TOGETHER_OIDC_CLIENT_SECRET',
+      'TOGETHER_OIDC_OWNER_SUBJECT',
+      'TOGETHER_OIDC_OWNER_USER_ID',
+      'TOGETHER_OIDC_OWNER_WORKSPACE_ID',
+    ]);
+  });
+
+  it('refuses to boot together-only without the block and boots with it', () => {
+    expect(refusedEnvKeys({ ...hardenedEnv, SIGN_IN_POLICY: 'together-only' })).toContain('SIGN_IN_POLICY');
+    expect(refusedEnvKeys({ ...hardenedEnv, ...togetherBlock, SIGN_IN_POLICY: 'together-only' })).toEqual([]);
   });
 });

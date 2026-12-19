@@ -33,3 +33,4 @@ this index.
 | D19 | [0019 Private Tailscale listener for one workspace](0019-tailscale-single-owner.md) | session-based identity and host-based tenant resolution | M2.5 (US-029) |
 | D20 | [0020 Native clients: `apple/` and `raycast/`](0020-native-clients.md) | TypeScript-only layout under the JS gates; `check` composition | M4 (M4-01 Apple, M4-11 Raycast) |
 | D21 | [0021 FSL-1.1-ALv2 application license](0021-fsl-1-1-alv2-license.md) | Application license in D10; workspace and import rules unchanged | Existing license and boundary gates retained |
+| D22 | [0022 Together as the upstream OIDC sign-in](0022-together-oidc-upstream-sign-in.md) | Non-goal "no central identity provider, OIDC federation or cross-instance SSO" (foundation PRD §6, ADR-0002); one pinned issuer for one pinned owner | M5 (owner instance) |
