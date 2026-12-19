@@ -19,10 +19,11 @@ import { buildApp } from './app.js';
 import { registerTaskRelationRoutes } from './task-relation-routes.js';
 import { baseDeps } from './testing.js';
 
-const base = process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
-const url = new URL(base); url.pathname = '/taskoid_relations_itest';
-const admin = new pg.Client({ connectionString: base });
-const pool = new pg.Pool({ connectionString: url.toString() });
+import { testDatabase } from '../../scripts/test-database.js';
+
+const itest = testDatabase('taskoid_relations_itest');
+const url = new URL(itest.url);
+const pool = itest.guard(new pg.Pool({ connectionString: url.toString() }));
 const db = drizzle(pool, { schema });
 const tenantId = 'relations-tests';
 const otherTenant = 'relations-other';
@@ -63,9 +64,7 @@ const event = async (id: string, action: string) => {
 const revert = (id: string, headers?: Record<string, string>) => request('/api/v1/audit/' + id + '/revert', 'POST', {}, headers);
 
 beforeAll(async () => {
-  await admin.connect();
-  await admin.query('DROP DATABASE IF EXISTS taskoid_relations_itest WITH (FORCE)');
-  await admin.query('CREATE DATABASE taskoid_relations_itest');
+  await itest.create();
   await migrate(db, { migrationsFolder: 'server/drizzle' });
 }, 30_000);
 beforeEach(async () => {
@@ -76,7 +75,13 @@ beforeEach(async () => {
     await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES($1 || '-grant',$1,'writer','owner')", [tenant]);
   }
 });
-afterAll(async () => { await pool.end(); await admin.query('DROP DATABASE IF EXISTS taskoid_relations_itest'); await admin.end(); });
+afterAll(async () => {
+  try {
+    await pool.end();
+  } finally {
+    await itest.drop();
+  }
+});
 
 describe('US-093 task relations API', () => {
   it('reads the same cross-project edge from both ends, deduplicates it and leaves the task ETag and manual block untouched', async () => {

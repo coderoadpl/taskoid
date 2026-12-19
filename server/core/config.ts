@@ -44,8 +44,20 @@ export const resolveMailpitApiUrl = (env: MailpitEnv): string =>
     ? localMailpitApiUrl(parseDevPort(env['MAILPIT_API_PORT'], DEFAULT_MAILPIT_API_PORT, 'MAILPIT_API_PORT'))
     : httpUrl.parse(env['MAILPIT_API_URL']);
 
-/** The placeholder secret that ships in `.env.example`; refused on any deploy. */
 export const DEV_ONLY_SECRET = 'dev-only-secret-do-not-use-in-prod';
+
+export const ENV_EXAMPLE_SECRET = 'change-me-to-32-random-chars-in-prod';
+
+export const PRODUCTION_SECRET_MIN_LENGTH = 32;
+
+export const DEFAULT_AUTH_TRUSTED_PROXIES = '10.247.0.3';
+
+const trustedProxyEntry = z.union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()]);
+
+const booleanFlag = z
+  .enum(['true', 'false'])
+  .default('false')
+  .transform((value) => value === 'true');
 
 const dbDriverSchema = z.enum(['node-postgres', 'neon-http']);
 
@@ -70,6 +82,7 @@ export const serverEnvSchema = z.object({
   // published; unset elsewhere, so the internal app does not start (dev, smoke,
   // e2e and Vercel never expose the domain-check surface).
   INTERNAL_PORT: z.coerce.number().int().positive().optional(),
+  INTERNAL_HOST: z.union([z.ipv4(), z.ipv6()]).default('127.0.0.1'),
   // Domain-provisioning adapter selector (composition root). `caddy` on the
   // self-host target (on-demand TLS + DNS check), `vercel` on the Vercel target
   // (per-host attach over the Domains API), `noop` everywhere else.
@@ -97,6 +110,9 @@ export const serverEnvSchema = z.object({
   TASKOID_TAILSCALE_WORKSPACE_ID: z.string().regex(/^wsp_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/).optional(),
   TASKOID_TAILSCALE_TAGGED_AGENTS: z.string().optional(),
   TASKOID_TAILSCALE_LOCALAPI_SOCKET: z.string().optional(),
+  TASKOID_TAILSCALE_ALLOW_KUBERNETES_LOOPBACK: booleanFlag,
+  KUBERNETES_SERVICE_HOST: z.string().optional(),
+  NODE_ENV: z.string().optional(),
   TENANT_CREATION: z.enum(TENANT_CREATION_MODES).default('open'),
   // Set by Vercel on every deployment (`VERCEL=1`). Presence is the "we are
   // deployed on Vercel" signal the hardening refinements key off.
@@ -109,10 +125,12 @@ export const serverEnvSchema = z.object({
   // platform entry so the vendor name stays contained); surfaced by /api/health*.
   APP_COMMIT_SHA: z.string().optional(),
   BETTER_AUTH_SECRET: z.string().min(16).default(DEV_ONLY_SECRET),
-  SECURE_COOKIES: z
-    .enum(['true', 'false'])
-    .default('false')
-    .transform((value) => value === 'true'),
+  SECURE_COOKIES: booleanFlag,
+  AUTH_TRUSTED_PROXIES: z
+    .string()
+    .default(DEFAULT_AUTH_TRUSTED_PROXIES)
+    .transform((value) => value.split(',').map((entry) => entry.trim()).filter((entry) => entry !== ''))
+    .pipe(z.array(trustedProxyEntry).min(1)),
   // Off only in test harnesses: the e2e suite drives many sign-ins from a
   // single rate-limit bucket (no client IP behind the harness).
   AUTH_RATE_LIMIT: z
@@ -133,10 +151,7 @@ export const serverEnvSchema = z.object({
   // overrides host/port/creds explicitly.
   SMTP_HOST: z.string().default('localhost'),
   SMTP_PORT: z.coerce.number().int().positive().default(DEFAULT_MAILPIT_SMTP_PORT),
-  SMTP_SECURE: z
-    .enum(['true', 'false'])
-    .default('false')
-    .transform((value) => value === 'true'),
+  SMTP_SECURE: booleanFlag,
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
   // Amazon SES direct (EMAIL_TRANSPORT=ses) — standard AWS credential env names,

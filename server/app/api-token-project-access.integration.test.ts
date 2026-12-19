@@ -5,7 +5,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { apiTokenIssuedSchema, envelopeSchema, projectWireSchema } from '@taskoid/contract';
-import { API_TOKEN_SCOPES } from '@taskoid/domain';
+import { API_TOKEN_SCOPES, decodePublicId } from '@taskoid/domain';
 import { emailAuthRequest } from '#adapters/auth/testing.js';
 import * as schema from '#adapters/db/schema.js';
 import { buildApp } from './app.js';
@@ -158,6 +158,87 @@ describe('a listed-project API token over PostgreSQL', () => {
     expect((await as('/api/v1/tasks/bulk', { method: 'POST', body: { ops: [
       { clientItemId: 'mine', op: 'update', id: mine.id, input: { title: 'Bulk renamed' } },
     ] } })).status).toBe(200);
+  });
+
+  it('answers not found for an unlisted external ref in a bulk create before planning or disclosing it', async () => {
+    const { inside, outside } = required(world, 'world');
+    const hidden = await dataOf(await asOwner('/api/v1/tasks', { method: 'POST', body: { title: 'Bulk hidden', description: 'hidden body', projectId: outside, externalRefs: [{ source: 'gh', id: 'bulk-outside' }] } }), taskShape);
+    await dataOf(await as('/api/v1/tasks', { method: 'POST', body: { title: 'Bulk local', projectId: inside, externalRefs: [{ source: 'gh', id: 'bulk-inside' }] } }), taskShape);
+    const probes = [[{ source: 'gh', id: 'bulk-outside' }], [{ source: 'gh', id: 'bulk-inside' }, { source: 'gh', id: 'bulk-outside' }]];
+    for (const externalRefs of probes) {
+      for (const query of ['', '?dryRun=true']) {
+        for (const mode of ['atomic', 'partial'] as const) {
+          const response = await as(`/api/v1/tasks/bulk${query}`, { method: 'POST', body: { mode, ops: [{ clientItemId: 'probe', op: 'create', input: { title: 'Bulk probe', projectId: inside, externalRefs } }] } });
+          const text = await response.text();
+          if (mode === 'atomic') expect(response.status).toBe(404);
+          expect(text).toContain('not_found');
+          for (const leak of [hidden.task.id, hidden.task.ref, 'hidden body', 'Bulk hidden']) expect(text).not.toContain(leak);
+        }
+      }
+    }
+    expect((await pool.query("SELECT count(*)::int AS n FROM tasks WHERE title = 'Bulk probe'")).rows).toEqual([{ n: 0 }]);
+  });
+
+  it('enforces every bulk operation scope and sensitive:read for a listed token and rejects the whole bulk', async () => {
+    const { owner, inside, outside } = required(world, 'world');
+    const vault = await project(owner, 'VLT');
+    const statusShape = z.object({ items: z.array(z.object({ id: z.string(), category: z.string() })) });
+    const statuses = (await dataOf(await asOwner(`/api/v1/statuses?projectId=${inside}`), statusShape)).items;
+    const done = required(statuses.find((s) => s.category === 'completed'), 'completed status').id;
+    const open = required(statuses.find((s) => s.category === 'unstarted'), 'unstarted status').id;
+    const mine = await addTask('Scoped mine', inside);
+    const finished = await addTask('Scoped finished', inside);
+    expect((await asOwner(`/api/v1/tasks/${finished.ref}`, { method: 'PATCH', body: { statusId: done } })).status).toBe(200);
+    const theirs = await addTask('Scoped theirs', outside);
+    const secret = await dataOf(await asOwner('/api/v1/tasks', { method: 'POST', body: { title: 'Vault task', description: 'Vault body', projectId: vault, externalRefs: [{ source: 'erp', id: 'vault-ref' }] } }), taskShape);
+    await pool.query("UPDATE projects SET sensitivity = 'sensitive' WHERE id = $1", [decodePublicId('prj', vault)]);
+    const mint = async (name: string, scopes: string[]) => {
+      const issued = envelopeSchema(apiTokenIssuedSchema).parse(await (await asOwner('/api/v1/tokens', { method: 'POST', body: { name, scopes, projectAccess: { mode: 'listed', projectIds: [inside, vault] } } })).json());
+      if (!issued.ok) throw new Error(`Token ${name} was not issued`);
+      return issued.data.secret;
+    };
+    const updater = await mint('Listed updater', ['tasks:read', 'tasks:update']);
+    const auditor = await mint('Listed auditor', ['tasks:read', 'audit:read']);
+    const bulk = (bearer: string, query: string, mode: 'atomic' | 'partial', ops: unknown[]) =>
+      call(owner, `/api/v1/tasks/bulk${query}`, { method: 'POST', bearer, body: { mode, ops } });
+    const rows = async () => (await pool.query('SELECT ref, title, status_category, project_id, version, description FROM tasks WHERE ref = ANY($1) ORDER BY ref',
+      [[mine.ref, finished.ref, theirs.ref, secret.task.ref]])).rows;
+    const before = await rows();
+    const cases: [unknown[], string][] = [
+      [[{ clientItemId: 'rename', op: 'update', id: mine.id, input: { title: 'Scoped renamed' } }, { clientItemId: 'finish', op: 'update', id: mine.id, input: { statusId: done } }], 'tasks:complete'],
+      [[{ clientItemId: 'rename', op: 'update', id: mine.id, input: { title: 'Scoped renamed' } }, { clientItemId: 'reopen', op: 'update', id: finished.id, input: { statusId: open } }], 'tasks:complete'],
+      [[{ clientItemId: 'rename', op: 'update', id: mine.id, input: { title: 'Scoped renamed' } }, { clientItemId: 'reopen', op: 'reopen', id: finished.id }], 'tasks:complete'],
+      [[{ clientItemId: 'rename', op: 'update', id: mine.id, input: { title: 'Scoped renamed' } }, { clientItemId: 'theirs', op: 'complete', id: theirs.id }], 'tasks:complete'],
+      [[{ clientItemId: 'rename', op: 'update', id: mine.id, input: { title: 'Scoped renamed' } }, { clientItemId: 'declassify', op: 'update', id: secret.task.id, input: { projectId: inside } }], 'sensitive:read'],
+    ];
+    for (const [ops, required] of cases) {
+      for (const query of ['', '?dryRun=true']) {
+        for (const mode of ['atomic', 'partial'] as const) {
+          const refused = await bulk(updater, query, mode, ops);
+          expect(refused.status).toBe(403);
+          const text = await refused.text();
+          expect(text).toContain('insufficient_scope');
+          expect(text).toContain(required);
+          for (const leak of ['Vault body', 'vault-ref', 'Scoped theirs']) expect(text).not.toContain(leak);
+        }
+      }
+    }
+    expect(await rows()).toEqual(before);
+    expect((await bulk(updater, '', 'atomic', [{ clientItemId: 'rename', op: 'update', id: mine.id, input: { title: 'Scoped renamed' } }])).status).toBe(200);
+
+    expect((await asOwner(`/api/v1/tasks/${secret.task.ref}`, { method: 'PATCH', body: { description: 'Vault edit' } })).status).toBe(200);
+    const pages: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const audit = await call(owner, `/api/v1/audit?limit=100${cursor === null ? '' : `&cursor=${cursor}`}`, { bearer: auditor });
+      expect(audit.status).toBe(200);
+      const text = await audit.text();
+      pages.push(text);
+      cursor = z.object({ data: z.object({ nextCursor: z.string().nullable() }) }).parse(JSON.parse(text)).data.nextCursor;
+    } while (cursor !== null);
+    const events = pages.join();
+    expect(events).toContain(mine.id);
+    for (const leak of ['Vault body', 'Vault edit', 'vault-ref', theirs.id, 'Scoped theirs', outside]) expect(events).not.toContain(leak);
   });
 
   it('keeps statuses and sections of an unlisted project out of reach', async () => {

@@ -88,13 +88,19 @@ describe('ADR-0005 soft-delete probe', () => {
     expect(adapterSources.reduce((count, { source }) => count + [...source.matchAll(READ)].length, 0)).toBeGreaterThan(30);
   });
 
-  it('every read of a soft-deleted aggregate states its liveness, except the comment and work log sensitivity lookups', () => {
+  it('every read of a soft-deleted aggregate states its liveness, except the comment, work log and audit access lookups', () => {
     const unfiltered = adapterSources.flatMap(({ file, source }) =>
       unfilteredReads(source).map((problem) => `${file} ${problem.replace(/ @ line \d+:/, ':')}`));
     // Restore and audit revert resolve the parent and before-state from the same trashed comment row;
-    // a work log keeps its project's sensitivity after that project is trashed, so those checks fail closed.
+    // a work log keeps its project's sensitivity after that project is trashed, and a task's audit history keeps
+    // the sensitivity of every project the task was ever in after the task or project is trashed, so those checks fail closed.
+    // Audit history outlives a trashed task or project, so its access checks authorize the entity either way.
     expect(unfiltered).toEqual([
+      'audit-repository.ts tasks: FROM tasks t WHERE t.tenant_id = ${tenantId} AND t.id = ${taskEntityUuid} UNION SELECT ${publicUuid(sql',
+      'audit-repository.ts projects: FROM projects p WHERE p.tenant_id = ${tenantId} AND p.id = candidate.id AND p.sensitivity = \'normal\')))',
       'audit-repository.ts projects: FROM projects p WHERE p.tenant_id = ${tenantId} AND p.id = c.project AND p.sensitivity = \'normal\')',
+      'audit-repository.ts tasks: .from(tasks) .innerJoin(projects, and(eq(projects.tenantId, tasks.tenantId), eq(projects.id, tasks.projectId))) ',
+      'audit-repository.ts projects: .from(projects) .where(and(eq(projects.tenantId, tenantId), eq(projects.id, projectEntityUuid), entityInProjects',
       'comment-storage.ts comments: FROM comments WHERE tenant_id = ${tenantId} AND id = ${id ?? null}::uuid)',
       'comment-storage.ts comments: FROM comments WHERE tenant_id = ${tenantId} AND id = ${id ?? null}::uuid) AS comment',
       'work-logs-repository.ts tasks: FROM tasks t JOIN projects p ON p.tenant_id = t.tenant_id AND p.id = t.project_id WHERE t.tenant_id = ${tenantId} AN',

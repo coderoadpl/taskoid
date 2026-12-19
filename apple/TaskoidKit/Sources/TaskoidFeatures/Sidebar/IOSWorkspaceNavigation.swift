@@ -43,7 +43,7 @@ public final class IOSWorkspaceNavigation {
 
     public init(workspace: MacWorkspaceModel) {
         self.workspace = workspace
-        onboardingPresented = workspace.portfolio == nil
+        onboardingPresented = workspace.requiresOnboarding
     }
 
     public private(set) var agenda: WorkspaceDestination = .inbox
@@ -106,6 +106,7 @@ public final class IOSWorkspaceNavigation {
     }
 
     public func syncNow() async {
+        await workspace.waitUntilStarted()
         guard !workspace.signOutInProgress, workspace.signOutError == nil, let tasks = workspace.tasks else { return }
         await tasks.synchronize(waitForCurrent: true)
         if !workspace.signOutInProgress, workspace.signOutError == nil, workspace.tasks === tasks { workspace.portfolio?.refresh() }
@@ -116,6 +117,8 @@ public final class IOSWorkspaceNavigation {
     public var connectionStatus: String {
         if workspace.signOutInProgress { return "Signing out…" }
         if let message = workspace.signOutError { return message }
+        if workspace.isStarting { return "Opening workspace…" }
+        if let message = workspace.startupError { return message }
         guard let tasks = workspace.tasks else { return "Not connected" }
         if tasks.syncing { return "Syncing…" }
         if tasks.contents?.accessRevoked == true { return "Workspace access lost" }
@@ -137,11 +140,12 @@ public final class IOSWorkspaceNavigation {
 
     @discardableResult
     public func receive(_ url: URL) -> Task<Void, Never>? {
-        let portfolio = workspace.portfolio
-        let tasks = workspace.tasks
-        let formPresented = (onboardingPresented && portfolio != nil) || quickCapturePresented
+        let deferred = workspace.isStarting
+        let received = (portfolio: workspace.portfolio, tasks: workspace.tasks)
+        let formPresented = (onboardingPresented && received.portfolio != nil) || quickCapturePresented
         return workspace.receiveDeepLink(url, formPresented: formPresented) { [weak self] link in
             guard let self else { throw CancellationError() }
+            let (portfolio, tasks) = deferred ? (workspace.portfolio, workspace.tasks) : received
             guard workspace.tasks === tasks, workspace.portfolio === portfolio else { throw CancellationError() }
             switch link {
             case .view(let view):

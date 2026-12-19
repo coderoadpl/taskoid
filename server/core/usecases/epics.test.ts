@@ -244,6 +244,30 @@ describe('epic batches', () => {
     expect(JSON.stringify(replay)).not.toContain('Waiting on the vendor');
   });
 
+  it('re-checks a replayed epic close against where each detached task lives now and its sensitivity', async () => {
+    const f = setup();
+    const alpha = f.project('ALPHA');
+    const beta = f.project('BETA');
+    const e = await f.epic();
+    const kept = await f.task({ projectId: alpha.id, epicId: e.id, blocked: true, blockedReason: 'Waiting on the vendor', externalRefs: [{ source: 'todoist', id: 'kept' }] });
+    const moved = await f.task({ projectId: alpha.id, epicId: e.id });
+    const scoped = f.as({ projectAccess: { mode: 'listed', projectIds: [alpha.uuid] }, scopes: ['epics:write', 'tasks:read', 'tasks:update'] });
+    const request = { ...writeRequest, idempotencyKey: 'epic-close' };
+    const close = () => f.write('complete', e.id, { openTasks: 'detach' }, request, scoped);
+    const first = f.body(await close());
+    expect(first.tasks.map((t) => t.id).sort()).toEqual([kept.id, moved.id].sort());
+    expect(first.tasks.find((t) => t.id === kept.id)).toMatchObject({ blockedReason: 'Waiting on the vendor' });
+    f.state.projects = f.state.projects.map((p) => p.id === alpha.uuid ? { ...p, sensitivity: 'sensitive' } : p);
+    const writes = f.writes.length;
+    const replay = await close();
+    expect(replay).toMatchObject({ ok: true, value: { replayed: true } });
+    expect(f.body(replay).tasks.find((t) => t.id === kept.id)).toMatchObject({ blockedReason: '[sensitive]', externalRefs: [] });
+    expect(JSON.stringify(replay)).not.toContain('Waiting on the vendor');
+    expect(await writeTask(f.ctx, 'update', moved.id, { projectId: beta.id }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    expect(await close()).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(f.writes).toHaveLength(writes + 1);
+  });
+
   it('links project-level work logs to a proposal root and unlinks only the untouched batch links on revert', async () => {
     const f = setup();
     const alpha = f.project('ALPHA');

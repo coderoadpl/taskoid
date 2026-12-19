@@ -1,10 +1,12 @@
 import {
   allowsProject,
+  appError,
   decide,
   err,
   forbidden,
   ok,
   workspaceNotFound,
+  type ApiTokenScope,
   type AppError,
   type Capability,
   type Result,
@@ -32,9 +34,12 @@ export const authorize = (ctx: Ctx, capability: Capability): AppError | null => 
  * carried without a resolved tenant, which real resolution never produces — is
  * refused with `workspace_not_found` rather than queried against a null tenant.
  */
-export const authorizeTenant = (ctx: Ctx, capability: Capability): Result<string, AppError> => {
+export const authorizeTenant = (ctx: Ctx, capability: Capability, scope?: ApiTokenScope): Result<string, AppError> => {
   const denial = authorize(ctx, capability);
   if (denial) return err(denial);
+  if (scope !== undefined && ctx.identity.scopes !== undefined && !ctx.identity.scopes.includes(scope)) {
+    return err(appError('insufficient_scope', `The API token lacks the ${scope} scope`, { required: scope }));
+  }
   return ctx.identity.tenantId === null
     ? err(workspaceNotFound('Select a tenant'))
     : ok(ctx.identity.tenantId);

@@ -22,11 +22,11 @@ import { createWorkLogRepository } from '#adapters/db/work-logs-repository.js';
 import { createTenantRepository, createTenantAccessReader, createTenantDomainRepository } from '#adapters/db/repositories.js';
 import * as schema from '#adapters/db/schema.js';
 
-const base = process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
-const url = new URL(base);
-url.pathname = '/taskoid_write_itest';
-const pool = new pg.Pool({ connectionString: url.toString() });
-const admin = new pg.Client({ connectionString: base });
+import { testDatabase } from '../../scripts/test-database.js';
+
+const itest = testDatabase('taskoid_write_itest');
+const url = new URL(itest.url);
+const pool = itest.guard(new pg.Pool({ connectionString: url.toString() }));
 const db = drizzle(pool, { schema });
 const deps = baseDeps();
 deps.ids = createUuidV7Generator();
@@ -51,9 +51,7 @@ const counts = async (table = 'tasks') => (await pool.query(`SELECT
   (SELECT count(*)::int FROM idempotency_records) AS receipts`)).rows;
 
 beforeAll(async () => {
-  await admin.connect();
-  await admin.query('DROP DATABASE IF EXISTS taskoid_write_itest WITH (FORCE)');
-  await admin.query('CREATE DATABASE taskoid_write_itest');
+  await itest.create();
   await migrate(drizzle(pool), { migrationsFolder: 'server/drizzle' });
 }, 30_000);
 beforeEach(async () => {
@@ -63,9 +61,11 @@ beforeEach(async () => {
   await pool.query("INSERT INTO tenant_admins (id,tenant_id,user_id,role) VALUES ('grant',$1,'writer','owner')", [tenantId]);
 });
 afterAll(async () => {
-  await pool.end();
-  await admin.query('DROP DATABASE IF EXISTS taskoid_write_itest');
-  await admin.end();
+  try {
+    await pool.end();
+  } finally {
+    await itest.drop();
+  }
 });
 
 const outsidePipeline = new Set(['tokenCreate', 'tokenRotate', 'tokenRevoke']);

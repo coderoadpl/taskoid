@@ -1,13 +1,15 @@
-import { appError, decodePublicId, encodePublicId, generateKeyBetween, err, isTerminalCategory, ok, taskSchema, taskStatusAction, taskTransition, validation, validationDetails, type AppError, type Result, type Task } from '@taskoid/domain';
+import { allowsProject, appError, decodePublicId, encodePublicId, generateKeyBetween, err, isTerminalCategory, ok, taskSchema, taskStatusAction, taskTransition, validation, validationDetails, type ApiTokenScope, type AppError, type Capability, type Result, type Task } from '@taskoid/domain';
 import { ifMatchSchema, taskIdInputSchema, taskIntentInputSchema, taskToWire, taskUpdateInputSchema, type TaskUpdateInput, type taskWarningSchema } from '@taskoid/contract';
 import type { z } from 'zod';
-import { authorizeTenant, reachesProject } from '../authorize.js';
+import { authorizeTenant } from '../authorize.js';
+import { catalogTaskView, changedTaskView, guardDeclassifyingMove, redactedTaskChanges } from '../sensitive.js';
 import type { Ctx } from '../context.js';
 import { catalogRank, isCatalogRetry, planCatalog, taskCascadeSchema, type CascadeTask, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
 import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
 import type { JobRequest } from '../jobs.js';
 import { rootOf, taskDescendants, validateTaskTree } from './task-tree.js';
 import { checkEpicLink, subtaskEpicError } from './epic-links.js';
+import { guardReplayedTaskWrite, guardTaskReplay } from '../task-replay.js';
 
 export type Operation = 'update' | 'complete' | 'cancel' | 'reopen';
 export const chooseStatus = (snapshot: CatalogSnapshot, projectId: string, category: Task['statusCategory'], preferDefault: boolean) => snapshot.statuses
@@ -21,7 +23,9 @@ const reopenStatus = (snapshot: CatalogSnapshot, projectId: string) => chooseSta
 const changedTask = (ctx: Ctx, current: Task, patch: TaskUpdateInput, snapshot: CatalogSnapshot, at: string, operation: Operation): Result<Task, AppError> => {
   const projectId = patch.projectId === undefined ? current.projectId : decodePublicId('prj', patch.projectId);
   const project = snapshot.projects.find((p) => p.id === projectId && p.deletedAt === null && p.archivedAt === null);
-  if (!project || !reachesProject(ctx, project.id)) return err(appError('not_found', 'Project not found'));
+  if (!project || !allowsProject(ctx.identity.projectAccess, project.id)) return err(appError('not_found', 'Project not found'));
+  const declassify = guardDeclassifyingMove(ctx, snapshot.projects, current.projectId, project.id);
+  if (!declassify.ok) return declassify;
   const moving = project.id !== current.projectId;
   const category = operation === 'complete' ? 'completed' : operation === 'cancel' ? 'cancelled' : operation === 'reopen' ? 'unstarted' : current.statusCategory;
   const status = patch.statusId !== undefined
@@ -32,7 +36,7 @@ const changedTask = (ctx: Ctx, current: Task, patch: TaskUpdateInput, snapshot: 
   let timestamps = { completedAt: current.completedAt, cancelledAt: current.cancelledAt };
   if (status.category !== current.statusCategory || operation !== 'update') {
     if (isTerminalCategory(current.statusCategory) || isTerminalCategory(status.category)) {
-      const permission = authorizeTenant(ctx, 'task:complete');
+      const permission = authorizeTenant(ctx, 'task:complete', 'tasks:complete');
       if (!permission.ok) return permission;
     }
     const transition = taskTransition(current.statusCategory, operation === 'update' ? taskStatusAction(current.statusCategory, status.category) : operation, at, status.category);
@@ -94,11 +98,15 @@ export const taskKey = (idOrRef: string): Result<TaskKey, AppError> => {
   return /^[a-zA-Z]{2,6}-[1-9][0-9]*$/.test(idOrRef) ? ok({ ref: idOrRef.toUpperCase() }) : err(validation('Invalid task id or ref'));
 };
 export const matchesTask = (task: Task, key: TaskKey) => 'id' in key ? task.id === key.id : task.ref === key.ref;
-export const checkTaskVersion = (task: Task, ifMatch: string | undefined): Result<true, AppError> => {
+export const checkTaskVersion = (task: Task, ifMatch: string | undefined, view: (task: Task) => Task): Result<true, AppError> => {
   if (ifMatch === undefined) return ok(true);
   if (!ifMatchSchema.safeParse(ifMatch).success) return err(validation('Invalid If-Match validator'));
-  return ifMatch === `"${task.version}"` ? ok(true) : err(appError('precondition_failed', 'Task version has changed', { current: taskToWire(task) }));
+  return ifMatch === `"${task.version}"` ? ok(true) : err(appError('precondition_failed', 'Task version has changed', { current: taskToWire(view(task)) }));
 };
+const COMPLETE_GRANT = { capability: 'task:complete', scope: 'tasks:complete' } as const;
+const OPERATION_GRANTS = {
+  update: { capability: 'task:update', scope: 'tasks:update' }, complete: COMPLETE_GRANT, cancel: COMPLETE_GRANT, reopen: COMPLETE_GRANT,
+} as const satisfies Record<Operation, { capability: Capability; scope: ApiTokenScope }>;
 export const liveActor = (ctx: Ctx, tenantId: string): Result<NonNullable<Ctx['identity']['actor']>, AppError> => {
   const actor = ctx.identity.actor;
   return !actor || actor.disabledAt !== null || actor.tenantId !== tenantId ? err(appError('forbidden', 'A live workspace actor is required')) : ok(actor);
@@ -119,7 +127,7 @@ const wipWarnings = (snapshot: CatalogSnapshot, previousStatusId: string | undef
 };
 
 export const planTaskChange = (ctx: Ctx, operation: Operation, idOrRef: string, input: unknown, snapshot: CatalogSnapshot, at: string, ifMatch: string | undefined): Result<TaskPlan, AppError> => {
-  const scope = authorizeTenant(ctx, operation === 'update' ? 'task:update' : 'task:complete');
+  const scope = authorizeTenant(ctx, OPERATION_GRANTS[operation].capability, OPERATION_GRANTS[operation].scope);
   if (!scope.ok) return scope;
   const actor = liveActor(ctx, scope.value);
   if (!actor.ok) return actor;
@@ -129,8 +137,8 @@ export const planTaskChange = (ctx: Ctx, operation: Operation, idOrRef: string, 
   const key = taskKey(idOrRef);
   if (!key.ok) return key;
   const current = snapshot.tasks.find((t) => t.deletedAt === null && matchesTask(t, key.value));
-  if (!current || !reachesProject(ctx, current.projectId)) return err(appError('not_found', 'Task not found'));
-  const condition = checkTaskVersion(current, ifMatch);
+  if (!current || !allowsProject(ctx.identity.projectAccess, current.projectId)) return err(appError('not_found', 'Task not found'));
+  const condition = checkTaskVersion(current, ifMatch, catalogTaskView(ctx, snapshot.projects));
   if (!condition.ok) return condition;
   const next = changedTask(ctx, current, parsed.data, snapshot, at, operation);
   if (!next.ok) return next;
@@ -169,19 +177,19 @@ export const planTaskChange = (ctx: Ctx, operation: Operation, idOrRef: string, 
   return ok({ rows, before, task: next.value, action, jobs: [] });
 };
 
-const taskOutput = (row: CatalogRow) => {
+const taskOutput = (row: CatalogRow, view: (task: Task) => Task) => {
   if (row.kind !== 'task') throw new Error('Expected task plan');
-  return { task: taskToWire(row.value) };
+  return { task: taskToWire(view(row.value)) };
 };
 
-export const recordingEvent = (plan: { audit: readonly { id: string }[] }, request: WriteRequest) => {
+export const recordingEvent = (plan: { audit: readonly { id: string }[] }, request: WriteRequest, view: (task: Task) => Task) => {
   const auditEventId = encodePublicId('aud', plan.audit[0]?.id);
-  return (row: CatalogRow) => ({ ...taskOutput(row), ...(request.dryRun || auditEventId === null ? {} : { auditEventId }) });
+  return (row: CatalogRow) => ({ ...taskOutput(row, view), ...(request.dryRun || auditEventId === null ? {} : { auditEventId }) });
 };
 
 export const writeTask = async (ctx: Ctx, operation: Operation, idOrRef: string, input: unknown, deps: CatalogDeps, request: WriteRequest,
   serialize: (data: { task: ReturnType<typeof taskToWire> }) => StoredResponse) => {
-  const scope = authorizeTenant(ctx, operation === 'update' ? 'task:update' : 'task:complete');
+  const scope = authorizeTenant(ctx, OPERATION_GRANTS[operation].capability, OPERATION_GRANTS[operation].scope);
   if (!scope.ok) return scope;
   const actor = liveActor(ctx, scope.value);
   if (!actor.ok) return actor;
@@ -195,15 +203,16 @@ export const writeTask = async (ctx: Ctx, operation: Operation, idOrRef: string,
     const snapshot = await deps.catalog.snapshot(scope.value, taskSelection(operation, idOrRef, parsed.data));
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
-    if (replay.value) return ok(replay.value);
+    if (replay.value) return guardTaskReplay(ctx, scope.value, deps, replay.value);
     const planned = planTaskChange(ctx, operation, idOrRef, parsed.data, snapshot, deps.clock.nowIso(), condition.data);
     if (!planned.ok) return planned;
-    const plan = planCatalog(scope.value, planned.value.rows, planned.value.before, planned.value.action, deps);
+    const plan = { ...planCatalog(scope.value, planned.value.rows, planned.value.before, planned.value.action, deps),
+      redacted: redactedTaskChanges(ctx, snapshot.projects, [...planned.value.rows, ...planned.value.before]) };
     const warnings = wipWarnings(snapshot, snapshot.tasks.find((t) => t.id === planned.value.task.id)?.statusId, planned.value.task);
-    const recorded = recordingEvent(plan, request);
+    const recorded = recordingEvent(plan, request, changedTaskView(ctx, snapshot.projects, plan.redacted));
     const output = (row: CatalogRow) => ({ ...recorded(row), ...(warnings.length === 0 ? {} : { warnings }) });
     const result = await executePlan(plan, request, output, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
-    if (!isCatalogRetry(result)) return result;
+    if (!isCatalogRetry(result)) return guardReplayedTaskWrite(ctx, scope.value, deps, result);
   }
   return err(appError('conflict', 'Workspace is changing; retry the request'));
 };

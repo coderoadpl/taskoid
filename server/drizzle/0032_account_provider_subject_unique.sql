@@ -1,1 +1,2 @@
-CREATE UNIQUE INDEX IF NOT EXISTS "account_provider_subject_uidx" ON "account" USING btree ("provider_id","account_id");
+CREATE UNIQUE INDEX IF NOT EXISTS "account_provider_subject_uidx" ON "account" USING btree ("provider_id","account_id");--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "account_together_user_uidx" ON "account" USING btree ("provider_id","user_id") WHERE "account"."provider_id" = 'together';

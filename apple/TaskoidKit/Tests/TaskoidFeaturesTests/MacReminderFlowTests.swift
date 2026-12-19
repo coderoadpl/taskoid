@@ -16,7 +16,7 @@ struct MacReminderFlowTests {
         let suite = "taskoid-reminder-flow-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let workspace = try Self.workspace(fixture, defaults: defaults, scheduler: scheduler)
+        let workspace = try await Self.workspace(fixture, defaults: defaults, scheduler: scheduler)
         let model = try #require(workspace.tasks)
         #expect(await center.authorizationRequests == 0)
         await model.synchronize(poll: true)
@@ -145,7 +145,7 @@ struct MacReminderFlowTests {
         var snapshot = try WorkspaceFixture.snapshot()
         snapshot.snapshot.tasks[0].ref = "INB-7"
         await fixture.transport.setSnapshot(snapshot)
-        let workspace = try Self.workspace(fixture, defaults: defaults, scheduler: scheduler)
+        let workspace = try await Self.workspace(fixture, defaults: defaults, scheduler: scheduler)
         let model = try #require(workspace.tasks)
         await model.synchronize(poll: true)
         let key = fixture.store.identity.key.rawValue
@@ -180,17 +180,19 @@ struct MacReminderFlowTests {
               timestamp: WorkspaceFixture.now.addingTimeInterval(offset), action: action)
     }
 
-    private static func workspace(_ fixture: WorkspaceFixture, defaults: UserDefaults, scheduler: ReminderScheduler) throws -> MacWorkspaceModel {
+    private static func workspace(_ fixture: WorkspaceFixture, defaults: UserDefaults, scheduler: ReminderScheduler) async throws -> MacWorkspaceModel {
         let identity = fixture.store.identity
         let connection = WorkspaceConnection(origin: try #require(URL(string: identity.origin)), principalID: identity.principalId,
                                              workspaceID: identity.workspaceId, slug: "acme", name: "Fixture", timezone: "UTC", weekStart: 1)
         defaults.set(try JSONEncoder().encode(connection), forKey: MacWorkspaceModel.key)
         let effects = scheduler.syncEffects()
-        return MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: false, assemble: { _ in
+        let workspace = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: false, assemble: { _ in
             try (PortfolioRepository(store: fixture.store, transport: fixture.transport, effects: effects),
                  WorkspaceRepository(store: fixture.store, transport: fixture.transport, timezone: "UTC",
                                      clock: .init { WorkspaceFixture.now }, effects: effects), scheduler)
         })
+        await workspace.waitUntilStarted()
+        return workspace
     }
 
 

@@ -6,8 +6,10 @@ import {
 } from '@taskoid/domain';
 import { labelToWire, encodeCursor, pageQuerySchema, taskCreateInputSchema, taskListItem, tasksFilterSchema, taskToWire } from '@taskoid/contract';
 import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
-import { authorizeTenant } from '../authorize.js';
+import { authorizeTenant, mayWithToken } from '../authorize.js';
+import { catalogTaskView, projectTaskView, redactedTaskChanges } from '../sensitive.js';
 import { readTaskWithRelations, summarizeBlockers, taskBlockers } from './task-relations.js';
+import { guardReplayedTaskWrite, guardTaskReplay } from '../task-replay.js';
 import type { Ctx } from '../context.js';
 import type { TaskRepository } from '../ports.js';
 import { isCatalogRetry, planCatalog, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
@@ -31,7 +33,8 @@ export const listTasks = async (ctx: Ctx, input: unknown, deps: TaskDeps) => {
     hasDue: query.data.hasDue === undefined ? undefined : query.data.hasDue === 'true', open: query.data.open === undefined ? undefined : query.data.open === 'true',
   });
   const blockers = await taskBlockers(scope.value, ctx, result.items.map((task) => task.id), deps.tasks);
-  return ok({ items: result.items.map((task) => ({ ...taskListItem(task), ...(blockers.get(task.id) ?? { openBlockerCount: 0, openBlockerRef: null }) })), nextCursor: result.next === null ? null : encodeCursor(result.next) });
+  const view = await projectTaskView(ctx, scope.value, result.items.map((task) => task.projectId), deps.catalog);
+  return ok({ items: result.items.map((task) => ({ ...taskListItem(view(task)), ...(blockers.get(task.id) ?? { openBlockerCount: 0, openBlockerRef: null }) })), nextCursor: result.next === null ? null : encodeCursor(result.next) });
 };
 export const getTask = async (ctx: Ctx, idOrRef: string, deps: TaskDeps) => {
   const scope = authorizeTenant(ctx, 'task:read');
@@ -39,17 +42,25 @@ export const getTask = async (ctx: Ctx, idOrRef: string, deps: TaskDeps) => {
   const found = await readTaskWithRelations(scope.value, ctx, idOrRef, deps.tasks);
   if (!found.ok) return found;
   const { task, labels, relations } = found.value;
-  return ok({ task: { ...taskToWire(task), ...summarizeBlockers(relations) }, labels: labels.map(labelToWire), relations });
+  const view = await projectTaskView(ctx, scope.value, [task.projectId], deps.catalog);
+  return ok({ task: { ...taskToWire(view(task)), ...summarizeBlockers(relations) }, labels: labels.map(labelToWire), relations });
 };
-export const matchExternalRefs = (snapshot: CatalogSnapshot, refs: readonly { source: string; id: string }[]): Result<Task | null, AppError> => {
+export const matchExternalRefs = (ctx: Ctx, snapshot: CatalogSnapshot, refs: readonly { source: string; id: string }[]): Result<Task | null, AppError> => {
   const named = (ref: { source: string; id: string }) => refs.some((r) => r.source === ref.source && r.id === ref.id);
   const live = snapshot.tasks.filter((t) => t.deletedAt === null && t.externalRefs.some(named));
   const owners = new Set([...snapshot.externalRefOwners.filter(named).map((owner) => owner.taskId), ...live.map((t) => t.id)]);
+  const ownerProject = (taskId: string) => live.find((t) => t.id === taskId)?.projectId ?? snapshot.externalRefOwners.find((o) => o.taskId === taskId && o.projectId !== null)?.projectId ?? '';
+  if ([...owners].some((taskId) => !allowsProject(ctx.identity.projectAccess, ownerProject(taskId)))) return err(appError('not_found', 'Task not found'));
   if (owners.size > 1) return err(appError('conflict', 'External refs identify different tasks'));
   const [owner] = owners;
   if (owner === undefined) return ok(null);
   const existing = live.find((t) => t.id === owner);
-  return existing ? ok(existing) : err(appError('conflict', 'External reference belongs to a task in the trash; restore that task instead', { reason: 'external_ref_trashed' }));
+  if (existing) return ok(existing);
+  return err(appError('conflict', 'External reference belongs to a task in the trash; restore that task instead', { reason: 'external_ref_trashed' }));
+};
+export const disclosableMatch = (ctx: Ctx, task: Task): Result<Task, AppError> => {
+  if (!allowsProject(ctx.identity.projectAccess, task.projectId)) return err(appError('not_found', 'Task not found'));
+  return mayWithToken(ctx, 'task:read') ? ok(task) : err(appError('conflict', 'A task with this external reference already exists', { reason: 'external_ref_exists' }));
 };
 export const planTask = (ctx: Ctx, input: unknown, snapshot: CatalogSnapshot, reads: { id: string; auditId: string; at: string }, quickAdd?: QuickAddMetadata): Result<ReturnType<typeof planCatalog>, AppError> => {
   const scope = authorizeTenant(ctx, 'task:write');
@@ -113,28 +124,35 @@ export const addTask = async (ctx: Ctx, input: unknown, deps: TaskDeps, request:
       externalRefs: parsed.data.externalRefs,
     } });
     const replay = await deps.catalog.replay(scope.value, request);
-    const match = matchExternalRefs(snapshot, parsed.data.externalRefs);
+    const match = matchExternalRefs(ctx, snapshot, parsed.data.externalRefs);
     if (!replay.ok) {
       if (!expiredReceipt(replay.error) || !match.ok || match.value === null) return replay;
-      return ok({ response: serialize({ task: taskToWire(match.value) }), replayed: false });
+      const disclosed = disclosableMatch(ctx, match.value);
+      if (!disclosed.ok) return disclosed;
+      const matchView = await projectTaskView(ctx, scope.value, [disclosed.value.projectId], deps.catalog);
+      return ok({ response: serialize({ task: taskToWire(matchView(disclosed.value)) }), replayed: false });
     }
-    if (replay.value) return ok(replay.value);
+    if (replay.value) return guardTaskReplay(ctx, scope.value, deps, replay.value);
     if (!match.ok) return match;
-    const existing = match.value;
-    if (existing) {
-      const data = { task: taskToWire(existing) };
+    if (match.value) {
+      const existing = disclosableMatch(ctx, match.value);
+      if (!existing.ok) return existing;
+      const matchView = await projectTaskView(ctx, scope.value, [existing.value.projectId], deps.catalog);
+      const data = { task: taskToWire(matchView(existing.value)) };
       if (request.dryRun) return ok({ dryRun: true as const, result: data, changes: [], warnings: [] });
       const response = serialize(data);
       if (request.idempotencyKey === null) return ok({ response, replayed: false });
       const receipt = await deps.catalog.recordReceipt(scope.value, snapshot.revision, [data.task.id], request, response);
       if (isCatalogRetry(receipt)) continue;
-      return receipt;
+      return guardReplayedTaskWrite(ctx, scope.value, deps, receipt);
     }
     const plan = planTask(ctx, parsed.data, snapshot, { id: deps.ids.nextId(), auditId: deps.ids.nextId(), at: deps.clock.nowIso() }, quickAdd);
     if (!plan.ok) return plan;
-    const output = (row: CatalogRow) => { if (row.kind !== 'task') throw new Error('Expected task plan'); return { task: taskToWire(row.value) }; };
-    const result = await executePlan(plan.value, request, output, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
-    if (!isCatalogRetry(result)) return result;
+    const view = catalogTaskView(ctx, snapshot.projects);
+    const output = (row: CatalogRow) => { if (row.kind !== 'task') throw new Error('Expected task plan'); return { task: taskToWire(view(row.value)) }; };
+    const redacted = redactedTaskChanges(ctx, snapshot.projects, plan.value.rows);
+    const result = await executePlan({ ...plan.value, redacted }, request, output, serialize, (write) => deps.catalog.apply(write, snapshot.revision));
+    if (!isCatalogRetry(result)) return guardReplayedTaskWrite(ctx, scope.value, deps, result);
   }
   return err(appError('conflict', 'Workspace is changing; retry the request'));
 };

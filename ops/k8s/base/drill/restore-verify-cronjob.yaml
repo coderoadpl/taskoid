@@ -1,0 +1,258 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: taskoid-restore-verify
+  labels:
+    app.kubernetes.io/name: taskoid
+    app.kubernetes.io/component: restore-verify
+spec:
+  schedule: "17 3 * * 0"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 4
+  failedJobsHistoryLimit: 4
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 1800
+      ttlSecondsAfterFinished: 1209600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: taskoid
+            app.kubernetes.io/component: restore-verify
+          annotations:
+            taskoid/release-sha: <RELEASE_SHA>
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          imagePullSecrets:
+            - name: taskoid-registry
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            fsGroup: 999
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: fetch
+              image: docker.io/rclone/rclone@sha256:<RCLONE_DIGEST>
+              command: ["sh", "/scripts/fetch.sh"]
+              env:
+                - name: RCLONE_CONFIG
+                  value: /dev/null
+                - name: RCLONE_CONFIG_OFFSITE_TYPE
+                  value: s3
+                - name: RCLONE_CONFIG_OFFSITE_PROVIDER
+                  valueFrom:
+                    secretKeyRef:
+                      name: taskoid-drill-secrets
+                      key: S3_PROVIDER
+                - name: RCLONE_CONFIG_OFFSITE_ENDPOINT
+                  valueFrom:
+                    secretKeyRef:
+                      name: taskoid-drill-secrets
+                      key: S3_ENDPOINT
+                - name: RCLONE_CONFIG_OFFSITE_REGION
+                  valueFrom:
+                    secretKeyRef:
+                      name: taskoid-drill-secrets
+                      key: S3_REGION
+                - name: RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: taskoid-drill-secrets
+                      key: S3_ACCESS_KEY_ID
+                - name: RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: taskoid-drill-secrets
+                      key: S3_SECRET_ACCESS_KEY
+                - name: S3_BUCKET
+                  valueFrom:
+                    secretKeyRef:
+                      name: taskoid-drill-secrets
+                      key: S3_BUCKET
+                - name: S3_PREFIX
+                  valueFrom:
+                    secretKeyRef:
+                      name: taskoid-drill-secrets
+                      key: S3_PREFIX
+                - name: DRILL_RESTORE_DIR
+                  value: /restore
+                - name: HOME
+                  value: /tmp
+              resources:
+                requests: { cpu: 25m, memory: 64Mi, ephemeral-storage: 64Mi }
+                limits: { cpu: 250m, memory: 256Mi, ephemeral-storage: 768Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: restore
+                  mountPath: /restore
+                - name: fetch-tmp
+                  mountPath: /tmp
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+            - name: postgres
+              image: docker.io/library/postgres@sha256:<POSTGRES_16_DIGEST>
+              restartPolicy: Always
+              args:
+                - -c
+                - listen_addresses=127.0.0.1
+                - -c
+                - shared_buffers=128MB
+                - -c
+                - fsync=off
+              env:
+                - name: POSTGRES_USER
+                  value: drill
+                - name: POSTGRES_DB
+                  value: postgres
+                - name: POSTGRES_HOST_AUTH_METHOD
+                  value: trust
+                - name: PGDATA
+                  value: /var/lib/postgresql/data/pgdata
+              startupProbe:
+                exec:
+                  command: ["pg_isready", "-h", "127.0.0.1", "-U", "drill", "-d", "postgres"]
+                periodSeconds: 2
+                failureThreshold: 60
+              resources:
+                requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 256Mi }
+                limits: { cpu: "1", memory: 768Mi, ephemeral-storage: 2Gi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: scratch-data
+                  mountPath: /var/lib/postgresql/data
+                - name: postgres-run
+                  mountPath: /var/run/postgresql
+                - name: postgres-tmp
+                  mountPath: /tmp
+            - name: restore
+              image: docker.io/library/postgres@sha256:<POSTGRES_16_DIGEST>
+              command: ["sh", "/scripts/verify-restore.sh"]
+              env:
+                - name: RESTORE_MODE
+                  value: direct
+                - name: RESTORE_DATABASE
+                  value: taskoid_drill
+                - name: RESTORE_CONFIRM
+                  value: taskoid_drill
+                - name: RESTORE_MAINTENANCE_DB
+                  value: postgres
+                - name: PASSPHRASE_FILE
+                  value: /secrets/backup-passphrase
+                - name: PGHOST
+                  value: 127.0.0.1
+                - name: PGPORT
+                  value: "5432"
+                - name: PGUSER
+                  value: drill
+                - name: PGTZ
+                  value: UTC
+                - name: DRILL_RESTORE_DIR
+                  value: /restore
+                - name: DRILL_CORE_TABLES
+                  value: tenants user members projects tasks audit_events
+                - name: DRILL_MAX_DUMP_AGE_SECONDS
+                  value: "7200"
+                - name: DRILL_AUDIT_WINDOW_SECONDS
+                  value: "3600"
+                - name: HOME
+                  value: /tmp
+              resources:
+                requests: { cpu: 100m, memory: 128Mi, ephemeral-storage: 64Mi }
+                limits: { cpu: "1", memory: 512Mi, ephemeral-storage: 768Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: restore
+                  mountPath: /restore
+                  readOnly: true
+                - name: restore-tmp
+                  mountPath: /tmp
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: secrets
+                  mountPath: /secrets
+                  readOnly: true
+          containers:
+            - name: app-check
+              image: ghcr.io/coderoadpl/taskoid@sha256:<APP_DIGEST>
+              command: ["sh", "/scripts/app-check.sh"]
+              env:
+                - name: TASKOID_AUTH_MODE
+                  value: better-auth
+                - name: DB_DRIVER
+                  value: node-postgres
+                - name: DATABASE_URL
+                  value: postgres://drill@127.0.0.1:5432/taskoid_drill
+                - name: ROLE
+                  value: web
+                - name: PORT
+                  value: "46317"
+                - name: DOMAIN_PROVISIONER
+                  value: noop
+                - name: TENANT_CREATION
+                  value: closed
+              resources:
+                requests: { cpu: 50m, memory: 192Mi, ephemeral-storage: 64Mi }
+                limits: { cpu: 500m, memory: 384Mi, ephemeral-storage: 256Mi }
+              securityContext:
+                runAsUser: 1000
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: app-tmp
+                  mountPath: /tmp
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+          volumes:
+            - name: restore
+              emptyDir:
+                sizeLimit: 512Mi
+            - name: scratch-data
+              emptyDir:
+                sizeLimit: 2Gi
+            - name: postgres-run
+              emptyDir: {}
+            - name: postgres-tmp
+              emptyDir: {}
+            - name: fetch-tmp
+              emptyDir: {}
+            - name: restore-tmp
+              emptyDir:
+                sizeLimit: 512Mi
+            - name: app-tmp
+              emptyDir:
+                sizeLimit: 64Mi
+            - name: scripts
+              configMap:
+                name: taskoid-drill-scripts
+            - name: secrets
+              secret:
+                secretName: taskoid-drill-secrets
+                defaultMode: 288
+                items:
+                  - key: backup-passphrase
+                    path: backup-passphrase

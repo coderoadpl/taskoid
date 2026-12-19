@@ -1,9 +1,19 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
 
 import type { IdGenerator, UpstreamOwnerLinkStore } from '#core/index.js';
 
 import type { Db } from './client.js';
 import { account, tenantAdmins, tenantDomains, tenants, user } from './schema.js';
+
+const linkConflictSchema = z.object({
+  code: z.literal('23505'),
+  constraint: z.enum(['account_provider_subject_uidx', 'account_together_user_uidx', 'tenant_domains_domain_uidx']),
+});
+
+const isLinkConflict = (error: unknown): boolean =>
+  linkConflictSchema.safeParse(error).success ||
+  (error instanceof Error && error.cause !== undefined && isLinkConflict(error.cause));
 
 export const createUpstreamOwnerLinkStore = (
   db: Db,
@@ -50,25 +60,24 @@ export const createUpstreamOwnerLinkStore = (
     };
   },
   apply: async (target, tenantId, change) => {
-    if (change.link === 'created') {
-      const written = await db
-        .insert(account)
-        .values({ id: ids.nextId(), accountId: target.subject, providerId, userId: target.userId })
-        .onConflictDoNothing({ target: [account.providerId, account.accountId] })
-        .returning({ id: account.id });
-      if (written.length === 0) return;
-    }
-    if (change.host === 'created') {
-      await db
-        .insert(tenantDomains)
-        .values({ id: ids.nextId(), tenantId, domain: target.host, kind: 'custom', verified: true })
-        .onConflictDoNothing({ target: tenantDomains.domain });
-    }
-    if (change.host === 'verified') {
-      await db
-        .update(tenantDomains)
-        .set({ verified: true })
-        .where(and(eq(tenantDomains.tenantId, tenantId), eq(tenantDomains.domain, target.host)));
+    try {
+      await db.execute(sql`
+        WITH host_change AS (
+          INSERT INTO tenant_domains (id, tenant_id, domain, kind, verified)
+          SELECT ${ids.nextId()}, ${tenantId}, ${target.host}, 'custom', true WHERE ${change.host === 'created'}
+          RETURNING id
+        ), host_verified AS (
+          UPDATE tenant_domains SET verified = true
+          WHERE ${change.host === 'verified'} AND tenant_id = ${tenantId} AND domain = ${target.host}
+          RETURNING id
+        )
+        INSERT INTO account (id, account_id, provider_id, user_id, updated_at)
+        SELECT ${ids.nextId()}, ${target.subject}, ${providerId}, ${target.userId}, now()
+        WHERE ${change.link === 'created'}
+          AND (${change.host === 'unchanged'} OR EXISTS (SELECT 1 FROM host_change UNION ALL SELECT 1 FROM host_verified))
+      `);
+    } catch (error) {
+      if (!isLinkConflict(error)) throw error;
     }
   },
 });

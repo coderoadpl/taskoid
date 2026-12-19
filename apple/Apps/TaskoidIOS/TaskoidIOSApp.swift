@@ -63,8 +63,8 @@ struct IOSRootView: View {
     var selectedTab: IOSWorkspaceTab { navigation.tab }
     var showsOnboarding: Bool { navigation.onboardingPresented }
     private var workspace: MacWorkspaceModel { navigation.workspace }
-    private var activeWorkspace: ObjectIdentifier? {
-        scenePhase == .active ? workspace.tasks.map(ObjectIdentifier.init) : nil
+    private var foregroundWorkspace: ObjectIdentifier? {
+        scenePhase == .background ? nil : workspace.tasks.map(ObjectIdentifier.init)
     }
 
     var body: some View {
@@ -85,9 +85,9 @@ struct IOSRootView: View {
         .onOpenURL { _ = receiveURL($0) }
         .onChange(of: workspace.tasks.map(ObjectIdentifier.init)) { navigation.didConnect() }
         .onChange(of: navigation.isSelectedProjectMissing) { navigation.reconcile() }
-        .task(id: activeWorkspace) {
-            guard activeWorkspace != nil else { return }
-            await workspace.tasks?.runWhileActive()
+        .task(id: foregroundWorkspace) {
+            guard foregroundWorkspace != nil else { return }
+            await workspace.tasks?.runPolling { .foreground }
         }
         .task(id: workspace.deepLinkRouter.notice?.id) {
             if let notice = workspace.deepLinkRouter.notice {
@@ -211,14 +211,9 @@ struct IOSRootView: View {
     }
 
     private var connectPlaceholder: some View {
-        ContentUnavailableView {
-            Label("Connect to Taskoid", systemImage: "point.3.connected.trianglepath.dotted")
-        } description: {
-            Text(workspace.startupError ?? "Pin a workspace to see its portfolio and projects.")
-        } actions: {
-            Button("Connect to workspace", action: navigation.connect)
-        }
-        .accessibilityIdentifier("workspace-connect")
+        WorkspaceConnectPlaceholder(workspace: workspace, prompt: "Pin a workspace to see its portfolio and projects.",
+                                    connect: navigation.connect)
+            .accessibilityIdentifier("workspace-connect")
     }
 }
 
