@@ -23,7 +23,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-taskoid}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-taskoid}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-taskoid}
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -49,12 +49,16 @@ services:
       # at a host port for local `pnpm` dev). This is the one line that differs
       # between the Vercel and Docker targets — node-postgres against the sidecar.
       DB_DRIVER: node-postgres
-      DATABASE_URL: postgresql://${POSTGRES_USER:-taskoid}:${POSTGRES_PASSWORD:-taskoid}@postgres:5432/${POSTGRES_DB:-taskoid}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-taskoid}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-taskoid}
       PORT: '46317'
       # US-021: the domain-check control plane binds here. It is deliberately NOT
       # in `ports:` below, so it is reachable only on this compose network — the
       # caddy service asks app:46318, the public host never can.
       INTERNAL_PORT: '46318'
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     ports:
       # Published so a bare (caddy-less) stack and the CI smoke can reach the app
       # directly. Behind the `edge` profile Caddy fronts it; you may drop this.
@@ -99,7 +103,7 @@ services:
       PGHOST: postgres
       PGPORT: '5432'
       PGUSER: ${POSTGRES_USER:-taskoid}
-      PGPASSWORD: ${POSTGRES_PASSWORD:-taskoid}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       PGDATABASE: ${POSTGRES_DB:-taskoid}
       BACKUP_DIR: /backups
       BACKUP_PASSPHRASE_FILE: /run/secrets/backup_passphrase
@@ -118,6 +122,10 @@ services:
     read_only: true
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
 
   backup-offsite:
     image: rclone/rclone:1.71.0
@@ -152,6 +160,10 @@ services:
     read_only: true
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_READ_SEARCH
 
 volumes:
   pgdata:
