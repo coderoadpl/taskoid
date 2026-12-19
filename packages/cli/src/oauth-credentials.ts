@@ -24,6 +24,9 @@ export const oauthCredentialsSchema = z
 
 export type OAuthCredentials = z.output<typeof oauthCredentialsSchema>;
 
+export const sameOrigin = (left: string, right: string): boolean =>
+  URL.canParse(left) && URL.canParse(right) && new URL(left).origin === new URL(right).origin;
+
 export interface OAuthCredentialStore {
   read: () => OAuthCredentials | null;
   write: (credentials: OAuthCredentials | null) => void;

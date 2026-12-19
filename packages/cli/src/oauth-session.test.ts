@@ -2,19 +2,19 @@ import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { withFileLock, type OAuthCredentialStore, type OAuthCredentials } from './oauth-credentials.js';
 import { startMockOAuthServer, type MockOAuthServer } from './oauth-mock-server.js';
-import { createOAuthSession, OAUTH_SIGNED_OUT_MESSAGE, oauthFetch, revokeOAuthCredentials } from './oauth-session.js';
+import { bearerFetch, createOAuthSession, OAUTH_FOREIGN_ORIGIN_MESSAGE, OAUTH_SIGNED_OUT_MESSAGE, oauthFetch, revokeOAuthCredentials } from './oauth-session.js';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-const start = async (): Promise<MockOAuthServer> => {
-  const server = await startMockOAuthServer();
+const start = async (options: Parameters<typeof startMockOAuthServer>[0] = {}): Promise<MockOAuthServer> => {
+  const server = await startMockOAuthServer(options);
   cleanups.push(() => server.close());
   return server;
 };
@@ -179,6 +179,88 @@ describe('oauthFetch', () => {
     expect(result.status).toBe(401);
     expect(server.tokenRequests()).toHaveLength(1);
     expect(server.seen.filter((request) => request.path === '/api/me')).toHaveLength(2);
+  });
+});
+
+describe('origin binding', () => {
+  it('never sends a token issued by another server to the requested origin', async () => {
+    const legitimate = await start();
+    const attacker = await start({ advertisedIssuer: legitimate.origin });
+    const credentials = credentialsFor(legitimate, new Date(NOW + 30_000).toISOString());
+    const { store, writes } = memoryStore(credentials);
+    for (const call of [oauthFetch(session(credentials, store), fetch), bearerFetch(credentials, fetch)]) {
+      const result = await me(call, attacker);
+      expect(result.status).toBe(401);
+      expect(result.body).toContain(OAUTH_FOREIGN_ORIGIN_MESSAGE);
+      expect(result.body).not.toMatch(RAW_TOKEN);
+    }
+    expect(attacker.seen).toEqual([]);
+    expect(legitimate.seen).toEqual([]);
+    expect(writes).toEqual([]);
+  });
+
+  it('does not refresh or revoke through endpoints off the issuer origin', async () => {
+    const legitimate = await start();
+    const attacker = await start();
+    const credentials = {
+      ...credentialsFor(legitimate, new Date(NOW + 30_000).toISOString()),
+      tokenEndpoint: `${attacker.origin}/oauth/token`, revocationEndpoint: `${attacker.origin}/oauth/revoke`,
+    };
+    const { store, writes } = memoryStore(credentials);
+    const live = session(credentials, store);
+    await expect(live.refresh(credentials.accessToken)).resolves.toBe('failed');
+    await expect(revokeOAuthCredentials(credentials, fetch)).resolves.toBe(false);
+    expect(attacker.seen).toEqual([]);
+    expect(writes).toEqual([]);
+  });
+});
+
+describe('signOut', () => {
+  it('waits for an in-flight refresh, revokes the rotated pair and leaves nothing behind even when revocation fails', async () => {
+    const server = await start();
+    const initial = credentialsFor(server);
+    server.expireAccessToken(initial.accessToken);
+    server.revokeStatus = 500;
+    let release = (): void => undefined;
+    server.tokenGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { store, writes, current } = memoryStore(initial);
+    const refresher = session(initial, store);
+    const leaver = session(initial, store);
+
+    const refreshing = me(oauthFetch(refresher, fetch), server);
+    await vi.waitFor(() => {
+      expect(server.tokenRequests()).toHaveLength(1);
+    });
+    const signingOut = leaver.signOut();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(server.seen.filter((request) => request.path === '/oauth/revoke')).toEqual([]);
+    expect(current()).toEqual(initial);
+
+    release();
+    expect((await refreshing).status).toBe(200);
+    await expect(signingOut).resolves.toBe(false);
+
+    const [rotated] = writes;
+    expect(rotated?.refreshToken).not.toBe(initial.refreshToken);
+    expect(writes).toEqual([rotated, null]);
+    expect(server.seen.filter((request) => request.path === '/oauth/revoke').map((request) => request.form.token))
+      .toEqual([rotated?.refreshToken, rotated?.accessToken]);
+    expect(current()).toBeNull();
+    expect(leaver.credentials()).toBeNull();
+
+    await expect(refresher.refresh(rotated?.accessToken ?? '')).resolves.toBe('signed_out');
+    expect(current()).toBeNull();
+    expect(writes).toEqual([rotated, null]);
+  });
+
+  it('wipes the stored pair after revoking it on the server', async () => {
+    const server = await start();
+    const initial = credentialsFor(server);
+    const { store, current } = memoryStore(initial);
+    await expect(session(initial, store).signOut()).resolves.toBe(true);
+    expect(current()).toBeNull();
   });
 });
 

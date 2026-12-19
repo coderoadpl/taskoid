@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { API_TOKEN_SCOPES, apiTokenScopeSchema, appError, err, notFound, ok, unauthorized, unavailable, validation, type ApiTokenScope, type AppError, type Result } from '@taskoid/domain';
 import { z } from 'zod';
 
-import { OAUTH_CLIENT_ID, type OAuthCredentials } from './oauth-credentials.js';
+import { OAUTH_CLIENT_ID, sameOrigin, type OAuthCredentials } from './oauth-credentials.js';
 import { credentialsFrom, requestTokens } from './oauth-session.js';
 
 const DISCOVERY_PATH = '/.well-known/oauth-authorization-server';
@@ -219,6 +219,9 @@ export const runOAuthLogin = async (options: OAuthLoginOptions, deps: OAuthLogin
     return options.explicit
       ? err(notFound(`${options.apiUrl} does not offer OAuth sign-in; use --email/--password or --token`))
       : ok({ kind: 'dormant' });
+  }
+  if (!sameOrigin(metadata.issuer, options.apiUrl)) {
+    return err(unauthorized(`${options.apiUrl} advertises the OAuth issuer ${metadata.issuer}, which is not its own origin; refusing to sign in`));
   }
   const scopes = requestedScopes(options.scopes, metadata);
   if (!scopes.ok) return scopes;

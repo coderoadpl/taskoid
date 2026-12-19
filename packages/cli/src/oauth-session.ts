@@ -2,7 +2,7 @@ import { toProblem } from '@taskoid/contract';
 import { apiTokenScopeSchema, err, ok, unauthorized, type ApiTokenScope, type Result } from '@taskoid/domain';
 import { z } from 'zod';
 
-import type { OAuthCredentialStore, OAuthCredentials } from './oauth-credentials.js';
+import { sameOrigin, type OAuthCredentialStore, type OAuthCredentials } from './oauth-credentials.js';
 
 const tokenResponseSchema = z.object({
   access_token: z.string().startsWith('tkat_'),
@@ -23,14 +23,16 @@ export interface TokenGrantFailure {
 
 const ENDPOINT_TIMEOUT_MS = 10_000;
 
-const postForm = async (endpoint: string, fields: Record<string, string>, fetchImpl: typeof fetch): Promise<Result<{ status: number; body: unknown }, null>> => {
+const postForm = async (
+  endpoint: string, fields: Record<string, string>, fetchImpl: typeof fetch, signal: AbortSignal = AbortSignal.timeout(ENDPOINT_TIMEOUT_MS),
+): Promise<Result<{ status: number; body: unknown }, null>> => {
   try {
     const response = await fetchImpl(endpoint, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
       body: new URLSearchParams(fields).toString(),
       redirect: 'error',
-      signal: AbortSignal.timeout(ENDPOINT_TIMEOUT_MS),
+      signal,
     });
     const text = await response.text();
     let body: unknown = null;
@@ -81,12 +83,26 @@ export const credentialsFrom = (response: TokenResponse, context: OAuthGrantCont
   revocationEndpoint: context.revocationEndpoint,
 });
 
+export const revokeOAuthCredentials = async (credentials: OAuthCredentials, fetchImpl: typeof fetch): Promise<boolean> => {
+  const endpoint = credentials.revocationEndpoint;
+  if (endpoint === null || !sameOrigin(endpoint, credentials.issuer)) return false;
+  const deadline = AbortSignal.timeout(ENDPOINT_TIMEOUT_MS);
+  const revoke = async (token: string, hint: string): Promise<boolean> => {
+    const posted = await postForm(endpoint, { token, token_type_hint: hint, client_id: credentials.clientId }, fetchImpl, deadline);
+    return posted.ok && posted.value.status === 200;
+  };
+  const refreshRevoked = await revoke(credentials.refreshToken, 'refresh_token');
+  const accessRevoked = await revoke(credentials.accessToken, 'access_token');
+  return refreshRevoked && accessRevoked;
+};
+
 type RefreshOutcome = 'refreshed' | 'signed_out' | 'failed';
 
 export interface OAuthSession {
   credentials: () => OAuthCredentials | null;
   ensureFresh: () => Promise<RefreshOutcome | 'fresh'>;
   refresh: (staleAccessToken: string) => Promise<RefreshOutcome>;
+  signOut: () => Promise<boolean>;
 }
 
 interface OAuthSessionInput {
@@ -112,6 +128,7 @@ export const createOAuthSession = ({ initial, store, fetchImpl, now = Date.now, 
       current = stored;
       return 'refreshed';
     }
+    if (!sameOrigin(stored.tokenEndpoint, stored.issuer)) return 'failed';
     const granted = await requestTokens(stored.tokenEndpoint, {
       grant_type: 'refresh_token', refresh_token: stored.refreshToken, client_id: stored.clientId, resource: stored.resource,
     }, fetchImpl);
@@ -145,23 +162,42 @@ export const createOAuthSession = ({ initial, store, fetchImpl, now = Date.now, 
       return nearExpiry(current) ? refresh(current.accessToken) : 'fresh';
     },
     refresh,
+    signOut: () => store.withLock(async () => {
+      const stored = store.read();
+      current = null;
+      try {
+        return stored === null ? false : await revokeOAuthCredentials(stored, fetchImpl);
+      } finally {
+        store.write(null);
+      }
+    }),
   };
 };
 
 export const OAUTH_SIGNED_OUT_MESSAGE =
   'Your Taskoid OAuth sign-in expired or was revoked, so the stored OAuth tokens were removed. Run `taskoid login` to sign in again.';
 
+export const OAUTH_FOREIGN_ORIGIN_MESSAGE =
+  'The stored OAuth sign-in was issued for a different server than this one, so its tokens were not sent. Run `taskoid login` to sign in here.';
+
+const requestUrl = (input: RequestInfo | URL): string => typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+
 const requestPath = (input: RequestInfo | URL): string => {
-  const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  const raw = requestUrl(input);
   return URL.canParse(raw) ? new URL(raw).pathname : raw;
 };
 
-const signedOutResponse = (input: RequestInfo | URL): Response => new Response(
-  JSON.stringify(toProblem(unauthorized(OAUTH_SIGNED_OUT_MESSAGE), {
+const localUnauthorized = (input: RequestInfo | URL, message: string): Response => new Response(
+  JSON.stringify(toProblem(unauthorized(message), {
     instance: requestPath(input), requestId: `local-${Date.now().toString(36)}`,
   })),
   { status: 401, headers: { 'content-type': 'application/problem+json' } },
 );
+
+const signedOutResponse = (input: RequestInfo | URL): Response => localUnauthorized(input, OAUTH_SIGNED_OUT_MESSAGE);
+
+const servesRequest = (credentials: OAuthCredentials, input: RequestInfo | URL): boolean =>
+  sameOrigin(requestUrl(input), credentials.issuer) && sameOrigin(requestUrl(input), credentials.resource);
 
 const withBearer = (init: RequestInit | undefined, accessToken: string): RequestInit => {
   const headers = new Headers(init?.headers);
@@ -169,27 +205,22 @@ const withBearer = (init: RequestInit | undefined, accessToken: string): Request
   return { ...init, headers };
 };
 
+export const bearerFetch = (credentials: OAuthCredentials, inner: typeof fetch): typeof fetch => (input, init) =>
+  servesRequest(credentials, input)
+    ? inner(input, withBearer(init, credentials.accessToken))
+    : Promise.resolve(localUnauthorized(input, OAUTH_FOREIGN_ORIGIN_MESSAGE));
+
 export const oauthFetch = (session: OAuthSession, inner: typeof fetch): typeof fetch => async (input, init) => {
+  const initial = session.credentials();
+  if (initial !== null && !servesRequest(initial, input)) return localUnauthorized(input, OAUTH_FOREIGN_ORIGIN_MESSAGE);
   await session.ensureFresh();
   const before = session.credentials();
   if (before === null) return signedOutResponse(input);
-  const first = await inner(input, withBearer(init, before.accessToken));
+  const first = await bearerFetch(before, inner)(input, init);
   if (first.status !== 401) return first;
   const outcome = await session.refresh(before.accessToken);
   if (outcome === 'signed_out') return signedOutResponse(input);
   const after = session.credentials();
   if (outcome === 'failed' || after === null || after.accessToken === before.accessToken) return first;
-  return inner(input, withBearer(init, after.accessToken));
-};
-
-export const revokeOAuthCredentials = async (credentials: OAuthCredentials, fetchImpl: typeof fetch): Promise<boolean> => {
-  const endpoint = credentials.revocationEndpoint;
-  if (endpoint === null) return false;
-  const revoke = async (token: string, hint: string): Promise<boolean> => {
-    const posted = await postForm(endpoint, { token, token_type_hint: hint, client_id: credentials.clientId }, fetchImpl);
-    return posted.ok && posted.value.status === 200;
-  };
-  const refreshRevoked = await revoke(credentials.refreshToken, 'refresh_token');
-  const accessRevoked = await revoke(credentials.accessToken, 'access_token');
-  return refreshRevoked && accessRevoked;
+  return bearerFetch(after, inner)(input, init);
 };

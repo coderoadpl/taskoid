@@ -82,7 +82,7 @@ import { runWrap } from './wrap.js';
 import { ISSUED_TOKEN_WARNING, readApiTokenSecret, tokenCreateInput, tokenCreateOptionsSchema, tokenListLines, tokenProjectRefs, tokenRevokeArgsSchema, tokenRotateInput, tokenRotateOptionsSchema } from './api-token-cli.js';
 import { withFileLock, type OAuthCredentialStore, type OAuthCredentials } from './oauth-credentials.js';
 import { launchBrowser, runOAuthLogin } from './oauth-login.js';
-import { createOAuthSession, oauthFetch, revokeOAuthCredentials, type OAuthSession } from './oauth-session.js';
+import { bearerFetch, createOAuthSession, oauthFetch, revokeOAuthCredentials, type OAuthSession } from './oauth-session.js';
 import { createMcpApi, createMcpServer, findRepoConfig, resilientFetch, runStdio, type McpApi, type RepoFs } from '@taskoid/mcp';
 
 export const program = new Command('taskoid')
@@ -411,7 +411,8 @@ const loginWithOAuth = async (ctx: CliCtx, options: z.output<typeof oauthLoginOp
   const { credentials } = outcome.value;
   const api = createApiClient({
     baseUrl: ctx.apiUrl,
-    headers: () => ({ authorization: `Bearer ${credentials.accessToken}`, 'Taskoid-Source': 'cli', ...hostHeaders(hostname()) }),
+    fetchImpl: bearerFetch(credentials, globalFetch),
+    headers: () => ({ 'Taskoid-Source': 'cli', ...hostHeaders(hostname()) }),
   });
   const me = await api.me();
   if (!me.ok) {
@@ -628,11 +629,11 @@ account
 
 program.command('logout').description('Drop the stored session, OAuth sign-in or API token').action(async () => {
   const ctx = cliCtx(true);
-  const oauthCredentials = ctx.oauth?.credentials() ?? null;
-  if (oauthCredentials !== null) {
+  const oauthSession = ctx.oauth;
+  if (oauthSession !== null && oauthSession.credentials() !== null) {
     let revoked = false;
     try {
-      revoked = await revokeOAuthCredentials(oauthCredentials, globalFetch);
+      revoked = await oauthSession.signOut();
     } finally {
       saveActiveProfile(ctx, { token: null, oauth: null });
     }

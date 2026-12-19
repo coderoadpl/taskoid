@@ -27,6 +27,7 @@ interface Family {
 interface MockOAuthServerOptions {
   dormant?: boolean;
   expiresIn?: number;
+  advertisedIssuer?: string;
 }
 
 export interface MockOAuthServer {
@@ -35,6 +36,7 @@ export interface MockOAuthServer {
   callback: CallbackVariant;
   revokeStatus: number;
   tokenStatusOverride: number | null;
+  tokenGate: Promise<void> | null;
   issueGrant: () => MockGrant;
   expireAccessToken: (accessToken: string) => void;
   tokenRequests: () => SeenRequest[];
@@ -108,7 +110,8 @@ export const startMockOAuthServer = async (options: MockOAuthServerOptions = {})
     response.writeHead(302, { location: target.href }).end();
   };
 
-  const token = (response: ServerResponse, request: IncomingMessage, form: Record<string, string>): void => {
+  const token = async (response: ServerResponse, request: IncomingMessage, form: Record<string, string>): Promise<void> => {
+    if (server.tokenGate !== null) await server.tokenGate;
     if (server.tokenStatusOverride !== null) {
       oauthError(response, server.tokenStatusOverride, 'server_error');
       return;
@@ -169,11 +172,12 @@ export const startMockOAuthServer = async (options: MockOAuthServerOptions = {})
       const query = Object.fromEntries(url.searchParams);
       server.seen.push({ method: request.method ?? '', path: url.pathname, authorization: request.headers.authorization, form, query });
       if (url.pathname === '/.well-known/oauth-authorization-server' && !options.dormant) {
+        const issuer = options.advertisedIssuer ?? origin;
         json(response, 200, {
-          issuer: origin,
-          authorization_endpoint: `${origin}/oauth/authorize`,
-          token_endpoint: `${origin}/oauth/token`,
-          revocation_endpoint: `${origin}/oauth/revoke`,
+          issuer,
+          authorization_endpoint: `${issuer}/oauth/authorize`,
+          token_endpoint: `${issuer}/oauth/token`,
+          revocation_endpoint: `${issuer}/oauth/revoke`,
           response_types_supported: ['code'],
           grant_types_supported: ['authorization_code', 'refresh_token'],
           code_challenge_methods_supported: ['S256'],
@@ -188,7 +192,7 @@ export const startMockOAuthServer = async (options: MockOAuthServerOptions = {})
         return;
       }
       if (url.pathname === '/oauth/token' && request.method === 'POST' && !options.dormant) {
-        token(response, request, form);
+        void token(response, request, form);
         return;
       }
       if (url.pathname === '/oauth/revoke' && request.method === 'POST' && !options.dormant) {
@@ -217,6 +221,7 @@ export const startMockOAuthServer = async (options: MockOAuthServerOptions = {})
     callback: 'normal',
     revokeStatus: 200,
     tokenStatusOverride: null,
+    tokenGate: null,
     issueGrant: () => {
       const pair = issuePair({ revoked: false, scope: 'tasks:read projects:read' });
       return { accessToken: pair.access_token, refreshToken: pair.refresh_token };

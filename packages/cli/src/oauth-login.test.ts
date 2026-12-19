@@ -139,6 +139,19 @@ describe('runOAuthLogin', () => {
     expect(outcome.ok ? null : outcome.error.code).toBe('unavailable');
   });
 
+  it.each([true, false])('refuses an issuer off the API origin before any browser or token exchange (explicit: %s)', async (explicit) => {
+    const legitimate = await start();
+    const attacker = await start({ advertisedIssuer: legitimate.origin });
+    const { result, opened, notes } = login(attacker, { explicit });
+    const outcome = await result;
+    expect(outcome.ok ? null : outcome.error.code).toBe('unauthorized');
+    expect(outcome.ok ? '' : outcome.error.message).toContain('not its own origin');
+    expect(opened).toEqual([]);
+    expect(notes).toEqual([]);
+    expect(legitimate.seen).toEqual([]);
+    expect(attacker.seen.map((request) => request.path)).toEqual(['/.well-known/oauth-authorization-server']);
+  });
+
   it.each([
     ['wrong_state', 'unauthorized', 'state does not match'],
     ['no_code', 'unauthorized', 'no authorization code'],

@@ -142,6 +142,23 @@ describe('taskoid login (OAuth)', { timeout: 60_000 }, () => {
     expect(() => readFileSync(configPath(), 'utf8')).toThrow();
   });
 
+  it('refuses an API origin that advertises another issuer and never hands it a token', async () => {
+    const legitimate = await startMockOAuthServer();
+    cleanups.push(() => legitimate.close());
+    await boot({ advertisedIssuer: legitimate.origin });
+    const run = await cli(['--json', 'login', '--no-browser'], (stderr) => {
+      const url = /http:\/\/127\.0\.0\.1:\d+\/oauth\/authorize\S+/.exec(stderr)?.[0];
+      if (url !== undefined) void followAuthorizeRedirect(url);
+    });
+    expect(run.code).toBe(3);
+    expect(run.stdout).toContain('not its own origin');
+    expect(run.stderr).not.toContain('/oauth/authorize');
+    expect(legitimate.seen).toEqual([]);
+    expect(server.seen.map((request) => request.path)).toEqual(['/.well-known/oauth-authorization-server']);
+    expect(server.seen.every((request) => request.authorization === undefined)).toBe(true);
+    expect(() => readFileSync(configPath(), 'utf8')).toThrow();
+  });
+
   it('refuses --oauth combined with another credential', async () => {
     await boot();
     const run = await cli(['--json', 'login', '--oauth', '--email', 'a@example.test', '--password', 'x']);
@@ -200,6 +217,22 @@ describe('an OAuth profile', { timeout: 60_000 }, () => {
     expect(run.code).toBe(0);
     expect(envelope(run.stdout)).toEqual({ ok: true, data: { loggedOut: true, revoked: false } });
     expect(storedProfile()).toMatchObject({ token: null, oauth: null });
+  });
+
+  it('never sends tokens issued for another server to this origin', async () => {
+    const legitimate = await startMockOAuthServer();
+    cleanups.push(() => legitimate.close());
+    await boot();
+    const grant = legitimate.issueGrant();
+    storeOAuth({
+      ...grant, issuer: legitimate.origin, resource: legitimate.origin,
+      tokenEndpoint: `${legitimate.origin}/oauth/token`, revocationEndpoint: `${legitimate.origin}/oauth/revoke`,
+    });
+    const run = await cli(['--json', 'whoami']);
+    expect(run.code).toBe(3);
+    expect(run.stdout + run.stderr).not.toMatch(RAW_TOKEN);
+    expect(server.seen).toEqual([]);
+    expect(legitimate.seen).toEqual([]);
   });
 
   it('doctor reports the renewing OAuth access token', async () => {
