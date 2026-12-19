@@ -318,6 +318,29 @@ describe('Postgres pool lifecycle', () => {
     expect(redactConnectionSecrets('postgresql://u:p@h/d down', 'not a url')).toBe('postgresql://[redacted]@h/d down');
   });
 
+  it('redacts the raw URL-encoded password as well as the decoded one', () => {
+    expect(redactConnectionSecrets('auth failed: password=s3cr%40t-pass; tried s3cr@t-pass and s3cr%40t-pass', connectionString))
+      .toBe('auth failed: password=[redacted]; tried [redacted] and [redacted]');
+  });
+
+  it.each([
+    ["host=db.internal user=taskoid password='it\\'s s3cr3t' dbname=taskoid", "it's s3cr3t", "it\\'s s3cr3t"],
+    ['host=db.internal user=taskoid password=plainS3cret dbname=taskoid', 'plainS3cret', 'plainS3cret'],
+  ])('redacts the password of a libpq key-value connection string %s', (libpq, unescaped, raw) => {
+    const message = redactConnectionSecrets(`bad login with ${unescaped} (${raw}) for ${libpq.slice(0, 16)}`, libpq);
+    expect(message).toBe('bad login with [redacted] ([redacted]) for host=db.internal');
+    expect(redactConnectionSecrets(`connect failed: ${libpq}`, libpq)).toBe('connect failed: [redacted]');
+  });
+
+  it.each([
+    ["connect failed: user=x password='q\\'uoted secret' host=h", "connect failed: user=x password=[redacted] host=h"],
+    ['connect failed: user=x password=unquoted;host=h', 'connect failed: user=x password=[redacted];host=h'],
+    ['connect failed: PASSWORD = spaced, retrying', 'connect failed: PASSWORD = [redacted], retrying'],
+    ['dial postgresql://admin:hunter2@other-host/db failed', 'dial postgresql://[redacted]@other-host/db failed'],
+  ])('redacts unrelated credential diagnostics %s', (message, expected) => {
+    expect(redactConnectionSecrets(message, connectionString)).toBe(expected);
+  });
+
   it('closes the node-postgres pool once however often close is called', async () => {
     const handle = createDbHandle('node-postgres', connectionString, vi.fn());
     const first = handle.close();

@@ -18,20 +18,41 @@ export interface DbHandle {
 export type PoolErrorReporter = (error: Error) => void;
 
 const CREDENTIALS_IN_URL = /(postgres(?:ql)?:\/\/)[^@\s/]*@/gi;
+const PASSWORD_ASSIGNMENT = /(password\s*=\s*)(?:'(?:\\.|[^'])*'|"(?:\\.|[^"])*"|[^\s;,'"]+)/gi;
+const LIBPQ_PASSWORD = /(?:^|\s)password\s*=\s*(?:'((?:\\.|[^'])*)'|([^\s']+))/i;
 
-const passwordOf = (connectionString: string): string => {
+const decodeOrNull = (value: string): string | null => {
   try {
-    return decodeURIComponent(new URL(connectionString).password);
+    return decodeURIComponent(value);
   } catch {
-    return '';
+    return null;
   }
 };
 
-export const redactConnectionSecrets = (text: string, connectionString: string): string => {
-  const password = passwordOf(connectionString);
-  const withoutUrls = text.replaceAll(connectionString, '[redacted]').replace(CREDENTIALS_IN_URL, '$1[redacted]@');
-  return password === '' ? withoutUrls : withoutUrls.replaceAll(password, '[redacted]');
+const urlPasswordsOf = (connectionString: string): string[] => {
+  if (!URL.canParse(connectionString)) return [];
+  const raw = new URL(connectionString).password;
+  return [raw, decodeOrNull(raw) ?? ''];
 };
+
+const libpqPasswordsOf = (connectionString: string): string[] => {
+  const match = LIBPQ_PASSWORD.exec(connectionString);
+  if (match === null) return [];
+  const quoted = match[1];
+  if (quoted === undefined) return [match[2] ?? ''];
+  return [quoted, quoted.replace(/\\(.)/g, '$1')];
+};
+
+const secretsOf = (connectionString: string): string[] =>
+  [...new Set([connectionString, ...urlPasswordsOf(connectionString), ...libpqPasswordsOf(connectionString)])]
+    .filter((secret) => secret !== '')
+    .sort((a, b) => b.length - a.length);
+
+export const redactConnectionSecrets = (text: string, connectionString: string): string =>
+  secretsOf(connectionString)
+    .reduce((redacted, secret) => redacted.replaceAll(secret, '[redacted]'), text)
+    .replace(CREDENTIALS_IN_URL, '$1[redacted]@')
+    .replace(PASSWORD_ASSIGNMENT, '$1[redacted]');
 
 export const stderrPoolErrorReporter = (connectionString: string): PoolErrorReporter => (error) => {
   const code = 'code' in error && typeof error.code === 'string' ? error.code : null;

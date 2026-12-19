@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as ShutdownModule from './shutdown.js';
-import { closeListener, createShutdown, type HttpListener, type ShutdownPlan } from './shutdown.js';
+import { closeListener, createInflightRequests, createShutdown, type HttpListener, type ShutdownPlan } from './shutdown.js';
 
 interface StaticContext {
   header: (name: string, value: string) => void;
@@ -54,7 +54,7 @@ const h = vi.hoisted(() => {
     buildInternalApp: vi.fn(() => internalApp),
     createNodeRuntime: vi.fn(() => ({ deps, closeDb })),
     loadEnv: vi.fn(() => env),
-    serve: vi.fn<(options: { fetch: unknown; port: number; hostname: string }, onListen?: unknown) => ReturnType<typeof listener>>(() => listener()),
+    serve: vi.fn<(options: { fetch: (request: Request) => unknown; port: number; hostname: string }, onListen?: unknown) => ReturnType<typeof listener>>(() => listener()),
     serveStatic: vi.fn<(options: StaticOptions) => StaticOptions>((options) => options),
     startServerObservability: vi.fn((): (() => Promise<void>) | undefined => flushTelemetry),
     warnIfDistStale: vi.fn(),
@@ -164,9 +164,13 @@ describe('entry.node composition', () => {
     expect(h.buildInternalApp).toHaveBeenCalledWith(h.deps);
     expect(h.serve).toHaveBeenNthCalledWith(
       2,
-      { fetch: h.internalApp.fetch, port: 46318, hostname: '127.0.0.1' },
+      { fetch: expect.any(Function), port: 46318, hostname: '127.0.0.1' },
       expect.any(Function),
     );
+    const request = new Request('http://internal/check');
+    h.internalApp.fetch.mockReturnValueOnce('response');
+    expect(h.serve.mock.calls[1]?.[0].fetch(request)).toBe('response');
+    expect(h.internalApp.fetch).toHaveBeenCalledWith(request);
   });
 
   it('binds the internal listener to the configured INTERNAL_HOST', async () => {
@@ -177,7 +181,7 @@ describe('entry.node composition', () => {
 
     expect(h.serve).toHaveBeenNthCalledWith(
       2,
-      { fetch: h.internalApp.fetch, port: 46318, hostname: '0.0.0.0' },
+      { fetch: expect.any(Function), port: 46318, hostname: '0.0.0.0' },
       expect.any(Function),
     );
   });
@@ -261,6 +265,7 @@ describe('createShutdown', () => {
 
   const planWith = (over: Partial<ShutdownPlan>): ShutdownPlan => ({
     listeners: [],
+    requestsSettled: vi.fn(async () => {}),
     worker: null,
     closeDb: vi.fn(async () => {}),
     flushTelemetry: undefined,
@@ -334,6 +339,51 @@ describe('createShutdown', () => {
     expect(plan.exit).toHaveBeenCalledExactlyOnceWith(1);
   });
 
+  it('keeps the pool open until a handler outlives the forced socket close', async () => {
+    vi.useFakeTimers();
+    const requests = createInflightRequests();
+    let finishHandler: () => void = () => {};
+    const handler = requests.trackFetch(() => new Promise<string>((resolve) => {
+      finishHandler = () => resolve('saved checkpoint');
+    }));
+    let finishClose: () => void = () => {};
+    const listener = {
+      close: vi.fn((callback: (error?: Error) => void) => {
+        finishClose = () => callback();
+      }),
+      closeIdleConnections: vi.fn(),
+      closeAllConnections: vi.fn(() => finishClose()),
+    };
+    const plan = planWith({ listeners: [listener], requestsSettled: requests.settled });
+
+    const response = handler();
+    const running = createShutdown(plan)('SIGTERM');
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(listener.closeAllConnections).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(plan.closeDb).not.toHaveBeenCalled();
+
+    finishHandler();
+    await expect(response).resolves.toBe('saved checkpoint');
+    await expect(running).resolves.toBe(0);
+    expect(plan.closeDb).toHaveBeenCalledTimes(1);
+    expect(plan.exit).toHaveBeenCalledExactlyOnceWith(0);
+  });
+
+  it('still forces exit 1 when a handler never settles', async () => {
+    vi.useFakeTimers();
+    const requests = createInflightRequests();
+    void requests.trackFetch(() => new Promise<never>(() => {}))();
+    const plan = planWith({ listeners: [fakeListener()], requestsSettled: requests.settled });
+
+    void createShutdown(plan)('SIGTERM');
+    await vi.advanceTimersByTimeAsync(12_000);
+
+    expect(plan.closeDb).not.toHaveBeenCalled();
+    expect(plan.exit).toHaveBeenCalledExactlyOnceWith(1);
+    expect(plan.log).toHaveBeenCalledWith('taskoid shutdown exceeded 12000ms, forcing exit');
+  });
+
   it('forces exit 1 when a resource hangs past the bounded timeout', async () => {
     vi.useFakeTimers();
     const plan = planWith({ closeDb: vi.fn(() => new Promise<void>(() => {})) });
@@ -345,6 +395,41 @@ describe('createShutdown', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(plan.exit).toHaveBeenCalledExactlyOnceWith(1);
     expect(plan.log).toHaveBeenCalledWith('taskoid shutdown exceeded 12000ms, forcing exit');
+  });
+});
+
+describe('createInflightRequests', () => {
+  it('passes results through and settles once rejected and streaming handlers have returned', async () => {
+    const requests = createInflightRequests();
+    const stream = new Response(new ReadableStream({ start: () => undefined }));
+    await expect(requests.trackFetch(async () => stream)()).resolves.toBe(stream);
+    await expect(requests.trackFetch(async () => {
+      throw new Error('handler failed');
+    })()).rejects.toThrow('handler failed');
+    expect(requests.trackFetch((value: number) => value * 2)(21)).toBe(42);
+    await expect(requests.settled()).resolves.toBeUndefined();
+  });
+
+  it('waits for handlers that start while it is already waiting', async () => {
+    const requests = createInflightRequests();
+    const order: string[] = [];
+    let finishLate: () => void = () => {};
+    void requests.trackFetch(async () => {
+      await Promise.resolve();
+      void requests.trackFetch(() => new Promise<void>((resolve) => {
+        finishLate = () => {
+          order.push('late');
+          resolve();
+        };
+      }))();
+    })();
+
+    const settled = requests.settled().then(() => order.push('settled'));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(order).toEqual([]);
+    finishLate();
+    await settled;
+    expect(order).toEqual(['late', 'settled']);
   });
 });
 

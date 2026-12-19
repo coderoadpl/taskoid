@@ -9,7 +9,7 @@ import { warnIfDistStale } from './dist-freshness.js';
 import { loadEnv } from './env.js';
 import { buildInternalApp } from './internal-app.js';
 import { startServerObservability } from './observability.js';
-import { createShutdown, exitProcess, SHUTDOWN_DEFAULTS, SHUTDOWN_SIGNALS, type HttpListener, type RunningWorker } from './shutdown.js';
+import { createInflightRequests, createShutdown, exitProcess, SHUTDOWN_DEFAULTS, SHUTDOWN_SIGNALS, type HttpListener, type RunningWorker } from './shutdown.js';
 
 const flushTelemetry = startServerObservability();
 
@@ -51,10 +51,11 @@ if (!tailscale) {
 }
 
 const listeners: HttpListener[] = [];
+const requests = createInflightRequests();
 
 if (env.ROLE !== 'worker') {
   const isTrustedProxy = trustedProxyMatcher(env.AUTH_TRUSTED_PROXIES);
-  listeners.push(serve({ fetch: nativePublicFetch(app.fetch, tailscale, isTrustedProxy), port: env.PORT, hostname: tailscale ? '127.0.0.1' : '0.0.0.0' }, (info) => {
+  listeners.push(serve({ fetch: requests.trackFetch(nativePublicFetch(app.fetch, tailscale, isTrustedProxy)), port: env.PORT, hostname: tailscale ? '127.0.0.1' : '0.0.0.0' }, (info) => {
     console.log(`taskoid listening on http://localhost:${info.port}`);
   }));
 }
@@ -64,7 +65,7 @@ if (env.ROLE !== 'worker') {
 // published). Starts only when INTERNAL_PORT is set — dev/smoke/e2e/Vercel don't
 // set it, so this endpoint exists on the self-host target alone.
 if (env.INTERNAL_PORT !== undefined && env.ROLE !== 'worker') {
-  listeners.push(serve({ fetch: buildInternalApp(deps).fetch, port: env.INTERNAL_PORT, hostname: env.INTERNAL_HOST }, (info) => {
+  listeners.push(serve({ fetch: requests.trackFetch(buildInternalApp(deps).fetch), port: env.INTERNAL_PORT, hostname: env.INTERNAL_HOST }, (info) => {
     console.log(`taskoid internal control plane on :${info.port}`);
   }));
 }
@@ -80,6 +81,7 @@ if (env.ROLE !== 'web') {
 
 const shutdown = createShutdown({
   listeners,
+  requestsSettled: requests.settled,
   worker,
   closeDb,
   flushTelemetry,
