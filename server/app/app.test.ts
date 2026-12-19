@@ -2,6 +2,7 @@ import { taskFixture } from '@taskoid/domain/task-fixture.js';
 import { taskCatalogFixture } from '#core/testing/task-catalog.js';
 import { taskListItem } from '@taskoid/contract';
 import { catalogFixture } from '#core/testing/project-catalog.js';
+import { createOAuthFixture, oauthTestActor, oauthTestClient } from '#core/testing/oauth.js';
 import { upsertWorkLog, writeEpic, writeLabel, writeProject, writeSection } from '#core/index.js';
 import { writeRequest, serializeTestWrite } from '#core/testing/write.js';
 import { baseDeps } from './testing.js';
@@ -503,6 +504,17 @@ describe('buildApp routes', () => {
         revoke: async (_tenant, _user, _id, now) => ({ ...tokenRecord, revokedAt: now }),
       };
     }
+    const grantId = '018f1234-5678-7000-8000-00000000a001';
+    const withOAuth = (target: AppDeps): AppDeps => {
+      if (!name.startsWith('oauthGrant')) return target;
+      const oauthFixture = createOAuthFixture();
+      oauthFixture.grants.set(grantId, {
+        id: grantId, clientId: oauthTestClient.id, tenantId: acme.id, userId: user.userId, actorId: oauthTestActor.id, scopes: ['tasks:read'],
+        resource: 'api', createdAt: new Date('2026-12-01T00:00:00.000Z'), revokedAt: null,
+      });
+      return { ...target, oauth: oauthFixture.deps.oauth, oauthSettings: oauthFixture.deps.oauthSettings };
+    };
+    Object.assign(deps, withOAuth(deps));
     const catalogInputs: Record<string, unknown> = {
       tokenCreate: { name: 'CLI', scopes: ['tasks:read'], projectAccess: { mode: 'all_including_future' } }, tokenRotate: { overlapSeconds: 60 }, tokenRevoke: { reason: 'Rotated out' },
       workLogUpsert: { host: 'mac', projectId }, workLogUpdate: { title: 'Updated' }, workLogLinkTask: { relation: 'primary' },
@@ -519,7 +531,7 @@ describe('buildApp routes', () => {
       sectionCreate: { projectId, name: 'New' }, sectionUpdate: { name: 'Updated' }, sectionDelete: {}, sectionArchive: {},
       epicBatch: { proposals: [{ key: 'todoist:v1:epic:one', name: 'One', projectId }] }, epicCreate: { name: 'New' }, epicUpdate: { name: 'Updated' }, epicDelete: {}, epicStart: {}, epicComplete: {}, epicCancel: {}, epicReopen: {}, epicRestore: {},
     };
-    const catalogId = name.startsWith('token') ? encodePublicId('tok', tokenId) ?? '' : name === 'workLogUpsert' ? 'session-1' : name.startsWith('t3HostMapping') ? 'mac' : name.startsWith('workLog') ? fixture.publicId('wl', workLogRows[0]?.id) : name === 'auditRevert' ? encodePublicId('aud', auditEventId) ?? '' : name === 'commentCreate' ? 'INB-1' : name.startsWith('comment') ? encodePublicId('cmt', commentId) ?? '' : name.startsWith('task') ? 'INB-1' : name.startsWith('label') ? labelId : name.startsWith('epic') ? epicId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
+    const catalogId = name.startsWith('oauthGrant') ? grantId : name.startsWith('token') ? encodePublicId('tok', tokenId) ?? '' : name === 'workLogUpsert' ? 'session-1' : name.startsWith('t3HostMapping') ? 'mac' : name.startsWith('workLog') ? fixture.publicId('wl', workLogRows[0]?.id) : name === 'auditRevert' ? encodePublicId('aud', auditEventId) ?? '' : name === 'commentCreate' ? 'INB-1' : name.startsWith('comment') ? encodePublicId('cmt', commentId) ?? '' : name.startsWith('task') ? 'INB-1' : name.startsWith('label') ? labelId : name.startsWith('epic') ? epicId : name.startsWith('project') ? projectId : name.startsWith('status') ? statusId : sectionId;
     const operation = openApiDocument.paths[route.path.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, '{$1}')]?.[route.method.toLowerCase()];
     expect(operation?.operationId).toBe(name);
     const singleResource = ['taskGet', 'tasksCreate', 'taskUpdate', 'taskComplete', 'taskCancel', 'taskReopen', 'taskDelete', 'taskRestore'].includes(name)
@@ -617,12 +629,13 @@ describe('buildApp routes', () => {
       });
       await check(await request(publicApp, route.path, init), 500);
     } else {
-      const brokenRead = asStaff();
+      const brokenRead = withOAuth(asStaff());
       brokenRead.workspaces.findActor = async () => { throw new Error('Actor read failed'); };
       await check(await request(buildApp(brokenRead), path, init), 500);
-      await check(await request(buildApp(baseDeps()), path, init), 401);
+      await check(await request(buildApp(withOAuth(baseDeps())), path, init), 401);
       await check(await request(buildApp(deps), path, { ...init, headers: { 'content-type': 'application/json' } }), 403);
       if (name === 'taskRelationDelete') await check(await request(buildApp(deps), path, { ...init, body: JSON.stringify({ extra: true }) }), 400);
+      else if (name === 'oauthGrantRevoke') await check(await request(buildApp(deps), route.path.replace(':id', 'not-a-grant'), init), 404);
       else if (route.method !== 'GET' || ('contract' in route && 'query' in route.contract)) await check(await request(buildApp(deps), route.path + (route.method !== 'GET' ? '' : name === 'workLogGet' ? '?sourceEventId=' : '?limit=0'), {
         ...init, ...(route.method === 'GET' ? {} : { body: JSON.stringify({ title: '' }) }),
       }, false), 400);

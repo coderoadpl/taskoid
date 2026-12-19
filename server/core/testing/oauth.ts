@@ -1,6 +1,6 @@
 import { API_TOKEN_SCOPES, type Actor } from '@taskoid/domain';
 import type {
-  OAuthAccessPrincipal, OAuthClient, OAuthCodeRecord, OAuthCrypto, OAuthGrantRecord, OAuthRefreshRecord, OAuthRepository, OAuthSettings,
+  OAuthAccessPrincipal, OAuthClient, OAuthCodeRecord, OAuthCrypto, OAuthGrantRecord, OAuthGrantView, OAuthRefreshRecord, OAuthRepository, OAuthSettings,
 } from '../oauth-port.js';
 import type { OAuthDeps } from '../usecases/oauth-server.js';
 
@@ -61,11 +61,21 @@ export const createOAuthFixture = (start = '2026-12-19T10:00:00.000Z') => {
     if (grant === undefined) throw new Error(`No grant ${id}`);
     return grant;
   };
+  const clients = [oauthTestClient, otherClient, disabledClient];
+  const viewOf = (grant: OAuthGrantRecord): OAuthGrantView => {
+    const client = clients.find((candidate) => candidate.id === grant.clientId);
+    const issued = [...accessTokens.values()].filter((row) => row.grantId === grant.id).map((row) => row.createdAt.getTime());
+    return {
+      ...grant,
+      client: { clientId: client?.clientId ?? 'unknown', name: client?.name ?? 'Unknown' },
+      lastUsedAt: issued.length === 0 ? null : new Date(Math.max(...issued)),
+    };
+  };
   const bySelector = <T extends { selector: string }>(rows: Map<string, T>, selector: string): T | null =>
     [...rows.values()].find((row) => row.selector === selector) ?? null;
 
   const repository: OAuthRepository = {
-    findClient: (clientId) => Promise.resolve([oauthTestClient, otherClient, disabledClient].find((client) => client.clientId === clientId) ?? null),
+    findClient: (clientId) => Promise.resolve(clients.find((client) => client.clientId === clientId) ?? null),
     createGrant: ({ grant, code }) => {
       grants.set(grant.id, { ...grant, revokedAt: null });
       codes.set(code.id, { ...code, grantId: grant.id, consumedAt: null });
@@ -111,6 +121,18 @@ export const createOAuthFixture = (start = '2026-12-19T10:00:00.000Z') => {
     revokeAccessToken: (id, at) => {
       const row = accessTokens.get(id);
       if (row !== undefined && row.revokedAt === null) row.revokedAt = at;
+      return Promise.resolve();
+    },
+    listGrantsForUser: (tenantId, userId) => Promise.resolve([...grants.values()]
+      .filter((grant) => grant.tenantId === tenantId && grant.userId === userId)
+      .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime())
+      .map(viewOf)),
+    findGrantForUser: (tenantId, userId, grantId) => {
+      const grant = grants.get(grantId);
+      return Promise.resolve(grant?.tenantId === tenantId && grant.userId === userId ? viewOf(grant) : null);
+    },
+    revokeGrantAccessTokens: (grantId, at) => {
+      for (const row of accessTokens.values()) if (row.grantId === grantId && row.revokedAt === null) row.revokedAt = at;
       return Promise.resolve();
     },
   };
