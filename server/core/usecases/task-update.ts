@@ -64,8 +64,15 @@ const changedTask = (ctx: Ctx, current: Task, patch: TaskUpdateInput, snapshot: 
     sectionId, parentId, labelIds, assigneeActorId, epicId: epicId.value, rank: rank.value, ref: moving ? `${project.key}-${snapshot.refNumbers[project.id] ?? 1}` : current.ref,
     updatedAt: at, updatedByActorId: ctx.identity.actor?.id, version: current.version + 1 });
   if (!next.success) return err(validation('Invalid task update', validationDetails(next.error)));
-  if (next.data.externalRefs.some((ref) => snapshot.externalRefOwners.some((r) => r.taskId !== current.id && r.source === ref.source && r.id === ref.id))) return err(appError('conflict', 'External reference belongs to another task'));
-  return ok(next.data);
+  const refs = externalRefOwnership(ctx, snapshot, current.id, next.data.externalRefs);
+  return refs.ok ? ok(next.data) : refs;
+};
+
+const externalRefOwnership = (ctx: Ctx, snapshot: CatalogSnapshot, taskId: string, refs: Task['externalRefs']): Result<true, AppError> => {
+  const owners = snapshot.externalRefOwners.filter((owner) => owner.taskId !== taskId && refs.some((ref) => ref.source === owner.source && ref.id === owner.id));
+  const ownerProject = (owner: CatalogSnapshot['externalRefOwners'][number]) => snapshot.tasks.find((t) => t.id === owner.taskId)?.projectId ?? owner.projectId ?? '';
+  if (owners.some((owner) => !allowsProject(ctx.identity.projectAccess, ownerProject(owner)))) return err(appError('not_found', 'Task not found'));
+  return owners.length > 0 ? err(appError('conflict', 'External reference belongs to another task')) : ok(true);
 };
 
 const nextEpicId = (current: Task, patch: TaskUpdateInput, parentId: string | null, snapshot: CatalogSnapshot): Result<string | null, AppError> => {

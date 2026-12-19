@@ -41,12 +41,13 @@ const required = <T>(value: T | undefined, what: string): T => {
   return value;
 };
 
-const call = (account: Account, path: string, init: { method?: string; body?: unknown; bearer?: string; signal?: AbortSignal } = {}) =>
+const call = (account: Account, path: string, init: { method?: string; body?: unknown; bearer?: string; signal?: AbortSignal; headers?: Record<string, string> } = {}) =>
   required(app, 'app').request(`${APP}${path}`, {
     method: init.method ?? 'GET',
     headers: {
       authorization: `Bearer ${init.bearer ?? account.session}`, 'x-tenant': account.slug, origin: APP,
       ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...init.headers,
     },
     ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
     ...(init.signal === undefined ? {} : { signal: init.signal }),
@@ -75,6 +76,29 @@ const project = async (account: Account, key: string, parentId: string | null = 
 };
 
 const rowOf = async (sql: string, values: unknown[]) => z.record(z.string(), z.unknown()).parse((await pool.query(sql, values)).rows[0]);
+
+const mintListed = async (name: string, scopes: readonly string[], projectIds: string[]) => {
+  const issued = envelopeSchema(apiTokenIssuedSchema).parse(await (await asOwner('/api/v1/tokens', { method: 'POST', body: { name, scopes, projectAccess: { mode: 'listed', projectIds } } })).json());
+  if (!issued.ok) throw new Error(`Token ${name} was not issued`);
+  return issued.data.secret;
+};
+
+const auditEventsOf = async (entityId: string, bearer?: string) => {
+  const page = z.object({ data: z.object({ items: z.array(z.object({ entityId: z.string(), changes: z.array(z.object({ field: z.string(), before: z.unknown(), after: z.unknown() })) })), nextCursor: z.string().nullable() }) });
+  const texts: string[] = [];
+  const events: z.output<typeof page>['data']['items'] = [];
+  let cursor: string | null = null;
+  do {
+    const response = await call(required(world, 'world').owner, `/api/v1/audit?limit=100${cursor === null ? '' : `&cursor=${cursor}`}`, bearer === undefined ? {} : { bearer });
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    texts.push(text);
+    const parsed = page.parse(JSON.parse(text)).data;
+    events.push(...parsed.items.filter((event) => event.entityId === entityId));
+    cursor = parsed.nextCursor;
+  } while (cursor !== null);
+  return { text: texts.join(), events };
+};
 
 beforeAll(async () => {
   await admin.connect();
@@ -177,6 +201,85 @@ describe('a listed-project API token over PostgreSQL', () => {
       }
     }
     expect((await pool.query("SELECT count(*)::int AS n FROM tasks WHERE title = 'Bulk probe'")).rows).toEqual([{ n: 0 }]);
+  });
+
+  it('answers 404, never 409, for an unlisted external ref on PATCH, dry run and bulk update and writes nothing', async () => {
+    const { inside, outside } = required(world, 'world');
+    const hiddenOwner = await dataOf(await asOwner('/api/v1/tasks', { method: 'POST', body: { title: 'Ref hidden', description: 'ref hidden body', projectId: outside, externalRefs: [{ source: 'gh', id: 'update-outside' }] } }), taskShape);
+    await dataOf(await as('/api/v1/tasks', { method: 'POST', body: { title: 'Ref local', projectId: inside, externalRefs: [{ source: 'gh', id: 'update-inside' }] } }), taskShape);
+    const mine = await addTask('Ref mine', inside, as);
+    const hidden = { source: 'gh', id: 'update-outside' };
+    const visible = { source: 'gh', id: 'update-inside' };
+    const state = async () => ({
+      task: await rowOf('SELECT to_jsonb(t) AS row FROM tasks t WHERE ref = $1', [mine.ref]),
+      refs: (await pool.query('SELECT task_id, source, external_id FROM task_external_refs ORDER BY source, external_id')).rows,
+      audit: await rowOf('SELECT count(*)::int AS n FROM audit_events', []),
+    });
+    const before = await state();
+    const leaks = [hiddenOwner.task.id, hiddenOwner.task.ref,'Ref hidden', 'ref hidden body', 'External reference belongs to another task'];
+    for (const externalRefs of [[hidden], [visible, hidden], [hidden, visible]]) {
+      for (const query of ['', '?dryRun=true']) {
+        const patched = await as(`/api/v1/tasks/${mine.ref}${query}`, { method: 'PATCH', body: { externalRefs } });
+        expect(patched.status).toBe(404);
+        const patchText = await patched.text();
+        for (const leak of leaks) expect(patchText).not.toContain(leak);
+        for (const mode of ['atomic', 'partial'] as const) {
+          const response = await as(`/api/v1/tasks/bulk${query}`, { method: 'POST', body: { mode, ops: [{ clientItemId: 'probe', op: 'update', id: mine.id, input: { externalRefs } }] } });
+          const text = await response.text();
+          expect(response.status).not.toBe(409);
+          if (mode === 'atomic') expect(response.status).toBe(404);
+          expect(text).toContain('not_found');
+          for (const leak of leaks) expect(text).not.toContain(leak);
+        }
+      }
+    }
+    expect(await state()).toEqual(before);
+    expect((await as(`/api/v1/tasks/${mine.ref}`, { method: 'PATCH', body: { externalRefs: [visible] } })).status).toBe(409);
+    expect((await asOwner(`/api/v1/tasks/${mine.ref}`, { method: 'PATCH', body: { externalRefs: [hidden] } })).status).toBe(409);
+    expect(await state()).toEqual(before);
+  });
+
+  it('re-checks both endpoints when a stored relation write is replayed after one leaves its projects', async () => {
+    const { owner, inside, outside } = required(world, 'world');
+    const second = await project(owner, 'SEC');
+    const bearer = await mintListed('Listed pair', API_TOKEN_SCOPES, [inside, second]);
+    for (const moved of ['from', 'to'] as const) {
+      const from = await addTask(`Replay ${moved} source`, inside);
+      const to = await addTask(`Replay ${moved} target`, second);
+      const relate = () => call(owner, `/api/v1/tasks/${from.id}/relations`, { method: 'POST', bearer, body: { kind: 'blocks', taskId: to.id }, headers: { 'Idempotency-Key': `relation-replay-${moved}` } });
+      expect((await relate()).status).toBe(200);
+      expect((await relate()).status).toBe(200);
+      const leaving = moved === 'from' ? from : to;
+      expect((await asOwner(`/api/v1/tasks/${leaving.ref}`, { method: 'PATCH', body: { projectId: outside } })).status).toBe(200);
+      const relations = async () => (await pool.query('SELECT id, from_task_id, to_task_id, kind FROM task_relations ORDER BY id')).rows;
+      const before = await relations();
+      const replayed = await relate();
+      expect(replayed.status).toBe(404);
+      const text = await replayed.text();
+      for (const leak of [to.id, leaving.ref, `Replay ${moved}`, 'rel_']) expect(text).not.toContain(leak);
+      expect(await relations()).toEqual(before);
+    }
+  });
+
+  it('keeps a comment body written in a sensitive project out of the audit once its task moves to a listed normal project', async () => {
+    const { owner, inside } = required(world, 'world');
+    const vault = await project(owner, 'CVT');
+    await pool.query("UPDATE projects SET sensitivity = 'sensitive' WHERE id = $1", [decodePublicId('prj', vault)]);
+    const task = await addTask('Comment vault task', vault);
+    const created = await dataOf(await asOwner(`/api/v1/tasks/${task.id}/comments`, { method: 'POST', body: { body: 'Comment vault secret' } }), z.object({ comment: z.object({ id: z.string() }) }));
+    const commentId = created.comment.id;
+    expect((await asOwner(`/api/v1/comments/${commentId}`, { method: 'PATCH', body: { body: 'Generic note' } })).status).toBe(200);
+    expect((await asOwner(`/api/v1/tasks/${task.ref}`, { method: 'PATCH', body: { projectId: inside } })).status).toBe(200);
+    const blind = await auditEventsOf(commentId, await mintListed('Comment auditor', ['tasks:read', 'comments:read', 'audit:read'], [inside]));
+    expect(blind.events.length).toBeGreaterThanOrEqual(2);
+    expect(blind.text).not.toContain('Comment vault secret');
+    const bodies = blind.events.flatMap((event) => event.changes).filter((c) => c.field === 'body');
+    expect(bodies.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(bodies.flatMap((change) => [change.before, change.after]).filter((value) => value !== null))).toEqual(new Set(['[sensitive]']));
+    const cleared = await auditEventsOf(commentId, await mintListed('Comment cleared auditor', ['tasks:read', 'comments:read', 'audit:read', 'sensitive:read'], [inside]));
+    expect(JSON.stringify(cleared.events)).toContain('Comment vault secret');
+    expect(JSON.stringify(cleared.events)).toContain('Generic note');
+    expect(JSON.stringify((await auditEventsOf(commentId)).events)).toContain('Comment vault secret');
   });
 
   it('enforces every bulk operation scope and sensitive:read for a listed token and rejects the whole bulk', async () => {

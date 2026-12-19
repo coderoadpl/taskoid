@@ -54,10 +54,10 @@ export const guardReplayedTaskWrite = async <V extends AppliedWrite | { dryRun: 
 
 const missingEdge = () => err(appError('not_found', 'Task relation not found'));
 const endpoint = (snapshot: CatalogSnapshot, id: string) => snapshot.relationEndpoints.find((row) => row.id === id);
-const revertReceiptSchema = z.object({ data: z.object({ entity: z.unknown() }) });
+const relationReceiptSchema = z.object({ data: z.object({ entity: z.unknown().optional(), relation: z.unknown().optional() }) });
 export const guardTaskRelationReplay = async (ctx: Ctx, tenantId: string, deps: Pick<CatalogDeps, 'catalog'>, replay: AppliedWrite): Promise<Result<AppliedWrite, AppError>> => {
-  const receipt = revertReceiptSchema.safeParse(JSON.parse(replay.response.body));
-  const edge = receipt.success ? taskRelationFromWire(receipt.data.data.entity) : null;
+  const receipt = relationReceiptSchema.safeParse(JSON.parse(replay.response.body));
+  const edge = receipt.success ? taskRelationFromWire(receipt.data.data.entity ?? receipt.data.data.relation) : null;
   if (!edge) return missingEdge();
   const snapshot = await deps.catalog.snapshot(tenantId, { relationWrite: { keys: [{ id: edge.fromTaskId }, { id: edge.toTaskId }], relationId: edge.id, includeTrashed: true } });
   const from = endpoint(snapshot, edge.fromTaskId);
@@ -66,3 +66,7 @@ export const guardTaskRelationReplay = async (ctx: Ctx, tenantId: string, deps: 
   if (!mayWithToken(ctx, 'task:read')) return err(appError('conflict', 'This request was already applied; the token cannot read the stored relation', { reason: 'already_applied' }));
   return ok(replay);
 };
+
+export const guardReplayedTaskRelationWrite = async <V extends AppliedWrite | { dryRun: true }>(ctx: Ctx, tenantId: string, deps: Pick<CatalogDeps, 'catalog'>,
+  result: Result<V, AppError>): Promise<Result<V | AppliedWrite, AppError>> =>
+  result.ok && isReplayed(result.value) ? guardTaskRelationReplay(ctx, tenantId, deps, result.value) : result;

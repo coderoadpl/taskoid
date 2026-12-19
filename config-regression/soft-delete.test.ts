@@ -97,6 +97,9 @@ describe('ADR-0005 soft-delete probe', () => {
     // Audit history outlives a trashed task or project, so its access checks authorize the entity either way.
     expect(unfiltered).toEqual([
       'audit-repository.ts tasks: FROM tasks t WHERE t.tenant_id = ${tenantId} AND t.id = ${taskEntityUuid} UNION SELECT ${publicUuid(sql',
+      'audit-repository.ts tasks: FROM tasks t WHERE t.tenant_id = ${tenantId} AND t.id IN (SELECT c.task_id ',
+      'audit-repository.ts comments: FROM comments c WHERE c.tenant_id = ${tenantId} AND c.id = ${commentEntityUuid}) UNION SELECT t.project_id ',
+      'audit-repository.ts tasks: FROM tasks t WHERE t.tenant_id = ${tenantId} AND t.id IN (SELECT ${publicUuid(sql',
       'audit-repository.ts projects: FROM projects p WHERE p.tenant_id = ${tenantId} AND p.id = candidate.id AND p.sensitivity = \'normal\')))',
       'audit-repository.ts projects: FROM projects p WHERE p.tenant_id = ${tenantId} AND p.id = c.project AND p.sensitivity = \'normal\')',
       'audit-repository.ts tasks: .from(tasks) .innerJoin(projects, and(eq(projects.tenantId, tasks.tenantId), eq(projects.id, tasks.projectId))) ',

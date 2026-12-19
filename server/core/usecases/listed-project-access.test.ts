@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import type { Identity } from '@taskoid/domain';
+import { describe, expect, it, vi } from 'vitest';
+import { ok, type Identity } from '@taskoid/domain';
 import type { Ctx } from '../context.js';
 import { taskCatalogFixture } from '../testing/task-catalog.js';
 import { serializeTestWrite, writeRequest } from '../testing/write.js';
@@ -12,6 +12,7 @@ import { writeStatus } from './statuses.js';
 import { writeSection } from './sections.js';
 import { listLabels, writeLabel } from './labels.js';
 import { getProjectChild, listProjectChildren } from './project-children.js';
+import { writeTaskRelation } from './task-relations.js';
 
 const setup = async () => {
   const f = taskCatalogFixture();
@@ -34,11 +35,26 @@ const setup = async () => {
   const as = (patch: Partial<Identity>): Ctx => ({ ...f.ctx, identity: { ...f.ctx.identity, ...patch } });
   const listed = as({ projectAccess: { mode: 'listed', projectIds: [f.project.id] } });
   const statusOf = (projectId: string) => f.publicId('sts', f.state.statuses.find((s) => s.projectId === projectId)?.id);
-  return { ...f, newProject, other, add, mine, theirs, listed, statusOf, inbox: f.publicId('prj', f.project.id) };
+  return { ...f, newProject, other, add, mine, theirs, as, listed, statusOf, inbox: f.publicId('prj', f.project.id) };
 };
 
 const notFound = { ok: false, error: { code: 'not_found' } };
 const forbidden = { ok: false, error: { code: 'forbidden' } };
+const conflict = { ok: false, error: { code: 'conflict' } };
+
+const relationReplay = async () => {
+  const f = await setup();
+  const away = await f.newProject({ name: 'Away', key: 'AWY' });
+  const scoped = f.as({ projectAccess: { mode: 'listed', projectIds: [f.project.id, f.other.uuid] } });
+  const request = { ...writeRequest, idempotencyKey: 'relate' };
+  const relate = (ctx: Ctx = scoped) => writeTaskRelation(ctx, f.mine, null, { kind: 'blocks', taskId: f.theirs }, f.deps, request, serializeTestWrite);
+  const first = await relate();
+  if (!first.ok || !('response' in first.value)) throw new Error('Expected an applied relation');
+  const moveAway = (moved: 'mine' | 'theirs') => {
+    f.state.tasks = f.state.tasks.map((t) => f.publicId('tsk', t.id) === f[moved] ? { ...t, projectId: away.uuid } : t);
+  };
+  return { ...f, scoped, relate, stored: first.value.response, moveAway };
+};
 
 describe('a listed-project token', () => {
   it('changes tasks in its projects and finds nothing outside them, even with a stale If-Match', async () => {
@@ -56,6 +72,58 @@ describe('a listed-project token', () => {
     expect(await write('update', f.theirs, { title: 'Leak' }, { ...writeRequest, ifMatch: '"99"' })).toMatchObject(notFound);
     expect(await write('update', f.mine, { projectId: f.other.id })).toMatchObject(notFound);
     expect(f.state).toEqual(before);
+  });
+
+  it('answers 404, never 409, when a PATCH, dry run or bulk update names an external ref a task outside its projects owns', async () => {
+    const f = await setup();
+    const hidden = { source: 'github', id: 'hidden' };
+    const visible = { source: 'github', id: 'visible' };
+    await f.add({ title: 'Hidden owner', projectId: f.other.id, externalRefs: [hidden] });
+    await f.add({ title: 'Visible owner', externalRefs: [visible] });
+    const patch = (ctx: Ctx, externalRefs: unknown, request = writeRequest) => writeTask(ctx, 'update', f.mine, { externalRefs }, f.deps, request, serializeTestWrite);
+    const bulk = (externalRefs: unknown, mode: 'atomic' | 'partial', request = writeRequest) =>
+      bulkTasks(f.listed, { mode, ops: [{ clientItemId: 'mine', op: 'update', id: f.mine, input: { externalRefs } }] }, f.deps, request, serializeTestWrite);
+    const before = structuredClone(f.state);
+    for (const refs of [[hidden], [visible, hidden], [hidden, visible]]) {
+      expect(await patch(f.listed, refs)).toMatchObject(notFound);
+      expect(await patch(f.listed, refs, { ...writeRequest, dryRun: true })).toMatchObject(notFound);
+      for (const request of [writeRequest, { ...writeRequest, dryRun: true }]) {
+        expect(await bulk(refs, 'atomic', request)).toMatchObject({ ok: false, error: { code: 'not_found', details: { errors: [{ clientItemId: 'mine', problem: { code: 'not_found' } }] } } });
+      }
+      const partial = await bulk(refs, 'partial');
+      if (!partial.ok || 'dryRun' in partial.value) throw new Error('Expected an applied bulk');
+      expect(JSON.parse(partial.value.response.body).data.results).toMatchObject([{ ok: false, problem: { code: 'not_found' } }]);
+    }
+    expect(f.state).toEqual(before);
+    expect(await patch(f.listed, [visible])).toMatchObject(conflict);
+    expect(await patch(f.ctx, [hidden])).toMatchObject(conflict);
+    expect(f.state).toEqual(before);
+  });
+
+  it.each(['mine', 'theirs'] as const)('re-checks both endpoints of a stored relation write, early and at apply time, once %s leaves its projects', async (moved) => {
+    const f = await relationReplay();
+    expect(await f.relate()).toMatchObject({ ok: true, value: { replayed: true } });
+    expect(await f.relate(f.as({ projectAccess: { mode: 'listed', projectIds: [f.project.id, f.other.uuid] }, scopes: ['tasks:update'] })))
+      .toMatchObject({ ok: false, error: { code: 'conflict', details: { reason: 'already_applied' } } });
+    const relations = structuredClone(f.state.relations);
+    const writes = f.writes.length;
+    vi.spyOn(f.deps.catalog, 'replay').mockResolvedValueOnce(ok(null));
+    vi.spyOn(f.deps.catalog, 'recordReceipt').mockImplementationOnce(async () => { f.moveAway(moved); return ok({ response: f.stored, replayed: true }); });
+    expect(await f.relate()).toMatchObject(notFound);
+    expect(await f.relate()).toMatchObject(notFound);
+    expect(f.state.relations).toEqual(relations);
+    expect(f.writes).toHaveLength(writes);
+  });
+
+  it.each(['mine', 'theirs'] as const)('re-checks both endpoints when the apply step replays a concurrent relation create after %s left its projects', async (moved) => {
+    const f = await relationReplay();
+    expect(await writeTaskRelation(f.ctx, f.mine, f.publicId('rel', f.state.relations[0]?.id), {}, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    const writes = f.writes.length;
+    vi.spyOn(f.deps.catalog, 'replay').mockResolvedValueOnce(ok(null));
+    vi.spyOn(f.deps.catalog, 'apply').mockImplementationOnce(async () => { f.moveAway(moved); return ok({ response: f.stored, replayed: true }); });
+    expect(await f.relate()).toMatchObject(notFound);
+    expect(f.state.relations).toEqual([]);
+    expect(f.writes).toHaveLength(writes);
   });
 
   it('cannot trash or restore a task outside its projects', async () => {
