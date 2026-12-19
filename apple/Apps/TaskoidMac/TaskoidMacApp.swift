@@ -32,7 +32,6 @@ struct TaskoidMacApp: App {
 struct MacRootView: View {
     let workspace: MacWorkspaceModel
     let initialDestination: WorkspaceDestination = .portfolio
-    @Environment(\.scenePhase) private var scenePhase
     @State private var onboardingPresented: Bool
 
     init(workspace: MacWorkspaceModel) {
@@ -84,9 +83,6 @@ struct MacRootView: View {
                 } catch { return }
             }
         }
-        .task(id: activeWorkspace) {
-            if scenePhase == .active { await workspace.tasks?.runWhileActive() }
-        }
     }
 
     @MainActor func receiveURL(_ url: URL) -> Task<Void, Never>? {
@@ -96,10 +92,6 @@ struct MacRootView: View {
     private var auxiliaryPresented: Bool { onboardingPresented || (workspace.tasks == nil && workspace.linkedCapture != nil) }
 
     private var modalPresented: Bool { auxiliaryPresented || workspace.linkedCapture != nil || workspace.tasks?.showsSheet == true }
-
-    private var activeWorkspace: ObjectIdentifier? {
-        scenePhase == .active ? workspace.tasks.map(ObjectIdentifier.init) : nil
-    }
 
     private var split: some View {
         NavigationSplitView {

@@ -197,7 +197,7 @@ package actor SyncEngine {
             if mode != .linkRefresh {
                 let binding = transport.receiptBinding
                 accessEpoch = try await access.acceptVerifiedBinding(binding, previous: meta)
-                let candidates = try await store.outbox.replayCandidates()
+                let candidates = try await OutboxReplayer.due(store.outbox.replayCandidates(), now: clock.now())
                 let canCheckBackgroundChanges = mode == .backgroundRefresh && revision != nil
                     && accessEpoch == meta[.accessEpoch] && meta[.accessRevoked] == nil
                 let canSkipSnapshot = (mode == .poll || canCheckBackgroundChanges) && candidates.isEmpty && !needsSnapshot

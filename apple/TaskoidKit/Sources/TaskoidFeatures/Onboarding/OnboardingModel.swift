@@ -77,16 +77,20 @@ public final class MacWorkspaceModel {
     private let makeWorkspace: (WorkspaceConnection) throws -> (PortfolioRepository, WorkspaceRepository?, ReminderScheduler?)
     private let monitorQuickAdd: Bool
     private let backgroundRefreshInvalidated: @MainActor @Sendable () -> Void
+    private let syncActivity: SyncActivity
     private var quickAddForegroundActive = false
+    @ObservationIgnored private var pollingCadence: (@MainActor @Sendable () -> PollingCadence)?
+    @ObservationIgnored private var pollingTask: Task<Void, Never>?
     private(set) var pinInProgress = false
 
     public convenience init(defaults: UserDefaults = .standard, appGroup: String? = nil, localReminders: Bool = false,
                             backgroundRefreshInvalidated: @escaping @MainActor @Sendable () -> Void = {},
+                            syncActivity: SyncActivity = .none,
                             widgetsInvalidated: (@Sendable () async -> Void)? = nil,
                             widgetsChanged: @escaping @Sendable () async -> Void = {}) {
         let center = localReminders ? UserNotificationCenterClient() : nil
         self.init(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: true,
-                  backgroundRefreshInvalidated: backgroundRefreshInvalidated, assemble: { connection in
+                  backgroundRefreshInvalidated: backgroundRefreshInvalidated, syncActivity: syncActivity, assemble: { connection in
             var scheduler: ReminderScheduler?
             let (portfolio, tasks) = try WorkspaceRepository.live(
                 connection: connection, sessionID: UUID(), appGroup: appGroup,
@@ -116,12 +120,14 @@ public final class MacWorkspaceModel {
 
     init(defaults: UserDefaults, onboarding: OnboardingModel, monitorQuickAdd: Bool,
          backgroundRefreshInvalidated: @escaping @MainActor @Sendable () -> Void = {},
+         syncActivity: SyncActivity = .none,
          assemble: @escaping (WorkspaceConnection) throws -> (PortfolioRepository, WorkspaceRepository?, ReminderScheduler?)) {
         self.defaults = defaults
         self.onboarding = onboarding
         self.makeWorkspace = assemble
         self.monitorQuickAdd = monitorQuickAdd
         self.backgroundRefreshInvalidated = backgroundRefreshInvalidated
+        self.syncActivity = syncActivity
         if let stored = defaults.data(forKey: Self.key) {
             do {
                 let connection = try JSONDecoder().decode(WorkspaceConnection.self, from: stored)
@@ -154,6 +160,26 @@ public final class MacWorkspaceModel {
     public func refreshIfConnected() async throws -> Bool {
         guard let tasks = backgroundRefreshTasks else { return false }
         return try await tasks.refreshInBackground()
+    }
+
+    public func startPolling(cadence: @escaping @MainActor @Sendable () -> PollingCadence) {
+        pollingCadence = cadence
+        restartPolling()
+    }
+
+    public func synchronizeNow() {
+        tasks?.pollNow()
+    }
+
+    public func flushPendingChanges() {
+        tasks?.flushPendingChanges()
+    }
+
+    private func restartPolling() {
+        pollingTask?.cancel()
+        pollingTask = nil
+        guard let pollingCadence, let tasks else { return }
+        pollingTask = Task { await tasks.runPolling(cadence: pollingCadence) }
     }
 
     public func setQuickAddForegroundActive(_ active: Bool) {
@@ -223,6 +249,7 @@ public final class MacWorkspaceModel {
         connection = nil
         portfolio = nil
         tasks = nil
+        restartPolling()
         startupError = nil
         onboarding.origin = ""
         return true
@@ -279,7 +306,8 @@ public final class MacWorkspaceModel {
         tasks?.repository.deselectWidgets()
         taskRepository?.selectWidgets()
         tasks = taskRepository.map { repository in
-            MacTasksModel(repository: repository, timezone: pinned.timezone, now: now, reminders: scheduler, onRevoked: { @MainActor [weak timeline] in
+            MacTasksModel(repository: repository, timezone: pinned.timezone, now: now, reminders: scheduler,
+                          syncActivity: syncActivity, onRevoked: { @MainActor [weak timeline] in
                 timeline?.clearRevokedData()
                 timeline?.refresh()
             })
@@ -291,6 +319,7 @@ public final class MacWorkspaceModel {
         updateQuickAddMonitor()
         connection = pinned
         startupError = nil
+        restartPolling()
     }
 }
 

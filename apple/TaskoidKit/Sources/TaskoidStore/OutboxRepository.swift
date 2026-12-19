@@ -59,6 +59,8 @@ package struct OutboxRecord: Codable, Hashable, Sendable, FetchableRecord, Mutab
     package var lastErrorCode: String?
     package var createdAt: Int64
     package var ackResult: Data?
+    package var retryAt: Int64?
+    package var serverFailures = 0
 
     package init(_ entry: NewOutboxEntry) {
         clientMutationId = entry.clientMutationId.uuidString.lowercased()
@@ -162,10 +164,10 @@ package struct OutboxRepository: Sendable {
                 db,
                 sql: """
                     SELECT * FROM outbox
-                    WHERE state = 'queued' OR (state = 'attempted' AND leaseUntil < ?)
+                    WHERE (retryAt IS NULL OR retryAt <= ?) AND (state = 'queued' OR (state = 'attempted' AND leaseUntil < ?))
                     ORDER BY id
                     """,
-                arguments: [now.storeMilliseconds]
+                arguments: [now.storeMilliseconds, now.storeMilliseconds]
             )
         }
     }
@@ -185,6 +187,18 @@ package struct OutboxRepository: Sendable {
             claim: claim,
             sql: "UPDATE outbox SET state = 'queued', lastErrorCode = ?, leaseOwner = NULL, leaseUntil = NULL",
             arguments: [lastErrorCode]
+        )
+    }
+
+    package func postpone(id: Int64, claim: OutboxLeaseClaim, lastErrorCode: String, until retryAt: Date) async throws -> Bool {
+        try await updateLeased(
+            id: id,
+            claim: claim,
+            sql: """
+                UPDATE outbox SET state = 'queued', lastErrorCode = ?, retryAt = ?, serverFailures = serverFailures + 1,
+                    leaseOwner = NULL, leaseUntil = NULL
+                """,
+            arguments: [lastErrorCode, retryAt.storeMilliseconds]
         )
     }
 
@@ -245,7 +259,8 @@ package struct OutboxRepository: Sendable {
                 UPDATE outbox SET state = 'attempted', leaseOwner = ?, leaseUntil = ?,
                     receiptBinding = CASE WHEN firstAttemptAt IS NULL THEN ? ELSE receiptBinding END,
                     firstAttemptAt = COALESCE(firstAttemptAt, ?), attempts = attempts + 1
-                WHERE id = ? AND (state = 'queued' OR (state = 'attempted' AND leaseUntil < ?))
+                WHERE id = ? AND (retryAt IS NULL OR retryAt <= ?)
+                    AND (state = 'queued' OR (state = 'attempted' AND leaseUntil < ?))
                 RETURNING attempts
                 """,
             arguments: [
@@ -254,6 +269,7 @@ package struct OutboxRepository: Sendable {
                 binding,
                 nowMilliseconds,
                 id,
+                nowMilliseconds,
                 nowMilliseconds,
             ]
         )

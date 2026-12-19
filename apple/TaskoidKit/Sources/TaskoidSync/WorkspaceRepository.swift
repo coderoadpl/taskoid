@@ -320,6 +320,7 @@ package struct WorkspacePending: Identifiable, Sendable {
         case (_, "rejected:forbidden"), (_, "rejected:insufficient_scope"): return "The server did not permit this change."
         case (_, "rejected:not_found"): return "The task or project is no longer available."
         case (_, "rejected:validation"): return "The server did not accept these fields."
+        case (_, "retry_exhausted"): return "The server kept failing to apply this change. Check the current task before entering it again."
         case (.blocked, _): return "The server rejected this change. Check the current task before trying again."
         case (.attempted, _): return "Sending or waiting for the original attempt to finish."
         default: return record.attempts > 0 ? "Waiting to retry the original request." : "Waiting to sync."
