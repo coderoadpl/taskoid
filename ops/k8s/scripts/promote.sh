@@ -81,6 +81,7 @@ placeholder_subject() {
 }
 
 owner_subject=''
+seen_keys=' '
 line_number=0
 while IFS= read -r line || [ -n "$line" ]; do
   line_number=$((line_number + 1))
@@ -92,6 +93,10 @@ while IFS= read -r line || [ -n "$line" ]; do
     '' | *[!A-Z0-9_]*) die "line ${line_number} of the parameter file has an invalid key" ;;
     APP_DIGEST | RELEASE_SHA | CONFIG_REVISION) die "${key} is set by promote.sh, remove it from the parameter file" ;;
   esac
+  case "$seen_keys" in
+    *" ${key} "*) die "${key} is set more than once in the parameter file (again on line ${line_number}); keep exactly one value" ;;
+  esac
+  seen_keys="${seen_keys}${key} "
   case "$value" in
     '' | *[!A-Za-z0-9._:/@=,+-]*) die "the value of ${key} is empty or holds a character outside A-Za-z0-9._:/@=,+-" ;;
   esac

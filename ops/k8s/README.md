@@ -360,7 +360,9 @@ convergent, sends the passwords to `psql` on stdin and prints none of them.
    `OAUTH_SERVER=on`) and `migrate-cutover` (migrations, then
    `db:link-owner`). Both carry the together-only sign-in settings. `cutover`
    refuses a missing or placeholder `OWNER_SUBJECT`, because `db:link-owner`
-   pins the subject for good. The commit message records the stage.
+   pins the subject for good. Both stages refuse a parameter file that sets
+   any key twice, before anything is rendered. The commit message records the
+   stage.
 4. Flux verifies the signature and reconciles data, migrate, app, drill.
 5. Verification without cluster access: `/api/health` shows the promoted SHA,
    `/api/health/ready` answers 200.
@@ -426,7 +428,8 @@ is empty or contains a placeholder word (`example`, `placeholder`, `pending`,
 Three read-only commands frame the cutover; none of them changes the cluster:
 
 - `pnpm run k8s:preflight-cutover -- --params <file> --backup <file.dump.gpg> [--context <context>]`
-  checks the parameters (a placeholder `OWNER_SUBJECT` fails), renders
+  checks the parameters (a placeholder `OWNER_SUBJECT` fails; a key set twice
+  fails the run before any other check), renders
   `app-cutover` and both migrate Jobs (sign-in settings, no
   `tailscale-single-owner`, no plain secrets, hardened pods, the owner link
   step only in `migrate-cutover`, with the parameter file's subject), reads the issuer's discovery document and JWKS over HTTPS,

@@ -377,9 +377,10 @@ const backupCheck = async (options: PreflightOptions, deps: PreflightDeps): Prom
 };
 
 export const runPreflight = async (options: PreflightOptions, deps: PreflightDeps): Promise<Check[]> => {
-  const { params, errors } = parseParams(options.params);
-  const example = parseParams(options.exampleParams).params;
+  const { params, errors, duplicates } = parseParams(options.params);
   const fileCheck = problems('params.file', errors, 'every line is KEY=value');
+  if (duplicates.length > 0) return [fileCheck];
+  const example = parseParams(options.exampleParams).params;
   const paramResults = paramChecks(params, example);
   const issuerValid = paramResults.find((check) => check.name === 'params.TOGETHER_ISSUER_URL')?.status === 'ok';
   return [

@@ -207,6 +207,16 @@ describe('prod1 cutover CLI', () => {
     expect(kubectlCalls().filter((call) => MUTATING_VERBS.test(call.replace(SECRET_KEY_NAMES_TEMPLATE, '')))).toEqual([]);
   });
 
+  it('fails preflight with exit 1 on a duplicate OWNER_SUBJECT without calling kubectl', async () => {
+    writeFileSync(join(box.cwd, 'params.env'), OWNER_PARAMS.replace('OWNER_SUBJECT=together:owner-42', 'OWNER_SUBJECT=example-owner-subject\nOWNER_SUBJECT=together:owner-42'));
+    const result = await runCli(['preflight', '--params', 'params.env', '--json'], box.deps);
+    const report = reportSchema.parse(JSON.parse(result.stdout));
+    expect(result.code).toBe(1);
+    expect(report.ok).toBe(false);
+    expect(report.checks).toEqual([{ name: 'params.file', status: 'fail', detail: 'OWNER_SUBJECT is set more than once (again on line 5); keep exactly one value' }]);
+    expect(kubectlCalls()).toEqual([]);
+  });
+
   it('runs the rollback drill from both renders and prints the rollback steps', async () => {
     const text = await runCli(['rollback-drill'], box.deps);
     expect(text.code).toBe(0);

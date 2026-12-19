@@ -168,9 +168,10 @@ export const plainSecretViolations = (manifests: readonly Manifest[]): string[] 
 export const substitutePlaceholders = (source: string, params: ReadonlyMap<string, string>): string =>
   source.replace(/<([A-Z0-9_]+)>/g, (placeholder, key: string) => params.get(key) ?? placeholder);
 
-export const parseParams = (source: string): { params: Map<string, string>; errors: string[] } => {
+export const parseParams = (source: string): { params: Map<string, string>; errors: string[]; duplicates: string[] } => {
   const params = new Map<string, string>();
   const errors: string[] = [];
+  const duplicates = new Set<string>();
   source.split('\n').forEach((line, index) => {
     if (line === '') return;
     const separator = line.indexOf('=');
@@ -179,7 +180,13 @@ export const parseParams = (source: string): { params: Map<string, string>; erro
       errors.push(`line ${index + 1} is not KEY=value`);
       return;
     }
+    if (params.has(key) || duplicates.has(key)) {
+      errors.push(`${key} is set more than once (again on line ${index + 1}); keep exactly one value`);
+      duplicates.add(key);
+      params.delete(key);
+      return;
+    }
     params.set(key, line.slice(separator + 1));
   });
-  return { params, errors };
+  return { params, errors, duplicates: [...duplicates] };
 };

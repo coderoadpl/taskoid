@@ -238,6 +238,15 @@ describe('promote.sh', () => {
     expect(calls()).toEqual([]);
   });
 
+  it.each(['baseline', 'cutover'])('refuses a duplicate OWNER_SUBJECT on the %s stage before rendering anything', (stage) => {
+    writeFileSync(params, 'TASKOID_HOST=taskoid.example.test\nOWNER_SUBJECT=example-owner-subject\nOWNER_SUBJECT=together:owner-42\n');
+    const result = promoteWith([...required(), '--auth-stage', stage]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('OWNER_SUBJECT is set more than once in the parameter file (again on line 3)');
+    expect(existsSync(join(target, 'clusters'))).toBe(false);
+    expect(calls()).toEqual([]);
+  });
+
   it('promotes the baseline while the owner subject is still a placeholder', () => {
     writeFileSync(params, 'TASKOID_HOST=taskoid.example.test\nOWNER_SUBJECT=example-owner-subject\n');
     const result = promoteWith([...standard(), '--no-push']);

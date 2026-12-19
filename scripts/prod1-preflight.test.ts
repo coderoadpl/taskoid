@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { type Check, failed, type Fetch } from './prod1-checks.js';
 import {
@@ -390,6 +390,16 @@ describe('preflight-cutover', () => {
   it.each(['248289761001', 'f47ac10b-58cc-4372-a567-0e02b2c3d479', 'user:5f7c8ec7c33c6c004bbafe82', 'a1todob2'])('accepts the real-looking subject %s', async (subject) => {
     const checks = await preflight({ params: paramsText({ OWNER_SUBJECT: subject }) });
     expect(failing(checks)).toEqual([]);
+  });
+
+  it('refuses a duplicate OWNER_SUBJECT before validating or rendering anything', async () => {
+    const render = vi.fn(depsWith().render);
+    const fetchImpl = issuerFetch();
+    const checks = await preflight({ params: `${paramsText({ OWNER_SUBJECT: 'example-owner-subject' })}\nOWNER_SUBJECT=together:owner-42` }, { render, fetch: fetchImpl });
+    expect(checks).toEqual([{ name: 'params.file', status: 'fail', detail: 'OWNER_SUBJECT is set more than once (again on line 7); keep exactly one value' }]);
+    expect(failed(checks)).toBe(true);
+    expect(render).not.toHaveBeenCalled();
+    expect(fetchImpl.calls).toEqual([]);
   });
 
   it('refuses parameters copied from params.example.env, malformed or missing', async () => {
