@@ -325,11 +325,14 @@ const exchangeDeviceCode = async (
   }
   if (device.expiresAt <= now) return err(oauthError('expired_token', 'The device code has expired'));
   if (device.deniedAt !== null) return err(oauthError('access_denied', 'The resource owner denied the request'));
-  if ((await deps.oauth.pollDeviceCode(device.id, now)).tooFast) return err(oauthError('slow_down', 'Polling faster than the interval'));
-  if (device.grant === null) return err(oauthError('authorization_pending', 'The resource owner has not approved the request yet'));
-  if (!(await deps.oauth.consumeDeviceCode(device.id, now))) {
-    await deps.oauth.revokeGrant(device.grant.id, now, 'device_code_replay');
+  const poll = await deps.oauth.pollDeviceCode(device.id, device.grant?.id ?? null, now);
+  if (poll.status === 'replayed') {
+    if (poll.grantId !== null) await deps.oauth.revokeGrant(poll.grantId, now, 'device_code_replay');
     return invalid;
+  }
+  if (poll.status === 'too_fast') return err(oauthError('slow_down', 'Polling faster than the interval'));
+  if (poll.status === 'pending' || device.grant === null) {
+    return err(oauthError('authorization_pending', 'The resource owner has not approved the request yet'));
   }
   if (!grantLive(device.grant, client, now)) return invalid;
   if (!resourceMatches(params, device.grant, settings.issuer)) return err(oauthError('invalid_target', 'The resource does not match the authorization'));

@@ -531,6 +531,17 @@ describe('exchangeOAuthToken: device_code (SEC-45)', () => {
     expect(await findLiveOAuthAccessToken(first.value.access_token, deps)).toBeNull();
   });
 
+  it('revokes the grant when a racing exchange consumed the code after this one read it', async () => {
+    const { started, deps } = await approvedDevice();
+    const selector = /^tkdc_([0-9a-f]{24})_/.exec(started.device_code)?.[1] ?? '';
+    const stale = await deps.oauth.findDeviceCode(selector);
+    const first = await exchangeOAuthToken(devicePoll(started.device_code), null, deps);
+    if (!first.ok) throw new Error(first.error.error);
+    const racing = { ...deps, oauth: { ...deps.oauth, findDeviceCode: () => Promise.resolve(stale) } };
+    expect(await exchangeOAuthToken(devicePoll(started.device_code), null, racing)).toMatchObject({ ok: false, error: { error: 'invalid_grant' } });
+    expect(await findLiveOAuthAccessToken(first.value.access_token, deps)).toBeNull();
+  });
+
   it('reports access_denied after a denial and expired_token after expiry', async () => {
     const denied = await startDevice();
     const pending = await findPendingDeviceAuthorization(denied.started.user_code, denied.deps);

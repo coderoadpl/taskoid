@@ -1,4 +1,4 @@
-import { and, eq, gt, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { actorSchema, oauthScopeSchema } from '@taskoid/domain';
 import {
@@ -172,21 +172,27 @@ export const createOAuthRepository = (db: Db): OAuthRepository => ({
       .where(and(eq(oauthDeviceCodes.userCodeDigest, userCodeDigest), pendingDevice(now))).limit(1);
     return row ? toDevice(row) : null;
   },
-  pollDeviceCode: async (id, now) => {
+  pollDeviceCode: async (id, approvedGrantId, now) => {
     const at = now.toISOString();
     const result = await db.execute(sql`
       WITH previous AS (
-        SELECT id, last_polled_at IS NOT NULL AND ${at}::timestamptz < last_polled_at + make_interval(secs => interval_seconds) AS too_fast
+        SELECT id, grant_id, consumed_at IS NOT NULL AS consumed,
+          last_polled_at IS NOT NULL AND ${at}::timestamptz < last_polled_at + make_interval(secs => interval_seconds) AS too_fast
         FROM oauth_device_codes WHERE id = ${id}::uuid FOR UPDATE
       )
       UPDATE oauth_device_codes SET last_polled_at = ${at}::timestamptz,
-        interval_seconds = CASE WHEN previous.too_fast
+        interval_seconds = CASE WHEN NOT previous.consumed AND previous.too_fast
           THEN LEAST(oauth_device_codes.interval_seconds + ${SLOW_DOWN_STEP_SECONDS}::int, ${MAX_POLL_INTERVAL_SECONDS}::int)
-          ELSE oauth_device_codes.interval_seconds END
+          ELSE oauth_device_codes.interval_seconds END,
+        consumed_at = CASE WHEN NOT previous.consumed AND NOT previous.too_fast AND previous.grant_id = ${approvedGrantId}::uuid
+          THEN ${at}::timestamptz ELSE oauth_device_codes.consumed_at END
       FROM previous WHERE oauth_device_codes.id = previous.id
-      RETURNING previous.too_fast`);
-    const [row] = z.object({ rows: z.array(z.object({ too_fast: z.boolean() })) }).parse(result).rows;
-    return { tooFast: row?.too_fast ?? false };
+      RETURNING previous.grant_id, previous.consumed, previous.too_fast, oauth_device_codes.consumed_at IS NOT NULL AS consumed_now`);
+    const [row] = devicePollSchema.parse(result).rows;
+    if (row === undefined) return { status: 'pending' };
+    if (row.consumed) return { status: 'replayed', grantId: row.grant_id };
+    if (row.too_fast) return { status: 'too_fast' };
+    return row.consumed_now ? { status: 'consumed' } : { status: 'pending' };
   },
   approveDeviceCode: async (id, grant, now) => {
     const result = await db.execute(sql`
@@ -210,12 +216,10 @@ export const createOAuthRepository = (db: Db): OAuthRepository => ({
       .where(and(eq(oauthDeviceCodes.id, id), pendingDevice(now))).returning({ id: oauthDeviceCodes.id });
     return rows.length === 1;
   },
-  consumeDeviceCode: async (id, now) => {
-    const rows = await db.update(oauthDeviceCodes).set({ consumedAt: now })
-      .where(and(eq(oauthDeviceCodes.id, id), isNotNull(oauthDeviceCodes.grantId), isNull(oauthDeviceCodes.consumedAt)))
-      .returning({ id: oauthDeviceCodes.id });
-    return rows.length === 1;
-  },
+});
+
+const devicePollSchema = z.object({
+  rows: z.array(z.object({ grant_id: z.string().nullable(), consumed: z.boolean(), too_fast: z.boolean(), consumed_now: z.boolean() })),
 });
 
 const purgedSchema = z.object({ rows: z.array(z.object({ grants: z.number(), secrets: z.number() })) });

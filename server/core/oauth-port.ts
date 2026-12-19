@@ -93,6 +93,12 @@ interface OAuthTokenPair {
   refresh: (NewOAuthSecret & { scopes: readonly OAuthScope[] }) | null;
 }
 
+export type OAuthDevicePoll =
+  | { readonly status: 'replayed'; readonly grantId: string | null }
+  | { readonly status: 'too_fast' }
+  | { readonly status: 'pending' }
+  | { readonly status: 'consumed' };
+
 export interface OAuthRepository {
   findClient(clientId: string): Promise<OAuthClient | null>;
   createGrant(input: NewOAuthGrant): Promise<void>;
@@ -107,10 +113,9 @@ export interface OAuthRepository {
   createDeviceCode(code: NewOAuthDeviceCode): Promise<boolean>;
   findDeviceCode(selector: string): Promise<OAuthDeviceRecord | null>;
   findPendingDeviceCode(userCodeDigest: string, now: Date): Promise<OAuthDeviceRecord | null>;
-  pollDeviceCode(id: string, now: Date): Promise<{ tooFast: boolean }>;
+  pollDeviceCode(id: string, approvedGrantId: string | null, now: Date): Promise<OAuthDevicePoll>;
   approveDeviceCode(id: string, grant: NewGrant, now: Date): Promise<boolean>;
   denyDeviceCode(id: string, now: Date): Promise<boolean>;
-  consumeDeviceCode(id: string, now: Date): Promise<boolean>;
 }
 
 export interface OAuthCrypto {

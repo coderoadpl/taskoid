@@ -1,6 +1,6 @@
 import { OAUTH_SCOPES, type Actor } from '@taskoid/domain';
 import type {
-  OAuthAccessPrincipal, OAuthClient, OAuthCodeRecord, OAuthCrypto, OAuthDeviceRecord, OAuthGrantRecord, OAuthRefreshRecord, OAuthRepository,
+  OAuthAccessPrincipal, OAuthClient, OAuthCodeRecord, OAuthCrypto, OAuthDevicePoll, OAuthDeviceRecord, OAuthGrantRecord, OAuthRefreshRecord, OAuthRepository,
   OAuthSettings,
 } from '../oauth-port.js';
 import type { OAuthDeps } from '../usecases/oauth-server.js';
@@ -139,12 +139,18 @@ export const createOAuthFixture = (start = '2026-12-19T10:00:00.000Z') => {
     findDeviceCode: (selector) => Promise.resolve(deviceOf(bySelector(deviceCodes, selector))),
     findPendingDeviceCode: (digest, at) => Promise.resolve(deviceOf([...deviceCodes.values()].find((row) =>
       row.userCodeDigest === digest && pending(row, at)) ?? null)),
-    pollDeviceCode: (id, at) => {
+    pollDeviceCode: (id, approvedGrantId, at): Promise<OAuthDevicePoll> => {
       const row = deviceRow(id);
       const tooFast = row.lastPolledAt !== null && at.getTime() < row.lastPolledAt.getTime() + row.intervalSeconds * 1000;
-      if (tooFast) row.intervalSeconds = Math.min(row.intervalSeconds + 5, 300);
       row.lastPolledAt = at;
-      return Promise.resolve({ tooFast });
+      if (row.consumedAt !== null) return Promise.resolve({ status: 'replayed', grantId: row.grantId });
+      if (tooFast) {
+        row.intervalSeconds = Math.min(row.intervalSeconds + 5, 300);
+        return Promise.resolve({ status: 'too_fast' });
+      }
+      if (approvedGrantId === null || row.grantId !== approvedGrantId) return Promise.resolve({ status: 'pending' });
+      row.consumedAt = at;
+      return Promise.resolve({ status: 'consumed' });
     },
     approveDeviceCode: (id, grant, at) => {
       const row = deviceRow(id);
@@ -157,12 +163,6 @@ export const createOAuthFixture = (start = '2026-12-19T10:00:00.000Z') => {
       const row = deviceRow(id);
       if (!pending(row, at)) return Promise.resolve(false);
       row.deniedAt = at;
-      return Promise.resolve(true);
-    },
-    consumeDeviceCode: (id, at) => {
-      const row = deviceRow(id);
-      if (row.grantId === null || row.consumedAt !== null) return Promise.resolve(false);
-      row.consumedAt = at;
       return Promise.resolve(true);
     },
   };

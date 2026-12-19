@@ -182,6 +182,40 @@ describe('device authorization grant (SEC-45)', () => {
     expect((await api('GET', '/api/v1/projects', tokens.access_token)).status).toBe(401);
   });
 
+  it('revokes the grant when two exchanges race for one approved device code', async () => {
+    const started = await startDevice('projects:read');
+    expect((await decide(started.user_code, 'approve')).status).toBe(200);
+    await allowNextPoll(started.device_code);
+    const grantId = z.object({ grant_id: z.string() }).parse(
+      (await pool.query('SELECT grant_id FROM oauth_device_codes WHERE selector = $1', [selectorOf(started.device_code)])).rows[0],
+    ).grant_id;
+    const holder = await pool.connect();
+    let responses: Response[];
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT 1 FROM oauth_device_codes WHERE selector = $1 FOR UPDATE', [selectorOf(started.device_code)]);
+      const racing = Promise.all([poll(started.device_code), poll(started.device_code)]);
+      await expect.poll(async () => z.object({ waiting: z.number() }).parse((await pool.query(
+        "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND state = 'active' AND wait_event_type = 'Lock'",
+      )).rows[0]).waiting, { timeout: 10_000 }).toBe(2);
+      await holder.query('COMMIT');
+      responses = await racing;
+    } finally {
+      holder.release();
+    }
+    const bodies = await Promise.all(responses.map(async (response) => ({ status: response.status, body: z.record(z.string(), z.unknown()).parse(await response.json()) })));
+    expect(bodies.map(({ body }) => body.error)).toContain('invalid_grant');
+    expect(bodies.map(({ body }) => body.error)).not.toContain('slow_down');
+    const grant = await pool.query('SELECT revoked_reason FROM oauth_grants WHERE id = $1', [grantId]);
+    expect(grant.rows).toEqual([{ revoked_reason: 'device_code_replay' }]);
+    for (const { body } of bodies.filter((entry) => entry.status === 200)) {
+      const tokens = tokenSchema.parse(body);
+      expect((await api('GET', '/api/v1/projects', tokens.access_token)).status).toBe(401);
+      const refreshed = await form('/oauth/token', { grant_type: 'refresh_token', client_id: 'taskoid-cli', refresh_token: tokens.refresh_token ?? '' });
+      expect(errorSchema.parse(await refreshed.json()).error).toBe('invalid_grant');
+    }
+  }, 20_000);
+
   it('reports a denial and an expiry and refuses a decided code', async () => {
     const denied = await startDevice('projects:read');
     expect((await decide(denied.user_code, 'deny')).status).toBe(200);
