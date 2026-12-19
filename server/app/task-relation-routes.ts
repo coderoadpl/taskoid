@@ -16,7 +16,7 @@ export const registerTaskRelationRoutes = (app: RelationApp, deps: AppDeps) => {
       let body: unknown = {};
       try { body = text === '' ? {} : JSON.parse(text); } catch { return respond(c.req, err(validation('Invalid JSON'))); }
       const identity = c.get('identity');
-      const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+      const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
       if (!request.ok) return respond(c.req, request);
       const result = await writeTaskRelation(ctx(identity), c.req.param('id') ?? '', method === 'DELETE' ? c.req.param('relationId') ?? '' : null,
         body, deps, request.value, (data) => storedResponse(c.req, ok(data)));

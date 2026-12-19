@@ -52,6 +52,7 @@ import {
   resetPasswordMutation,
   signInMutation,
   signInPasskeyMutation,
+  signInUpstreamMutation,
   signOutMutation,
   signUpMutation,
   tenantsQuery,
@@ -452,6 +453,7 @@ const fakeAuth = (): AuthClientPort => ({
   requestPasswordReset: async () => ok(undefined),
   resetPassword: async () => ok(undefined),
   signInSocial: async () => ok({ url: 'https://accounts.google.example/authorize' }),
+  signInUpstream: async () => ok({ url: 'https://together.example/authorize' }),
   enableTwoFactor: async () => ok({ totpURI: 'otpauth://totp/demo', backupCodes: ['aaaa-bbbb'] }),
   verifyTotp: async () => ok({ token: null, twoFactorRedirect: false }),
   verifyBackupCode: async () => ok({ token: null, twoFactorRedirect: false }),
@@ -499,6 +501,9 @@ describe('auth mutation descriptors', () => {
         newPassword: 'rotated-taskoid-1234',
       }),
     ).resolves.toBeUndefined();
+    await expect(
+      new MutationObserver(client, signInUpstreamMutation(auth)).mutate({ callbackURL: '/app' }),
+    ).resolves.toEqual({ url: 'https://together.example/authorize' });
   });
 
   it('propagate port failures as ApiError', async () => {

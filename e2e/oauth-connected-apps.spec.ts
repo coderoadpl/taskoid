@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { resolveDatabaseUrl, resolveMailpitSmtpPort } from '../server/core/config.js';
 
 const rootDir = join(import.meta.dirname, '..');
-const PORT = 29391;
+const PORT = 29393;
 const BASE = `http://localhost:${PORT}`;
 const CALLBACK = 'http://127.0.0.1:53682/callback';
 const VERIFIER = `e2e-verifier-${'v'.repeat(40)}`;

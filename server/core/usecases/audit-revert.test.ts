@@ -345,6 +345,25 @@ describe('audit revert', () => {
     expect(f.writes.at(-1)?.audit[0]).toMatchObject({ action: 'task.revert', revertedEventId: decodePublicId('aud', event) });
   });
 
+  it('refuses a token without sensitive:read to revert a move into a sensitive project back to a normal one', async () => {
+    const f = setup();
+    await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'VLT', name: 'Vault' }, f.deps, writeRequest, serializeTestWrite));
+    const vault = f.state.projects.at(-1);
+    if (!vault) throw new Error('Missing project');
+    vault.sensitivity = 'sensitive';
+    const parent = await f.task({ title: 'Parent' });
+    const child = await f.task({ title: 'Child', parentId: parent.id });
+    const token = (scopes: string[]): Ctx => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes, projectAccess: { mode: 'all_including_future' } } });
+    await f.expectOk(writeTask(token(['tasks:update']), 'update', parent.id, { projectId: f.publicId('prj', vault.id) }, f.deps, writeRequest, serializeTestWrite));
+    const [move] = f.record();
+    await f.expectOk(writeTask(f.ctx, 'update', child.id, { description: 'Vault body' }, f.deps, writeRequest, serializeTestWrite));
+    const before = structuredClone(f.state);
+    expect(await f.revert(move, token(['tasks:update']))).toMatchObject({ ok: false, error: { code: 'insufficient_scope', details: { required: 'sensitive:read' } } });
+    expect(f.state).toEqual(before);
+    await f.expectOk(f.revert(move, token(['tasks:update', 'sensitive:read'])));
+    expect([f.row(parent.uuid)?.projectId, f.row(child.uuid)?.projectId]).toEqual([f.project.id, f.project.id]);
+  });
+
   it('gives a subtask a ref under the current project key when a move is reverted after the key was reused', async () => {
     const f = setup();
     await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'OLD', name: 'Old' }, f.deps, writeRequest, serializeTestWrite));

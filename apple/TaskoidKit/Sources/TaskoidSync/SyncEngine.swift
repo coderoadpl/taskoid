@@ -92,6 +92,7 @@ package actor SyncEngine {
             guard let optimisticTask, try transaction.meta(.cursorSeq) != nil else { return (record, false, record.kind.isConditionalTaskWrite) }
             try transaction.upsert(optimisticTask)
             try transaction.setMeta(.projectionRevision, UUID().uuidString)
+            try transaction.setMeta(.snapshotRequired, "true")
             let timezone = try transaction.meta(.workspaceTimezone) ?? "UTC"
             let visibility = WidgetVisibility(projects: try transaction.projects())
             let completed = try transaction.pendingCompletionIDs()
@@ -189,6 +190,7 @@ package actor SyncEngine {
         var accessEpoch = meta[.accessEpoch]
         var revision = meta[.projectionRevision]
         var phase = AccessGuard.Phase.verification
+        var feedAvailable = !needsSnapshot && mode != .linkRefresh
         do {
             let scope = try await access.verify()
             try Task.checkCancellation()
@@ -197,7 +199,7 @@ package actor SyncEngine {
             if mode != .linkRefresh {
                 let binding = transport.receiptBinding
                 accessEpoch = try await access.acceptVerifiedBinding(binding, previous: meta)
-                let candidates = try await store.outbox.replayCandidates()
+                let candidates = try await OutboxReplayer.due(store.outbox.replayCandidates(), now: clock.now())
                 let canCheckBackgroundChanges = mode == .backgroundRefresh && revision != nil
                     && accessEpoch == meta[.accessEpoch] && meta[.accessRevoked] == nil
                 let canSkipSnapshot = (mode == .poll || canCheckBackgroundChanges) && candidates.isEmpty && !needsSnapshot
@@ -211,6 +213,8 @@ package actor SyncEngine {
                         if !changed, canSkipSnapshot, try await !store.outbox.hasAcknowledgedEntries() { return nil }
                     } catch SyncError.problem(.cursorExpired) {
                         revision = try await resetProjection(expectedCursor: cursor, accessEpoch: accessEpoch, preserveReminders: true)
+                    } catch let error as SyncError where ChangeFeed.isUnavailable(error) {
+                        feedAvailable = false
                     }
                 }
                 try Task.checkCancellation()
@@ -219,6 +223,14 @@ package actor SyncEngine {
                 phase = .replay
                 receipts = try await replay.replay(candidates, binding: binding, accessEpoch: accessEpoch)
                 phase = .read
+            }
+            if feedAvailable, let feed = transport as? any ChangeFeedTransport, let base = meta[.cursorSeq],
+               revision == meta[.projectionRevision], accessEpoch == meta[.accessEpoch], meta[.accessRevoked] == nil,
+               meta[.awaitingSnapshotAfterCursorExpiry] == nil, meta[.snapshotRequired] == nil,
+               let cursor = try await applyChanges(from: feed, since: base, scope: scope, portfolio: portfolio,
+                                                   expectedRevision: revision, accessEpoch: accessEpoch) {
+                needsSnapshot = false
+                return SyncReport(cursor: cursor, receipts: receipts)
             }
             let cursor = try await refresh(scope: scope, portfolio: portfolio, expectedRevision: revision,
                                            accessEpoch: accessEpoch, reconcileOutbox: mode != .linkRefresh)
@@ -274,34 +286,81 @@ package actor SyncEngine {
             guard try transaction.meta(.projectionRevision) == expectedRevision,
                   try transaction.meta(.accessEpoch) == accessEpoch else { throw SyncError.superseded }
             try transaction.replaceProjection(update.records, cursorSeq: update.cursor, snapshotAt: update.fetchedAt, clearWidgets: false)
-            try transaction.setMeta(.projectionRevision, UUID().uuidString)
-            try transaction.setMeta(.accessEpoch, UUID().uuidString)
-            try transaction.setMeta(.workspaceSlug, scope.workspaceSlug)
-            let timezoneChanged = try transaction.meta(.workspaceTimezone) != scope.timezone
-            try transaction.setMeta(.workspaceTimezone, scope.timezone)
-            try transaction.setMeta(.accessRevoked, nil)
-            if !acknowledged.isEmpty { try transaction.removeAcknowledgedOutbox(ids: acknowledged) }
-            for model in update.readModels { try transaction.putReadModel(model) }
-            let completed = try transaction.pendingCompletionIDs()
-            let tasks = WidgetVisibility(projects: update.records.projects).tasks(from: update.records.tasks)
-                .filter { !completed.contains($0.id) }
-            let widgets = completed.isEmpty ? update.widgets : update.widgets.merging(
-                WidgetRows.tasks(tasks, timezone: scope.timezone), uniquingKeysWith: { _, current in current }
-            )
-            let projectWidgets = completed.isEmpty ? update.projectWidgets : WidgetRows.projectTasks(tasks)
-            var widgetsChanged = try transaction.rewriteProjectWidgets(projectWidgets)
-            if try transaction.rewriteProjectCatalog(update.projectCatalog) { widgetsChanged = true }
-            for kind in WidgetKind.allCases {
-                let rows = widgets[kind] ?? []
-                let visible = kind == .needsDecision ? rows.filter { !completed.contains($0.entityId) } : rows
-                if try transaction.rewriteWidgets(kind, rows: visible) { widgetsChanged = true }
-            }
-            return widgetsChanged || timezoneChanged
+            return try transaction.finishProjection(scope: scope, acknowledged: acknowledged, readModels: update.readModels,
+                                                    presentation: update.presentation, projects: update.records.projects,
+                                                    tasks: update.records.tasks)
         }
+        try await announce(widgetsChanged: widgetsChanged)
+        return update.cursor
+    }
+
+    private func applyChanges(
+        from feed: any ChangeFeedTransport, since base: String, scope: VerifiedScope, portfolio: PortfolioQuery?,
+        expectedRevision: String?, accessEpoch: String?
+    ) async throws -> String? {
+        try Task.checkCancellation()
+        let acknowledged = try await store.outbox.entries().filter { $0.state == .acknowledged }.compactMap(\.id)
+        let cached = try await store.tasks()
+        try Task.checkCancellation()
+        try access.checkOpen()
+        guard let delta = try await ChangeFeed.pull(feed, since: base, cached: cached) else { return nil }
+        try access.checkOpen()
+        let overview = try await transport.overview()
+        try Task.checkCancellation()
+        try access.checkOpen()
+        let timeline: SyncPortfolio?
+        if let portfolio { timeline = try await transport.portfolio(portfolio) } else { timeline = nil }
+        let now = try clock.now()
+        let fetchedAt = try DateTranscoding().encode(now)
+        let readModels = try SnapshotProjection.readModels(overview: overview, portfolio: timeline, query: portfolio, now: now)
+        try Task.checkCancellation()
+        let widgetsChanged: Bool
+        do {
+            widgetsChanged = try await store.write { transaction in
+                try access.checkOpen()
+                guard try transaction.meta(.projectionRevision) == expectedRevision,
+                      try transaction.meta(.accessEpoch) == accessEpoch else { throw SyncError.superseded }
+                guard try transaction.meta(.cursorSeq) == delta.base, try transaction.meta(.snapshotRequired) == nil,
+                      try transaction.meta(.awaitingSnapshotAfterCursorExpiry) == nil else { throw ChangeFeed.Unsupported() }
+                try delta.apply(to: transaction)
+                try transaction.setMeta(.cursorSeq, delta.head)
+                try transaction.setMeta(.snapshotAt, fetchedAt)
+                let projects = try transaction.projects()
+                let tasks = try transaction.tasks()
+                let presentation = try ProjectionWidgets(projects: projects, tasks: tasks, epics: transaction.epics(),
+                                                         overview: overview, timezone: scope.timezone)
+                return try transaction.finishProjection(scope: scope, acknowledged: acknowledged, readModels: readModels,
+                                                        presentation: presentation, projects: projects, tasks: tasks)
+            }
+        } catch is ChangeFeed.Unsupported {
+            return nil
+        }
+        try await announce(widgetsChanged: widgetsChanged)
+        return delta.head
+    }
+
+    private func announce(widgetsChanged: Bool) async throws {
         try access.checkOpen()
         if widgetsChanged { await effects.widgetsChanged() }
         try access.checkOpen()
         await effects.snapshotCommitted()
-        return update.cursor
+    }
+}
+
+private extension StoreTransaction {
+    func finishProjection(
+        scope: VerifiedScope, acknowledged: [Int64], readModels: [ReadModelRecord], presentation: ProjectionWidgets,
+        projects: [ProjectRecord], tasks: [TaskRecord]
+    ) throws -> Bool {
+        try setMeta(.projectionRevision, UUID().uuidString)
+        try setMeta(.accessEpoch, UUID().uuidString)
+        try setMeta(.workspaceSlug, scope.workspaceSlug)
+        let timezoneChanged = try meta(.workspaceTimezone) != scope.timezone
+        try setMeta(.workspaceTimezone, scope.timezone)
+        try setMeta(.accessRevoked, nil)
+        if !acknowledged.isEmpty { try removeAcknowledgedOutbox(ids: acknowledged) }
+        for model in readModels { try putReadModel(model) }
+        let widgetsChanged = try writeWidgets(presentation, projects: projects, tasks: tasks, timezone: scope.timezone)
+        return widgetsChanged || timezoneChanged
     }
 }

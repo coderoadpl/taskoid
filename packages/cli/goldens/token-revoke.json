@@ -1,0 +1,36 @@
+{
+  "argv": [
+    "--json",
+    "token",
+    "revoke",
+    "{{goldenLastId}}",
+    "--reason",
+    "golden run"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "token": {
+        "id": "<tok#3>",
+        "name": "Golden agent",
+        "kind": "personal",
+        "displayPrefix": "<token-prefix>",
+        "scopes": [
+          "profile:read",
+          "projects:read",
+          "tasks:read"
+        ],
+        "projectAccess": {
+          "mode": "all_including_future"
+        },
+        "agent": null,
+        "createdAt": "<timestamp>",
+        "expiresAt": "<timestamp>",
+        "lastUsedAt": null,
+        "revokedAt": "<timestamp>",
+        "rotatedFromId": "<tok#2>"
+      }
+    }
+  }
+}

@@ -8,14 +8,10 @@ import { z } from 'zod';
 import { createAuth, type Auth } from '#adapters/auth/create-auth.js';
 import * as schema from '#adapters/db/schema.js';
 
-const ITEST_DB = 'taskoid_twofactor_itest';
-const baseDatabaseUrl =
-  process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
-const itestUrl = (() => {
-  const url = new URL(baseDatabaseUrl);
-  url.pathname = `/${ITEST_DB}`;
-  return url.toString();
-})();
+import { testDatabase } from '../../../scripts/test-database.js';
+
+const itest = testDatabase('taskoid_twofactor_itest');
+const itestUrl = itest.url;
 
 const BASE_URL = 'http://localhost:46317';
 let auth: Auth;
@@ -50,25 +46,14 @@ const call = async (
 };
 
 beforeAll(async () => {
-  const admin = new pg.Client({ connectionString: baseDatabaseUrl });
-  await admin.connect();
-  try {
-    await admin.query(`DROP DATABASE IF EXISTS ${ITEST_DB} WITH (FORCE)`);
-    await admin.query(`CREATE DATABASE ${ITEST_DB}`);
-  } finally {
-    await admin.end();
-  }
+  await itest.create();
   const migrationPool = new pg.Pool({ connectionString: itestUrl });
   try {
     await migrateNodePg(drizzleNodePg(migrationPool), { migrationsFolder: 'server/drizzle' });
   } finally {
     await migrationPool.end();
   }
-  authPool = new pg.Pool({ connectionString: itestUrl });
-  // The FORCE drop in afterAll can terminate a still-open pooled socket; sink the
-  // resulting 'error' so the teardown race never fails the suite (integration
-  // teardown doctrine).
-  authPool.on('error', () => {});
+  authPool = itest.guard(new pg.Pool({ connectionString: itestUrl }));
   auth = createAuth(drizzleNodePg(authPool, { schema }), {
     secret: 'two-factor-itest-secret-32-characters',
     baseUrl: BASE_URL,
@@ -86,13 +71,10 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await authPool.end().catch(() => {});
-  const admin = new pg.Client({ connectionString: baseDatabaseUrl });
-  await admin.connect();
   try {
-    await admin.query(`DROP DATABASE IF EXISTS ${ITEST_DB} WITH (FORCE)`);
+    await authPool.end();
   } finally {
-    await admin.end();
+    await itest.drop();
   }
 });
 

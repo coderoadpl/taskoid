@@ -181,6 +181,60 @@ describe('task update plan/apply', () => {
     expect(replay.value.response).toEqual(first.value.response); expect(f.writes).toHaveLength(2);
     expect(await f.write({ title: 'Updated' }, 'update', f.id, { ...request, requestHash: 'other' })).toMatchObject({ ok: false, error: { code: 'idempotency_key_reused' } });
   });
+  it('redacts both sides of sensitive fields in a PATCH preview for a token without sensitive:read', async () => {
+    const f = await setup();
+    const id = await f.add({ title: 'Secret', description: 'Old body', blocked: true, blockedReason: 'Old reason', externalRefs: [{ source: 'gh', id: 'old-ref' }] });
+    f.project.sensitivity = 'sensitive';
+    const token = (scopes: string[]) => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes, projectAccess: { mode: 'all_including_future' as const } } });
+    const input = { description: 'New body', blockedReason: 'New reason', externalRefs: [{ source: 'gh', id: 'new-ref' }] };
+    const preview = (ctx: typeof f.ctx) => writeTask(ctx, 'update', id, input, f.deps, { ...writeRequest, dryRun: true }, serializeTestWrite);
+    const secrets = ['Old body', 'Old reason', 'old-ref', 'New body', 'New reason', 'new-ref'];
+    const blind = await preview(token(['tasks:update']));
+    expect(blind).toMatchObject({ ok: true, value: { dryRun: true, changes: expect.arrayContaining([
+      expect.objectContaining({ field: 'description', before: '[sensitive]', after: '[sensitive]' }),
+      expect.objectContaining({ field: 'blockedReason', before: '[sensitive]', after: '[sensitive]' }),
+      expect.objectContaining({ field: 'externalRefs', before: [], after: [] })]) } });
+    for (const secret of secrets) expect(JSON.stringify(blind)).not.toContain(secret);
+    for (const ctx of [token(['tasks:update', 'sensitive:read']), f.ctx]) {
+      const seen = JSON.stringify(await preview(ctx));
+      for (const secret of secrets) expect(seen).toContain(secret);
+    }
+    expect(f.state.tasks.find((task) => task.title === 'Secret')?.description).toBe('Old body');
+  });
+  it('refuses a token without sensitive:read to move a sensitive task and its subtasks to a normal project, and lets readers move it', async () => {
+    const f = await setup();
+    const id = await f.add({ title: 'Secret', description: 'Old body', blocked: true, blockedReason: 'Old reason', externalRefs: [{ source: 'gh', id: 'old-ref' }] });
+    await f.add({ title: 'Child', description: 'Child body', parentId: id });
+    await writeProject(f.ctx, 'create', null, { name: 'Open', key: 'OPN' }, f.deps, writeRequest, serializeTestWrite);
+    const open = f.state.projects.at(-1)?.id ?? '';
+    f.project.sensitivity = 'sensitive';
+    const token = (scopes: string[]) => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes, projectAccess: { mode: 'all_including_future' as const } } });
+    const move = (ctx: typeof f.ctx, dryRun: boolean) => writeTask(ctx, 'update', id, { projectId: f.publicId('prj', open) }, f.deps, { ...writeRequest, dryRun }, serializeTestWrite);
+    const before = structuredClone(f.state);
+    for (const dryRun of [true, false]) {
+      const blind = await move(token(['tasks:read', 'tasks:update']), dryRun);
+      expect(blind).toMatchObject({ ok: false, error: { code: 'insufficient_scope', details: { required: 'sensitive:read' } } });
+      expect(JSON.stringify(blind)).not.toContain('Old body');
+    }
+    expect(f.state).toEqual(before);
+    for (const ctx of [token(['tasks:update', 'sensitive:read']), f.ctx]) expect(JSON.stringify(await move(ctx, true))).toContain('Old body');
+    expect(await move(token(['tasks:update', 'sensitive:read']), false)).toMatchObject({ ok: true });
+    expect(f.state.tasks.filter((task) => task.title === 'Secret' || task.title === 'Child').map((task) => task.projectId)).toEqual([open, open]);
+  });
+  it('lets a token without sensitive:read move tasks that stay sensitive or start normal', async () => {
+    const f = await setup();
+    const id = await f.add({ title: 'Task' });
+    await writeProject(f.ctx, 'create', null, { name: 'Vault', key: 'VLT' }, f.deps, writeRequest, serializeTestWrite);
+    const vault = f.state.projects.at(-1);
+    if (!vault) throw new Error('Missing project');
+    const token = { ...f.ctx, identity: { ...f.ctx.identity, scopes: ['tasks:update'], projectAccess: { mode: 'all_including_future' as const } } };
+    const move = (projectId: string) => writeTask(token, 'update', id, { projectId: f.publicId('prj', projectId) }, f.deps, writeRequest, serializeTestWrite);
+    vault.sensitivity = 'sensitive';
+    expect(await move(vault.id)).toMatchObject({ ok: true });
+    f.project.sensitivity = 'sensitive';
+    expect(await move(f.project.id)).toMatchObject({ ok: true });
+    expect(await writeTask(token, 'update', id, { title: 'Renamed', position: {} }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+  });
   it('replans collisions and stale snapshots but propagates other failures', async () => {
     const f = await setup(); const apply = vi.spyOn(f.deps.catalog, 'apply');
     apply.mockResolvedValueOnce(err(appError('conflict', 'collision', { reason: 'rank_collision' })));
@@ -198,6 +252,26 @@ describe('task update plan/apply', () => {
     expect(await f.write({ title: 'Updated' }, 'update', 'bad')).toMatchObject({ ok: false, error: { code: 'validation' } });
     expect(await f.write({ title: 'Updated' }, 'update', 'INB-999')).toMatchObject({ ok: false, error: { code: 'not_found' } });
     expect(await f.write({ title: 'Ref' }, 'update', 'inb-1')).toMatchObject({ ok: true });
+  });
+  it('a token needs tasks:complete to enter or leave a terminal status and reaches only its listed projects', async () => {
+    const f = await setup();
+    const token = (scopes: string[], projectIds = [f.project.id]) => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes, projectAccess: { mode: 'listed' as const, projectIds } } });
+    const as = (ctx: ReturnType<typeof token>, input: unknown, operation: 'update' | 'complete' | 'reopen' = 'update') => writeTask(ctx, operation, f.id, input, f.deps, writeRequest, serializeTestWrite);
+    const statusOf = (category: string) => f.publicId('sts', f.state.statuses.find((s) => s.projectId === f.project.id && s.category === category)?.id);
+    const updater = token(['tasks:read', 'tasks:update']);
+    const missingComplete = { ok: false, error: { code: 'insufficient_scope', details: { required: 'tasks:complete' } } };
+    expect(await as(updater, { statusId: statusOf('completed') })).toMatchObject(missingComplete);
+    expect(await as(updater, {}, 'complete')).toMatchObject(missingComplete);
+    expect(await as(token(['tasks:complete']), { title: 'Renamed' })).toMatchObject({ ok: false, error: { code: 'insufficient_scope', details: { required: 'tasks:update' } } });
+    expect(await as(token(['tasks:complete']), {}, 'complete')).toMatchObject({ ok: true });
+    expect(await as(updater, { statusId: statusOf('unstarted') })).toMatchObject(missingComplete);
+    expect(await as(updater, {}, 'reopen')).toMatchObject(missingComplete);
+    expect(await as(token(['tasks:update', 'tasks:complete']), { statusId: statusOf('unstarted') })).toMatchObject({ ok: true });
+    expect(await as(updater, { title: 'Renamed' })).toMatchObject({ ok: true });
+    expect(await writeProject(f.ctx, 'create', null, { key: 'AWAY', name: 'Away' }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+    const away = f.state.projects.at(-1)?.id ?? '';
+    expect(await as(token(['tasks:update'], [away]), { title: 'Outside' })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(await as(updater, { projectId: f.publicId('prj', away) })).toMatchObject({ ok: false, error: { code: 'not_found', message: 'Project not found' } });
   });
   it('rejects invalid project, status, section, label, parent and assignee references', async () => {
     const f = await setup(); const unknown = f.deps.ids.nextId();

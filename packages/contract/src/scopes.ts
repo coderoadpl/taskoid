@@ -1,4 +1,5 @@
 import type { ApiTokenScope } from '@taskoid/domain';
+import type { TaskBulkOpName } from './bulk.js';
 import type { API_ROUTES, STREAM_API_ROUTES } from './routes.js';
 
 export const PROJECT_SCOPE_BY_ROUTE = {
@@ -70,6 +71,11 @@ export const API_TOKEN_SCOPE_BY_ROUTE: Readonly<Record<TokenRouteName, ApiTokenS
   agentFeed: { allOf: [AGENT_FEED_SCOPE_BY_ROUTE.agentFeed.required], anyOf: AGENT_FEED_SCOPE_BY_ROUTE.agentFeed.anyOf },
   changes: need('changes:read'), syncSnapshot: need('projects:read', 'tasks:read'), eventsStream: need('changes:read'),
   tokens: null, tokenCreate: null, tokenRotate: null, tokenRevoke: null, oauthGrants: null, oauthGrantRevoke: null,
+};
+
+export const TASK_BULK_SCOPE_BY_OP: Readonly<Record<TaskBulkOpName, ApiTokenScope>> = {
+  create: 'tasks:create', update: 'tasks:update', complete: 'tasks:complete', cancel: 'tasks:complete', reopen: 'tasks:complete',
+  delete: 'tasks:delete', restore: 'tasks:delete',
 };
 
 export const tokenScopesSatisfy = (granted: readonly string[], requirement: ApiTokenScopeRequirement | null): boolean =>

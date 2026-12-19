@@ -9,7 +9,7 @@ import { respond } from './respond.js';
 
 const BEARER_API_TOKEN = /^Bearer[ \t]+((?:taskoid|tkat)_\S*)[ \t]*$/i;
 
-const bearerApiToken = (headers: Headers): string | null =>
+export const bearerApiToken = (headers: Headers): string | null =>
   BEARER_API_TOKEN.exec(headers.get('authorization') ?? '')?.[1] ?? null;
 
 export const createApiTokenAuthPort = (

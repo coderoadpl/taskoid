@@ -52,6 +52,54 @@ struct SyncFixture {
     }
 
     static func create(title: String = "Offline task") -> SyncCommand { .createTask(.init(title: title, projectId: projectId)) }
+
+    static func change(
+        _ seq: String, entityType: String = "task", entityId: String = "task-1", action: String = "task.update", taskIds: [String] = []
+    ) -> String {
+        let ids = taskIds.map { "\"\($0)\"" }.joined(separator: ",")
+        return """
+            {"seq":"\(seq)","entityType":"\(entityType)","entityId":"\(entityId)","action":"\(action)","at":"2026-01-03T00:00:00.000Z",
+            "actorId":"act_0000000000000000000000000a","actorKind":"agent","requestId":null,"projectId":"\(projectId)","taskIds":[\(ids)]}
+            """
+    }
+
+    static func page(_ items: [String], nextSeq: String, hasMore: Bool = false) throws -> SyncChangePage {
+        try WireJSON.decode(SyncChangePage.self, from: Data("""
+            {"items":[\(items.joined(separator: ","))],"nextSeq":"\(nextSeq)","hasMore":\(hasMore)}
+            """.utf8))
+    }
+
+    static func remoteTask(
+        id: String = "task-1", title: String, projectId: String = projectId, parentId: String? = nil, epicId: String? = nil,
+        labelIds: [String] = ["label-1"]
+    ) throws -> SyncTaskWire {
+        var task = try snapshot().snapshot.tasks[0]
+        task.id = id
+        task.title = title
+        task.projectId = projectId
+        task.parentId = parentId
+        task.epicId = epicId
+        task.labelIds = labelIds
+        task.ref = "INB-\(id)"
+        return task
+    }
+
+    static func remoteEpic(id: String, name: String) throws -> SyncEpicWire {
+        try WireJSON.decode(SyncEpicWire.self, from: Data("""
+            {"id":"\(id)","workspaceId":"\(identity.workspaceId)","ref":"EP-1","name":"\(name)","description":"","color":"blue",
+            "state":"active","rank":"V0V","startOn":null,"targetOn":null,"startedAt":null,"completedAt":null,"cancelledAt":null,
+            "ownerActorId":null,"createdByActorId":"actor-1","updatedByActorId":"actor-1","version":1,
+            "progress":{"total":1,"notStarted":1,"started":0,"completed":0,"cancelled":0,"percent":0,"points":null},
+            "createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}
+            """.utf8))
+    }
+
+    static func remoteComment(id: String, taskId: String = "task-1", body: String) throws -> SyncCommentWire {
+        try WireJSON.decode(SyncCommentWire.self, from: Data("""
+            {"id":"\(id)","taskId":"\(taskId)","kind":"note","body":"\(body)","authorActorId":"actor-1",
+            "createdAt":"2026-01-03T00:00:00Z","editedAt":null,"deletedAt":null,"version":1}
+            """.utf8))
+    }
 }
 
 final class ManualSyncClock: Sendable {
@@ -64,7 +112,7 @@ final class ManualSyncClock: Sendable {
     func advance(_ seconds: TimeInterval) { time.withLock { $0.addTimeInterval(seconds) } }
 }
 
-actor FakeSyncTransport: WorkspaceReadTransport {
+actor FakeSyncTransport: WorkspaceReadTransport, ChangeFeedTransport {
     func workLog(id: String) throws -> EpicWorkLog { throw SyncError.problem(.notFound) }
     func taskWorkLogs(taskID: String, cursor: String?) -> PortfolioPage<EpicWorkLog> { .init(items: [], nextCursor: nil) }
 
@@ -88,6 +136,11 @@ actor FakeSyncTransport: WorkspaceReadTransport {
     private var blockers = false
     private var timeoutAfterCommit = false
     private var changed = false
+    private var feed: [SyncChangePage] = []
+    private var feedError: SyncError?
+    private var remoteTasks: [String: SyncTaskWire] = [:]
+    private var remoteEpics: [String: SyncEpicWire] = [:]
+    private var remoteComments: [String: [SyncCommentWire]] = [:]
     private var beforeSnapshot: (@Sendable () async throws -> Void)?
     private var beforePreview: (@Sendable () async -> Void)?
     private var beforeSend: (@Sendable () async throws -> Void)?
@@ -108,6 +161,11 @@ actor FakeSyncTransport: WorkspaceReadTransport {
     func setTimeoutAfterCommit() { timeoutAfterCommit = true }
     func setChanged(_ value: Bool) { changed = value }
     func setSnapshot(_ value: SyncSnapshot) { currentSnapshot = value }
+    func setFeed(_ pages: [SyncChangePage]) { feed = pages }
+    func setFeedError(_ error: SyncError?) { feedError = error }
+    func setRemote(_ task: SyncTaskWire) { remoteTasks[task.id] = task }
+    func setRemote(_ epic: SyncEpicWire) { remoteEpics[epic.id] = epic }
+    func setRemoteComments(_ comments: [SyncCommentWire], for taskID: String) { remoteComments[taskID] = comments }
     func onSnapshot(_ handler: @escaping @Sendable () async throws -> Void) { beforeSnapshot = handler }
     func onPreview(_ handler: (@Sendable () async -> Void)?) { beforePreview = handler }
     func onSend(_ handler: @escaping @Sendable () async throws -> Void) { beforeSend = handler }
@@ -122,6 +180,30 @@ actor FakeSyncTransport: WorkspaceReadTransport {
         operations.append("changes:\(since)")
         if let cursorError { throw cursorError }
         return changed
+    }
+
+    func changes(since: String, limit: Int) throws -> SyncChangePage {
+        operations.append("feed:\(since)")
+        if let feedError { throw feedError }
+        guard !feed.isEmpty else { throw SyncError.problem(.notFound) }
+        return feed.removeFirst()
+    }
+
+    func task(id: String) throws -> SyncTaskWire {
+        operations.append("task:\(id)")
+        guard let task = remoteTasks[id] else { throw SyncError.problem(.notFound) }
+        return task
+    }
+
+    func epic(id: String) throws -> SyncEpicWire {
+        operations.append("epic:\(id)")
+        guard let epic = remoteEpics[id] else { throw SyncError.problem(.notFound) }
+        return epic
+    }
+
+    func comments(taskID: String) -> [SyncCommentWire] {
+        operations.append("comments:\(taskID)")
+        return remoteComments[taskID] ?? []
     }
 
     func snapshot() async throws -> SyncSnapshot {

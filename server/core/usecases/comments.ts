@@ -6,7 +6,8 @@ import { authorizeTenant, isHumanWorkspaceOwner, mayOnProject } from '../authori
 import type { Ctx } from '../context.js';
 import { daysBefore, TRASH_RETENTION_DAYS, trashPurgeJob } from '../jobs.js';
 import type { CommentRepository, TaskRepository } from '../ports.js';
-import { checkCatalogCondition, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogSnapshot } from '../project-catalog.js';
+import { checkCatalogCondition, isCatalogRetry, planCatalog, type CatalogDeps, type CatalogSnapshot, type ProjectCatalog } from '../project-catalog.js';
+import { catalogHidesSensitive, hidesSensitiveProject } from '../sensitive.js';
 import { executePlan, type AppliedWrite, type StoredResponse, type WriteRequest } from '../write.js';
 import { liveActor, taskKey } from './task-update.js';
 
@@ -15,7 +16,8 @@ const missingComment = () => err(appError('not_found', 'Comment not found'));
 const canReadTask = (ctx: Ctx, projectId: string) => mayOnProject(ctx, 'task:read', projectId);
 const row = (value: Comment) => ({ kind: 'comment', value } as const);
 
-export const listComments = async (ctx: Ctx, ref: string, input: unknown, deps: { comments: CommentRepository; tasks: Pick<TaskRepository, 'find'> }) => {
+export const listComments = async (ctx: Ctx, ref: string, input: unknown,
+  deps: { comments: CommentRepository; tasks: Pick<TaskRepository, 'find'>; catalog: Pick<ProjectCatalog, 'findProject'> }) => {
   const scope = authorizeTenant(ctx, 'comment:read');
   if (!scope.ok) return scope;
   const key = taskKey(ref);
@@ -25,6 +27,7 @@ export const listComments = async (ctx: Ctx, ref: string, input: unknown, deps: 
   const found = await deps.tasks.find(scope.value, key.value);
   if (!found || !canReadTask(ctx, found.task.projectId)) return missingTask();
   if (!mayOnProject(ctx, 'comment:read', found.task.projectId)) return err(appError('forbidden', 'The token cannot read comments'));
+  if (await hidesSensitiveProject(ctx, scope.value, found.task.projectId, deps.catalog)) return err(appError('forbidden', 'The token cannot read comments on a sensitive project'));
   const result = await deps.comments.listByTask(scope.value, found.task.id, found.task.projectId, page.data);
   return ok({ items: result.items.map(commentToWire), nextCursor: result.next === null ? null : encodeCursor(result.next) });
 };
@@ -32,15 +35,22 @@ export const listComments = async (ctx: Ctx, ref: string, input: unknown, deps: 
 const CAPABILITY = { create: 'comment:create', update: 'comment:update', delete: 'comment:delete', restore: 'comment:delete' } as const;
 type Operation = keyof typeof CAPABILITY;
 
+const commentTaskAccess = (ctx: Ctx, snapshot: CatalogSnapshot, capability: Capability, missing: typeof missingTask) => {
+  const task = snapshot.commentTask;
+  if (!task || !canReadTask(ctx, task.projectId)) return missing();
+  if (!mayOnProject(ctx, capability, task.projectId)) return err(appError('forbidden', 'The token cannot perform this comment action'));
+  if (catalogHidesSensitive(ctx, snapshot.projects, task.projectId)) return err(appError('forbidden', 'The token cannot change comments on a sensitive project'));
+  return ok(task);
+};
+
 const canChange = (ctx: Ctx, snapshot: CatalogSnapshot, capability: Capability,
   change?: { actor: Actor; authorId: string; sessionId: WriteRequest['sessionId'] }) => {
-  const task = snapshot.commentTask;
-  if (!task || !canReadTask(ctx, task.projectId)) return change === undefined ? missingTask() : missingComment();
-  if (!mayOnProject(ctx, capability, task.projectId)) return err(appError('forbidden', 'The token cannot perform this comment action'));
+  const access = commentTaskAccess(ctx, snapshot, capability, change === undefined ? missingTask : missingComment);
+  if (!access.ok) return access;
   if (change && change.authorId !== change.actor.id && !(change.sessionId && isHumanWorkspaceOwner(change.actor, ctx.identity.staffRole))) {
     return err(appError('forbidden', 'Only the comment author or a human workspace owner with an active session may change it'));
   }
-  return ok(task);
+  return access;
 };
 
 const parseInput = (operation: Operation, input: unknown) => {
@@ -48,11 +58,11 @@ const parseInput = (operation: Operation, input: unknown) => {
   return parsed.success ? ok(parsed.data) : err(validation('Invalid comment payload', validationDetails(parsed.error)));
 };
 
-const createReceiptSchema = z.object({ ok: z.literal(true), data: z.object({ comment: z.object({ taskId: taskIdInputSchema }) }) });
-const authorizeCreateReplay = async (ctx: Ctx, tenantId: string, deps: CatalogDeps, replay: AppliedWrite) => {
-  const { data } = createReceiptSchema.parse(JSON.parse(replay.response.body));
+const receiptSchema = z.object({ ok: z.literal(true), data: z.object({ comment: z.object({ taskId: taskIdInputSchema }) }) });
+const authorizeReplay = async (ctx: Ctx, tenantId: string, deps: CatalogDeps, operation: Operation, replay: AppliedWrite) => {
+  const { data } = receiptSchema.parse(JSON.parse(replay.response.body));
   const snapshot = await deps.catalog.snapshot(tenantId, { commentWrite: { task: { id: data.comment.taskId } } });
-  const permission = canChange(ctx, snapshot, 'comment:create');
+  const permission = commentTaskAccess(ctx, snapshot, CAPABILITY[operation], operation === 'create' ? missingTask : missingComment);
   return permission.ok ? ok(replay) : permission;
 };
 
@@ -73,7 +83,7 @@ export const writeComment = async (ctx: Ctx, operation: Operation, ref: string, 
     if (operation === 'create') {
       const replay = await deps.catalog.replay(scope.value, request);
       if (!replay.ok) return replay;
-      if (replay.value) return authorizeCreateReplay(ctx, scope.value, deps, replay.value);
+      if (replay.value) return authorizeReplay(ctx, scope.value, deps, operation, replay.value);
     }
     const snapshot = await deps.catalog.snapshot(scope.value, { commentWrite: selection });
     const current = operation === 'create' ? null : snapshot.comment;
@@ -84,7 +94,7 @@ export const writeComment = async (ctx: Ctx, operation: Operation, ref: string, 
     if (operation !== 'create') {
       const replay = await deps.catalog.replay(scope.value, request);
       if (!replay.ok) return replay;
-      if (replay.value) return ok(replay.value);
+      if (replay.value) return authorizeReplay(ctx, scope.value, deps, operation, replay.value);
     }
     const now = deps.clock.nowIso();
     if (current && operation !== 'restore' && current.deletedAt !== null) return missingComment();
@@ -105,9 +115,7 @@ export const writeComment = async (ctx: Ctx, operation: Operation, ref: string, 
     const plan = { ...planCatalog(scope.value, [row(next)], current === null ? [] : [row(current)], operation, deps),
       ...(operation === 'delete' ? { jobs: [trashPurgeJob(now)] } : {}) };
     const result = await executePlan(plan, request, () => ({ comment: commentToWire(next) }), serialize, (write) => deps.catalog.apply(write, snapshot.revision));
-    if (operation === 'create' && result.ok && 'replayed' in result.value && result.value.replayed) {
-      return authorizeCreateReplay(ctx, scope.value, deps, result.value);
-    }
+    if (result.ok && 'replayed' in result.value && result.value.replayed) return authorizeReplay(ctx, scope.value, deps, operation, result.value);
     if (!isCatalogRetry(result)) return result;
   }
   return err(appError('conflict', 'Workspace is changing; retry the request'));

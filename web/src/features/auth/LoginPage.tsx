@@ -23,6 +23,7 @@ import { BuildStamp } from '../../components/ui/BuildStamp.js';
 import { formEmailSchema } from '../../lib/form-email.js';
 import { safeReturnTo } from '../../lib/safe-return-to.js';
 import { DemoValue, Eyebrow, FinePrint, Wordmark } from '../../theme.js';
+import { leaveForIssuer, readSignInNotice, TOGETHER_RETURN_PATH } from './together-sign-in.js';
 
 const passwordRequiredSchema = z.string().min(1);
 
@@ -39,7 +40,11 @@ export const LoginPage = () => {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
+  const [notice] = useState(() => readSignInNotice(window.location.search, window.location.hash));
+
   const config = useQuery(actions.config);
+  const togetherOnly = config.data?.signIn.policy === 'together-only';
+  const togetherOffered = togetherOnly || config.data?.signIn.together === true;
 
   const finishSignIn = async () => {
     const returnTo = safeReturnTo(new URLSearchParams(window.location.search).get('returnTo'));
@@ -92,6 +97,16 @@ export const LoginPage = () => {
     },
   });
 
+  const together = useMutation({
+    ...actions.signInUpstream,
+    onSuccess: (result) => leaveForIssuer(result.url),
+  });
+
+  const startTogether = () => {
+    together.reset();
+    together.mutate({ callbackURL: TOGETHER_RETURN_PATH });
+  };
+
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (twoFactorRequired) {
@@ -137,6 +152,16 @@ export const LoginPage = () => {
         <Eyebrow variant="overline" component="p" sx={{ mb: '1.6rem' }}>
           {f.signInForHost(window.location.hostname)}
         </Eyebrow>
+        {notice ? (
+          <Alert sx={{ mb: '1rem' }}>
+            {t(notice.message)}
+            {notice.subject ? (
+              <Box component="span" sx={{ display: 'block', mt: '0.4rem', overflowWrap: 'anywhere' }}>
+                {t('togetherSubject')}: <DemoValue>{notice.subject}</DemoValue>
+              </Box>
+            ) : null}
+          </Alert>
+        ) : null}
         {twoFactorRequired ? (
           <Stack useFlexGap spacing="1rem">
             <Alert severity="info">{t('authCodePrompt')}</Alert>
@@ -168,6 +193,16 @@ export const LoginPage = () => {
               {verifyBackupCode.isPending ? t('verifying') : t('useBackupCode')}
             </Button>
           </Stack>
+        ) : togetherOnly ? (
+          <Button
+            type="button"
+            variant="contained"
+            fullWidth
+            disabled={together.isPending}
+            onClick={startTogether}
+          >
+            {t('continueTogether')}
+          </Button>
         ) : (
           <>
             <Stack useFlexGap spacing="1rem">
@@ -235,6 +270,17 @@ export const LoginPage = () => {
                   {t('continueGoogle')}
                 </Button>
               ) : null}
+              {togetherOffered ? (
+                <Button
+                  type="button"
+                  variant="outlined"
+                  fullWidth
+                  disabled={together.isPending}
+                  onClick={startTogether}
+                >
+                  {t('continueTogether')}
+                </Button>
+              ) : null}
             </Stack>
             <Eyebrow variant="caption" component="p" sx={{ mt: '0.9rem' }}>
               <Link href="/forgot-password">{t('forgotPassword')}</Link>
@@ -266,11 +312,18 @@ export const LoginPage = () => {
             {t(errorMessage(verifyBackupCode.error, { unauthorized: 'invalidCode', validation: 'invalidCode' }))}
           </Alert>
         ) : null}
+        {together.isError ? (
+          <Alert sx={{ mt: '0.6rem' }}>
+            {t(errorMessage(together.error, { sign_in_unavailable: 'togetherSignInUnavailable', internal: 'togetherSignInUnavailable' }))}
+          </Alert>
+        ) : null}
         <Divider sx={{ mt: '1.4rem', mb: '0.9rem' }} />
-        <FinePrint variant="caption" component="p" sx={{ mb: '1em' }}>
-          {t('demoAccount')} <DemoValue>demo@taskoid.test</DemoValue> /{' '}
-          <DemoValue>demo-taskoid-1234</DemoValue>
-        </FinePrint>
+        {togetherOnly ? null : (
+          <FinePrint variant="caption" component="p" sx={{ mb: '1em' }}>
+            {t('demoAccount')} <DemoValue>demo@taskoid.test</DemoValue> /{' '}
+            <DemoValue>demo-taskoid-1234</DemoValue>
+          </FinePrint>
+        )}
         <Box sx={{ display: 'flex', justifyContent: 'center', mt: '1.2rem' }}>
           <BuildStamp />
         </Box>

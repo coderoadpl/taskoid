@@ -56,6 +56,7 @@ const user: AuthenticatedUser = {
   email: 'demo@taskoid.test',
   name: 'Demo',
   emailVerified: true,
+  authenticatedAt: '2026-07-15T00:00:00.000Z',
 };
 
 describe('buildApp routes', () => {
@@ -231,6 +232,13 @@ describe('buildApp routes', () => {
       method: 'POST',
     });
     expect(forbidden.status).toBe(401);
+    for (const wrong of [secret.slice(0, -1), `${secret}x`, `${secret.slice(0, -1)}X`]) {
+      const refused = await app.request('/api/internal/backfills/members-email-normalize', {
+        method: 'POST',
+        headers: { 'x-internal-secret': wrong },
+      });
+      expect(refused.status).toBe(401);
+    }
 
     // Correct secret + a registered backfill → 200 with the batch progress.
     const okRes = await app.request('/api/internal/backfills/members-email-normalize', {

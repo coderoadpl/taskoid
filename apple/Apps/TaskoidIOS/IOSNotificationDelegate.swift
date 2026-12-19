@@ -20,6 +20,7 @@ final class IOSNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNoti
         return IOSWorkspaceNavigation(workspace: MacWorkspaceModel(
             appGroup: appGroup, localReminders: !isHostedTest(),
             backgroundRefreshInvalidated: { cancelPendingRefresh() },
+            syncActivity: storeActivity.syncActivity,
             widgetsInvalidated: { await gate.forceReloadAll() },
             widgetsChanged: { await gate.reloadIfChanged() }
         ))
@@ -46,6 +47,7 @@ final class IOSNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNoti
         Self.storeActivity.updateScene(inBackground: inBackground)
         guard !Self.isHostedTest() else { return }
         navigation.workspace.setQuickAddForegroundActive(active)
+        if inBackground { navigation.workspace.flushPendingChanges() }
         if checkSchedule {
             Task {
                 defer { Self.storeActivity.endRefresh() }

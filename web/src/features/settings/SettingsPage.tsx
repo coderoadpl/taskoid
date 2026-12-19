@@ -12,6 +12,7 @@ import { ConnectedAppsSection } from './ConnectedAppsSection.js';
 import { CreateTenantForm } from './CreateTenantForm.js';
 import { PasskeySection } from './PasskeySection.js';
 import { PasswordSection } from './PasswordSection.js';
+import { TokensSection } from './TokensSection.js';
 import { TwoFactorSection } from './TwoFactorSection.js';
 import { tenantUrl } from '../../lib/tenant.js';
 
@@ -105,6 +106,7 @@ export const SettingsPage = () => {
       <PasswordSection />
       <TwoFactorSection />
       <PasskeySection />
+      {tenant ? <TokensSection /> : null}
       <ConnectedAppsSection />
       <BuildInfoSection />
     </PageColumn>

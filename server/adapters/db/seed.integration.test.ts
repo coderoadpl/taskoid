@@ -6,41 +6,19 @@ import { migrate as migrateNodePg } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-const ITEST_DB = 'taskoid_seed_itest';
-const baseDatabaseUrl =
-  process.env['DATABASE_URL'] ??
-  'postgresql://taskoid:taskoid@localhost:46354/taskoid';
-const seedDatabaseUrl = (() => {
-  const url = new URL(baseDatabaseUrl);
-  url.pathname = `/${ITEST_DB}`;
-  return url.toString();
-})();
+import { testDatabase } from '../../../scripts/test-database.js';
+
+const itest = testDatabase('taskoid_seed_itest');
+const seedDatabaseUrl = itest.url;
 const tsxBin = join(process.cwd(), 'node_modules/.bin/tsx');
 
 const recreateDatabase = async (): Promise<void> => {
-  const admin = new pg.Client({ connectionString: baseDatabaseUrl });
-  await admin.connect();
-  try {
-    await admin.query(`DROP DATABASE IF EXISTS ${ITEST_DB} WITH (FORCE)`);
-    await admin.query(`CREATE DATABASE ${ITEST_DB}`);
-  } finally {
-    await admin.end();
-  }
+  await itest.create();
   const migrationPool = new pg.Pool({ connectionString: seedDatabaseUrl });
   try {
     await migrateNodePg(drizzleNodePg(migrationPool), { migrationsFolder: 'server/drizzle' });
   } finally {
     await migrationPool.end();
-  }
-};
-
-const dropDatabase = async (): Promise<void> => {
-  const admin = new pg.Client({ connectionString: baseDatabaseUrl });
-  await admin.connect();
-  try {
-    await admin.query(`DROP DATABASE IF EXISTS ${ITEST_DB} WITH (FORCE)`);
-  } finally {
-    await admin.end();
   }
 };
 
@@ -117,15 +95,18 @@ let expected: Awaited<ReturnType<typeof readDataset>>;
 
 beforeAll(async () => {
   await recreateDatabase();
-  client = new pg.Client({ connectionString: seedDatabaseUrl });
+  client = itest.guard(new pg.Client({ connectionString: seedDatabaseUrl }));
   await client.connect();
   runSeed();
   expected = await readDataset(client);
 }, 60_000);
 
 afterAll(async () => {
-  await client.end();
-  await dropDatabase();
+  try {
+    await client.end();
+  } finally {
+    await itest.drop();
+  }
 });
 
 describe('seed convergence', () => {

@@ -36,6 +36,13 @@ export const apiTokenWireSchema = z.object({
 });
 export type ApiTokenWire = z.infer<typeof apiTokenWireSchema>;
 
+export type ApiTokenStatus = 'active' | 'expired' | 'revoked';
+
+export const apiTokenStatus = (token: Pick<ApiTokenWire, 'expiresAt' | 'revokedAt'>, now: Date): ApiTokenStatus => {
+  if (token.revokedAt !== null) return 'revoked';
+  return Date.parse(token.expiresAt) <= now.getTime() ? 'expired' : 'active';
+};
+
 export const apiTokensListSchema = z.object({ items: z.array(apiTokenWireSchema) });
 
 export const apiTokenCreateInputSchema = z.strictObject({

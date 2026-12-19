@@ -36,4 +36,5 @@ export const server = setupServer(
     }, {
       status: 404, headers: { 'content-type': 'application/problem+json' },
     })),
+  http.get('*/api/v1/tokens', () => HttpResponse.json({ ok: true, data: { items: [] } })),
 );

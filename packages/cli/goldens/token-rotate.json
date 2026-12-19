@@ -1,0 +1,37 @@
+{
+  "argv": [
+    "--json",
+    "token",
+    "rotate",
+    "{{goldenTokenId}}",
+    "--overlap-seconds",
+    "60"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "token": {
+        "id": "<tok#2>",
+        "name": "Golden agent",
+        "kind": "personal",
+        "displayPrefix": "<token-prefix>",
+        "scopes": [
+          "profile:read",
+          "projects:read",
+          "tasks:read"
+        ],
+        "projectAccess": {
+          "mode": "all_including_future"
+        },
+        "agent": null,
+        "createdAt": "<timestamp>",
+        "expiresAt": "<timestamp>",
+        "lastUsedAt": null,
+        "revokedAt": null,
+        "rotatedFromId": "<tok#1>"
+      },
+      "secret": "<secret>"
+    }
+  }
+}

@@ -2,7 +2,9 @@ import { PassThrough, Writable } from 'node:stream';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { forwardStdin, HOOK_DEFAULT_BUDGET_MS, HOOK_INNER_ENV, parseHookInvocation, trySuperviseHook, type HookInvocation } from './hook-supervisor.js';
+import {
+  forwardStdin, HOOK_DEFAULT_BUDGET_MS, HOOK_HARD_LIMIT_MS, HOOK_INNER_ENV, hookHardBudgetMs, parseHookInvocation, trySuperviseHook, type HookInvocation,
+} from './hook-supervisor.js';
 
 const parse = (...args: string[]): HookInvocation | null => parseHookInvocation(['node', 'taskoid', ...args]);
 
@@ -100,6 +102,26 @@ describe('parseHookInvocation', () => {
     [['hook', 'codex', 'Stop', '--outbox-dir', '--json']], [['hook', 'codex', 'Stop', '--budget-ms', '--workspace=acme']],
   ])('leaves a missing flag value to Commander: %j', (args) => {
     expect(parse(...args)).toBeNull();
+  });
+});
+
+describe('hookHardBudgetMs', () => {
+  it.each([
+    [1000, 0, 1000], [1000, 250, 1000], [1000, 250.2, 999], [1000, 900, 350], [600, 100, 600], [600, 650, 600], [600, 650.5, 599],
+    [1000, 1249, 1], [1000, 1249.5, 0], [1000, 1250, 0], [1000, 5000, 0], [0, 0, 0],
+  ])('arms a %d ms budget in a %d ms old process for %d ms', (budgetMs, processAgeMs, hardBudgetMs) => {
+    expect(hookHardBudgetMs(budgetMs, processAgeMs)).toBe(hardBudgetMs);
+  });
+
+  it('never lets the deadline pass the hard limit, whatever the budget and the process age', () => {
+    for (const budgetMs of [0, 1, 600, HOOK_DEFAULT_BUDGET_MS]) {
+      for (let processAgeMs = 0; processAgeMs <= 2 * HOOK_HARD_LIMIT_MS; processAgeMs += 12.5) {
+        const hardBudgetMs = hookHardBudgetMs(budgetMs, processAgeMs);
+        expect(hardBudgetMs).toBeGreaterThanOrEqual(0);
+        expect(hardBudgetMs).toBeLessThanOrEqual(budgetMs);
+        if (hardBudgetMs > 0) expect(processAgeMs + hardBudgetMs).toBeLessThanOrEqual(HOOK_HARD_LIMIT_MS);
+      }
+    }
   });
 });
 

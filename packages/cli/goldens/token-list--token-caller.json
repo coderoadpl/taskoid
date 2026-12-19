@@ -1,0 +1,19 @@
+{
+  "argv": [
+    "--json",
+    "token",
+    "list"
+  ],
+  "exitCode": 4,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#forbidden",
+    "title": "forbidden",
+    "status": 403,
+    "detail": "This route does not accept API tokens",
+    "instance": "/api/v1/tokens",
+    "ok": false,
+    "code": "forbidden",
+    "requestId": "<request-id>",
+    "retryable": false
+  }
+}
