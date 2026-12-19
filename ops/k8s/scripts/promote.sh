@@ -5,12 +5,14 @@ umask 077
 usage() {
   cat >&2 <<'USAGE'
 Usage: promote.sh --digest sha256:<64 hex> --sha <40 hex commit> --params <file>
-                  [--with-tailnet] [--no-push]
+                  --auth-stage baseline|cutover [--with-tailnet] [--no-push]
 
 Run it inside a clone of the production repository. It renders the prod-1
 overlay of this checkout into clusters/prod-1/taskoid/{data,migrate,app,drill},
 makes one signed commit and pushes it. The parameter file holds non-secret
-values only (see overlays/prod-1/params.example.env).
+values only (see overlays/prod-1/params.example.env). --auth-stage picks the
+app overlay: baseline renders overlays/prod-1/app (public web stopped),
+cutover renders overlays/prod-1/app-cutover (Together sign-in, OAuth server on).
 USAGE
   exit 2
 }
@@ -31,6 +33,7 @@ hash_of() {
 digest=''
 release_sha=''
 params=''
+auth_stage=''
 with_tailnet=''
 push=1
 while [ $# -gt 0 ]; do
@@ -38,12 +41,18 @@ while [ $# -gt 0 ]; do
     --digest) [ $# -ge 2 ] || usage; digest="$2"; shift 2 ;;
     --sha) [ $# -ge 2 ] || usage; release_sha="$2"; shift 2 ;;
     --params) [ $# -ge 2 ] || usage; params="$2"; shift 2 ;;
+    --auth-stage) [ $# -ge 2 ] || usage; auth_stage="$2"; shift 2 ;;
     --with-tailnet) with_tailnet=1; shift ;;
     --no-push) push=''; shift ;;
     *) usage ;;
   esac
 done
-[ -n "$digest" ] && [ -n "$release_sha" ] && [ -n "$params" ] || usage
+[ -n "$digest" ] && [ -n "$release_sha" ] && [ -n "$params" ] && [ -n "$auth_stage" ] || usage
+case "$auth_stage" in
+  baseline) app_overlay=app ;;
+  cutover) app_overlay=app-cutover ;;
+  *) die '--auth-stage must be baseline or cutover' ;;
+esac
 
 app_digest="${digest#sha256:}"
 [ "$app_digest" != "$digest" ] || die '--digest must look like sha256:<64 hex>'
@@ -101,7 +110,9 @@ render() {
 parts='data migrate app drill'
 for part in $parts; do
   mkdir -p "${staging}/${part}"
-  render "$part" "${part}/manifests.yaml"
+  overlay="$part"
+  [ "$part" != app ] || overlay="$app_overlay"
+  render "$overlay" "${part}/manifests.yaml"
 done
 if [ -n "$with_tailnet" ]; then
   render tailnet app/tailnet.yaml
@@ -137,8 +148,9 @@ git -C "$target_root" commit --quiet --gpg-sign \
   --message "Promote taskoid ${release_sha}" \
   --message "Image digest: ${digest}
 Config revision: ${config_revision}
+Auth stage: ${auth_stage}
 Manifests from: ${source_commit}" -- clusters/prod-1/taskoid
-printf 'promote: committed %s (config revision %s)\n' "$(git -C "$target_root" rev-parse HEAD)" "$config_revision"
+printf 'promote: committed %s (config revision %s, auth stage %s)\n' "$(git -C "$target_root" rev-parse HEAD)" "$config_revision" "$auth_stage"
 if [ -n "$push" ]; then
   git -C "$target_root" push --quiet origin HEAD
   printf 'promote: pushed, Flux picks the commit up after it verifies the signature\n'

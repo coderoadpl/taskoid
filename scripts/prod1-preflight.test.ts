@@ -1,0 +1,380 @@
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import { type Check, failed, type Fetch } from './prod1-checks.js';
+import {
+  type BackupInspection,
+  type CommandResult,
+  discoveryUrl,
+  type PreflightDeps,
+  type PreflightOptions,
+  REQUIRED_SECRET_KEYS,
+  runPreflight,
+} from './prod1-preflight.js';
+
+const repoRoot = join(import.meta.dirname, '..');
+const EXAMPLE = readFileSync(join(repoRoot, 'ops/k8s/overlays/prod-1/params.example.env'), 'utf8');
+const ISSUER = 'https://issuer.together.test';
+const NOW = new Date('2026-12-19T10:30:00Z');
+const ARTIFACT = 'taskoid-20261219T100700Z-a1b2c3.dump.gpg';
+const DIGEST = 'ab'.repeat(32);
+
+const PARAMS: Record<string, string> = {
+  TASKOID_HOST: 'taskoid.owner.test',
+  TOGETHER_ISSUER_URL: ISSUER,
+  TOGETHER_CLIENT_ID: 'taskoid-prod-1',
+  OWNER_SUBJECT: 'together:owner-42',
+  OWNER_USER_ID: 'usr_owner42',
+  OWNER_WORKSPACE_ID: 'wsp_01kc000000e008000000000099',
+};
+
+const paramsText = (overrides: Record<string, string | undefined> = {}): string =>
+  Object.entries({ ...PARAMS, ...overrides })
+    .filter((entry): entry is [string, string] => entry[1] !== undefined)
+    .map(([key, value]) => `${key}=${value}`)
+    .join('\n');
+
+const DISCOVERY = {
+  issuer: ISSUER,
+  authorization_endpoint: `${ISSUER}/oauth2/authorize`,
+  token_endpoint: `${ISSUER}/oauth2/token`,
+  userinfo_endpoint: `${ISSUER}/oauth2/userinfo`,
+  jwks_uri: `${ISSUER}/oauth2/jwks`,
+  code_challenge_methods_supported: ['S256'],
+  token_endpoint_auth_methods_supported: ['client_secret_basic'],
+  id_token_signing_alg_values_supported: ['RS256'],
+};
+
+const JWKS = { keys: [{ kty: 'RSA', use: 'sig', alg: 'RS256', kid: 'k1', n: 'sXch', e: 'AQAB' }] };
+
+type Served = Record<string, () => Response>;
+
+const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+const issuerFetch = (overrides: Served = {}): Fetch & { readonly calls: string[] } => {
+  const served: Served = {
+    [`${ISSUER}/.well-known/openid-configuration`]: () => json(DISCOVERY),
+    [DISCOVERY.jwks_uri]: () => json(JWKS),
+    ...overrides,
+  };
+  const calls: string[] = [];
+  const fetchImpl = async (input: string): Promise<Response> => {
+    calls.push(input);
+    return served[input]?.() ?? new Response('', { status: 404 });
+  };
+  return Object.assign(fetchImpl, { calls });
+};
+
+const hardened = (stage: string | undefined, container: Record<string, unknown>): Record<string, unknown> => ({
+  metadata: { annotations: stage === undefined ? {} : { 'taskoid/auth-stage': stage } },
+  spec: {
+    automountServiceAccountToken: false,
+    securityContext: { runAsNonRoot: true },
+    containers: [{
+      name: 'app',
+      securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ['ALL'] } },
+      ...container,
+    }],
+  },
+});
+
+const CUTOVER_CONFIG: Record<string, string> = {
+  TASKOID_AUTH_MODE: 'better-auth',
+  SIGN_IN_POLICY: 'together-only',
+  OAUTH_SERVER: 'on',
+  SECURE_COOKIES: 'true',
+  TENANT_CREATION: 'closed',
+  APP_BASE_URL: 'https://<TASKOID_HOST>',
+  TOGETHER_OIDC_ISSUER: '<TOGETHER_ISSUER_URL>',
+  TOGETHER_OIDC_CLIENT_ID: '<TOGETHER_CLIENT_ID>',
+  TOGETHER_OIDC_OWNER_SUBJECT: '<OWNER_SUBJECT>',
+  TOGETHER_OIDC_OWNER_USER_ID: '<OWNER_USER_ID>',
+  TOGETHER_OIDC_OWNER_WORKSPACE_ID: '<OWNER_WORKSPACE_ID>',
+};
+
+const webConfig = (data: Record<string, string>): Record<string, unknown> => ({
+  apiVersion: 'v1',
+  kind: 'ConfigMap',
+  metadata: { name: 'taskoid-web-config', namespace: 'taskoid', annotations: { 'taskoid/auth-stage': 'cutover' } },
+  data,
+});
+
+const webDeployment = (replicas: number, stage: string, envFrom: unknown[]): Record<string, unknown> => ({
+  apiVersion: 'apps/v1',
+  kind: 'Deployment',
+  metadata: { name: 'taskoid-web', namespace: 'taskoid', annotations: { 'taskoid/auth-stage': stage } },
+  spec: { replicas, template: hardened(stage, { envFrom }) },
+});
+
+const WEB_ENV_FROM = [{ configMapRef: { name: 'taskoid-web-config' } }, { secretRef: { name: 'taskoid-app-env' } }];
+
+const cutoverObjects = (config: Record<string, string> = CUTOVER_CONFIG): Record<string, unknown>[] => [
+  webConfig(config),
+  webDeployment(1, 'cutover', WEB_ENV_FROM),
+];
+
+const CLIENT_SECRET_REF = { name: 'TOGETHER_OIDC_CLIENT_SECRET', valueFrom: { secretKeyRef: { name: 'taskoid-app-env', key: 'TOGETHER_OIDC_CLIENT_SECRET' } } };
+
+const migrateObjects = (env: unknown[] = [CLIENT_SECRET_REF]): Record<string, unknown>[] => [
+  webConfig(CUTOVER_CONFIG),
+  {
+    apiVersion: 'batch/v1',
+    kind: 'Job',
+    metadata: { name: 'taskoid-migrate', namespace: 'taskoid' },
+    spec: { template: hardened(undefined, { envFrom: [{ configMapRef: { name: 'taskoid-web-config' } }, { secretRef: { name: 'taskoid-migrate-env' } }], env }) },
+  },
+];
+
+const toYaml = (objects: readonly unknown[]): string => objects.map((object) => JSON.stringify(object)).join('\n---\n');
+
+const rendered = (objects: readonly unknown[]): CommandResult => ({ status: 0, stdout: toYaml(objects), stderr: '' });
+
+const realContract = (): CommandResult => {
+  const result = spawnSync('sh', [join(repoRoot, 'ops/k8s/scripts/create-secrets.sh'), '--list'], { encoding: 'utf8' });
+  return { status: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+};
+
+const clusterKeys = (context: string, namespace: string, name: string): CommandResult => {
+  const keys = Object.entries(REQUIRED_SECRET_KEYS).find(([secret]) => secret === `${namespace}/${name}`)?.[1] ?? [];
+  return { status: context === 'prod-1' ? 0 : 1, stdout: keys.map((key) => `${key}\n`).join(''), stderr: '' };
+};
+
+const backup = (overrides: Partial<Extract<BackupInspection, { kind: 'found' }>> = {}): BackupInspection => {
+  const name = overrides.name ?? ARTIFACT;
+  const sha256 = overrides.sha256 ?? DIGEST;
+  return { kind: 'found', name, size: 4096, sha256, sidecar: `${sha256}  ${name}\n`, ...overrides };
+};
+
+const OPTIONS: PreflightOptions = {
+  params: paramsText(),
+  exampleParams: EXAMPLE,
+  backupPath: `/tmp/${ARTIFACT}`,
+  maxBackupAgeMinutes: 90,
+  context: 'prod-1',
+};
+
+const depsWith = (overrides: Partial<PreflightDeps> = {}): PreflightDeps => ({
+  fetch: issuerFetch(),
+  render: (overlay) => {
+    if (overlay === 'app-cutover') return rendered(cutoverObjects());
+    if (overlay === 'migrate') return rendered(migrateObjects());
+    return { status: 1, stdout: '', stderr: `no overlay ${overlay}` };
+  },
+  listContract: realContract,
+  secretKeys: clusterKeys,
+  inspectBackup: async () => Promise.resolve(backup()),
+  now: () => NOW,
+  ...overrides,
+});
+
+const preflight = async (options: Partial<PreflightOptions> = {}, deps: Partial<PreflightDeps> = {}): Promise<Check[]> =>
+  runPreflight({ ...OPTIONS, ...options }, depsWith(deps));
+
+const find = (checks: readonly Check[], name: string): Check => {
+  const check = checks.find((entry) => entry.name === name);
+  if (check === undefined) throw new Error(`no ${name} check`);
+  return check;
+};
+
+const failing = (checks: readonly Check[]): string[] => checks.filter((check) => check.status === 'fail').map((check) => check.name);
+
+describe('preflight-cutover', () => {
+  it('passes against a compliant issuer, render, secret contract and fresh backup', async () => {
+    const fetchImpl = issuerFetch();
+    const checks = await preflight({}, { fetch: fetchImpl });
+    expect(failing(checks)).toEqual([]);
+    expect(failed(checks)).toBe(false);
+    expect(checks.filter((check) => check.status === 'skip').map((check) => check.name)).toEqual(['owner-link.callback', 'owner-link.enrolment']);
+    expect(checks.map((check) => check.name)).toEqual([
+      'params.file',
+      'params.TASKOID_HOST',
+      'params.TOGETHER_ISSUER_URL',
+      'params.TOGETHER_CLIENT_ID',
+      'params.OWNER_SUBJECT',
+      'params.OWNER_USER_ID',
+      'params.OWNER_WORKSPACE_ID',
+      'oidc.discovery',
+      'oidc.jwks',
+      'manifest.render',
+      'manifest.sign-in',
+      'manifest.tailscale',
+      'manifest.plain-secrets',
+      'manifest.web',
+      'manifest.hardening',
+      'owner-link.migrate-job',
+      'owner-link.callback',
+      'owner-link.enrolment',
+      'secrets.contract',
+      'secrets.cluster',
+      'backup.fresh',
+    ]);
+    expect(fetchImpl.calls).toEqual([`${ISSUER}/.well-known/openid-configuration`, DISCOVERY.jwks_uri]);
+    expect(find(checks, 'params.OWNER_SUBJECT').detail).toBe('set, format accepted by the server');
+  });
+
+  it('fails closed on an http issuer and never fetches it', async () => {
+    const fetchImpl = issuerFetch();
+    const checks = await preflight({ params: paramsText({ TOGETHER_ISSUER_URL: 'http://issuer.together.test' }) }, { fetch: fetchImpl });
+    expect(find(checks, 'params.TOGETHER_ISSUER_URL')).toEqual({ name: 'params.TOGETHER_ISSUER_URL', status: 'fail', detail: 'must use https, not http' });
+    expect(find(checks, 'oidc.discovery').status).toBe('skip');
+    expect(fetchImpl.calls).toEqual([]);
+    expect(failed(checks)).toBe(true);
+  });
+
+  it.each([
+    ['https://issuer.together.test:8443', 'must use port 443, the only port web-egress opens'],
+    ['https://user:pw@issuer.together.test', 'must not carry credentials'],
+    ['https://issuer.together.test/?tenant=a', 'holds a character promote.sh refuses'],
+    ['issuer.together.test', 'is not a URL'],
+  ])('refuses the issuer %s', async (issuer, detail) => {
+    const checks = await preflight({ params: paramsText({ TOGETHER_ISSUER_URL: issuer }) });
+    expect(find(checks, 'params.TOGETHER_ISSUER_URL').detail).toBe(detail);
+  });
+
+  it.each([
+    ['an issuer that differs', { issuer: `${ISSUER}/` }, `issuer ${ISSUER}/ differs from ${ISSUER}`],
+    ['an http endpoint', { token_endpoint: 'http://issuer.together.test/oauth2/token' }, 'token_endpoint leaves the issuer origin'],
+    ['an endpoint on another origin', { jwks_uri: 'https://keys.elsewhere.test/jwks' }, 'jwks_uri leaves the issuer origin'],
+    ['a missing token endpoint', { token_endpoint: undefined }, 'token_endpoint is missing'],
+    ['no PKCE S256', { code_challenge_methods_supported: ['plain'] }, 'PKCE S256 is not offered'],
+    ['no secret client authentication', { token_endpoint_auth_methods_supported: ['private_key_jwt'] }, 'neither client_secret_basic nor client_secret_post is offered'],
+    ['only HMAC ID tokens', { id_token_signing_alg_values_supported: ['HS256'] }, 'no ID token algorithm out of RS256, PS256, ES256, EdDSA is offered'],
+    ['an endpoint that is not a URL', { end_session_endpoint: 'logout' }, 'end_session_endpoint is not a URL'],
+  ])('fails discovery on %s', async (_label, change, problem) => {
+    const checks = await preflight({}, { fetch: issuerFetch({ [`${ISSUER}/.well-known/openid-configuration`]: () => json({ ...DISCOVERY, ...change }) }) });
+    expect(find(checks, 'oidc.discovery').status).toBe('fail');
+    expect(find(checks, 'oidc.discovery').detail).toContain(problem);
+    expect(find(checks, 'oidc.jwks').status).toBe('skip');
+  });
+
+  it('fails discovery that redirects, errors, or is not provider metadata', async () => {
+    const redirect = await preflight({}, { fetch: issuerFetch({ [`${ISSUER}/.well-known/openid-configuration`]: () => new Response(null, { status: 302, headers: { location: 'http://evil.test/' } }) }) });
+    expect(find(redirect, 'oidc.discovery').detail).toBe(`${ISSUER}/.well-known/openid-configuration: HTTP 302`);
+    const offline = await preflight({}, { fetch: async () => Promise.reject(new Error('getaddrinfo ENOTFOUND issuer.together.test')) });
+    expect(find(offline, 'oidc.discovery').detail).toContain('unreachable (getaddrinfo ENOTFOUND issuer.together.test)');
+    const html = await preflight({}, { fetch: issuerFetch({ [`${ISSUER}/.well-known/openid-configuration`]: () => new Response('<html>', { status: 200 }) }) });
+    expect(find(html, 'oidc.discovery').detail).toBe('the discovery document is not an OpenID provider metadata object');
+    expect(discoveryUrl('https://issuer.together.test/realms/taskoid/')).toBe('https://issuer.together.test/realms/taskoid/.well-known/openid-configuration');
+  });
+
+  it.each([
+    ['a private RSA member', { keys: [{ ...JWKS.keys[0], d: 'secret' }] }, 'key 0 publishes private members d'],
+    ['a symmetric key', { keys: [{ kty: 'oct', alg: 'HS256', k: 'c2VjcmV0' }] }, 'key 0 publishes private members k; key 0 uses HS256; no RSA, EC or OKP signing key is published'],
+    ['no signing key', { keys: [{ ...JWKS.keys[0], use: 'enc' }] }, 'no RSA, EC or OKP signing key is published'],
+    ['a document without keys', { issuer: ISSUER }, 'the JWKS is not a {"keys": [...]} document'],
+  ])('fails the JWKS on %s', async (_label, document, problem) => {
+    const checks = await preflight({}, { fetch: issuerFetch({ [DISCOVERY.jwks_uri]: () => json(document) }) });
+    expect(find(checks, 'oidc.discovery').status).toBe('ok');
+    expect(find(checks, 'oidc.jwks')).toEqual({ name: 'oidc.jwks', status: 'fail', detail: problem });
+  });
+
+  it('fails the JWKS when it cannot be fetched', async () => {
+    const checks = await preflight({}, { fetch: issuerFetch({ [DISCOVERY.jwks_uri]: () => new Response('', { status: 500 }) }) });
+    expect(find(checks, 'oidc.jwks').detail).toBe(`${DISCOVERY.jwks_uri}: HTTP 500`);
+  });
+
+  it('fails closed when TOKEN_PEPPERS is missing from the secret contract or the cluster', async () => {
+    const contract = realContract();
+    const withoutPeppers = { ...contract, stdout: contract.stdout.split('\n').filter((line) => !line.endsWith(' TOKEN_PEPPERS')).join('\n') };
+    const listed = await preflight({}, { listContract: () => withoutPeppers });
+    expect(failing(listed)).toEqual(['secrets.contract']);
+    expect(find(listed, 'secrets.contract').detail).toBe('taskoid/taskoid-app-env lacks TOKEN_PEPPERS');
+
+    const inCluster = await preflight({}, {
+      secretKeys: (context, namespace, name) => {
+        const result = clusterKeys(context, namespace, name);
+        return name === 'taskoid-app-env' ? { ...result, stdout: result.stdout.replace('TOKEN_PEPPERS\n', '') } : result;
+      },
+    });
+    expect(failing(inCluster)).toEqual(['secrets.cluster']);
+    expect(find(inCluster, 'secrets.cluster').detail).toBe('taskoid/taskoid-app-env lacks TOKEN_PEPPERS');
+  });
+
+  it('reports unreadable cluster secrets and skips the cluster without a context', async () => {
+    const unreadable = await preflight({ context: 'staging-1' });
+    expect(find(unreadable, 'secrets.cluster').detail).toContain('taskoid/taskoid-app-env unreadable (exit 1)');
+    expect(find(unreadable, 'secrets.cluster').detail).not.toContain('lacks');
+    const offline = await preflight({ context: undefined });
+    expect(find(offline, 'secrets.cluster').status).toBe('skip');
+    const broken = await preflight({}, { listContract: () => ({ status: 2, stdout: '', stderr: 'create-secrets: unknown flag' }) });
+    expect(find(broken, 'secrets.contract').detail).toBe('create-secrets.sh --list failed: create-secrets: unknown flag');
+  });
+
+  it('fails a cutover render that keeps Tailscale, plain secrets, a dormant OAuth server or weak pods', async () => {
+    const tailscale = await preflight({}, { render: (overlay) => rendered(overlay === 'migrate' ? migrateObjects() : cutoverObjects({ ...CUTOVER_CONFIG, TASKOID_AUTH_MODE: 'tailscale-single-owner' })) });
+    expect(failing(tailscale)).toEqual(['manifest.sign-in', 'manifest.tailscale']);
+    expect(find(tailscale, 'manifest.sign-in').detail).toBe('TASKOID_AUTH_MODE is tailscale-single-owner, expected better-auth');
+
+    const plain = await preflight({}, { render: (overlay) => rendered(overlay === 'migrate' ? migrateObjects() : [...cutoverObjects({ ...CUTOVER_CONFIG, TOKEN_PEPPERS: '1:abc' }), { apiVersion: 'v1', kind: 'Secret', metadata: { name: 'taskoid-app-env' } }]) });
+    expect(find(plain, 'manifest.plain-secrets').detail).toBe('Secret/taskoid-app-env is rendered into git; ConfigMap/taskoid-web-config holds TOKEN_PEPPERS');
+
+    const dormant = await preflight({}, { render: (overlay) => rendered(overlay === 'migrate' ? migrateObjects() : cutoverObjects({ ...CUTOVER_CONFIG, OAUTH_SERVER: 'off', SECURE_COOKIES: 'false' })) });
+    expect(find(dormant, 'manifest.sign-in').detail).toBe('OAUTH_SERVER is off, expected on; SECURE_COOKIES is false, expected true');
+
+    const weak = cutoverObjects();
+    weak[1] = {
+      apiVersion: 'apps/v1',
+      kind: 'Deployment',
+      metadata: { name: 'taskoid-web' },
+      spec: { replicas: 0, template: { metadata: { annotations: { 'taskoid/auth-stage': 'baseline' } }, spec: { containers: [{ name: 'app', envFrom: [WEB_ENV_FROM[0]] }] } } },
+    };
+    const weakened = await preflight({}, { render: (overlay) => rendered(overlay === 'migrate' ? migrateObjects() : weak) });
+    expect(find(weakened, 'manifest.web').detail).toBe('taskoid-web runs 0 replicas; the pod template auth stage is baseline, not cutover; taskoid-web does not load taskoid-app-env');
+    expect(find(weakened, 'manifest.hardening').detail).toContain('Deployment/taskoid-web does not require a non-root user');
+    expect(find(weakened, 'manifest.hardening').detail).toContain('Deployment/taskoid-web/app keeps Linux capabilities');
+  });
+
+  it('fails a render that is missing its objects or does not build', async () => {
+    const empty = await preflight({}, { render: (overlay) => rendered(overlay === 'migrate' ? [] : [{ apiVersion: 'v1', kind: 'Service', metadata: { name: 'taskoid-web' } }]) });
+    expect(find(empty, 'manifest.sign-in').detail).toBe('ConfigMap/taskoid-web-config is missing');
+    expect(find(empty, 'manifest.web').detail).toBe('Deployment/taskoid-web is missing');
+    expect(find(empty, 'owner-link.migrate-job').detail).toBe('the render holds no objects');
+    const broken = await preflight({}, { render: () => ({ status: 1, stdout: '', stderr: 'accumulating resources: missing file\n' }) });
+    expect(find(broken, 'manifest.render').detail).toBe('kubectl kustomize overlays/prod-1/app-cutover failed: accumulating resources: missing file');
+    expect(find(broken, 'owner-link.migrate-job').detail).toBe('kubectl kustomize overlays/prod-1/migrate failed: accumulating resources: missing file');
+  });
+
+  it('fails the owner link when the migrate Job cannot read the client secret or the owner block', async () => {
+    const checks = await preflight({}, { render: (overlay) => rendered(overlay === 'migrate' ? migrateObjects([]) : cutoverObjects()) });
+    expect(find(checks, 'owner-link.migrate-job').detail).toBe('the migrate Job does not read TOGETHER_OIDC_CLIENT_SECRET from taskoid-app-env');
+    const bare = migrateObjects();
+    bare[1] = { apiVersion: 'batch/v1', kind: 'Job', metadata: { name: 'taskoid-migrate' }, spec: { template: hardened(undefined, { env: [CLIENT_SECRET_REF] }) } };
+    const unloaded = await preflight({}, { render: (overlay) => rendered(overlay === 'migrate' ? bare : cutoverObjects()) });
+    expect(find(unloaded, 'owner-link.migrate-job').detail).toBe('the migrate Job does not load taskoid-web-config; the migrate Job does not load taskoid-migrate-env');
+  });
+
+  it('refuses parameters copied from params.example.env, malformed or missing', async () => {
+    const example = await preflight({ params: EXAMPLE });
+    expect(failing(example)).toEqual(expect.arrayContaining(['params.TASKOID_HOST', 'params.TOGETHER_CLIENT_ID', 'params.OWNER_WORKSPACE_ID']));
+    expect(find(example, 'params.TOGETHER_CLIENT_ID').detail).toBe('still holds the params.example.env value');
+    const malformed = await preflight({ params: `${paramsText({ OWNER_USER_ID: undefined, OWNER_SUBJECT: 'owner subject', OWNER_WORKSPACE_ID: 'wsp_x', TASKOID_HOST: 'Taskoid.Owner' })}\nnot a pair` });
+    expect(find(malformed, 'params.file').detail).toBe('line 6 is not KEY=value');
+    expect(find(malformed, 'params.OWNER_USER_ID').detail).toBe('missing from the parameter file');
+    expect(find(malformed, 'params.OWNER_SUBJECT').detail).toBe('holds a character promote.sh refuses');
+    expect(find(malformed, 'params.OWNER_WORKSPACE_ID').detail).toBe('is not a wsp_ public id');
+    expect(find(malformed, 'params.TASKOID_HOST').detail).toBe('is not a lowercase DNS name');
+    expect(find(malformed, 'manifest.sign-in').detail).toContain('TOGETHER_OIDC_OWNER_USER_ID is <OWNER_USER_ID>, expected a parameter value');
+  });
+
+  it.each([
+    ['a stale artifact', backup({ name: 'taskoid-20261219T070700Z-a1b2c3.dump.gpg' }), 'taskoid-20261219T070700Z-a1b2c3.dump.gpg is 203 minutes old, the limit is 90'],
+    ['an artifact dated in the future', backup({ name: 'taskoid-20261219T120000Z-a1b2c3.dump.gpg' }), 'taskoid-20261219T120000Z-a1b2c3.dump.gpg is dated in the future'],
+    ['an empty artifact', backup({ size: 0 }), `${ARTIFACT} is empty`],
+    ['a missing checksum', backup({ sidecar: undefined }), `${ARTIFACT}.sha256 is missing`],
+    ['a checksum of another file', backup({ sidecar: `${'cd'.repeat(32)}  ${ARTIFACT}\n` }), `${ARTIFACT}.sha256 does not match the artifact`],
+    ['a foreign file name', backup({ name: 'dump.sql' }), 'dump.sql is not a backup.sh artifact name'],
+    ['an unreadable artifact', { kind: 'missing', message: 'cannot read the backup artifact /tmp/x' } as const, 'cannot read the backup artifact /tmp/x'],
+  ])('fails the backup gate on %s', async (_label, inspection, problem) => {
+    const checks = await preflight({}, { inspectBackup: async () => Promise.resolve(inspection) });
+    expect(failing(checks)).toEqual(['backup.fresh']);
+    expect(find(checks, 'backup.fresh').detail).toBe(problem);
+  });
+
+  it('fails the backup gate when no artifact is given', async () => {
+    const checks = await preflight({ backupPath: undefined });
+    expect(find(checks, 'backup.fresh')).toEqual({ name: 'backup.fresh', status: 'fail', detail: 'no --backup given: download the newest off-site artifact and its .sha256 first' });
+  });
+});

@@ -10,7 +10,7 @@ Usage: create-secrets.sh --context <kube context> [--with-tailnet] [--only <name
 Reads every value through the password manager CLI and pipes it to kubectl on
 stdin. Item reference: op://$TASKOID_OP_VAULT/<prefix>.<namespace>.<secret>/<key>
 with <prefix> from TASKOID_OP_ITEM_PREFIX (default prod-1).
-TASKOID_APP_ENV_OPTIONAL_KEYS adds optional keys to taskoid-app-env.
+TASKOID_APP_ENV_OPTIONAL_KEYS adds optional keys to taskoid-app-env (SENTRY_DSN).
 USAGE
   exit 2
 }
@@ -22,7 +22,7 @@ die() {
 
 contract() {
   storage='S3_PROVIDER S3_ENDPOINT S3_REGION S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY S3_BUCKET S3_PREFIX'
-  printf 'taskoid taskoid-app-env Opaque BETTER_AUTH_SECRET DATABASE_URL TOGETHER_OIDC_CLIENT_SECRET%s\n' "$optional_app_keys"
+  printf 'taskoid taskoid-app-env Opaque BETTER_AUTH_SECRET DATABASE_URL TOGETHER_OIDC_CLIENT_SECRET TOKEN_PEPPERS%s\n' "$optional_app_keys"
   printf 'taskoid taskoid-migrate-env Opaque DATABASE_URL\n'
   printf 'taskoid taskoid-postgres Opaque POSTGRES_PASSWORD APP_ROLE_PASSWORD MIGRATOR_ROLE_PASSWORD BACKUP_ROLE_PASSWORD\n'
   printf 'taskoid taskoid-backup-secrets Opaque PGPASSWORD backup-passphrase %s\n' "$storage"
@@ -81,7 +81,7 @@ done
 optional_app_keys=''
 for key in ${TASKOID_APP_ENV_OPTIONAL_KEYS:-}; do
   case "$key" in
-    TOKEN_PEPPERS | OAUTH_KEYS | FIELD_ENCRYPTION_KEY | SENTRY_DSN) optional_app_keys="${optional_app_keys} ${key}" ;;
+    SENTRY_DSN) optional_app_keys="${optional_app_keys} ${key}" ;;
     *) die "TASKOID_APP_ENV_OPTIONAL_KEYS names an unknown key: $key" ;;
   esac
 done
