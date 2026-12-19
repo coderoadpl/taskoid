@@ -68,8 +68,16 @@ afterAll(async () => {
   await admin.end();
 });
 
+const outsidePipeline = new Set(['tokenCreate', 'tokenRotate', 'tokenRevoke']);
+const v1Writes = Object.entries(API_ROUTES).filter(([, route]) => route.path.startsWith('/api/v1/') && route.method !== 'GET');
+
 describe('v1 shared write pipeline with real Postgres', () => {
-  it.each(Object.entries(API_ROUTES).filter(([, route]) => route.path.startsWith('/api/v1/') && route.method !== 'GET'))(
+  it('keeps only the secret-issuing token routes outside idempotent replay', () => {
+    const errorsOf = (codes: readonly string[]) => codes;
+    expect(v1Writes.filter(([, route]) => !('contract' in route && errorsOf(route.contract.errors).includes('idempotency_key_reused'))).map(([name]) => name).sort())
+      .toEqual([...outsidePipeline].sort());
+  });
+  it.each(v1Writes.filter(([name]) => !outsidePipeline.has(name)))(
     'registry write %s replays three times byte-for-byte without repeating its resource delta or audit', async (name, route) => {
       let projectId = '', statusId = '', sectionId = '', labelId = '', taskId = '', eventId = '', epicId = '', relatedTaskId = '', relationId = '', commentId = '';
       let taskVersion = 1;

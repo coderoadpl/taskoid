@@ -150,6 +150,30 @@ describe('personal API tokens over HTTP and Postgres', () => {
     expect((await call(owner, '/api/me', { bearer: issued.secret })).status).toBe(200);
   });
 
+  it('ignores an Idempotency-Key on create and rotate so no secret reaches the idempotency store', async () => {
+    const owner = required(alice, 'alice');
+    const key = randomUUID();
+    const issue = async (path: string, body: Record<string, unknown>) => {
+      const response = await required(app, 'app').request(`${APP}${path}`, {
+        method: 'POST', body: JSON.stringify(body),
+        headers: { authorization: `Bearer ${owner.session}`, 'x-tenant': owner.slug, origin: APP, 'content-type': 'application/json', 'Idempotency-Key': key },
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.get('Idempotent-Replayed')).toBeNull();
+      const parsed = issuedSchema.parse(await response.json());
+      if (!parsed.ok) throw new Error('The token was not issued');
+      return parsed.data;
+    };
+    const body = { name: 'Keyed', scopes: ['projects:read'], projectAccess: { mode: 'all_including_future' } };
+    const first = await issue('/api/v1/tokens', body);
+    const second = await issue('/api/v1/tokens', body);
+    const rotated = await issue(`/api/v1/tokens/${first.token.id}/rotate`, {});
+    expect(new Set([first.token.id, second.token.id, rotated.token.id]).size).toBe(3);
+    const stored = JSON.stringify((await pool.query('SELECT * FROM idempotency_records')).rows);
+    for (const { secret } of [first, second, rotated]) expect(stored).not.toContain(secret.split('_')[4] ?? secret);
+    expect((await pool.query('SELECT count(*)::int AS n FROM idempotency_records WHERE key = $1', [key])).rows).toEqual([{ n: 0 }]);
+  });
+
   it('keeps a token inside its scopes and refuses to mint or manage tokens with it', async () => {
     const owner = required(alice, 'alice');
     const issued = await mint(owner, { name: 'Reader', scopes: ['projects:read'], projectAccess: { mode: 'all_including_future' } });

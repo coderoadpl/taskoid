@@ -82,5 +82,5 @@ export const API_TOKEN_LISTED_ACCESS_ROUTES: readonly TokenRouteName[] = [
   'taskRelations', 'taskRelationCreate', 'taskRelationDelete',
   'taskComments', 'commentCreate', 'commentUpdate', 'commentDelete', 'commentRestore', 'epics', 'epicGet',
   'workLogs', 'workLogGet', 'workLogUpsert', 'workLogUpdate', 'workLogLinkTask', 'workLogEvent', 'workLogRoute', 'workLogLinkThread',
-  't3HostMappings', 'audit', 'changes', 'syncSnapshot', 'portfolio', 'eventsStream',
+  't3HostMappings', 'audit', 'changes', 'syncSnapshot', 'overview', 'portfolio', 'agentFeed', 'eventsStream',
 ];
