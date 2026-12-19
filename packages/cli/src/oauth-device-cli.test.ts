@@ -5,13 +5,15 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { parseApiToken } from '@taskoid/domain';
+import { toProblem } from '@taskoid/contract';
+import { apiTokenDisplayPrefix, encodePublicId, formatApiToken, notFound, parseApiToken } from '@taskoid/domain';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { ISSUED_TOKEN_WARNING } from './api-token-cli.js';
 import { oauthCredentialsSchema } from './oauth-credentials.js';
 import { followAuthorizeRedirect, startMockOAuthServer, type MockOAuthServer } from './oauth-mock-server.js';
+import { selfIssueToken } from './pat-bootstrap.js';
 
 const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const tsxLoader = pathToFileURL(createRequire(join(rootDir, 'package.json')).resolve('tsx')).href;
@@ -343,5 +345,92 @@ describe('taskoid token create --self-issue', { timeout: 60_000 }, () => {
     const run = await cli(['--json', 'token', 'create', '--name', 'x', '--scope', 'tasks:read', ...flags]);
     expect(run.code).toBe(2);
     expect(server.seen).toEqual([]);
+  });
+});
+
+describe('selfIssueToken over the typed client', () => {
+  const API_URL = 'http://127.0.0.1:46999';
+  const ACCESS_TOKEN = `tkat_${'a'.repeat(24)}_${'b'.repeat(43)}`;
+  const grant = (issuer = API_URL) => ({ issuer, resource: API_URL, tokens: { access_token: ACCESS_TOKEN, token_type: 'Bearer', expires_in: 600 } });
+  const input = { name: 'laptop', scopes: ['tasks:read' as const] };
+  const respond = (status: number, body: unknown, contentType = 'application/json') =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': contentType } });
+  const issuedBody = () => {
+    const selector = 'c'.repeat(24);
+    const now = new Date().toISOString();
+    return {
+      ok: true,
+      data: {
+        token: {
+          id: encodePublicId('tok', crypto.randomUUID()), name: 'laptop', kind: 'personal', displayPrefix: apiTokenDisplayPrefix('live', selector), scopes: ['tasks:read'],
+          projectAccess: { mode: 'all_including_future' }, agent: null, createdAt: now, expiresAt: now, lastUsedAt: null, revokedAt: null, rotatedFromId: null,
+        },
+        secret: formatApiToken({ env: 'live', selector, secret: 'd'.repeat(43) }),
+      },
+    };
+  };
+  const recordingFetch = (answer: (init: RequestInit | undefined) => Promise<Response>) => {
+    const calls: { url: string; init: RequestInit | undefined }[] = [];
+    const fetchImpl: typeof fetch = async (url, init) => {
+      calls.push({ url: String(url), init });
+      return answer(init);
+    };
+    return { calls, fetchImpl };
+  };
+  const call = (fetchImpl: typeof fetch, signal?: AbortSignal, issuer?: string) =>
+    selfIssueToken({ apiUrl: API_URL, grant: grant(issuer), input, headers: { 'Taskoid-Source': 'cli' } }, fetchImpl, signal);
+
+  it('posts the contract body with the grant bearer, refuses redirects and returns the issued token', async () => {
+    const body = issuedBody();
+    const { calls, fetchImpl } = recordingFetch(async () => respond(200, body));
+    const result = await call(fetchImpl, new AbortController().signal);
+    expect(result).toEqual({ ok: true, value: body.data });
+    expect(calls).toHaveLength(1);
+    const [sent] = calls;
+    expect(sent?.url).toBe(`${API_URL}/api/v1/tokens/self-issue`);
+    expect(sent?.init).toMatchObject({ method: 'POST', redirect: 'error', body: JSON.stringify(input) });
+    expect(sent?.init?.signal).toBeInstanceOf(AbortSignal);
+    expect(new Headers(sent?.init?.headers).get('authorization')).toBe(`Bearer ${ACCESS_TOKEN}`);
+    expect(new Headers(sent?.init?.headers).get('content-type')).toBe('application/json');
+    expect(new Headers(sent?.init?.headers).get('taskoid-source')).toBe('cli');
+  });
+
+  it('never sends the access token to an API origin the grant was not issued for', async () => {
+    const { calls, fetchImpl } = recordingFetch(async () => respond(200, issuedBody()));
+    const result = await call(fetchImpl, undefined, 'http://127.0.0.1:46998');
+    expect(result.ok ? null : result.error.code).toBe('unauthorized');
+    expect(calls).toEqual([]);
+  });
+
+  it('forwards the server problem with its code and detail', async () => {
+    const problem = toProblem(notFound('Project not found'), { instance: '/api/v1/tokens/self-issue', requestId: 'req-server' });
+    const { fetchImpl } = recordingFetch(async () => respond(404, problem, 'application/problem+json'));
+    const result = await call(fetchImpl);
+    expect(result.ok ? null : { code: result.error.code, message: result.error.message }).toEqual({ code: 'not_found', message: 'Project not found' });
+  });
+
+  it.each([
+    ['a body outside the contract', () => respond(200, { ok: true, data: { secret: 'nope' } })],
+    ['a non-problem error', () => respond(502, { error: 'bad gateway' })],
+    ['a non-JSON answer', () => new Response('<html>', { status: 200 })],
+  ])('maps %s to unavailable', async (_label, answer) => {
+    const { fetchImpl } = recordingFetch(async () => answer());
+    const result = await call(fetchImpl);
+    expect(result.ok ? null : result.error.code).toBe('unavailable');
+    expect(result.ok ? '' : result.error.message).toContain('does not match the contract');
+  });
+
+  it('stops on cancellation and reports no answer instead of a token', async () => {
+    const controller = new AbortController();
+    const { calls, fetchImpl } = recordingFetch((init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        reject(new DOMException('aborted', 'AbortError'));
+      });
+      controller.abort();
+    }));
+    const result = await call(fetchImpl, controller.signal);
+    expect(calls).toHaveLength(1);
+    expect(result.ok ? null : { code: result.error.code, message: result.error.message })
+      .toEqual({ code: 'unavailable', message: `Could not get an answer from ${API_URL}/api/v1/tokens/self-issue` });
   });
 });
