@@ -2,6 +2,10 @@ import Foundation
 import TaskoidAPI
 import TaskoidStore
 
+package enum WorkspaceAuthorization: String, Codable, Sendable {
+    case oauth
+}
+
 package struct WorkspaceConnection: Codable, Equatable, Sendable {
     package let origin: URL
     package let principalID: String
@@ -10,8 +14,10 @@ package struct WorkspaceConnection: Codable, Equatable, Sendable {
     package let name: String
     package let timezone: String
     package let weekStart: Int
+    package let authorization: WorkspaceAuthorization?
 
-    package init(origin: URL, principalID: String, workspaceID: String, slug: String, name: String, timezone: String, weekStart: Int) {
+    package init(origin: URL, principalID: String, workspaceID: String, slug: String, name: String, timezone: String, weekStart: Int,
+                 authorization: WorkspaceAuthorization? = nil) {
         self.origin = origin
         self.principalID = principalID
         self.workspaceID = workspaceID
@@ -19,6 +25,7 @@ package struct WorkspaceConnection: Codable, Equatable, Sendable {
         self.name = name
         self.timezone = timezone
         self.weekStart = weekStart
+        self.authorization = authorization
     }
 
     package var identity: StoreIdentity {
@@ -29,14 +36,16 @@ package struct WorkspaceConnection: Codable, Equatable, Sendable {
         try HTTPSyncTransport.origin(value.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    package static func discover(_ url: URL, session: URLSession? = nil) async throws -> Self {
+    package static func discover(_ url: URL, session: URLSession? = nil, oauth: OAuthSession? = nil) async throws -> Self {
         let origin = try validateOrigin(url.absoluteString)
+        if let oauth, oauth.issuer != origin { throw SyncError.scopeMismatch }
         let client = TaskoidClient(serverURL: origin, workspaceSlug: nil, sessionID: UUID(), host: "taskoid-onboarding",
-                                  session: session ?? HTTPSyncTransport.session())
+                                  session: session ?? HTTPSyncTransport.session(), authorizer: oauth)
         let me = try await HTTPSyncTransport.normalized { try await client.currentMe().data }
         guard me.actor?.kind == .human else { throw SyncError.accessLost }
         return .init(origin: origin, principalID: me.user.id, workspaceID: me.workspace.id, slug: me.workspace.slug,
-                     name: me.workspace.name, timezone: me.workspace.timezone, weekStart: me.workspace.weekStart)
+                     name: me.workspace.name, timezone: me.workspace.timezone, weekStart: me.workspace.weekStart,
+                     authorization: oauth.map { _ in .oauth })
     }
 }
 

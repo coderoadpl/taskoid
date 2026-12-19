@@ -67,6 +67,7 @@ package enum SyncError: Error, Equatable {
     case quickAddUnresolved
     case invalidClock
     case invalidReceiptBinding
+    case signInRequired
 }
 
 package enum SyncCredential: Sendable {
@@ -94,7 +95,8 @@ package struct HTTPSyncTransport: SyncTransport {
         host: String,
         credential: SyncCredential? = nil,
         receiptBinding: String = UUID().uuidString.lowercased(),
-        session: URLSession? = nil
+        session: URLSession? = nil,
+        authorizer: (any TaskoidBearerAuthorizer)? = nil
     ) throws {
         let origin = try Self.origin(scope.origin)
         guard let binding = UUID(uuidString: receiptBinding), binding.uuid.6 >> 4 == 4, binding.uuid.8 >> 6 == 2 else {
@@ -105,7 +107,7 @@ package struct HTTPSyncTransport: SyncTransport {
         self.workspaceSlug = workspaceSlug
         client = TaskoidClient(
             serverURL: origin, workspaceSlug: workspaceSlug, sessionID: sessionID, host: host,
-            session: session ?? Self.session(credential: credential)
+            session: session ?? Self.session(credential: credential), authorizer: authorizer
         )
     }
 
@@ -235,6 +237,12 @@ package struct HTTPSyncTransport: SyncTransport {
                 if status >= 500 { throw SyncError.problem(.unavailable) }
             }
             throw SyncError.invalidResponse
+        } catch let error as OAuthFailure {
+            switch error {
+            case .signInRequired: throw SyncError.signInRequired
+            case .serverUnavailable: throw SyncError.problem(.unavailable)
+            default: throw SyncError.invalidResponse
+            }
         } catch is URLError {
             try Task.checkCancellation()
             throw SyncError.network

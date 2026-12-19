@@ -29,6 +29,7 @@ package struct WorkspaceRepository: Sendable {
     package static func live(connection: WorkspaceConnection, sessionID: UUID, appGroup: String?,
                              effects: SyncEffects = .init(), makeEffects: (GRDBTaskoidStore) -> SyncEffects = { _ in .init() },
                              widgetsInvalidated: (@Sendable () async -> Void)? = nil,
+                             credentials: any OAuthTokenStore = KeychainOAuthTokenStore(),
                              widgetsChanged: @escaping @Sendable () async -> Void) throws -> (PortfolioRepository, Self) {
         let location = try appGroup.map { try StoreLocation.resolve(appGroup: $0) } ?? StoreLocation.local()
         #if os(iOS)
@@ -48,7 +49,8 @@ package struct WorkspaceRepository: Sendable {
         #endif
         let transport = try HTTPSyncTransport(scope: connection.identity, workspaceSlug: connection.slug, sessionID: sessionID,
                                               host: attributionHost,
-                                              receiptBinding: store.installID)
+                                              receiptBinding: store.installID,
+                                              authorizer: OAuthSession.authorizer(for: connection, store: credentials))
         let activeStore = location.widgetsAvailable ? appGroup.map(ActiveStoreKey.init(suiteName:)) : nil
         let binding = activeStore.map { WidgetStoreBinding(activeStore: $0, key: connection.identity.key, notify: widgetsChanged) }
         let liveEffects = effects.followed(by: makeEffects(store)).followed(by: SyncEffects(
