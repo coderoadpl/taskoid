@@ -197,29 +197,27 @@ describe('task bulk', () => {
     }
   });
 
-  it('redacts a sensitive task moved to a normal project in a bulk preview and response for a token without sensitive:read', async () => {
+  it('refuses a bulk move of a sensitive task and its subtasks to a normal project without sensitive:read, and lets readers apply it', async () => {
     const f = await setup();
     const task = await f.add({ title: 'Secret', description: 'Old body', blocked: true, blockedReason: 'Old reason', externalRefs: [{ source: 'gh', id: 'old-ref' }] });
+    const child = await f.add({ title: 'Child', description: 'Child body', parentId: task.id });
     await f.expectOk(writeProject(f.ctx, 'create', null, { key: 'OPEN', name: 'Open' }, f.deps, writeRequest, serializeTestWrite));
     const open = f.state.projects.at(-1)?.id ?? '';
     f.project.sensitivity = 'sensitive';
     const token = (scopes: string[]) => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes, projectAccess: { mode: 'all_including_future' as const } } });
     const ops = { ops: [{ clientItemId: 'move', op: 'update', id: task.id, input: { projectId: f.publicId('prj', open) } }] };
     const move = (ctx: typeof f.ctx, dryRun: boolean) => f.bulk(ops, { ...writeRequest, dryRun }, ctx);
-    const secrets = ['Old body', 'Old reason', 'old-ref'];
-    const blind = await move(token(['tasks:update']), true);
-    expect(blind).toMatchObject({ ok: true, value: { dryRun: true, result: { results: [{ clientItemId: 'move', ok: true,
-      task: { title: 'Secret', description: '[sensitive]', blockedReason: '[sensitive]', externalRefs: [] } }] } } });
-    for (const secret of secrets) expect(JSON.stringify(blind)).not.toContain(secret);
-    for (const ctx of [token(['tasks:update', 'sensitive:read']), f.ctx]) {
-      const seen = JSON.stringify(await move(ctx, true));
-      for (const secret of secrets) expect(seen).toContain(secret);
+    const before = structuredClone(f.state);
+    for (const dryRun of [true, false]) {
+      const blind = await move(token(['tasks:read', 'tasks:update']), dryRun);
+      expect(blind).toMatchObject({ ok: false, error: { code: 'insufficient_scope', details: { errors: [{ clientItemId: 'move',
+        problem: { code: 'insufficient_scope', status: 403, details: { required: 'sensitive:read' } } }] } } });
+      expect(JSON.stringify(blind)).not.toContain('Old body');
     }
-    const moved = await move(token(['tasks:update']), false);
-    if (!moved.ok || 'dryRun' in moved.value) throw new Error('Expected an applied move');
-    expect(JSON.parse(moved.value.response.body).data.results[0].task).toMatchObject({ title: 'Secret', description: '[sensitive]', externalRefs: [] });
-    for (const secret of secrets) expect(moved.value.response.body).not.toContain(secret);
-    expect(f.state.tasks.find((candidate) => candidate.id === task.uuid)).toMatchObject({ projectId: open, description: 'Old body' });
+    expect(f.state).toEqual(before);
+    for (const ctx of [token(['tasks:update', 'sensitive:read']), f.ctx]) expect(JSON.stringify(await move(ctx, true))).toContain('Old body');
+    expect(await move(token(['tasks:update', 'sensitive:read']), false)).toMatchObject({ ok: true });
+    expect(f.state.tasks.filter((candidate) => candidate.id === task.uuid || candidate.id === child.uuid).map((candidate) => candidate.projectId)).toEqual([open, open]);
   });
 
   it('refuses a bulk replay once one of its tasks left the token projects, without applying it again', async () => {

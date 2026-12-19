@@ -1,4 +1,4 @@
-import { encodePublicId, type Task } from '@taskoid/domain';
+import { appError, encodePublicId, err, ok, type AppError, type Result, type Task } from '@taskoid/domain';
 import type { Ctx } from './context.js';
 import type { CatalogRow, ProjectCatalog } from './project-catalog.js';
 import { REDACTED } from './task-redaction.js';
@@ -20,6 +20,11 @@ export const catalogTaskView = (ctx: Ctx, projects: ProjectSensitivity) => taskV
 
 export const catalogHidesSensitive = (ctx: Ctx, projects: ProjectSensitivity, projectId: string) =>
   !readsSensitive(ctx) && isSensitiveIn(projects)(projectId);
+
+export const guardDeclassifyingMove = (ctx: Ctx, projects: ProjectSensitivity, fromProjectId: string, toProjectId: string): Result<true, AppError> =>
+  readsSensitive(ctx) || fromProjectId === toProjectId || !isSensitiveIn(projects)(fromProjectId) || isSensitiveIn(projects)(toProjectId)
+    ? ok(true)
+    : err(appError('insufficient_scope', 'Moving a task out of a sensitive project requires the sensitive:read scope', { required: 'sensitive:read' }));
 
 export const redactedTaskChanges = (ctx: Ctx, projects: ProjectSensitivity, rows: readonly CatalogRow[]): string[] =>
   readsSensitive(ctx) ? [] : [...new Set(rows.flatMap((row) =>

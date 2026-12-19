@@ -586,6 +586,53 @@ describe('API token authorization boundaries', () => {
     for (const secret of secrets) expect(blindTask).not.toContain(secret);
   });
 
+  it('refuses to move a sensitive task and its subtasks to a normal project without sensitive:read, keeping both in place', async () => {
+    const owner = required(alice, 'alice');
+    const vault = await projectId(owner, 'DCV');
+    const open = await projectId(owner, 'DCO');
+    const parent = await addTask(owner, { title: 'Vault parent', description: 'Vault body', blocked: true, blockedReason: 'Vault reason', projectId: vault, externalRefs: [{ source: 'erp', id: 'vault-1' }] });
+    const child = await addTask(owner, { title: 'Vault child', description: 'Child body', projectId: vault, parentId: parent.id });
+    await pool.query("UPDATE projects SET sensitivity = 'sensitive' WHERE id = $1", [decodePublicId('prj', vault)]);
+    const blind = await mint(owner, { name: 'Blind mover', scopes: ['tasks:read', 'tasks:update'], projectAccess: { mode: 'all_including_future' } });
+    const cleared = await mint(owner, { name: 'Cleared mover', scopes: ['tasks:read', 'tasks:update', 'sensitive:read'], projectAccess: { mode: 'all_including_future' } });
+    const secrets = ['Vault body', 'Vault reason', 'vault-1', 'Child body'];
+    const rows = async () => (await pool.query('SELECT id, project_id, ref, version, description FROM tasks WHERE id = ANY($1) ORDER BY title',
+      [[parent.id, child.id].map((id) => decodePublicId('tsk', id))])).rows;
+    type Move = [string, string, unknown];
+    const patchTo = (target: string, query: string): Move => ['PATCH', `/api/v1/tasks/${parent.id}${query}`, { projectId: target }];
+    const bulkTo = (target: string, query: string): Move => ['POST', `/api/v1/tasks/bulk${query}`, { ops: [{ clientItemId: 'move', op: 'update', id: parent.id, input: { projectId: target } }] }];
+    const moves = (target: string, query: string) => [patchTo(target, query), bulkTo(target, query)];
+    const before = await rows();
+    for (const query of ['', '?dryRun=true']) {
+      for (const [method, path, body] of moves(open, query)) {
+        const refused = await call(owner, path, { method, bearer: blind.secret, body });
+        expect(refused.status).toBe(403);
+        const text = await refused.text();
+        expect(text).toContain('insufficient_scope');
+        expect(text).toContain('sensitive:read');
+        for (const secret of secrets) expect(text).not.toContain(secret);
+      }
+    }
+    expect(await rows()).toEqual(before);
+    expect(await taskOf(await call(owner, `/api/v1/tasks/${parent.id}`, { bearer: blind.secret }))).toMatchObject({ description: '[sensitive]', externalRefs: [] });
+
+    for (const bearer of [cleared.secret, owner.session]) {
+      for (const [method, path, body] of moves(open, '?dryRun=true')) {
+        const preview = await call(owner, path, { method, bearer, body });
+        expect(preview.status).toBe(200);
+        expect(await preview.text()).toContain('Vault body');
+      }
+    }
+    expect(await rows()).toEqual(before);
+    const applied: [string, Move][] = [[cleared.secret, patchTo(open, '')], [blind.secret, patchTo(vault, '')], [owner.session, bulkTo(open, '')]];
+    for (const [bearer, [method, path, body]] of applied) {
+      expect((await call(owner, path, { method, bearer, body })).status).toBe(200);
+    }
+    const moved = await rows();
+    expect(moved.map((row: unknown) => z.object({ project_id: z.string(), description: z.string() }).parse(row)))
+      .toEqual([{ project_id: decodePublicId('prj', open), description: 'Child body' }, { project_id: decodePublicId('prj', open), description: 'Vault body' }]);
+  });
+
   it('re-checks an idempotent replay against the current token projects and sensitivity without writing again', async () => {
     const owner = required(alice, 'alice');
     const inside = await projectId(owner, 'RIN');

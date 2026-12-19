@@ -1190,7 +1190,7 @@ Sign-up rate limit per IP, email verification before token creation, attachment 
 `Project.sensitivity = sensitive` activates server-enforced rules (FR-105):
 1. Agent writes of `title`, `description`, comments and WorkLog `summary` pass a **content policy**: built-in detectors for monetary amounts with currency, IBAN/account numbers, Polish PESEL/NIP/REGON patterns, email addresses, phone numbers, plus a workspace deny-list of terms (e.g. client names). A match returns 422 `sensitive_content_rejected` with the detector names, never the matched text.
 2. Agents cannot attach files or `local_path` references.
-3. Tokens without `sensitive:read` see only titles (bodies redacted as `"[sensitive]"`) and cannot read comments or WorkLog summaries.
+3. Tokens without `sensitive:read` see only titles (bodies redacted as `"[sensitive]"`) and cannot read comments or WorkLog summaries. They also cannot move a task, with its subtasks, out of a sensitive project into a normal one, directly, in bulk or by reverting a move (403 `insufficient_scope`, `required: sensitive:read`).
 4. Push notifications, widgets and Spotlight never show content from sensitive projects.
 5. Hook context tells the agent the project is sensitive (§8.6).
 Humans are not restricted. The detectors are a guardrail, not a guarantee; the honest guarantee is self-hosting.

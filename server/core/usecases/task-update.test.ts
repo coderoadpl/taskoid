@@ -201,27 +201,39 @@ describe('task update plan/apply', () => {
     }
     expect(f.state.tasks.find((task) => task.title === 'Secret')?.description).toBe('Old body');
   });
-  it('redacts a sensitive task moved to a normal project in the PATCH preview and response for a token without sensitive:read', async () => {
+  it('refuses a token without sensitive:read to move a sensitive task and its subtasks to a normal project, and lets readers move it', async () => {
     const f = await setup();
     const id = await f.add({ title: 'Secret', description: 'Old body', blocked: true, blockedReason: 'Old reason', externalRefs: [{ source: 'gh', id: 'old-ref' }] });
+    await f.add({ title: 'Child', description: 'Child body', parentId: id });
     await writeProject(f.ctx, 'create', null, { name: 'Open', key: 'OPN' }, f.deps, writeRequest, serializeTestWrite);
     const open = f.state.projects.at(-1)?.id ?? '';
     f.project.sensitivity = 'sensitive';
     const token = (scopes: string[]) => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes, projectAccess: { mode: 'all_including_future' as const } } });
     const move = (ctx: typeof f.ctx, dryRun: boolean) => writeTask(ctx, 'update', id, { projectId: f.publicId('prj', open) }, f.deps, { ...writeRequest, dryRun }, serializeTestWrite);
-    const secrets = ['Old body', 'Old reason', 'old-ref'];
-    const blind = await move(token(['tasks:update']), true);
-    expect(blind).toMatchObject({ ok: true, value: { dryRun: true, result: { task: { title: 'Secret', description: '[sensitive]', blockedReason: '[sensitive]', externalRefs: [] } } } });
-    for (const secret of secrets) expect(JSON.stringify(blind)).not.toContain(secret);
-    for (const ctx of [token(['tasks:update', 'sensitive:read']), f.ctx]) {
-      const seen = JSON.stringify(await move(ctx, true));
-      for (const secret of secrets) expect(seen).toContain(secret);
+    const before = structuredClone(f.state);
+    for (const dryRun of [true, false]) {
+      const blind = await move(token(['tasks:read', 'tasks:update']), dryRun);
+      expect(blind).toMatchObject({ ok: false, error: { code: 'insufficient_scope', details: { required: 'sensitive:read' } } });
+      expect(JSON.stringify(blind)).not.toContain('Old body');
     }
-    const moved = await move(token(['tasks:update']), false);
-    if (!moved.ok || 'dryRun' in moved.value) throw new Error('Expected an applied move');
-    expect(JSON.parse(moved.value.response.body).data.task).toMatchObject({ title: 'Secret', description: '[sensitive]', externalRefs: [] });
-    for (const secret of secrets) expect(moved.value.response.body).not.toContain(secret);
-    expect(f.state.tasks.find((task) => task.title === 'Secret')).toMatchObject({ projectId: open, description: 'Old body' });
+    expect(f.state).toEqual(before);
+    for (const ctx of [token(['tasks:update', 'sensitive:read']), f.ctx]) expect(JSON.stringify(await move(ctx, true))).toContain('Old body');
+    expect(await move(token(['tasks:update', 'sensitive:read']), false)).toMatchObject({ ok: true });
+    expect(f.state.tasks.filter((task) => task.title === 'Secret' || task.title === 'Child').map((task) => task.projectId)).toEqual([open, open]);
+  });
+  it('lets a token without sensitive:read move tasks that stay sensitive or start normal', async () => {
+    const f = await setup();
+    const id = await f.add({ title: 'Task' });
+    await writeProject(f.ctx, 'create', null, { name: 'Vault', key: 'VLT' }, f.deps, writeRequest, serializeTestWrite);
+    const vault = f.state.projects.at(-1);
+    if (!vault) throw new Error('Missing project');
+    const token = { ...f.ctx, identity: { ...f.ctx.identity, scopes: ['tasks:update'], projectAccess: { mode: 'all_including_future' as const } } };
+    const move = (projectId: string) => writeTask(token, 'update', id, { projectId: f.publicId('prj', projectId) }, f.deps, writeRequest, serializeTestWrite);
+    vault.sensitivity = 'sensitive';
+    expect(await move(vault.id)).toMatchObject({ ok: true });
+    f.project.sensitivity = 'sensitive';
+    expect(await move(f.project.id)).toMatchObject({ ok: true });
+    expect(await writeTask(token, 'update', id, { title: 'Renamed', position: {} }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
   });
   it('replans collisions and stale snapshots but propagates other failures', async () => {
     const f = await setup(); const apply = vi.spyOn(f.deps.catalog, 'apply');

@@ -2,7 +2,7 @@ import { allowsProject, appError, decodePublicId, encodePublicId, generateKeyBet
 import { ifMatchSchema, taskIdInputSchema, taskIntentInputSchema, taskToWire, taskUpdateInputSchema, type TaskUpdateInput, type taskWarningSchema } from '@taskoid/contract';
 import type { z } from 'zod';
 import { authorizeTenant } from '../authorize.js';
-import { catalogTaskView, changedTaskView, redactedTaskChanges } from '../sensitive.js';
+import { catalogTaskView, changedTaskView, guardDeclassifyingMove, redactedTaskChanges } from '../sensitive.js';
 import type { Ctx } from '../context.js';
 import { catalogRank, isCatalogRetry, planCatalog, taskCascadeSchema, type CascadeTask, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
 import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
@@ -24,6 +24,8 @@ const changedTask = (ctx: Ctx, current: Task, patch: TaskUpdateInput, snapshot: 
   const projectId = patch.projectId === undefined ? current.projectId : decodePublicId('prj', patch.projectId);
   const project = snapshot.projects.find((p) => p.id === projectId && p.deletedAt === null && p.archivedAt === null);
   if (!project || !allowsProject(ctx.identity.projectAccess, project.id)) return err(appError('not_found', 'Project not found'));
+  const declassify = guardDeclassifyingMove(ctx, snapshot.projects, current.projectId, project.id);
+  if (!declassify.ok) return declassify;
   const moving = project.id !== current.projectId;
   const category = operation === 'complete' ? 'completed' : operation === 'cancel' ? 'cancelled' : operation === 'reopen' ? 'unstarted' : current.statusCategory;
   const status = patch.statusId !== undefined
