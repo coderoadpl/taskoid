@@ -62,6 +62,14 @@ export const apiTokenRotateInputSchema = z.strictObject({
 });
 export type ApiTokenRotateInput = z.infer<typeof apiTokenRotateInputSchema>;
 
+export const apiTokenSelfIssueInputSchema = z.strictObject({
+  name: z.string().trim().min(1).max(120),
+  scopes: apiTokenScopesSchema.optional(),
+  projectAccess: apiTokenProjectAccessSchema.optional(),
+  expiresInDays: z.number().int().min(1).max(API_TOKEN_MAX_DAYS_CEILING).optional(),
+});
+export type ApiTokenSelfIssueInput = z.infer<typeof apiTokenSelfIssueInputSchema>;
+
 export const apiTokenRevokeInputSchema = z.strictObject({ reason: z.string().trim().min(1).max(200).optional() });
 
 export const apiTokenIssuedSchema = z.object({

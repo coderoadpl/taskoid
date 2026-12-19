@@ -89,6 +89,10 @@ describe('API token scope gate', () => {
       expect(await refused.json()).toMatchObject({ ok: false, code: 'forbidden', detail: expect.stringContaining(reason) });
       expect((await gated(scopes, false).request(path, { method, ...bearer(PAT) })).status, `${method} ${path}`).toBe(200);
     }
+    const selfIssue = await gated(['pat:issue'], true).request('/api/v1/tokens/self-issue', { method: 'POST', ...bearer(PAT) });
+    expect(selfIssue.status).toBe(403);
+    expect(await selfIssue.json()).toMatchObject({ code: 'forbidden', detail: expect.stringContaining('outside the token project list') });
+    expect((await gated(['pat:issue'], false).request('/api/v1/tokens/self-issue', { method: 'POST', ...bearer(PAT) })).status).toBe(200);
   });
 
   it('places every token route either on the project-limited surface or on the reasoned denial list', () => {
@@ -112,7 +116,7 @@ describe('createApiTokenAuthPort', () => {
   const tokenDeps = {
     apiTokens: {
       findPrincipal: vi.fn(() => Promise.resolve(null)),
-      listForUser: vi.fn(), findForUser: vi.fn(), countExistingProjects: vi.fn(), insert: vi.fn(), rotate: vi.fn(), revoke: vi.fn(), touch: vi.fn(),
+      listForUser: vi.fn(), findForUser: vi.fn(), countExistingProjects: vi.fn(), insert: vi.fn(), rotate: vi.fn(), revoke: vi.fn(), touch: vi.fn(), selfIssue: vi.fn(),
     },
     apiTokenSettings: null,
     oauth: emptyOAuthRepository,

@@ -1,4 +1,4 @@
-import type { ApiTokenScope } from '@taskoid/domain';
+import { PAT_ISSUE_SCOPE, type ApiTokenScope, type OAuthScope } from '@taskoid/domain';
 import type { TaskBulkOpName } from './bulk.js';
 import type { API_ROUTES, STREAM_API_ROUTES } from './routes.js';
 
@@ -23,11 +23,11 @@ export const AGENT_FEED_SCOPE_BY_ROUTE = {
 } as const;
 
 export interface ApiTokenScopeRequirement {
-  readonly allOf: readonly ApiTokenScope[];
-  readonly anyOf?: readonly ApiTokenScope[];
+  readonly allOf: readonly OAuthScope[];
+  readonly anyOf?: readonly OAuthScope[];
 }
 type TokenRouteName = keyof typeof API_ROUTES | keyof typeof STREAM_API_ROUTES;
-const need = (...allOf: ApiTokenScope[]): ApiTokenScopeRequirement => ({ allOf });
+const need = (...allOf: OAuthScope[]): ApiTokenScopeRequirement => ({ allOf });
 const projectRoute = (scope: (typeof PROJECT_SCOPE_BY_ROUTE)[keyof typeof PROJECT_SCOPE_BY_ROUTE]) => scope === null ? null : need(scope);
 
 export const API_TOKEN_SCOPE_BY_ROUTE: Readonly<Record<TokenRouteName, ApiTokenScopeRequirement | null>> = {
@@ -70,7 +70,7 @@ export const API_TOKEN_SCOPE_BY_ROUTE: Readonly<Record<TokenRouteName, ApiTokenS
   overview: need('projects:read'), portfolio: need('projects:read'),
   agentFeed: { allOf: [AGENT_FEED_SCOPE_BY_ROUTE.agentFeed.required], anyOf: AGENT_FEED_SCOPE_BY_ROUTE.agentFeed.anyOf },
   changes: need('changes:read'), syncSnapshot: need('projects:read', 'tasks:read'), eventsStream: need('changes:read'),
-  tokens: null, tokenCreate: null, tokenRotate: null, tokenRevoke: null, oauthGrants: null, oauthGrantRevoke: null,
+  tokens: null, tokenCreate: null, tokenRotate: null, tokenRevoke: null, tokenSelfIssue: need(PAT_ISSUE_SCOPE), oauthGrants: null, oauthGrantRevoke: null,
 };
 
 export const TASK_BULK_SCOPE_BY_OP: Readonly<Record<TaskBulkOpName, ApiTokenScope>> = {
@@ -80,6 +80,7 @@ export const TASK_BULK_SCOPE_BY_OP: Readonly<Record<TaskBulkOpName, ApiTokenScop
 
 export const tokenScopesSatisfy = (granted: readonly string[], requirement: ApiTokenScopeRequirement | null): boolean =>
   requirement !== null && requirement.allOf.every((scope) => granted.includes(scope)) &&
+  (!granted.includes(PAT_ISSUE_SCOPE) || requirement.allOf.includes(PAT_ISSUE_SCOPE)) &&
   (requirement.anyOf === undefined || requirement.anyOf.some((scope) => granted.includes(scope)));
 
 export const API_TOKEN_LISTED_ACCESS_ROUTES: readonly TokenRouteName[] = [
@@ -100,9 +101,11 @@ export const API_TOKEN_LISTED_ACCESS_ROUTES: readonly TokenRouteName[] = [
 const NEW_PROJECT = 'a new project would fall outside the token project list';
 const WORKSPACE_LABELS = 'labels are workspace-wide; changing one rewrites tasks in every project';
 const WORKSPACE_T3 = 'T3 host mappings route work logs for the whole workspace';
+const SELF_ISSUE = 'a self-issued API token could reach projects outside the token project list';
 
 export const API_TOKEN_LISTED_DENIED_ROUTES: Readonly<Partial<Record<TokenRouteName, string>>> = {
   projectCreate: NEW_PROJECT,
   labelCreate: WORKSPACE_LABELS, labelUpdate: WORKSPACE_LABELS, labelDelete: WORKSPACE_LABELS, labelRestore: WORKSPACE_LABELS,
   t3HostMappingPut: WORKSPACE_T3, t3HostMappingDelete: WORKSPACE_T3,
+  tokenSelfIssue: SELF_ISSUE,
 };

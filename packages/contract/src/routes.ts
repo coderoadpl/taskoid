@@ -25,7 +25,7 @@ import { taskRelationCreateInputSchema, taskRelationsOutputSchema, taskRelationW
 import { auditEventIdSchema, auditRevertWriteOutputSchema } from './revert.js';
 import { importedAuditInputSchema, importedAuditOutputSchema } from './imported-audit.js';
 import { oauthGrantRevokedSchema, oauthGrantsListSchema } from './oauth-grant.js';
-import { apiTokenCreateInputSchema, apiTokenIssuedSchema, apiTokenRevokedSchema, apiTokenRevokeInputSchema, apiTokenRotateInputSchema, apiTokensListSchema } from './api-token.js';
+import { apiTokenCreateInputSchema, apiTokenIssuedSchema, apiTokenRevokedSchema, apiTokenRevokeInputSchema, apiTokenRotateInputSchema, apiTokenSelfIssueInputSchema, apiTokensListSchema } from './api-token.js';
 import { newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
 
 import {
@@ -489,6 +489,7 @@ export const API_ROUTES = {
   t3HostMappingDelete: { method: 'DELETE', path: '/api/v1/t3-host-mappings/:id', contract: { input: emptyT3HostMappingInputSchema, output: t3HostMappingWriteOutputSchema, query: writeQuerySchema, response: 'envelope', errors: ['precondition_failed', 'validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'payload_too_large', 'internal', 'idempotency_in_progress', 'idempotency_key_reused'] } },
   tokens: { method: 'GET', path: '/api/v1/tokens', contract: { output: apiTokensListSchema, response: 'envelope', errors: ['unauthorized', 'forbidden', 'workspace_not_found', 'unavailable', 'payload_too_large', 'internal'] } },
   tokenCreate: { method: 'POST', path: '/api/v1/tokens', contract: { input: apiTokenCreateInputSchema, output: apiTokenIssuedSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'recent_auth_required', 'not_found', 'workspace_not_found', 'unavailable', 'payload_too_large', 'internal'] } },
+  tokenSelfIssue: { method: 'POST', path: '/api/v1/tokens/self-issue', contract: { input: apiTokenSelfIssueInputSchema, output: apiTokenIssuedSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'conflict', 'unavailable', 'payload_too_large', 'internal'] } },
   tokenRotate: { method: 'POST', path: '/api/v1/tokens/:id/rotate', contract: { input: apiTokenRotateInputSchema, output: apiTokenIssuedSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'recent_auth_required', 'not_found', 'workspace_not_found', 'conflict', 'unavailable', 'payload_too_large', 'internal'] } },
   tokenRevoke: { method: 'POST', path: '/api/v1/tokens/:id/revoke', contract: { input: apiTokenRevokeInputSchema, output: apiTokenRevokedSchema, response: 'envelope', errors: ['validation', 'unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'unavailable', 'payload_too_large', 'internal'] } },
   oauthGrants: { method: 'GET', path: '/api/v1/oauth-grants', contract: { output: oauthGrantsListSchema, response: 'envelope', errors: ['unauthorized', 'forbidden', 'not_found', 'workspace_not_found', 'unavailable', 'payload_too_large', 'internal'] } },
@@ -644,6 +645,7 @@ export const API_PATHS = {
   t3HostMappingDelete: API_ROUTES.t3HostMappingDelete.path,
   tokens: API_ROUTES.tokens.path,
   tokenCreate: API_ROUTES.tokenCreate.path,
+  tokenSelfIssue: API_ROUTES.tokenSelfIssue.path,
   tokenRotate: API_ROUTES.tokenRotate.path,
   tokenRevoke: API_ROUTES.tokenRevoke.path,
   oauthGrants: API_ROUTES.oauthGrants.path,

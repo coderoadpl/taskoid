@@ -143,6 +143,33 @@ export const createApiTokenRepository = (db: Db): ApiTokenRepository => {
       const [row] = await selectRows().where(and(eq(apiTokens.id, id), eq(apiTokens.tenantId, tenantId), eq(apiTokens.userId, userId))).limit(1);
       return row ? toRecord(row.token, row.actor) : null;
     },
+    selfIssue: async ({ grantId, accessTokenId, token, audit }) => {
+      const at = token.createdAt.toISOString();
+      const { rows } = insertedSchema.parse(await db.execute(sql`
+        WITH consumed AS (
+          UPDATE oauth_grants SET revoked_at = ${at}::timestamptz, revoked_reason = 'pat_issued'
+          WHERE id = ${grantId}::uuid AND tenant_id = ${token.tenantId} AND user_id = ${token.userId} AND actor_id = ${token.actor.actorId}::uuid
+            AND revoked_at IS NULL
+            AND EXISTS (SELECT 1 FROM actors WHERE id = ${token.actor.actorId}::uuid AND tenant_id = ${token.tenantId} AND disabled_at IS NULL)
+          RETURNING actor_id
+        ), inserted AS (
+          INSERT INTO api_tokens (${tokenColumns})
+          SELECT ${tokenValues(token)}, consumed.actor_id FROM consumed
+          RETURNING id
+        ), counter AS (
+          INSERT INTO audit_counters (id, tenant_id, seq)
+          SELECT gen_random_uuid(), ${token.tenantId}, 1 FROM inserted
+          ON CONFLICT (tenant_id) DO UPDATE SET seq = audit_counters.seq + 1 RETURNING seq
+        ), audited AS (
+          INSERT INTO audit_events (id, tenant_id, seq, at, actor_user_id, actor_id, token_id, source, request_id, entity_type, entity_id, action, changes)
+          SELECT ${audit.id}::uuid, ${token.tenantId}, counter.seq, ${at}::timestamptz, ${token.userId}, ${token.actor.actorId}::uuid,
+            ${accessTokenId}::uuid, 'api', ${audit.requestId}, 'api_token', ${audit.entityId}, 'api_token.self_issue', ${JSON.stringify(audit.changes)}::jsonb
+          FROM counter
+          RETURNING id
+        )
+        SELECT inserted.id FROM inserted, audited`));
+      return storedOrConflict(rows, 'This authorization was already used to issue a token');
+    },
     touch: async (id, now, staleBefore) => {
       await db.update(apiTokens).set({ lastUsedAt: now })
         .where(and(eq(apiTokens.id, id), or(isNull(apiTokens.lastUsedAt), lt(apiTokens.lastUsedAt, staleBefore))));

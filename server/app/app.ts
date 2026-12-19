@@ -97,7 +97,7 @@ import { APP_VERSION } from './version.js';
 import { tailscaleAuthorization } from './tailscale-owner.js';
 import { registerMcpRoute } from './mcp.js';
 import { audienceAccepted } from './oauth-audience.js';
-import { registerOAuthRoutes } from './oauth-routes.js';
+import { apiBearerChallenge, registerOAuthRoutes } from './oauth-routes.js';
 import { registerOAuthGrantRoutes } from './oauth-grant-routes.js';
 
 type Vars = { Variables: { identity: Identity; sessionId: string | null } };
@@ -148,6 +148,7 @@ export const buildApp = (deps: AppDeps) => {
       onError: (c) => respond(c.req, err(appError('payload_too_large', 'Request body exceeds the 100KB limit'))),
     }),
   );
+  app.use('/api/*', apiBearerChallenge(deps));
 
   // The one server error seam: an unhandled throw (an infra rejection a
   // use-case never catches) is normalized to `internal` exactly here. Both

@@ -1,6 +1,7 @@
-import { API_TOKEN_SCOPES, type Actor } from '@taskoid/domain';
+import { OAUTH_SCOPES, type Actor } from '@taskoid/domain';
 import type {
-  OAuthAccessPrincipal, OAuthClient, OAuthCodeRecord, OAuthCrypto, OAuthGrantRecord, OAuthGrantView, OAuthRefreshRecord, OAuthRepository, OAuthSettings,
+  OAuthAccessPrincipal, OAuthClient, OAuthCodeRecord, OAuthCrypto, OAuthDevicePoll, OAuthDeviceRecord, OAuthGrantRecord, OAuthGrantView, OAuthRefreshRecord,
+  OAuthRepository, OAuthSettings,
 } from '../oauth-port.js';
 import type { OAuthDeps } from '../usecases/oauth-server.js';
 
@@ -24,6 +25,7 @@ export const fakeOAuthCrypto = (): OAuthCrypto => {
     currentPepperVersion: 1,
     newSelector: () => (counter += 1).toString(16).padStart(24, '0'),
     newSecret: () => `S${String(counter)}`.padEnd(43, 'x'),
+    newUserCode: () => `BCDF${'GHJKLMNPQRSTVWXZ'.charAt(counter % 16).repeat(4)}`,
     digest: (kind, version, selector, secret) => (version === 1 ? fnvHex(`${kind}|${selector}|${secret}`) : null),
     equals: (left, right) => left === right,
     s256: (verifier) => fnvHex(verifier).slice(0, 43),
@@ -40,12 +42,13 @@ export const oauthTestClient: OAuthClient = {
   clientId: 'taskoid-cli',
   name: 'Taskoid CLI',
   redirectUris: ['http://127.0.0.1/callback', 'taskoid://oauth/callback'],
-  scopes: API_TOKEN_SCOPES,
+  scopes: OAUTH_SCOPES,
   resources: ['api', 'mcp'],
+  deviceGrant: true,
   disabledAt: null,
 };
 
-const otherClient: OAuthClient = { ...oauthTestClient, id: '00000000-0000-4000-8000-0000000000d2', clientId: 'other-app', name: 'Other' };
+const otherClient: OAuthClient = { ...oauthTestClient, id: '00000000-0000-4000-8000-0000000000d2', clientId: 'other-app', name: 'Other', deviceGrant: false };
 const disabledClient: OAuthClient = { ...oauthTestClient, id: '00000000-0000-4000-8000-0000000000d3', clientId: 'retired-app', disabledAt: new Date(0) };
 
 export const createOAuthFixture = (start = '2026-12-19T10:00:00.000Z') => {
@@ -53,6 +56,10 @@ export const createOAuthFixture = (start = '2026-12-19T10:00:00.000Z') => {
   const codes = new Map<string, Omit<OAuthCodeRecord, 'grant'> & { grantId: string; consumedAt: Date | null }>();
   const refreshTokens = new Map<string, Omit<OAuthRefreshRecord, 'grant'> & { grantId: string; usedAt: Date | null }>();
   const accessTokens = new Map<string, Omit<OAuthAccessPrincipal, 'grant' | 'actor' | 'user'> & { grantId: string }>();
+  const deviceCodes = new Map<string, Omit<OAuthDeviceRecord, 'grant' | 'client'> & {
+    clientId: string; userCodeDigest: string; grantId: string | null; lastPolledAt: Date | null;
+  }>();
+  const clients = [oauthTestClient, otherClient, disabledClient];
   let actor = oauthTestActor;
   let now = start;
   let nextId = 0;
@@ -61,7 +68,6 @@ export const createOAuthFixture = (start = '2026-12-19T10:00:00.000Z') => {
     if (grant === undefined) throw new Error(`No grant ${id}`);
     return grant;
   };
-  const clients = [oauthTestClient, otherClient, disabledClient];
   const viewOf = (grant: OAuthGrantRecord): OAuthGrantView => {
     const client = clients.find((candidate) => candidate.id === grant.clientId);
     const issued = [...accessTokens.values()].filter((row) => row.grantId === grant.id).map((row) => row.createdAt.getTime());
@@ -73,6 +79,17 @@ export const createOAuthFixture = (start = '2026-12-19T10:00:00.000Z') => {
   };
   const bySelector = <T extends { selector: string }>(rows: Map<string, T>, selector: string): T | null =>
     [...rows.values()].find((row) => row.selector === selector) ?? null;
+  type DeviceRow = typeof deviceCodes extends Map<string, infer R> ? R : never;
+  const deviceRow = (id: string): DeviceRow => {
+    const row = deviceCodes.get(id);
+    if (row === undefined) throw new Error(`No device code ${id}`);
+    return row;
+  };
+  const pending = (row: DeviceRow, at: Date): boolean => row.grantId === null && row.deniedAt === null && row.consumedAt === null && row.expiresAt > at;
+  const deviceOf = (row: DeviceRow | null): OAuthDeviceRecord | null => {
+    const client = clients.find((candidate) => candidate.id === row?.clientId);
+    return row === null || client === undefined ? null : { ...row, client, grant: row.grantId === null ? null : grantOf(row.grantId) };
+  };
 
   const repository: OAuthRepository = {
     findClient: (clientId) => Promise.resolve(clients.find((client) => client.clientId === clientId) ?? null),
@@ -110,7 +127,7 @@ export const createOAuthFixture = (start = '2026-12-19T10:00:00.000Z') => {
     issueTokens: ({ grantId, access, refresh }) => {
       if (grantOf(grantId).revokedAt !== null) return Promise.resolve(false);
       accessTokens.set(access.id, { ...access, grantId, revokedAt: null });
-      refreshTokens.set(refresh.id, { ...refresh, grantId, usedAt: null });
+      if (refresh !== null) refreshTokens.set(refresh.id, { ...refresh, grantId, usedAt: null });
       return Promise.resolve(true);
     },
     revokeGrant: (grantId, at) => {
@@ -122,6 +139,40 @@ export const createOAuthFixture = (start = '2026-12-19T10:00:00.000Z') => {
       const row = accessTokens.get(id);
       if (row !== undefined && row.revokedAt === null) row.revokedAt = at;
       return Promise.resolve();
+    },
+    createDeviceCode: ({ clientId, ...code }) => {
+      if ([...deviceCodes.values()].some((row) => row.userCodeDigest === code.userCodeDigest)) return Promise.resolve(false);
+      deviceCodes.set(code.id, { ...code, clientId, grantId: null, deniedAt: null, consumedAt: null, lastPolledAt: null });
+      return Promise.resolve(true);
+    },
+    findDeviceCode: (selector) => Promise.resolve(deviceOf(bySelector(deviceCodes, selector))),
+    findPendingDeviceCode: (digest, at) => Promise.resolve(deviceOf([...deviceCodes.values()].find((row) =>
+      row.userCodeDigest === digest && pending(row, at)) ?? null)),
+    pollDeviceCode: (id, approvedGrantId, at): Promise<OAuthDevicePoll> => {
+      const row = deviceRow(id);
+      const tooFast = row.lastPolledAt !== null && at.getTime() < row.lastPolledAt.getTime() + row.intervalSeconds * 1000;
+      row.lastPolledAt = at;
+      if (row.consumedAt !== null) return Promise.resolve({ status: 'replayed', grantId: row.grantId });
+      if (tooFast) {
+        row.intervalSeconds = Math.min(row.intervalSeconds + 5, 300);
+        return Promise.resolve({ status: 'too_fast' });
+      }
+      if (approvedGrantId === null || row.grantId !== approvedGrantId) return Promise.resolve({ status: 'pending' });
+      row.consumedAt = at;
+      return Promise.resolve({ status: 'consumed' });
+    },
+    approveDeviceCode: (id, grant, at) => {
+      const row = deviceRow(id);
+      if (!pending(row, at)) return Promise.resolve(false);
+      grants.set(grant.id, { ...grant, revokedAt: null });
+      row.grantId = grant.id;
+      return Promise.resolve(true);
+    },
+    denyDeviceCode: (id, at) => {
+      const row = deviceRow(id);
+      if (!pending(row, at)) return Promise.resolve(false);
+      row.deniedAt = at;
+      return Promise.resolve(true);
     },
     listGrantsForUser: (tenantId, userId) => Promise.resolve([...grants.values()]
       .filter((grant) => grant.tenantId === tenantId && grant.userId === userId)
@@ -149,6 +200,7 @@ export const createOAuthFixture = (start = '2026-12-19T10:00:00.000Z') => {
     settings,
     grants,
     accessTokens,
+    deviceCodes,
     setNow: (iso: string) => { now = iso; },
     disableActor: () => { actor = { ...actor, disabledAt: '2026-12-19T00:00:00.000Z' }; },
   };

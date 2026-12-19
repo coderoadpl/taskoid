@@ -5,7 +5,7 @@ import { authIpAddressSettings } from '#adapters/auth/create-auth.js';
 
 import { DEFAULT_AUTH_TRUSTED_PROXIES, serverEnvSchema } from '#core/config.js';
 
-import { trustedAuthHeaders, trustedProxyMatcher } from './auth-network.js';
+import { clientAddress, trustedAuthHeaders, trustedProxyMatcher } from './auth-network.js';
 
 const defaultProxies = [DEFAULT_AUTH_TRUSTED_PROXIES];
 const isDefaultProxy = trustedProxyMatcher(defaultProxies);
@@ -85,5 +85,19 @@ describe('the client address the rate limiter buckets on', () => {
 
   it('keeps the hop a platform edge wrote, discarding the prefix the client supplied', () => {
     expect(forwarded('9.9.9.9, 203.0.113.5')).toBe('203.0.113.5');
+  });
+});
+
+describe('the client address the OAuth limiter buckets on', () => {
+  const chain = (value: string) => new Headers({ 'x-forwarded-for': value });
+
+  it('skips every hop inside a configured proxy subnet and keeps the nearest client', () => {
+    const isTrusted = trustedProxyMatcher(['10.0.0.0/24']);
+    expect(clientAddress(chain('198.51.100.1, 203.0.113.5, 10.0.0.9, 10.0.0.17'), isTrusted)).toBe('203.0.113.5');
+  });
+
+  it('keeps the rightmost hop when no proxy is trusted and reports an empty chain as unknown', () => {
+    expect(clientAddress(chain('198.51.100.1, 203.0.113.5'), () => false)).toBe('203.0.113.5');
+    expect(clientAddress(new Headers(), isDefaultProxy)).toBe('unknown');
   });
 });
