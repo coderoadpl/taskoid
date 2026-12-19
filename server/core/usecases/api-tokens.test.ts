@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { appError, decodePublicId, encodePublicId, err, formatApiToken, ok, type Actor, type Identity } from '@taskoid/domain';
+import { appError, decodePublicId, encodePublicId, err, formatApiToken, ok, parseApiToken, type Actor, type Identity } from '@taskoid/domain';
 import type { ApiTokenCrypto, ApiTokenPrincipalRow, ApiTokenRecord, ApiTokenRepository } from '../api-token-port.js';
 import type { Ctx } from '../context.js';
 import {
@@ -131,6 +131,13 @@ const mint = async (f: ReturnType<typeof fixture>, input: Partial<Parameters<typ
   return issued.value;
 };
 
+const secretOf = (raw: string): string => {
+  const parts = parseApiToken(raw);
+  if (!parts) throw new Error('The issued token does not parse');
+  expect(parts.secret).toHaveLength(43);
+  return parts.secret;
+};
+
 describe('API token management', () => {
   it('returns the raw token once and stores only its digest', async () => {
     const f = fixture();
@@ -138,7 +145,7 @@ describe('API token management', () => {
     expect(issued.secret).toMatch(/^taskoid_self_v1_[0-9a-f]{24}_[A-Za-z0-9_-]{43}_[0-9a-f]{8}$/);
     const [stored] = [...f.tokens.values()];
     expect(stored?.secretDigest).toMatch(/^[0-9a-f]{64}$/);
-    expect(JSON.stringify(stored)).not.toContain(issued.secret.split('_')[4]);
+    expect(JSON.stringify(stored)).not.toContain(secretOf(issued.secret));
     expect(stored).toMatchObject({ pepperVersion: 2, env: 'self', kind: 'personal', actorId: humanActor.id });
     expect(stored?.expiresAt.toISOString()).toBe('2027-03-19T10:00:00.000Z');
     expect(JSON.stringify(issued.token)).not.toContain(stored?.secretDigest);
@@ -267,7 +274,7 @@ describe('authenticateApiToken', () => {
   it('rejects malformed, tampered, foreign-environment and unknown tokens', async () => {
     const f = fixture();
     const issued = await mint(f);
-    const secret = issued.secret.split('_')[4] ?? '';
+    const secret = secretOf(issued.secret);
     const tampered = issued.secret.replace(secret, `${secret.slice(0, -1)}${secret.endsWith('x') ? 'y' : 'x'}`);
     expect(await authenticateApiToken('taskoid_self_v1_garbage', { dryRun: false }, f.deps)).toBeNull();
     expect(await authenticateApiToken(tampered, { dryRun: false }, f.deps)).toBeNull();
