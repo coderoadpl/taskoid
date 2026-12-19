@@ -6,7 +6,7 @@ import { API_TOKEN_SCOPES, apiTokenScopeSchema, appError, err, notFound, ok, una
 import { z } from 'zod';
 
 import { OAUTH_CLIENT_ID, sameOrigin, type OAuthCredentials } from './oauth-credentials.js';
-import { credentialsFrom, requestTokens } from './oauth-session.js';
+import { credentialsFrom, requestAccessToken, tokenPairOf, type AccessTokenResponse } from './oauth-session.js';
 
 const DISCOVERY_PATH = '/.well-known/oauth-authorization-server';
 const LOOPBACK_HOST = '127.0.0.1';
@@ -19,6 +19,7 @@ const metadataSchema = z.object({
   authorization_endpoint: z.url(),
   token_endpoint: z.url(),
   revocation_endpoint: z.url().optional(),
+  device_authorization_endpoint: z.url().optional(),
   code_challenge_methods_supported: z.array(z.string()).optional(),
   scopes_supported: z.array(z.string()).optional(),
   authorization_response_iss_parameter_supported: z.boolean().optional(),
@@ -26,7 +27,7 @@ const metadataSchema = z.object({
 
 type AuthorizationServerMetadata = z.output<typeof metadataSchema>;
 
-const trustedEndpoint = (value: string, issuer: URL): boolean => {
+export const trustedEndpoint = (value: string, issuer: URL): boolean => {
   const url = new URL(value);
   const transportOk = url.protocol === 'https:' || (url.protocol === 'http:' && (LOOPBACK_HOSTNAMES.has(url.hostname) || url.hostname.endsWith('.localhost')));
   return transportOk && url.origin === issuer.origin && url.username === '' && url.password === '';
@@ -34,17 +35,21 @@ const trustedEndpoint = (value: string, issuer: URL): boolean => {
 
 const metadataProblem = (metadata: AuthorizationServerMetadata): string | null => {
   const issuer = new URL(metadata.issuer);
-  const endpoints = [metadata.issuer, metadata.authorization_endpoint, metadata.token_endpoint, ...(metadata.revocation_endpoint === undefined ? [] : [metadata.revocation_endpoint])];
-  if (!endpoints.every((endpoint) => trustedEndpoint(endpoint, issuer))) return 'its endpoints must be HTTPS (or loopback HTTP) on the issuer origin';
-  if (!(metadata.code_challenge_methods_supported ?? []).includes('S256')) return 'it does not support PKCE with S256';
-  return null;
+  const endpoints = [metadata.issuer, metadata.authorization_endpoint, metadata.token_endpoint, metadata.revocation_endpoint, metadata.device_authorization_endpoint]
+    .filter((endpoint) => endpoint !== undefined);
+  return endpoints.every((endpoint) => trustedEndpoint(endpoint, issuer)) ? null : 'its endpoints must be HTTPS (or loopback HTTP) on the issuer origin';
 };
 
-const discoverAuthorizationServer = async (apiUrl: string, fetchImpl: typeof fetch): Promise<Result<AuthorizationServerMetadata | null, AppError>> => {
+export const discoverAuthorizationServer = async (
+  apiUrl: string,
+  fetchImpl: typeof fetch,
+  signal?: AbortSignal,
+): Promise<Result<AuthorizationServerMetadata | null, AppError>> => {
+  const timeout = AbortSignal.timeout(DISCOVERY_TIMEOUT_MS);
   let response: Response;
   try {
     response = await fetchImpl(`${apiUrl}${DISCOVERY_PATH}`, {
-      headers: { accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
+      headers: { accept: 'application/json' }, redirect: 'error', signal: signal === undefined ? timeout : AbortSignal.any([timeout, signal]),
     });
   } catch {
     return err(unavailable(`Could not reach ${apiUrl}${DISCOVERY_PATH}`));
@@ -60,7 +65,11 @@ const discoverAuthorizationServer = async (apiUrl: string, fetchImpl: typeof fet
   const parsed = metadataSchema.safeParse(body);
   if (!parsed.success) return err(unavailable(`OAuth discovery at ${apiUrl}${DISCOVERY_PATH} returned invalid metadata`));
   const problem = metadataProblem(parsed.data);
-  return problem === null ? ok(parsed.data) : err(unavailable(`The OAuth authorization server cannot be used: ${problem}`));
+  if (problem !== null) return err(unavailable(`The OAuth authorization server cannot be used: ${problem}`));
+  if (!sameOrigin(parsed.data.issuer, apiUrl)) {
+    return err(unauthorized(`${apiUrl} advertises the OAuth issuer ${parsed.data.issuer}, which is not its own origin; refusing to sign in`));
+  }
+  return ok(parsed.data);
 };
 
 const randomToken = (): string => randomBytes(32).toString('base64url');
@@ -73,7 +82,9 @@ const sameSecret = (left: string, right: string): boolean => {
   return a.length === b.length && timingSafeEqual(a, b);
 };
 
-const requestedScopes = (requested: readonly string[] | undefined, metadata: AuthorizationServerMetadata): Result<ApiTokenScope[], AppError> => {
+const PAT_ISSUE_SCOPE = 'pat:issue';
+
+export const requestedScopes = (requested: readonly string[] | undefined, metadata: AuthorizationServerMetadata): Result<ApiTokenScope[], AppError> => {
   const supported = metadata.scopes_supported;
   if (requested === undefined || requested.length === 0) {
     const defaults = API_TOKEN_SCOPES.filter((scope) => supported === undefined || supported.includes(scope));
@@ -87,6 +98,36 @@ const requestedScopes = (requested: readonly string[] | undefined, metadata: Aut
   }
   return ok(scopes);
 };
+
+export const scopeParameter = (scopes: readonly ApiTokenScope[], metadata: AuthorizationServerMetadata, patIssue: boolean): Result<string, AppError> => {
+  if (!patIssue) return ok(scopes.join(' '));
+  const supported = metadata.scopes_supported;
+  if (supported !== undefined && !supported.includes(PAT_ISSUE_SCOPE)) {
+    return err(unavailable('The authorization server does not offer the pat:issue scope, so it cannot mint an API token from a sign-in'));
+  }
+  return ok([...scopes, PAT_ISSUE_SCOPE].join(' '));
+};
+
+export interface OAuthGrant {
+  issuer: string;
+  resource: string;
+  scopes: ApiTokenScope[];
+  tokenEndpoint: string;
+  revocationEndpoint: string | null;
+  tokens: AccessTokenResponse;
+}
+
+export const grantCredentials = (grant: OAuthGrant, nowMs: number): Result<OAuthCredentials, AppError> => {
+  const pair = tokenPairOf(grant.tokens);
+  if (pair === null) return err(unauthorized('The token endpoint issued no refresh token, so the sign-in cannot be stored; nothing was stored'));
+  return ok(credentialsFrom(pair, {
+    clientId: OAUTH_CLIENT_ID, issuer: grant.issuer, resource: grant.resource, scopes: grant.scopes,
+    tokenEndpoint: grant.tokenEndpoint, revocationEndpoint: grant.revocationEndpoint,
+  }, nowMs));
+};
+
+export const tokenGrantError = (failure: { kind: 'invalid_grant' | 'rejected' | 'network'; message: string }): AppError =>
+  failure.kind === 'network' ? unavailable(failure.message) : unauthorized(failure.message);
 
 interface CallbackExpectation {
   state: string;
@@ -119,13 +160,16 @@ const callbackPage = (signedIn: boolean): string =>
     signedIn ? 'Signed in to Taskoid. You can close this window.' : 'Taskoid sign-in failed. Return to the terminal for details.'
   }</p></body></html>`;
 
+const cancelled = (): AppError => unauthorized('The sign-in was cancelled; nothing was stored');
+const isAborted = (signal: AbortSignal | undefined): boolean => signal?.aborted === true;
+
 interface Loopback {
   redirectUri: string;
   code: Promise<Result<string, AppError>>;
   close: () => void;
 }
 
-const startLoopback = async (check: (params: URLSearchParams) => Result<string, AppError>, timeoutMs: number): Promise<Loopback> => {
+const startLoopback = async (check: (params: URLSearchParams) => Result<string, AppError>, timeoutMs: number, signal?: AbortSignal): Promise<Loopback> => {
   let settled = false;
   let settle: (outcome: Result<string, AppError>) => void = () => undefined;
   const code = new Promise<Result<string, AppError>>((resolve) => {
@@ -160,12 +204,18 @@ const startLoopback = async (check: (params: URLSearchParams) => Result<string, 
   const timer = setTimeout(() => {
     settle(err(unauthorized(`No sign-in completed within ${String(Math.round(timeoutMs / 1000))} seconds; nothing was stored`)));
   }, timeoutMs);
+  const onAbort = (): void => {
+    settle(err(cancelled()));
+  };
+  if (isAborted(signal)) onAbort();
+  signal?.addEventListener('abort', onAbort, { once: true });
   return {
     redirectUri: `http://${LOOPBACK_HOST}:${String(address.port)}${CALLBACK_PATH}`,
     code,
     close: () => {
       clearTimeout(timer);
-      settle(err(unauthorized('The sign-in was cancelled')));
+      signal?.removeEventListener('abort', onAbort);
+      settle(err(cancelled()));
       server.close();
       server.closeIdleConnections();
     },
@@ -197,8 +247,10 @@ export interface OAuthLoginOptions {
   apiUrl: string;
   explicit: boolean;
   scopes?: readonly string[] | undefined;
+  patIssue?: boolean;
   openBrowser: boolean;
   timeoutMs: number;
+  signal?: AbortSignal | undefined;
 }
 
 export interface OAuthLoginDeps {
@@ -208,52 +260,62 @@ export interface OAuthLoginDeps {
   now?: () => number;
 }
 
-export type OAuthLoginOutcome = { kind: 'dormant' } | { kind: 'signed_in'; credentials: OAuthCredentials };
-
-export const runOAuthLogin = async (options: OAuthLoginOptions, deps: OAuthLoginDeps): Promise<Result<OAuthLoginOutcome, AppError>> => {
-  const discovered = await discoverAuthorizationServer(options.apiUrl, deps.fetchImpl);
-  if (!discovered.ok && !options.explicit && discovered.error.code === 'unavailable') return ok({ kind: 'dormant' });
+export const authorizeInBrowser = async (options: OAuthLoginOptions, deps: OAuthLoginDeps): Promise<Result<OAuthGrant | null, AppError>> => {
+  const { signal } = options;
+  const discovered = await discoverAuthorizationServer(options.apiUrl, deps.fetchImpl, signal);
+  if (isAborted(signal)) return err(cancelled());
+  if (!discovered.ok && !options.explicit && discovered.error.code === 'unavailable') return ok(null);
   if (!discovered.ok) return discovered;
   const metadata = discovered.value;
   if (metadata === null) {
     return options.explicit
       ? err(notFound(`${options.apiUrl} does not offer OAuth sign-in; use --email/--password or --token`))
-      : ok({ kind: 'dormant' });
+      : ok(null);
   }
-  if (!sameOrigin(metadata.issuer, options.apiUrl)) {
-    return err(unauthorized(`${options.apiUrl} advertises the OAuth issuer ${metadata.issuer}, which is not its own origin; refusing to sign in`));
+  if (!(metadata.code_challenge_methods_supported ?? []).includes('S256')) {
+    return options.explicit ? err(unavailable('The OAuth authorization server cannot be used: it does not support PKCE with S256')) : ok(null);
   }
   const scopes = requestedScopes(options.scopes, metadata);
   if (!scopes.ok) return scopes;
+  const scope = scopeParameter(scopes.value, metadata, options.patIssue === true);
+  if (!scope.ok) return scope;
   const verifier = randomToken();
   const state = randomToken();
   const resource = metadata.issuer;
   const loopback = await startLoopback(
     (params) => callbackCode(params, { state, issuer: metadata.issuer, issRequired: metadata.authorization_response_iss_parameter_supported === true }),
     options.timeoutMs,
+    signal,
   );
   try {
     const authorize = new URL(metadata.authorization_endpoint);
     for (const [name, value] of Object.entries({
-      response_type: 'code', client_id: OAUTH_CLIENT_ID, redirect_uri: loopback.redirectUri, scope: scopes.value.join(' '),
+      response_type: 'code', client_id: OAUTH_CLIENT_ID, redirect_uri: loopback.redirectUri, scope: scope.value,
       state, code_challenge: pkceChallenge(verifier), code_challenge_method: 'S256', resource,
     })) authorize.searchParams.set(name, value);
     deps.notify(`Open this URL in a browser to sign in to Taskoid:\n${authorize.href}`);
     if (options.openBrowser && !(await deps.launch(authorize.href))) deps.notify('Could not open a browser; open the URL above yourself.');
     const code = await loopback.code;
     if (!code.ok) return code;
-    const granted = await requestTokens(metadata.token_endpoint, {
+    const granted = await requestAccessToken(metadata.token_endpoint, {
       grant_type: 'authorization_code', code: code.value, redirect_uri: loopback.redirectUri, client_id: OAUTH_CLIENT_ID, code_verifier: verifier, resource,
-    }, deps.fetchImpl);
-    if (!granted.ok) return err(granted.error.kind === 'network' ? unavailable(granted.error.message) : unauthorized(granted.error.message));
+    }, deps.fetchImpl, signal);
+    if (!granted.ok) return err(isAborted(signal) ? cancelled() : tokenGrantError(granted.error));
     return ok({
-      kind: 'signed_in',
-      credentials: credentialsFrom(granted.value, {
-        clientId: OAUTH_CLIENT_ID, issuer: metadata.issuer, resource, scopes: scopes.value,
-        tokenEndpoint: metadata.token_endpoint, revocationEndpoint: metadata.revocation_endpoint ?? null,
-      }, (deps.now ?? Date.now)()),
+      issuer: metadata.issuer, resource, scopes: scopes.value, tokenEndpoint: metadata.token_endpoint,
+      revocationEndpoint: metadata.revocation_endpoint ?? null, tokens: granted.value,
     });
   } finally {
     loopback.close();
   }
+};
+
+export type OAuthLoginOutcome = { kind: 'dormant' } | { kind: 'signed_in'; credentials: OAuthCredentials };
+
+export const runOAuthLogin = async (options: OAuthLoginOptions, deps: OAuthLoginDeps): Promise<Result<OAuthLoginOutcome, AppError>> => {
+  const grant = await authorizeInBrowser(options, deps);
+  if (!grant.ok) return grant;
+  if (grant.value === null) return ok({ kind: 'dormant' });
+  const credentials = grantCredentials(grant.value, (deps.now ?? Date.now)());
+  return credentials.ok ? ok({ kind: 'signed_in', credentials: credentials.value }) : credentials;
 };
