@@ -37,6 +37,9 @@ normative). This file is the one-screen distillation for anyone editing
   `adapters/db/migrate.ts` and `adapters/db/seed.ts` read
   `DB_DRIVER`/`DATABASE_URL`/`VERCEL` themselves as composition points outside
   the server root (both run in the platform build via `vercel-build`).
+  `adapters/db/link-owner.ts` (`pnpm run db:link-owner`, ADR-0022) is a third,
+  run by the owner only: it reads `DB_DRIVER`/`DATABASE_URL`, `APP_BASE_URL`
+  and the `TOGETHER_OIDC_*` block.
 
 ## Hard rules
 

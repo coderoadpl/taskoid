@@ -54,7 +54,15 @@ retirement path), [ADR-0020](0020-native-clients.md) (Apple client).
    denied after authentication, and no row is created for it.
 4. **No sign-up through federation.** The upstream path never creates a user, an
    account link by email, or a workspace. The link row is written ahead of time
-   by a convergent, owner-run step.
+   by a convergent, owner-run step: `pnpm run db:link-owner`
+   (`node server/adapters/db/link-owner.js` in the image) reads the same
+   `TOGETHER_OIDC_*` block and `APP_BASE_URL`, links the pinned subject to the
+   pinned user and attaches the serving host to the pinned workspace as a
+   verified domain. It refuses, without writing, when the user or workspace is
+   missing, the user does not own the workspace, the subject or the user already
+   carries another link, or the host belongs to another workspace; it never
+   deletes. A unique index on `account (provider_id, account_id)` (migration
+   `0032`) makes a second link for one subject impossible at the database.
 5. **`together-only` sign-in policy.** On the owner instance every other human
    credential path (password, magic link, Google, passkey sign-in, sign-up,
    password reset, account linking) is not mounted.
@@ -110,7 +118,7 @@ Browser                         Taskoid server                         Together
   reason is written to the server log and the audit trail, never to the browser.
   One exception serves enrolment: a denied subject sees its own asserted subject
   on the denial page, so the owner can copy it into configuration.
-- `GET /api/v1/config` exposes `signIn: { policy, together }`; the login page
+- `GET /api/config` exposes `signIn: { policy, together }`; the login page
   renders a single "Continue with Together" action under `together-only`.
 
 ### Other clients
@@ -208,7 +216,7 @@ Each row is a security acceptance test (see the implementation plan, SEC ids).
 | `SIGN_IN_POLICY` | config | `open` (default, today's behaviour) or `together-only` |
 | `TOGETHER_OIDC_ISSUER` | config | HTTPS URL without query, fragment or userinfo; compared as a string |
 | `TOGETHER_OIDC_CLIENT_ID` | config | format pinned from the shipped Together contract |
-| `TOGETHER_OIDC_CLIENT_SECRET` | secret | never logged, never in `/api/v1/config` |
+| `TOGETHER_OIDC_CLIENT_SECRET` | secret | never logged, never in `/api/config` |
 | `TOGETHER_OIDC_OWNER_SUBJECT` | config | the exact `sub`; a non-matching placeholder denies everyone (enrolment) |
 | `TOGETHER_OIDC_OWNER_USER_ID` | config | an existing Taskoid `user.id` |
 | `TOGETHER_OIDC_OWNER_WORKSPACE_ID` | config | the `wsp_…` workspace the instance host resolves to |

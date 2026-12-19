@@ -60,6 +60,13 @@ outside this contract.
 - retryable: false
 - Meaning: The agent must submit a Plan first; `details.hint` provides guidance.
 
+## sign_in_denied
+
+- HTTP: 403
+- CLI exit: 4
+- retryable: false
+- Meaning: The upstream identity is not the pinned owner of this instance; `details.reason` names the failed check.
+
 ## not_found
 
 - HTTP: 404
@@ -143,6 +150,13 @@ outside this contract.
 - CLI exit: 8
 - retryable: true
 - Meaning: A dependency is unavailable or the service is not ready.
+
+## sign_in_unavailable
+
+- HTTP: 503
+- CLI exit: 8
+- retryable: false
+- Meaning: The upstream identity provider could not complete the sign-in; `details.reason` names the failure and an operator has to restore the provider before another attempt can succeed.
 
 ## internal
 

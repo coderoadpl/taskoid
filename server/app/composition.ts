@@ -124,6 +124,7 @@ export interface AppDeps {
   email: EmailPort;
   /** Whether Google social sign-in is wired (FR-26); surfaced to the login page. */
   googleEnabled: boolean;
+  signIn: SignInConfig;
   /** The public CNAME/IP a tenant points a custom domain at, surfaced by US-019. */
   domainTarget: { cname: string | null; ip: string | null };
   tenants: TenantRepository;
@@ -254,6 +255,16 @@ export const selectTogetherSettings = (env: Env): TogetherSettings | undefined =
   };
 };
 
+export interface SignInConfig {
+  policy: Env['SIGN_IN_POLICY'];
+  together: boolean;
+}
+
+export const selectSignInConfig = (env: Env): SignInConfig => ({
+  policy: env.SIGN_IN_POLICY,
+  together: readTogetherSettings(env) !== null,
+});
+
 export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort; peers?: TailnetPeerLookup } = {}): AppDeps => {
   const tailscale = readTailscaleSettings(env);
   const db = overrides.db ?? createDb(env.DB_DRIVER, env.DATABASE_URL);
@@ -342,6 +353,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort; pe
     domainPort,
     email,
     googleEnabled: google !== undefined,
+    signIn: selectSignInConfig(env),
     domainTarget: {
       cname: env.SELF_HOST_TARGET_CNAME ?? null,
       ip: env.SELF_HOST_TARGET_IP ?? null,

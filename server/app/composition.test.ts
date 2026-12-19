@@ -8,6 +8,7 @@ import {
   selectDomainPort,
   selectEmailPort,
   selectGoogleSettings,
+  selectSignInConfig,
   selectTogetherSettings,
   tenantOriginSchemes,
   writeSignInEvent,
@@ -187,7 +188,44 @@ describe('selectTogetherSettings', () => {
       env({ ...block, ...deployed, TOGETHER_OIDC_ISSUER: 'http://id.together.example' }),
     );
 
-    expect(await settings?.upstream.begin()).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    expect(await settings?.upstream.begin()).toMatchObject({ ok: false, error: { code: 'sign_in_unavailable' } });
+  });
+});
+
+describe('selectSignInConfig', () => {
+  const block = {
+    TOGETHER_OIDC_ISSUER: 'https://id.together.example',
+    TOGETHER_OIDC_CLIENT_ID: 'taskoid-owner-instance',
+    TOGETHER_OIDC_CLIENT_SECRET: 'fixture-client-secret-value',
+    TOGETHER_OIDC_OWNER_SUBJECT: 'subject-of-the-owner',
+    TOGETHER_OIDC_OWNER_USER_ID: 'owner-fixture',
+    TOGETHER_OIDC_OWNER_WORKSPACE_ID: 'wsp_01kc000000e008000000000022',
+  };
+
+  it('reports the open policy with Together off when the block is absent', () => {
+    expect(selectSignInConfig(env({}))).toEqual({ policy: 'open', together: false });
+  });
+
+  it('reports Together as available once the block is complete', () => {
+    expect(selectSignInConfig(env(block))).toEqual({ policy: 'open', together: true });
+  });
+
+  it('reports the together-only policy', () => {
+    expect(selectSignInConfig(env({ ...block, SIGN_IN_POLICY: 'together-only' }))).toEqual({
+      policy: 'together-only',
+      together: true,
+    });
+  });
+
+  it('reports Together off in the tailscale mode, which has no sign-in at all', () => {
+    expect(selectSignInConfig(env({ ...block, TASKOID_AUTH_MODE: 'tailscale-single-owner' }))).toEqual({
+      policy: 'open',
+      together: false,
+    });
+  });
+
+  it('carries nothing but the two flags', () => {
+    expect(Object.keys(selectSignInConfig(env(block))).sort()).toEqual(['policy', 'together']);
   });
 });
 

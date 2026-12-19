@@ -7,6 +7,7 @@ export const HTTP_STATUS_BY_ERROR_CODE: Record<ErrorCode, number> = {
   forbidden: 403,
   insufficient_scope: 403,
   proposal_required: 403,
+  sign_in_denied: 403,
   not_found: 404,
   workspace_not_found: 404,
   conflict: 409,
@@ -19,6 +20,7 @@ export const HTTP_STATUS_BY_ERROR_CODE: Record<ErrorCode, number> = {
   quota_exceeded: 402,
   rate_limited: 429,
   unavailable: 503,
+  sign_in_unavailable: 503,
   internal: 500,
 };
 
@@ -29,6 +31,7 @@ export const EXIT_CODE_BY_ERROR_CODE: Record<ErrorCode, number> = {
   forbidden: 4,
   insufficient_scope: 4,
   proposal_required: 11,
+  sign_in_denied: 4,
   not_found: 5,
   workspace_not_found: 7,
   conflict: 6,
@@ -41,6 +44,7 @@ export const EXIT_CODE_BY_ERROR_CODE: Record<ErrorCode, number> = {
   quota_exceeded: 13,
   rate_limited: 9,
   unavailable: 8,
+  sign_in_unavailable: 8,
   internal: 10,
 };
 
@@ -51,6 +55,7 @@ export const RETRYABLE_BY_ERROR_CODE: Record<ErrorCode, boolean> = {
   forbidden: false,
   insufficient_scope: false,
   proposal_required: false,
+  sign_in_denied: false,
   not_found: false,
   workspace_not_found: false,
   conflict: false,
@@ -63,5 +68,6 @@ export const RETRYABLE_BY_ERROR_CODE: Record<ErrorCode, boolean> = {
   quota_exceeded: false,
   rate_limited: true,
   unavailable: true,
+  sign_in_unavailable: false,
   internal: false,
 };

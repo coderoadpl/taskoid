@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   API_PATHS,
   API_ROUTES,
+  authConfigOutputSchema,
   tasksListOutputSchema,
   taskWriteOutputSchema,
   domainAddOutputSchema,
@@ -92,6 +93,15 @@ describe('TENANT_HEADER', () => {
 });
 
 describe('route schemas parse their example payloads', () => {
+  it('authConfigOutputSchema carries the sign-in block', () => {
+    const dormant = { googleEnabled: false, signIn: { policy: 'open', together: false } };
+    expect(authConfigOutputSchema.parse(dormant)).toEqual(dormant);
+    const pinned = { googleEnabled: false, signIn: { policy: 'together-only', together: true } };
+    expect(authConfigOutputSchema.parse(pinned)).toEqual(pinned);
+    expect(authConfigOutputSchema.safeParse({ googleEnabled: false }).success).toBe(false);
+    expect(authConfigOutputSchema.safeParse({ ...dormant, signIn: { policy: 'closed', together: false } }).success).toBe(false);
+  });
+
   it('healthOutputSchema', () => {
     const example = { status: 'ok', version: '0.1.0', sha: 'deadbeef', database: 'up' };
     expect(healthOutputSchema.parse(example)).toEqual(example);
