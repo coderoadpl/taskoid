@@ -20,12 +20,10 @@ import { buildApp } from './app.js';
 import { registerCommentRoutes } from './comment-routes.js';
 import { baseDeps } from './testing.js';
 
-const base = process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
-const url = new URL(base);
-const dbName = 'taskoid_comments_itest';
-url.pathname = '/' + dbName;
-const admin = new pg.Client({ connectionString: base });
-const pool = new pg.Pool({ connectionString: url.toString() });
+import { testDatabase } from '../../scripts/test-database.js';
+
+const itest = testDatabase('taskoid_comments_itest');
+const pool = itest.guard(new pg.Pool({ connectionString: itest.url }));
 const db = drizzle(pool, { schema });
 const tenant = 'comments-main';
 const other = 'comments-other';
@@ -70,9 +68,7 @@ const trash = () => send(API_PATHS.trash + '?entityType=comment');
 const audit = async () => (await success(await send(API_PATHS.audit), envelopeSchema(auditPageSchema))).items.filter((event) => event.entityType === 'comment');
 
 beforeAll(async () => {
-  await admin.connect();
-  await admin.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
-  await admin.query(`CREATE DATABASE ${dbName}`);
+  await itest.create();
   await migrate(db, { migrationsFolder: 'server/drizzle' });
 }, 30_000);
 beforeEach(async () => {
@@ -88,7 +84,13 @@ beforeEach(async () => {
     }
   }
 });
-afterAll(async () => { await pool.end(); await admin.query(`DROP DATABASE IF EXISTS ${dbName}`); await admin.end(); });
+afterAll(async () => {
+  try {
+    await pool.end();
+  } finally {
+    await itest.drop();
+  }
+});
 
 describe('task comments with Postgres', () => {
   it('lists chronologically, breaks timestamp ties by ID, and reads only the selected live task', async () => {

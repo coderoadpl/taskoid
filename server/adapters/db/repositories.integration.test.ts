@@ -38,16 +38,12 @@ import { createStaffRepository, createUserDirectory } from './staff-repository.j
 import { cards, members, tenantAdmins, tenantDomains, tenants, todos, user } from './schema.js';
 import * as schema from './schema.js';
 
-const ITEST_DB = 'taskoid_itest';
-const baseDatabaseUrl =
-  process.env['DATABASE_URL'] ??
-  'postgresql://taskoid:taskoid@localhost:46354/taskoid';
+import { testDatabase } from '../../../scripts/test-database.js';
 
-const itestUrl = (() => {
-  const url = new URL(baseDatabaseUrl);
-  url.pathname = `/${ITEST_DB}`;
-  return url.toString();
-})();
+const itest = testDatabase('taskoid_repositories_itest');
+const itestUrl = itest.url;
+const appPool = itest.guard(new pg.Pool({ connectionString: itestUrl }));
+const db: Db = drizzleNodePg(appPool, { schema });
 
 const tenantA = { id: 'itest-tenant-a', slug: 'alpha', name: 'Alpha Inc', createdAt: '2026-01-01T00:00:00.000Z' };
 const tenantB = { id: 'itest-tenant-b', slug: 'beta', name: 'Beta LLC', createdAt: '2026-01-01T00:00:00.000Z' };
@@ -85,35 +81,11 @@ const cardA2 = { id: 'itest-card-a2', tenantId: tenantA.id, title: 'A todo 2', b
 const cardA3 = { id: 'itest-card-a3', tenantId: tenantA.id, title: 'A doing 1', board: 'personal' as const, column: 'doing', position: 0, visited: ['doing'], createdAt: '2026-01-03T00:00:00.000Z' };
 const cardB1 = { id: 'itest-card-b1', tenantId: tenantB.id, title: 'B todo 1', board: 'personal' as const, column: 'todo', position: 0, visited: ['todo'], createdAt: '2026-01-01T00:00:00.000Z' };
 
-let appPool: pg.Pool;
-let db: Db;
-
 const todoRepo = () => createTodoRepository(db);
 const cardRepo = () => createCardRepository(db);
 const domainRepo = () => createTenantDomainRepository(db);
 const tenantRepo = () => createTenantRepository(db);
 const accessReader = () => createTenantAccessReader(db);
-
-const createIsolatedDatabase = async (): Promise<void> => {
-  const admin = new pg.Client({ connectionString: baseDatabaseUrl });
-  await admin.connect();
-  try {
-    await admin.query(`DROP DATABASE IF EXISTS ${ITEST_DB} WITH (FORCE)`);
-    await admin.query(`CREATE DATABASE ${ITEST_DB}`);
-  } finally {
-    await admin.end();
-  }
-};
-
-const dropIsolatedDatabase = async (): Promise<void> => {
-  const admin = new pg.Client({ connectionString: baseDatabaseUrl });
-  await admin.connect();
-  try {
-    await admin.query(`DROP DATABASE IF EXISTS ${ITEST_DB} WITH (FORCE)`);
-  } finally {
-    await admin.end();
-  }
-};
 
 const runMigrations = async (): Promise<void> => {
   const migrationPool = new pg.Pool({ connectionString: itestUrl });
@@ -195,20 +167,17 @@ const seed = async (): Promise<void> => {
 };
 
 beforeAll(async () => {
-  await createIsolatedDatabase();
+  await itest.create();
   await runMigrations();
-  appPool = new pg.Pool({ connectionString: itestUrl });
-  // afterAll's FORCE drop can race the pool's graceful socket teardown: a
-  // client terminated server-side (57P01) emits 'error' with no listener and
-  // crashes the whole run despite every test passing (CI 2026-07-21).
-  appPool.on('error', () => {});
-  db = drizzleNodePg(appPool, { schema });
   await seed();
 }, 60_000);
 
 afterAll(async () => {
-  await appPool.end();
-  await dropIsolatedDatabase();
+  try {
+    await appPool.end();
+  } finally {
+    await itest.drop();
+  }
 });
 
 describe('HealthPort', () => {

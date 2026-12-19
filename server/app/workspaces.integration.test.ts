@@ -20,11 +20,10 @@ import { provisionWorkspace, planWorkspaceProvision } from '#core/index.js';
 import * as schema from '#adapters/db/schema.js';
 import { buildApp } from './app.js';
 
-const base = process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
-const url = new URL(base);
-url.pathname = '/taskoid_workspace_itest';
-const pool = new pg.Pool({ connectionString: url.toString() });
-const admin = new pg.Client({ connectionString: base });
+import { testDatabase } from '../../scripts/test-database.js';
+
+const itest = testDatabase('taskoid_workspace_itest');
+const pool = itest.guard(new pg.Pool({ connectionString: itest.url }));
 const db = drizzle(pool, { schema });
 let deps: AppDeps;
 let app: ReturnType<typeof buildApp>;
@@ -37,9 +36,7 @@ const signup = async (email: string, name = 'Zażółć gęślą jaźń') => {
 };
 
 beforeAll(async () => {
-  await admin.connect();
-  await admin.query('DROP DATABASE IF EXISTS taskoid_workspace_itest WITH (FORCE)');
-  await admin.query('CREATE DATABASE taskoid_workspace_itest');
+  await itest.create();
   const folder = mkdtempSync(join(tmpdir(), 'taskoid-workspace-migrations-'));
   try {
     cpSync('server/drizzle', folder, { recursive: true });
@@ -58,16 +55,18 @@ beforeAll(async () => {
     await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES('unicode-grant','legacy',$1,'admin')", [legacyAccount.user.id]);
     await pool.query("INSERT INTO members(id,tenant_id,user_id,email,display_name,created_at) VALUES('legacy-member','legacy','bound-legacy','bound@example.test','Bound legacy',$1)", [new Date().toISOString()]);
     await migrate(drizzle(pool), { migrationsFolder: 'server/drizzle' });
-    const env = parseEnv({ DATABASE_URL: url.toString(), DB_DRIVER: 'node-postgres', APP_BASE_URL: 'http://localhost:46317', APP_BASE_DOMAIN: 'localhost', BETTER_AUTH_SECRET: 'workspace-integration-secret-at-least-32-characters', AUTH_RATE_LIMIT: 'off', TENANT_CREATION: 'staff' });
+    const env = parseEnv({ DATABASE_URL: itest.url, DB_DRIVER: 'node-postgres', APP_BASE_URL: 'http://localhost:46317', APP_BASE_DOMAIN: 'localhost', BETTER_AUTH_SECRET: 'workspace-integration-secret-at-least-32-characters', AUTH_RATE_LIMIT: 'off', TENANT_CREATION: 'staff' });
     if (!env.success) throw new Error(env.error.message);
     deps = createDeps({ ...env.data, APP_BASE_URL: 'http://localhost:46317' }, { db, email: { sendMail: async () => {} } });
     app = buildApp(deps);
   } finally { rmSync(folder, { recursive: true, force: true }); }
 }, 30_000);
 afterAll(async () => {
-  await pool.end();
-  await admin.query('DROP DATABASE IF EXISTS taskoid_workspace_itest');
-  await admin.end();
+  try {
+    await pool.end();
+  } finally {
+    await itest.drop();
+  }
 });
 
 const setup = async () => {
@@ -197,7 +196,7 @@ describe('US-007 personal workspace', () => {
     for (let run = 0; run < 2; run++) {
       await promisify(execFile)(join('node_modules', '.bin', 'tsx'), [join('server', 'adapters', 'db', 'seed.ts')], {
         timeout: 20_000,
-        env: { ...process.env, DATABASE_URL: url.toString(), DB_DRIVER: 'node-postgres', BETTER_AUTH_SECRET: 'workspace-integration-secret-at-least-32-characters' },
+        env: { ...process.env, DATABASE_URL: itest.url, DB_DRIVER: 'node-postgres', BETTER_AUTH_SECRET: 'workspace-integration-secret-at-least-32-characters' },
       });
       expect(await counts('non-demo')).toEqual(before);
     }
