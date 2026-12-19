@@ -6,6 +6,7 @@ import {
 import { auditEventIdSchema, auditRevertOutputSchema, emptyProjectInputSchema, epicIdSchema, REVERTIBLE_ENTITY_TYPES, taskRelationToWire, type AuditRevertOutput } from '@taskoid/contract';
 import { z } from 'zod';
 import { authorizeTenant, isHumanWorkspaceOwner } from '../authorize.js';
+import { guardDeclassifyingMove } from '../sensitive.js';
 import type { Ctx } from '../context.js';
 import type { JobRequest } from '../jobs.js';
 import type { AuditRepository } from '../ports.js';
@@ -92,7 +93,7 @@ const cascadedBefore = (cascade: readonly AuditEvent[], child: Task) => {
   return prior.success ? prior.data : null;
 };
 
-const revertTaskFields = ({ event, entityId, snapshot, at, actorId, cascade }: RevertInput, base: Task, version: number): Revert => {
+const revertTaskFields = ({ ctx, event, entityId, snapshot, at, actorId, cascade }: RevertInput, base: Task, version: number): Revert => {
   const next = taskSchema.safeParse({ ...overlay('task', base, revertedFields(event)), updatedAt: at, updatedByActorId: actorId, version });
   if (!next.success) return stale('The task can no longer hold these values');
   const epicId = revertedEpic(event, snapshot, next.data);
@@ -100,6 +101,8 @@ const revertTaskFields = ({ event, entityId, snapshot, at, actorId, cascade }: R
   const value = { ...next.data, epicId: epicId.value };
   const project = snapshot.projects.find((p) => p.id === value.projectId && p.deletedAt === null && p.archivedAt === null);
   if (!project) return stale('The task project no longer accepts tasks');
+  const declassify = guardDeclassifyingMove(ctx, snapshot.projects, base.projectId, project.id);
+  if (!declassify.ok) return declassify;
   const usable = (row: { projectId: string; deletedAt: string | null; archivedAt: string | null }, changed: boolean) => row.projectId === project.id && row.deletedAt === null && (!changed || row.archivedAt === null);
   if (!snapshot.statuses.some((s) => s.id === value.statusId && usable(s, value.statusId !== base.statusId))) return stale('The previous status no longer exists');
   if (value.sectionId !== null && !snapshot.sections.some((s) => s.id === value.sectionId && usable(s, value.sectionId !== base.sectionId))) return stale('The previous section no longer exists');

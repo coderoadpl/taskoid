@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: taskoid-web-config
+data:
+  TASKOID_AUTH_MODE: better-auth
+  SIGN_IN_POLICY: together-only
+  OAUTH_SERVER: "on"

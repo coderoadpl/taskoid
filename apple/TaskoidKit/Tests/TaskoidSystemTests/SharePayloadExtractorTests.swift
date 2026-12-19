@@ -37,6 +37,21 @@ struct SharePayloadExtractorTests {
         }
     }
 
+    @Test func fallsBackToSharedTextWhenALinkIsNotAWebLink() throws {
+        let file = try #require(URL(string: "file:///tmp/notes.txt"))
+        let web = try #require(URL(string: "https://example.test/notes"))
+        #expect(try SharePayloadExtractor.extract(from: [.link(title: "notes.txt", url: file, text: "Call the plumber")]).text == "\"Call the plumber\"")
+        #expect(try SharePayloadExtractor.extract(from: [.link(title: nil, url: nil, text: nil), .text("Buy seals"), .title("Ignored")]).text == "\"Buy seals\"")
+        #expect(try SharePayloadExtractor.extract(from: [.link(title: "Mail", url: file, text: nil), .title("Kamper")]).text == "\"Kamper\"")
+        #expect(try SharePayloadExtractor.extract(from: [.link(title: nil, url: file, text: "Note"), .link(title: "Web", url: web, text: nil)]).text == "\"Web\" \(web.absoluteString)")
+        #expect(throws: SharePayloadExtractor.Failure.unsupportedURL) {
+            try SharePayloadExtractor.extract(from: [.link(title: "Not a fallback", url: file, text: " \n"), .text("\0")])
+        }
+        #expect(throws: SharePayloadExtractor.Failure.empty) {
+            try SharePayloadExtractor.extract(from: [.text(" "), .title("\n")])
+        }
+    }
+
     @Test func rejectsOversizeInputRatherThanCuttingAURLOrGrapheme() throws {
         let boundary = String(repeating: "😀", count: 999)
         #expect(try SharePayloadExtractor.extract(text: "\n\(boundary) ").text == "\"\(boundary)\"")

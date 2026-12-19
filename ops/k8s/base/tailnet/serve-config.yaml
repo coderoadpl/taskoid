@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: taskoid-tailnet-config
+data:
+  TASKOID_AUTH_MODE: tailscale-single-owner
+  ROLE: web
+  PORT: "46317"
+  APP_BASE_URL: https://<TAILNET_HOST>
+  DB_DRIVER: node-postgres
+  TASKOID_TAILSCALE_OWNER_LOGIN: <TAILSCALE_OWNER_LOGIN>
+  TASKOID_TAILSCALE_OWNER_USER_ID: <OWNER_USER_ID>
+  TASKOID_TAILSCALE_WORKSPACE_ID: <OWNER_WORKSPACE_ID>
+  TASKOID_TAILSCALE_TAGGED_AGENTS: <TAILSCALE_TAGGED_AGENTS>
+  TASKOID_TAILSCALE_LOCALAPI_SOCKET: /var/run/tailscale/tailscaled.sock
+  TASKOID_TAILSCALE_ALLOW_KUBERNETES_LOOPBACK: "true"
+  serve.json: |
+    {
+      "TCP": { "443": { "HTTPS": true } },
+      "Web": {
+        "${TS_CERT_DOMAIN}:443": {
+          "Handlers": { "/": { "Proxy": "http://127.0.0.1:46317" } }
+        }
+      }
+    }

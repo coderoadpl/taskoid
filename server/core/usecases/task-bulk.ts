@@ -1,17 +1,19 @@
 import { appError, decodePublicId, err, ok, validation, validationDetails, type AppError, type Result, type Task } from '@taskoid/domain';
 import {
-  API_ROUTES, taskBulkEnvelopeSchema, taskBulkOpSchema, taskToWire, toProblem,
+  API_ROUTES, TASK_BULK_SCOPE_BY_OP, taskBulkEnvelopeSchema, taskBulkOpSchema, taskToWire, toProblem,
   type TaskBulkOpName, type TaskBulkOutput,
 } from '@taskoid/contract';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { authorizeTenant } from '../authorize.js';
+import { changedTaskView, redactedTaskChanges } from '../sensitive.js';
 import type { Ctx } from '../context.js';
 import type { JobRequest } from '../jobs.js';
 import { isCatalogRetry, planCatalog, taskCascadeSchema, type CatalogDeps, type CatalogRow, type CatalogSnapshot } from '../project-catalog.js';
 import { executePlan, type StoredResponse, type WriteRequest } from '../write.js';
-import { matchExternalRefs, planTask } from './tasks.js';
+import { disclosableMatch, matchExternalRefs, planTask } from './tasks.js';
 import { planTaskDelete, planTaskRestore } from './task-trash.js';
 import { matchesTask, planTaskChange, taskKey, type TaskPlan } from './task-update.js';
+import { guardReplayedTaskWrite, guardTaskReplay } from '../task-replay.js';
 
 const AGENT_BULK_LIMIT = 25;
 type BulkOp = z.output<typeof taskBulkOpSchema>;
@@ -42,14 +44,17 @@ export const advanceSnapshot = (snapshot: CatalogSnapshot, rows: readonly Catalo
   return { ...snapshot, tasks: all, refNumbers, lastTaskRanks,
     taskTree: [...snapshot.taskTree.filter((task) => !changed.has(task.id)), ...touched.filter((task) => task.deletedAt === null).map(treeEntry)],
     cascadeTasks: all.filter((task) => task.deletedAt === null).map((task) => taskCascadeSchema.parse(task)),
-    externalRefOwners: [...snapshot.externalRefOwners.filter((owner) => !changed.has(owner.taskId)), ...touched.flatMap((task) => task.externalRefs.map((ref) => ({ taskId: task.id, source: ref.source, id: ref.id })))],
+    externalRefOwners: [...snapshot.externalRefOwners.filter((owner) => !changed.has(owner.taskId)), ...touched.flatMap((task) => task.externalRefs.map((ref) => ({ taskId: task.id, projectId: task.projectId, source: ref.source, id: ref.id })))],
   };
 };
 
 const planCreate = (ctx: Ctx, input: BulkOp & { op: 'create' }, snapshot: CatalogSnapshot, deps: CatalogDeps, at: string): Result<TaskPlan | { existing: Task }, AppError> => {
-  const match = matchExternalRefs(snapshot, input.input.externalRefs);
+  const match = matchExternalRefs(ctx, snapshot, input.input.externalRefs);
   if (!match.ok) return match;
-  if (match.value) return ok({ existing: match.value });
+  if (match.value) {
+    const existing = disclosableMatch(ctx, match.value);
+    return existing.ok ? ok({ existing: existing.value }) : existing;
+  }
   const planned = planTask(ctx, input.input, snapshot, { id: deps.ids.nextId(), auditId: deps.ids.nextId(), at });
   if (!planned.ok) return planned;
   const row = planned.value.result;
@@ -79,6 +84,20 @@ const movesProject = (op: BulkOp, snapshot: CatalogSnapshot) => {
   return target !== undefined && decodePublicId('prj', op.input.projectId) !== target.projectId;
 };
 
+const unscopedOps = (ctx: Ctx, ops: readonly { clientItemId: string; op: TaskBulkOpName }[]) => {
+  const granted = ctx.identity.scopes;
+  if (granted === undefined) return [];
+  return ops.flatMap(({ clientItemId, op }) => granted.includes(TASK_BULK_SCOPE_BY_OP[op]) ? [] : [{ clientItemId, op, required: [TASK_BULK_SCOPE_BY_OP[op]] }]);
+};
+const scopeRejection = (errors: readonly { required: string[] }[], total: number) =>
+  appError('insufficient_scope', `Bulk rejected: the API token lacks the scope for ${errors.length} of ${total} operations; nothing was applied`,
+    { required: [...new Set(errors.flatMap((error) => error.required))], errors });
+const requiredScopeSchema = z.object({ required: z.string() });
+const requiredScopes = (error: AppError) => {
+  const details = requiredScopeSchema.safeParse(error.details);
+  return details.success ? [details.data.required] : [];
+};
+
 export const bulkTasks = async (ctx: Ctx, input: unknown, deps: CatalogDeps, request: WriteRequest, serialize: (data: TaskBulkOutput) => StoredResponse) => {
   const scope = authorizeTenant(ctx, 'task:write');
   if (!scope.ok) return scope;
@@ -89,6 +108,8 @@ export const bulkTasks = async (ctx: Ctx, input: unknown, deps: CatalogDeps, req
   if (ctx.identity.actor?.kind === 'agent' && envelope.data.ops.length > AGENT_BULK_LIMIT) {
     return err(appError('proposal_required', `Agents may send at most ${AGENT_BULK_LIMIT} operations without a human-approved proposal`, { hint: 'Split the bulk or ask a workspace member; Plans arrive in M4.' }));
   }
+  const unscoped = unscopedOps(ctx, envelope.data.ops);
+  if (unscoped.length > 0) return err(scopeRejection(unscoped, envelope.data.ops.length));
   const parsed = envelope.data.ops.map((raw) => ({ raw, op: taskBulkOpSchema.safeParse(raw) }));
   const valid = parsed.flatMap(({ op }) => op.success ? [op.data] : []);
   const problem = (error: AppError) => toProblem(error, { instance: API_ROUTES.tasksBulk.path, requestId: request.requestId });
@@ -96,7 +117,7 @@ export const bulkTasks = async (ctx: Ctx, input: unknown, deps: CatalogDeps, req
     const initial = await deps.catalog.snapshot(scope.value, bulkSelection(valid));
     const replay = await deps.catalog.replay(scope.value, request);
     if (!replay.ok) return replay;
-    if (replay.value) return ok(replay.value);
+    if (replay.value) return guardTaskReplay(ctx, scope.value, deps, replay.value);
     const at = deps.clock.nowIso();
     let working: CatalogSnapshot = { ...initial, cascadeTasks: initial.tasks.filter((t) => t.deletedAt === null).map((t) => taskCascadeSchema.parse(t)) };
     const originals = new Map<string, CatalogRow>();
@@ -139,6 +160,9 @@ export const bulkTasks = async (ctx: Ctx, input: unknown, deps: CatalogDeps, req
       outcomes.push({ clientItemId: op.data.clientItemId, op: op.data.op, ok: true, taskId: planned.value.task.id });
     }
     const failures = outcomes.flatMap((outcome) => outcome.ok ? [] : [{ clientItemId: outcome.clientItemId, op: outcome.op, error: outcome.error }]);
+    const scopeFailures = failures.flatMap((failure) => failure.error.code === 'insufficient_scope'
+      ? [{ clientItemId: failure.clientItemId, op: failure.op, required: requiredScopes(failure.error), problem: problem(failure.error) }] : []);
+    if (scopeFailures.length > 0) return err(scopeRejection(scopeFailures, outcomes.length));
     if (mode === 'atomic' && failures.length > 0) {
       const codes = failures.map((failure) => failure.error.code);
       const code = codes.includes('validation') ? 'validation' : codes[0] ?? 'validation';
@@ -146,28 +170,30 @@ export const bulkTasks = async (ctx: Ctx, input: unknown, deps: CatalogDeps, req
       return err(appError(code, `Bulk rejected: ${failures.length} of ${outcomes.length} operations failed; nothing was applied`, { errors }));
     }
     const finalTask = (id: string) => working.tasks.find((task) => task.id === id);
-    const output: TaskBulkOutput = { mode, results: outcomes.map((outcome) => {
-      const task = outcome.ok ? finalTask(outcome.taskId) : undefined;
-      return outcome.ok && task ? { clientItemId: outcome.clientItemId, op: outcome.op, ok: true, task: taskToWire(task) }
-        : { clientItemId: outcome.clientItemId, op: outcome.op, ok: false, problem: problem(outcome.ok ? appError('internal', 'Bulk result lost its task') : outcome.error) };
-    }) };
     const rows: CatalogRow[] = [...changed].flatMap((id) => {
       const task = finalTask(id);
       const cause = direct.has(id) || created.has(id) ? undefined : causes.get(id);
       const epicLink = relinked.has(id) ? 'advance' as const : restoredInPlace.has(id) ? 'keep' as const : undefined;
       return task ? [{ kind: 'task' as const, value: task, ...(cause ? { causedBy: cause } : {}), ...(epicLink ? { epicLink } : {}) }] : [];
     });
+    const redacted = redactedTaskChanges(ctx, working.projects, [...rows, ...originals.values()]);
+    const view = changedTaskView(ctx, working.projects, redacted);
+    const output: TaskBulkOutput = { mode, results: outcomes.map((outcome) => {
+      const task = outcome.ok ? finalTask(outcome.taskId) : undefined;
+      return outcome.ok && task ? { clientItemId: outcome.clientItemId, op: outcome.op, ok: true, task: taskToWire(view(task)) }
+        : { clientItemId: outcome.clientItemId, op: outcome.op, ok: false, problem: problem(outcome.ok ? appError('internal', 'Bulk result lost its task') : outcome.error) };
+    }) };
     if (rows.length === 0) {
       if (request.dryRun) return ok({ dryRun: true as const, result: output, changes: [], warnings: [] });
       const response = serialize(output);
       if (request.idempotencyKey === null) return ok({ response, replayed: false });
       const receipt = await deps.catalog.recordReceipt(scope.value, initial.revision, output.results.flatMap((r) => r.ok ? [r.task.id] : []), request, response);
       if (isCatalogRetry(receipt)) continue;
-      return receipt;
+      return guardReplayedTaskWrite(ctx, scope.value, deps, receipt);
     }
-    const plan = { ...planCatalog(scope.value, rows, [...originals.values()], 'update', deps), jobs };
+    const plan = { ...planCatalog(scope.value, rows, [...originals.values()], 'update', deps), jobs, redacted };
     const result = await executePlan(plan, request, () => output, serialize, (write) => deps.catalog.apply(write, initial.revision));
-    if (!isCatalogRetry(result)) return result;
+    if (!isCatalogRetry(result)) return guardReplayedTaskWrite(ctx, scope.value, deps, result);
   }
   return err(appError('conflict', 'Workspace is changing; retry the request'));
 };

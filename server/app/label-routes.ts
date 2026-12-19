@@ -15,7 +15,7 @@ export const registerLabelRoutes = (app: Hono<{ Variables: { identity: Identity;
     let body: unknown = {};
     try { body = text === '' ? {} : JSON.parse(text); } catch { return respond(c.req, err(validation('Invalid JSON'))); }
     const identity = c.get('identity');
-    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await writeLabel(ctxOf(identity), 'create', null, body, deps, request.value, (data) => storedVersionedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
@@ -29,7 +29,7 @@ export const registerLabelRoutes = (app: Hono<{ Variables: { identity: Identity;
     let body: unknown = {};
     try { body = text === '' ? {} : JSON.parse(text); } catch { return respond(c.req, err(validation('Invalid JSON'))); }
     const identity = c.get('identity');
-    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await writeLabel(ctxOf(identity), 'update', c.req.param('id'), body, deps, request.value, (data) => storedVersionedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
@@ -43,7 +43,7 @@ export const registerLabelRoutes = (app: Hono<{ Variables: { identity: Identity;
     let body: unknown = {};
     try { body = text === '' ? {} : JSON.parse(text); } catch { return respond(c.req, err(validation('Invalid JSON'))); }
     const identity = c.get('identity');
-    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await writeLabel(ctxOf(identity), 'delete', c.req.param('id'), body, deps, request.value, (data) => storedVersionedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);
@@ -57,7 +57,7 @@ export const registerLabelRoutes = (app: Hono<{ Variables: { identity: Identity;
     let body: unknown = {};
     try { body = text === '' ? {} : JSON.parse(text); } catch { return respond(c.req, err(validation('Invalid JSON'))); }
     const identity = c.get('identity');
-    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+    const request = parseWriteRequest(c.req.raw, body, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
     if (!request.ok) return respond(c.req, request);
     const result = await writeLabel(ctxOf(identity), 'restore', c.req.param('id'), body, deps, request.value, (data) => storedVersionedResponse(c.req, ok(data)));
     if (!result.ok) return respond(c.req, result);

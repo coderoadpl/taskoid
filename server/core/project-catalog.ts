@@ -48,7 +48,7 @@ export const catalogSnapshotSchema = z.object({
   epicStates: z.array(z.object({ id: z.uuid(), state: epicStateSchema, deletedAt: z.string().nullable() })).default([]),
   epics: z.array(epicSchema).default([]), nextEpicNumber: z.number().int().positive().default(1),
   epicDetachments: z.array(z.object({ groupId: z.uuid(), taskId: z.uuid(), linkSeq: z.string().regex(/^[1-9][0-9]*$/) })).default([]),
-  externalRefOwners: z.array(z.object({ taskId: z.uuid(), source: z.string(), id: z.string() })).default([]),
+  externalRefOwners: z.array(z.object({ taskId: z.uuid(), projectId: z.uuid().nullable(), source: z.string(), id: z.string() })).default([]),
   relations: z.array(taskRelationSchema).default([]),
   importedAuditSourceIds: z.array(z.string()).default([]),
   workLogs: z.array(z.object({ id: z.uuid(), projectId: z.uuid().nullable(), links: z.array(workLogTaskLinkSchema) })).default([]),

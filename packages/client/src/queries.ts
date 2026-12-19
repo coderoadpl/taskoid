@@ -46,6 +46,7 @@ import type {
   PasswordResetCompletion,
   PasswordResetRequest,
   SocialSignInInput,
+  UpstreamSignInInput,
   VerificationEmailRequest,
 } from './auth-port.js';
 import { collectPages } from './pages.js';
@@ -837,6 +838,12 @@ export const signInSocialMutation = (auth: AuthClientPort) =>
   defineMutation({
     mutationKey: [...authScopes.all(), 'social'],
     call: (input: SocialSignInInput) => auth.signInSocial(input),
+  });
+
+export const signInUpstreamMutation = (auth: AuthClientPort) =>
+  defineMutation({
+    mutationKey: [...authScopes.all(), 'upstream'],
+    call: (input: UpstreamSignInInput) => auth.signInUpstream(input),
   });
 
 export const enableTwoFactorMutation = (auth: AuthClientPort) =>

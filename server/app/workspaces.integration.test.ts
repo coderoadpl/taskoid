@@ -344,12 +344,16 @@ describe('US-007 personal workspace', () => {
     expect(await sessions()).toHaveLength(state === 'expired' ? 0 : 1);
   });
 
-  it('pending membership binds with one audited actor, but never during dryRun', async () => {
+  it('pending membership binds a verified email with one audited actor, but never during dryRun or unverified', async () => {
     const owner = await setup();
     const member = await setup();
     await pool.query('INSERT INTO members(id,tenant_id,email,display_name,created_at) VALUES($1,$2,$3,$4,$5)', [randomUUID(), owner.workspace.tenantId, member.account.user.email, 'Pending Member', new Date().toISOString()]);
     const headers = { ...member.headers, 'x-tenant': owner.workspace.slug };
     const before = await counts(owner.workspace.tenantId);
+    expect((await app.request(API_ROUTES.currentMe.path, { headers })).status).toBe(404);
+    expect(await counts(owner.workspace.tenantId)).toEqual(before);
+    expect(await deps.workspaces.findActor(owner.workspace.tenantId, member.account.user.id)).toBeNull();
+    await pool.query('UPDATE "user" SET email_verified=true WHERE id=$1', [member.account.user.id]);
     expect((await app.request(API_ROUTES.tasksCreate.path + '?dryRun=true', { method: 'POST', headers, body: '{"title":"Not authorized"}' })).status).toBe(404);
     expect(await counts(owner.workspace.tenantId)).toEqual(before);
     expect(await deps.workspaces.findActor(owner.workspace.tenantId, member.account.user.id)).toBeNull();

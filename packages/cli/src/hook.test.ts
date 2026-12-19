@@ -9,7 +9,7 @@ import { toProblem, workLogEventToWire, workLogToWire } from '@taskoid/contract'
 import {
   decodePublicId, emptyHookSessionState, encodePublicId, hookLogKey, hookPayloadDigest, legacyHookDedupeKey, type HookEvent, type WorkLog,
 } from '@taskoid/domain';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import type { CliConfig } from './config.js';
@@ -76,7 +76,9 @@ const fakeServer = () => {
 
 const downFetch: typeof fetch = () => Promise.reject(new TypeError('fetch failed'));
 const hangingFetch: typeof fetch = (_input, init) => new Promise((_resolve, reject) => {
-  init?.signal?.addEventListener('abort', () => { reject(new Error('aborted')); });
+  const fail = (): void => { reject(new Error('aborted')); };
+  if (init?.signal?.aborted === true) fail();
+  else init?.signal?.addEventListener('abort', fail);
 });
 
 const config: CliConfig = { version: 2, currentOrigin: ORIGIN, profiles: { [ORIGIN]: { token: 'tok', tenant: 'acme' } } };
@@ -107,22 +109,40 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+const requestTimeoutsExpiringAtOnce = () => vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => AbortSignal.abort());
+
 const fresh = (name: string): string => {
   const path = join(root, `${name}-${randomUUID().slice(0, 8)}`);
   mkdirSync(path, { recursive: true });
   return path;
 };
 
-interface Harness { outboxDir: string; cwd: string; clock: { now: number } }
+interface Harness { outboxDir: string; cwd: string; clock: { now: number; monotonic: number; monotonicStep: number } }
 
-const setup = (cwd?: string): Harness => ({ outboxDir: join(fresh('outbox'), 'outbox'), cwd: cwd ?? fresh('plain'), clock: { now: Date.parse('2026-12-07T10:00:00.000Z') } });
+const setup = (cwd?: string): Harness => ({
+  outboxDir: join(fresh('outbox'), 'outbox'), cwd: cwd ?? fresh('plain'),
+  clock: { now: Date.parse('2026-12-07T10:00:00.000Z'), monotonic: 0, monotonicStep: 0 },
+});
 
-interface Extra { env?: Record<string, string>; config?: CliConfig; origin?: string; workspace?: string }
+interface Extra { env?: Record<string, string>; config?: CliConfig; loadConfig?: () => CliConfig; origin?: string; workspace?: string }
 
 const deps = (harness: Harness, payload: Record<string, unknown>, fetchImpl: typeof fetch, extra: Extra = {}): HookDeps => ({
   env: extra.env ?? {}, cwd: harness.cwd, hostname: 'test-host',
   now: () => harness.clock.now,
-  loadConfig: () => extra.config ?? config,
+  monotonic: () => {
+    harness.clock.monotonic += harness.clock.monotonicStep;
+    return harness.clock.monotonic;
+  },
+  loadConfig: extra.loadConfig ?? (() => extra.config ?? config),
   readStdin: () => Promise.resolve(JSON.stringify(payload)),
   fetchImpl,
 });
@@ -140,9 +160,10 @@ const scope = (nativeSessionId: string, workspace: string | null = 'acme', harne
 describe('runHook offline', () => {
   it('exits within the budget when the server hangs, keeps the entry private, and the next hook flushes it', async () => {
     const harness = setup();
-    const started = Date.now();
+    const requestTimeouts = requestTimeoutsExpiringAtOnce();
     const offline = await hook(harness, 'claude-code', 'SessionStart', { session_id: 'off-1', source: 'startup' }, hangingFetch);
-    expect(Date.now() - started).toBeLessThan(1500);
+    expect(requestTimeouts.mock.calls).toEqual([[800]]);
+    requestTimeouts.mockRestore();
     expect(offline).toMatchObject({ action: 'recorded', queued: true, flushed: 0, pending: 1 });
     expect(offline.output?.hookSpecificOutput.additionalContext).toContain('Taskoid unreachable: 1 update(s) queued offline');
     expect(JSON.stringify(offline.output)).not.toContain('decision');
@@ -168,6 +189,40 @@ describe('runHook offline', () => {
     expect(readdirSync(entries)).toEqual([]);
   });
 
+  it.each([
+    { spentMs: 0, requestTimeoutMs: 800 },
+    { spentMs: 399.5, requestTimeoutMs: 800 },
+    { spentMs: 400.5, requestTimeoutMs: 799 },
+    { spentMs: 900, requestTimeoutMs: 300 },
+    { spentMs: 1199.5, requestTimeoutMs: 1 },
+  ])('cuts a hanging request at $requestTimeoutMs ms when $spentMs ms of a 1200 ms budget are gone', async ({ spentMs, requestTimeoutMs }) => {
+    const harness = setup();
+    const requestTimeouts = requestTimeoutsExpiringAtOnce();
+    const offline = await hook(harness, 'claude-code', 'SessionStart', { session_id: 'cut-1', source: 'startup' }, hangingFetch, {
+      loadConfig: () => {
+        harness.clock.monotonic += spentMs;
+        return config;
+      },
+    });
+    expect(requestTimeouts.mock.calls).toEqual([[requestTimeoutMs]]);
+    expect(offline).toMatchObject({ action: 'recorded', queued: true, flushed: 0, pending: 1 });
+  });
+
+  it('queues without sending once the whole budget is gone', async () => {
+    const harness = setup();
+    const server = fakeServer();
+    const requestTimeouts = vi.spyOn(AbortSignal, 'timeout');
+    const late = await hook(harness, 'claude-code', 'SessionStart', { session_id: 'late-1', source: 'startup' }, server.fetchImpl, {
+      loadConfig: () => {
+        harness.clock.monotonic += 1200;
+        return config;
+      },
+    });
+    expect(late).toMatchObject({ action: 'recorded', queued: true, flushed: 0, pending: 1 });
+    expect(requestTimeouts).not.toHaveBeenCalled();
+    expect(server.requests).toEqual([]);
+  });
+
   it('drops an entry the server rejects for good', async () => {
     const harness = setup();
     for (const code of ['conflict', 'forbidden', 'not_found'] as const) {
@@ -181,7 +236,7 @@ describe('runHook offline', () => {
     const server = fakeServer();
     const result = await runHook(
       { harness: 'codex', event: 'Interrupt', outboxDir: harness.outboxDir, budgetMs: 500.5 },
-      { ...deps(harness, { cwd: harness.cwd, session_id: 'fr-1' }, server.fetchImpl), monotonic: () => performance.now() + 0.25 },
+      { ...deps(harness, { cwd: harness.cwd, session_id: 'fr-1' }, server.fetchImpl), monotonic: () => 0.25 },
     );
     expect(result).toMatchObject({ flushed: 1, pending: 0 });
   });
@@ -670,12 +725,14 @@ describe('runHook state and keying', () => {
     const outbox = openHookOutbox(harness.outboxDir);
     const sessionFile = `${hookDigest([ORIGIN, 'acme', outbox.installationId, 'claude-code', 'bz-1'].join('|'))}.json`;
     const release = outbox.tryLock(`state|${sessionFile}`);
-    const started = performance.now();
+    harness.clock.monotonicStep = 50;
     const busy = await hook(harness, 'claude-code', 'Interrupt', { session_id: 'bz-1' }, downFetch);
-    expect(performance.now() - started).toBeLessThan(1000);
+    expect(harness.clock.monotonic).toBeGreaterThanOrEqual(500);
+    expect(harness.clock.monotonic).toBeLessThan(1000);
     expect(busy).toMatchObject({ action: 'skipped', reason: 'busy', queued: false });
     expect(outbox.list()).toEqual([]);
     release?.();
+    harness.clock.monotonicStep = 0;
     expect(await hook(harness, 'claude-code', 'Interrupt', { session_id: 'bz-1' }, downFetch)).toMatchObject({ action: 'recorded', queued: true });
   });
 
@@ -887,10 +944,17 @@ describe('readProcessStdin', () => {
     expect(await reading).toBe('{"session_id":"s"}');
 
     const open = new PassThrough();
-    const started = Date.now();
     open.write('{"partial":');
-    expect(await readProcessStdin(50, open)).toBe('{"partial":');
-    expect(Date.now() - started).toBeLessThan(400);
+    let settled = false;
+    const partial = readProcessStdin(50, open).then((text) => {
+      settled = true;
+      return text;
+    });
+    await new Promise((resolve) => { setImmediate(resolve); });
+    await vi.advanceTimersByTimeAsync(49);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await partial).toBe('{"partial":');
     expect(await readProcessStdin(0, new PassThrough())).toBe('');
   });
 });

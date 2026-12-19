@@ -60,6 +60,20 @@ describe('task trash', () => {
     expect(f.row(task.uuid).deletedAt).toBeNull();
   });
 
+  it('a token needs tasks:delete and reaches only tasks in its listed projects', async () => {
+    const f = await setup();
+    const task = await f.add();
+    const token = (scopes: string[], projectIds = [f.project.id]) => ({ ...f.ctx, identity: { ...f.ctx.identity, scopes, projectAccess: { mode: 'listed' as const, projectIds } } });
+    const as = (ctx: ReturnType<typeof token>, operation: 'delete' | 'restore') => trashTask(ctx, operation, task.id, {}, f.deps, writeRequest, serializeTestWrite);
+    expect(await as(token(['tasks:read', 'tasks:update']), 'delete')).toMatchObject({ ok: false, error: { code: 'insufficient_scope', details: { required: 'tasks:delete' } } });
+    expect(await as(token(['tasks:delete'], []), 'delete')).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(f.row(task.uuid).deletedAt).toBeNull();
+    expect(await as(token(['tasks:delete']), 'delete')).toMatchObject({ ok: true });
+    expect(await as(token(['tasks:read', 'tasks:update']), 'restore')).toMatchObject({ ok: false, error: { code: 'insufficient_scope' } });
+    expect(await as(token(['tasks:delete'], []), 'restore')).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(await as(token(['tasks:delete']), 'restore')).toMatchObject({ ok: true });
+  });
+
   it('restores exactly the deletion group and refuses live, orphaned or parentless restores', async () => {
     const f = await setup();
     const parent = await f.add();

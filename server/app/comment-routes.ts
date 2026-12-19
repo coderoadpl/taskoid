@@ -20,7 +20,7 @@ export const registerCommentRoutes = (app: CommentApp, deps: AppDeps) => {
       const json = await readJsonBody(c.req);
       if (!json.ok) return respond(c.req, json);
       const identity = c.get('identity');
-      const request = parseWriteRequest(c.req.raw, json.value, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null }, requestContext(c.req).requestId);
+      const request = parseWriteRequest(c.req.raw, json.value, { userId: identity.userId, sessionId: c.get('sessionId'), actorId: identity.actor?.id ?? null, apiTokenId: identity.apiTokenId }, requestContext(c.req).requestId);
       if (!request.ok) return respond(c.req, request);
       const result = await writeComment(ctx(identity), action, c.req.param('id'), json.value, deps, request.value, (data) => {
         const response = storedResponse(c.req, ok(data));

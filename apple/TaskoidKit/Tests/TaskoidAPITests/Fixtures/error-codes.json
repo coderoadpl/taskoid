@@ -28,6 +28,10 @@
     "status": 403
   },
   {
+    "code": "recent_auth_required",
+    "status": 403
+  },
+  {
     "code": "not_found",
     "status": 404
   },

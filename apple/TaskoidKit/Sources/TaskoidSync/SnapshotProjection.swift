@@ -4,9 +4,7 @@ import TaskoidStore
 
 struct SnapshotProjection: Sendable {
     let records: Projection
-    let widgets: [WidgetKind: [WidgetRow]]
-    let projectWidgets: [String: [WidgetRow]]
-    let projectCatalog: [WidgetProjectSummary]
+    let presentation: ProjectionWidgets
     let readModels: [ReadModelRecord]
     let cursor: String
     let fetchedAt: String
@@ -36,49 +34,28 @@ struct SnapshotProjection: Sendable {
                 try LabelRecord(id: $0.id, name: $0.name, updatedAt: DateTranscoding().encode($0.updatedAt), json: WireJSON.encode($0))
             },
             tasks: source.tasks.map(Self.taskRecord),
-            epics: source.epics.map {
-                try EpicRecord(id: $0.id, rank: $0.rank, state: $0.state.rawValue, startOn: $0.startOn, targetOn: $0.targetOn,
-                               updatedAt: DateTranscoding().encode($0.updatedAt), json: WireJSON.encode($0))
-            },
-            comments: source.comments.map {
-                try CommentRecord(id: $0.id, taskId: $0.taskId, createdAt: DateTranscoding().encode($0.createdAt), json: WireJSON.encode($0))
-            },
+            epics: source.epics.map(Self.epicRecord),
+            comments: source.comments.map(Self.commentRecord),
             taskRelations: source.taskRelations.map {
                 try TaskRelationRecord(id: $0.id, taskId: $0.fromTaskId, relatedTaskId: $0.toTaskId, kind: $0.kind.rawValue,
                                        json: WireJSON.encode($0))
             },
-            taskLabels: source.tasks.flatMap { task in
-                Set(task.labelIds).sorted().map { TaskLabelRecord(taskId: task.id, labelId: $0) }
-            }
+            taskLabels: source.tasks.flatMap(Self.labelRecords)
         )
+        readModels = try Self.readModels(overview: overview, portfolio: portfolio, query: query, now: now)
+        presentation = try ProjectionWidgets(projects: records.projects, tasks: records.tasks, epics: records.epics,
+                                             overview: overview, timezone: scope.timezone)
+    }
+
+    static func readModels(overview: SyncOverview, portfolio: SyncPortfolio?, query: PortfolioQuery?, now: Date) throws -> [ReadModelRecord] {
         var models = [try ReadModelRecord(kind: "overview", key: "", json: WireJSON.encode(overview), fetchedAt: now)]
         if let portfolio, let query {
             models.append(try ReadModelRecord(kind: "portfolio", key: query.cacheKey, json: WireJSON.encode(portfolio), fetchedAt: now))
         }
-        readModels = models
-        let visibility = WidgetVisibility(projects: records.projects)
-        let widgetProjects = visibility.projectIDs
-        let widgetTasks = visibility.tasks(from: records.tasks)
-        let tasksByID = Dictionary(widgetTasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        guard tasksByID.count == widgetTasks.count else { throw SyncError.invalidResponse }
-        let excludedEpics = Set(records.tasks.filter { !widgetProjects.contains($0.projectId) }.compactMap(\.epicId))
-        let widgetEpics = Set(widgetTasks.compactMap(\.epicId)).subtracting(excludedEpics)
-        let taskWidgets = WidgetRows.tasks(widgetTasks, timezone: scope.timezone)
-        projectWidgets = WidgetRows.projectTasks(widgetTasks)
-        projectCatalog = records.projects.filter { widgetProjects.contains($0.id) }.map(WidgetProjectSummary.init)
-        widgets = taskWidgets.merging([
-            .project: records.projects.filter { widgetProjects.contains($0.id) }.map { WidgetRows.row("project", $0.id, $0.name) },
-            .epics: source.epics.filter { $0.state == .active && widgetEpics.contains($0.id) }.map { WidgetRows.row("epic", $0.id, $0.name) },
-            .needsDecision: WidgetRows.needsDecision(overview, tasksByID: tasksByID),
-            .agents: overview.activeWorkLogs.compactMap { log in
-                guard let projectID = log.projectId, widgetProjects.contains(projectID),
-                      log.taskIds.allSatisfy({ tasksByID[$0]?.projectId == projectID }) else { return nil }
-                return WidgetRows.row("worklog", log.id, "Agent working")
-            },
-        ]) { current, _ in current }
+        return models
     }
 
-    private static func taskRecord(_ task: SyncSnapshot.SnapshotPayload.TasksPayloadPayload) throws -> TaskRecord {
+    static func taskRecord(_ task: SyncTaskWire) throws -> TaskRecord {
         let dueDate: String?
         let dueAt: String?
         let dueTz: String?
@@ -91,6 +68,71 @@ struct SnapshotProjection: Sendable {
                               parentId: task.parentId, epicId: task.epicId, rank: task.rank, statusCategory: task.statusCategory,
                               title: task.title, description: task.description, dueDate: dueDate, dueAt: dueAt, dueTz: dueTz,
                               updatedAt: DateTranscoding().encode(task.updatedAt), json: WireJSON.encode(task))
+    }
+
+    static func labelRecords(_ task: SyncTaskWire) -> [TaskLabelRecord] {
+        Set(task.labelIds).sorted().map { TaskLabelRecord(taskId: task.id, labelId: $0) }
+    }
+
+    static func epicRecord(_ epic: SyncEpicWire) throws -> EpicRecord {
+        try EpicRecord(id: epic.id, rank: epic.rank, state: epic.state.rawValue, startOn: epic.startOn, targetOn: epic.targetOn,
+                       updatedAt: DateTranscoding().encode(epic.updatedAt), json: WireJSON.encode(epic))
+    }
+
+    static func commentRecord(_ comment: SyncCommentWire) throws -> CommentRecord {
+        try CommentRecord(id: comment.id, taskId: comment.taskId, createdAt: DateTranscoding().encode(comment.createdAt),
+                          json: WireJSON.encode(comment))
+    }
+}
+
+struct ProjectionWidgets: Sendable {
+    private struct EpicName: Decodable { let name: String }
+
+    let widgets: [WidgetKind: [WidgetRow]]
+    let projectWidgets: [String: [WidgetRow]]
+    let projectCatalog: [WidgetProjectSummary]
+
+    init(projects: [ProjectRecord], tasks: [TaskRecord], epics: [EpicRecord], overview: SyncOverview, timezone: String) throws {
+        let visibility = WidgetVisibility(projects: projects)
+        let widgetProjects = visibility.projectIDs
+        let widgetTasks = visibility.tasks(from: tasks)
+        let tasksByID = Dictionary(widgetTasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        guard tasksByID.count == widgetTasks.count else { throw SyncError.invalidResponse }
+        let excludedEpics = Set(tasks.filter { !widgetProjects.contains($0.projectId) }.compactMap(\.epicId))
+        let widgetEpics = Set(widgetTasks.compactMap(\.epicId)).subtracting(excludedEpics)
+        projectWidgets = WidgetRows.projectTasks(widgetTasks)
+        projectCatalog = projects.filter { widgetProjects.contains($0.id) }.map(WidgetProjectSummary.init)
+        widgets = try WidgetRows.tasks(widgetTasks, timezone: timezone).merging([
+            .project: projects.filter { widgetProjects.contains($0.id) }.map { WidgetRows.row("project", $0.id, $0.name) },
+            .epics: epics.filter { $0.state == "active" && widgetEpics.contains($0.id) }.map {
+                WidgetRows.row("epic", $0.id, try WireJSON.decode(EpicName.self, from: $0.json).name)
+            },
+            .needsDecision: WidgetRows.needsDecision(overview, tasksByID: tasksByID),
+            .agents: overview.activeWorkLogs.compactMap { log in
+                guard let projectID = log.projectId, widgetProjects.contains(projectID),
+                      log.taskIds.allSatisfy({ tasksByID[$0]?.projectId == projectID }) else { return nil }
+                return WidgetRows.row("worklog", log.id, "Agent working")
+            },
+        ]) { current, _ in current }
+    }
+}
+
+extension StoreTransaction {
+    func writeWidgets(_ presentation: ProjectionWidgets, projects: [ProjectRecord], tasks: [TaskRecord], timezone: String) throws -> Bool {
+        let completed = try pendingCompletionIDs()
+        let visible = WidgetVisibility(projects: projects).tasks(from: tasks).filter { !completed.contains($0.id) }
+        let widgets = completed.isEmpty ? presentation.widgets : presentation.widgets.merging(
+            WidgetRows.tasks(visible, timezone: timezone), uniquingKeysWith: { _, current in current }
+        )
+        let projectWidgets = completed.isEmpty ? presentation.projectWidgets : WidgetRows.projectTasks(visible)
+        var changed = try rewriteProjectWidgets(projectWidgets)
+        if try rewriteProjectCatalog(presentation.projectCatalog) { changed = true }
+        for kind in WidgetKind.allCases {
+            let rows = widgets[kind] ?? []
+            let shown = kind == .needsDecision ? rows.filter { !completed.contains($0.entityId) } : rows
+            if try rewriteWidgets(kind, rows: shown) { changed = true }
+        }
+        return changed
     }
 }
 
@@ -106,9 +148,11 @@ struct WidgetVisibility {
     let projectIDs: Set<String>
 
     init(projects: [ProjectRecord]) {
-        projectIDs = Set(projects.lazy.filter { project in
-            project.archivedAt == nil && (try? WireJSON.decode(ProjectSensitivity.self, from: project.json).sensitivity) == .normal
-        }.map(\.id))
+        projectIDs = Set(projects.lazy.filter { $0.archivedAt == nil && Self.isNormal($0) }.map(\.id))
+    }
+
+    static func isNormal(_ project: ProjectRecord) -> Bool {
+        (try? WireJSON.decode(ProjectSensitivity.self, from: project.json).sensitivity) == .normal
     }
 
     func tasks(from records: [TaskRecord]) -> [TaskRecord] {

@@ -10,11 +10,13 @@ import { authorize, listChanges, readSyncSnapshot, resolveIdentity, type ChangeV
 import type { AppDeps } from './composition.js';
 import { respond } from './respond.js';
 import { safeException } from './exception-reporting.js';
+import { createStreamGate, type StreamGate } from './stream-gate.js';
 import { recordException } from './telemetry.js';
 
 type Vars = { Variables: { identity: Identity; sessionId: string | null } };
 
 const PAGES_PER_TICK = 10;
+const MAX_OPEN_STREAMS = 256;
 
 const changeToWire = (change: ChangeView): ChangeItem => changeItemSchema.parse({
   ...change,
@@ -30,7 +32,7 @@ const grantsOf = (identity: Identity) =>
 
 const pause = (ms: number, signal: AbortSignal) => sleep(ms, undefined, { signal }).catch(() => undefined);
 
-export const registerLiveRoutes = (app: Hono<Vars>, deps: AppDeps) => {
+export const registerLiveRoutes = (app: Hono<Vars>, deps: AppDeps, gate: StreamGate = createStreamGate(MAX_OPEN_STREAMS)) => {
   const ctxOf = (identity: Identity): Ctx => ({ identity, tenantCreationMode: deps.tenantCreationMode });
   const openStreams = new Map<string, number>();
 
@@ -61,6 +63,12 @@ export const registerLiveRoutes = (app: Hono<Vars>, deps: AppDeps) => {
     const slot = `${identity.tenantId ?? ''}\u0000${identity.userId}`;
     const open = openStreams.get(slot) ?? 0;
     if (open >= settings.maxPerIdentity) return respond(c.req, err(appError('rate_limited', 'Too many live streams are open for this account')));
+    const release = gate.tryAcquire();
+    if (release === null) {
+      const busy = respond(c.req, err(unavailable('The server holds its maximum of live streams; retry later or poll GET /api/v1/changes')));
+      busy.headers.set('retry-after', String(Math.ceil(settings.retryMs / 1000)));
+      return busy;
+    }
     openStreams.set(slot, open + 1);
 
     const recheck = { host: c.req.header('host') ?? '', tenantHeader: c.req.header(TENANT_HEADER) ?? null, dryRun: true };
@@ -156,6 +164,7 @@ export const registerLiveRoutes = (app: Hono<Vars>, deps: AppDeps) => {
           const remaining = (openStreams.get(slot) ?? 1) - 1;
           if (remaining > 0) openStreams.set(slot, remaining);
           else openStreams.delete(slot);
+          release();
           if (!cancelled) controller.close();
         });
       },
