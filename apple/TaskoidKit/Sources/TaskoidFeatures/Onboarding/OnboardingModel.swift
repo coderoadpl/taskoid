@@ -9,7 +9,11 @@ import TaskoidSystem
 public final class OnboardingModel {
     enum Phase: Equatable {
         case entry, checking, verified(WorkspaceConnection), failed(String)
+        case signInAvailable(OAuthEndpoints), signingIn
     }
+
+    typealias Authenticate = @Sendable (URL) async throws -> URL
+    static let oauthCallbackScheme = TaskoidOAuthClient.callbackScheme
 
     var origin = "" {
         didSet {
@@ -21,12 +25,28 @@ public final class OnboardingModel {
     private(set) var browserSignIn: URL?
     private let discover: @Sendable (URL) async throws -> WorkspaceConnection
     private let signInOptions: @Sendable (URL) async throws -> SignInOptions
+    private let probeOAuth: @Sendable (URL) async throws -> OAuthAvailability
+    private let signInOAuth: @Sendable (OAuthEndpoints, Authenticate) async throws -> WorkspaceConnection
     private var verificationID = UUID()
 
     init(discover: @escaping @Sendable (URL) async throws -> WorkspaceConnection = { try await WorkspaceConnection.discover($0) },
-         signInOptions: @escaping @Sendable (URL) async throws -> SignInOptions = { try await SignInOptions.discover($0) }) {
+         signInOptions: @escaping @Sendable (URL) async throws -> SignInOptions = { try await SignInOptions.discover($0) },
+         probeOAuth: @escaping @Sendable (URL) async throws -> OAuthAvailability = { try await OAuthDiscovery.probe(origin: $0) },
+         signInOAuth: @escaping @Sendable (OAuthEndpoints, Authenticate) async throws -> WorkspaceConnection = OnboardingModel.signInWithOAuth) {
         self.discover = discover
         self.signInOptions = signInOptions
+        self.probeOAuth = probeOAuth
+        self.signInOAuth = signInOAuth
+    }
+
+    nonisolated static func signInWithOAuth(_ endpoints: OAuthEndpoints, authenticate: Authenticate) async throws -> WorkspaceConnection {
+        let session = try await OAuthSession.signIn(endpoints: endpoints, authenticate: authenticate)
+        do {
+            return try await WorkspaceConnection.discover(endpoints.issuer, oauth: session)
+        } catch {
+            await session.signOut()
+            throw error
+        }
     }
 
     func resetVerification() {
@@ -55,6 +75,12 @@ public final class OnboardingModel {
                 phase = .entry
                 return
             }
+            if Self.needsSignIn(error), let endpoints = await oauthEndpoints() {
+                guard id == verificationID, !Task.isCancelled else { return }
+                phase = .signInAvailable(endpoints)
+                return
+            }
+            guard id == verificationID else { return }
             var options = SignInOptions.dormant
             if let validated, SignInGuidance.consultsServer(after: error) {
                 options = (try? await signInOptions(validated)) ?? .dormant
@@ -67,6 +93,35 @@ public final class OnboardingModel {
             let guidance = SignInGuidance(after: error, options: options, origin: validated)
             browserSignIn = guidance.browserSignIn
             phase = .failed(guidance.message)
+        }
+    }
+
+    func signIn(authenticate: @escaping Authenticate) async {
+        guard case let .signInAvailable(endpoints) = phase else { return }
+        let id = UUID()
+        verificationID = id
+        phase = .signingIn
+        do {
+            let connection = try await signInOAuth(endpoints, authenticate)
+            guard id == verificationID else { return }
+            guard connection.origin == endpoints.issuer, connection.authorization == .oauth else { throw SyncError.scopeMismatch }
+            phase = .verified(connection)
+        } catch {
+            guard id == verificationID else { return }
+            phase = error is CancellationError ? .signInAvailable(endpoints) : .failed(ConnectionFeedback.message(for: error))
+        }
+    }
+
+    private func oauthEndpoints() async -> OAuthEndpoints? {
+        guard let url = try? WorkspaceConnection.validateOrigin(origin),
+              case let .available(endpoints)? = try? await probeOAuth(url) else { return nil }
+        return endpoints
+    }
+
+    private static func needsSignIn(_ error: any Error) -> Bool {
+        switch error as? SyncError {
+        case .httpDenial(status: 401), .problem(.unauthorized), .problem(.authRequired), .signInRequired: true
+        default: false
         }
     }
 
@@ -107,6 +162,7 @@ public final class MacWorkspaceModel {
     private let monitorQuickAdd: Bool
     private let backgroundRefreshInvalidated: @MainActor @Sendable () -> Void
     private let syncActivity: SyncActivity
+    private let signOutCredentials: @Sendable (WorkspaceConnection) async -> Void
     private var quickAddForegroundActive = false
     @ObservationIgnored private var pollingCadence: (@MainActor @Sendable () -> PollingCadence)?
     @ObservationIgnored private var pollingTask: Task<Void, Never>?
@@ -154,8 +210,10 @@ public final class MacWorkspaceModel {
     init(defaults: UserDefaults, onboarding: OnboardingModel, monitorQuickAdd: Bool,
          backgroundRefreshInvalidated: @escaping @MainActor @Sendable () -> Void = {},
          syncActivity: SyncActivity = .none,
+         signOutCredentials: @escaping @Sendable (WorkspaceConnection) async -> Void = { await OAuthSession.signOut(origin: $0.origin) },
          assemble: @escaping @MainActor (WorkspaceConnection) async throws -> Prepared) {
         self.defaults = defaults
+        self.signOutCredentials = signOutCredentials
         self.onboarding = onboarding
         self.makeWorkspace = assemble
         self.monitorQuickAdd = monitorQuickAdd
@@ -322,6 +380,7 @@ public final class MacWorkspaceModel {
             return false
         }
         await tasks?.reminders?.purgeCachedContent()
+        if let connection, connection.authorization == .oauth { await signOutCredentials(connection) }
         defaults.removeObject(forKey: Self.key)
         connection = nil
         portfolio = nil
@@ -450,6 +509,7 @@ extension MacWorkspaceModel {
 
 enum ConnectionFeedback {
     static func message(for error: any Error) -> String {
+        if let failure = error as? OAuthFailure { return message(for: failure) }
         guard let error = error as? SyncError else { return "Taskoid could not open or update its local data." }
         switch error {
         case .invalidOrigin: return "Enter a server origin, without credentials, a path, or a query."
@@ -461,9 +521,22 @@ enum ConnectionFeedback {
         case .accessLost, .scopeMismatch, .httpDenial, .problem(.unauthorized), .problem(.authRequired), .problem(.forbidden),
              .problem(.insufficientScope), .problem(.workspaceNotFound):
             return "The server did not grant access to this workspace. Check the Tailscale owner and pinned connection."
+        case .signInRequired: return "Your Taskoid sign-in has ended. Open the connection settings and sign in again."
         case .busy: return "This task has a change waiting to sync."
         case .superseded: return "Workspace access changed during the request. Refresh to try again."
         default: return "Taskoid could not read this data from the server. Try again."
+        }
+    }
+
+    private static func message(for failure: OAuthFailure) -> String {
+        switch failure {
+        case .authorizationDenied: "Sign-in was declined in the browser."
+        case .serverUnavailable: "The server is unreachable. Check your connection and the server address."
+        case .signInRequired: "Your Taskoid sign-in has ended. Sign in again."
+        case .keychain: "Taskoid could not keep the sign-in in the Keychain."
+        case .invalidCallback, .stateMismatch, .issuerMismatch, .insecureEndpoint, .invalidMetadata, .unsupportedServer:
+            "Taskoid could not verify the sign-in response. Try again."
+        default: "Sign-in did not complete. Try again."
         }
     }
 }
