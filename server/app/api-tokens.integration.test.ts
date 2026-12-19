@@ -308,6 +308,149 @@ describe('personal API tokens over HTTP and Postgres', () => {
     expect(text).toContain('event: revoked');
     expect(text).toContain('unauthorized');
   });
+
+  const mcp = (account: Account, bearer: string, method: string, params?: Record<string, unknown>) =>
+    required(app, 'app').request(`${APP}/mcp`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${bearer}`, 'x-tenant': account.slug, origin: APP, 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...(params === undefined ? {} : { params }) }),
+    });
+  const toolResult = z.object({ result: z.object({ isError: z.boolean().optional(), structuredContent: z.object({ ok: z.boolean(), error: z.object({ code: z.string() }).optional() }) }) });
+
+  it('lets a read-only token use the MCP read tools and denies every write tool', async () => {
+    const owner = required(alice, 'alice');
+    const issued = await mint(owner, {
+      name: 'MCP reader', scopes: ['profile:read', 'projects:read', 'tasks:read', 'epics:read', 'changes:read'], projectAccess: { mode: 'all_including_future' },
+    });
+    const listed = await mcp(owner, issued.secret, 'tools/list');
+    expect(listed.status).toBe(200);
+    const names = z.object({ result: z.object({ tools: z.array(z.object({ name: z.string() })) }) }).parse(await listed.json()).result.tools.map((tool) => tool.name);
+    expect(names).toContain('find_tasks');
+    expect(names).not.toContain('create_tasks');
+    expect(names).not.toContain('update_epic');
+
+    const read = toolResult.parse(await (await mcp(owner, issued.secret, 'tools/call', { name: 'find_tasks', arguments: {} })).json());
+    expect(read.result.structuredContent.ok).toBe(true);
+
+    const before = await pool.query('SELECT count(*)::int AS n FROM tasks');
+    for (const [name, args] of [
+      ['create_tasks', { commandId: 'mcp-read-only', items: [{ clientItemId: 'a', title: 'Should not exist' }] }],
+      ['create_epic', { title: 'Should not exist' }],
+      ['complete_tasks', { commandId: 'mcp-read-only-complete', items: [] }],
+    ] as const) {
+      const denied = toolResult.parse(await (await mcp(owner, issued.secret, 'tools/call', { name, arguments: args })).json());
+      expect(denied.result.isError, name).toBe(true);
+      expect(denied.result.structuredContent.error?.code, name).toBe('forbidden');
+    }
+    expect((await pool.query('SELECT count(*)::int AS n FROM tasks')).rows[0]).toEqual(before.rows[0]);
+  });
+
+  it('rejects a revoked token on the MCP endpoint at once', async () => {
+    const owner = required(alice, 'alice');
+    const issued = await mint(owner, { name: 'MCP revoked', scopes: ['profile:read', 'tasks:read', 'tasks:create'], projectAccess: { mode: 'all_including_future' } });
+    expect((await mcp(owner, issued.secret, 'tools/list')).status).toBe(200);
+    expect((await call(owner, `/api/v1/tokens/${issued.token.id}/revoke`, { method: 'POST' })).status).toBe(200);
+    const rejected = await mcp(owner, issued.secret, 'tools/call', { name: 'find_tasks', arguments: {} });
+    expect(rejected.status).toBe(401);
+    expect(rejected.headers.get('www-authenticate')).toContain('Bearer');
+    expect(z.object({ code: z.string() }).parse(await rejected.json()).code).toBe('auth_required');
+  });
+
+  it('redacts sensitive tasks in MCP tools and resources without sensitive:read', async () => {
+    const owner = required(alice, 'alice');
+    const project = await projectId(owner, 'MSN');
+    const task = await addTask(owner, { title: 'Payroll', description: 'MCP IBAN body', projectId: project, externalRefs: [{ source: 'erp', id: 'mcp-inv-1' }] });
+    await pool.query("UPDATE projects SET sensitivity = 'sensitive' WHERE id = $1", [decodePublicId('prj', project)]);
+    const scopes = ['profile:read', 'projects:read', 'tasks:read', 'tasks:update'];
+    const blind = await mint(owner, { name: 'MCP blind', scopes, projectAccess: { mode: 'all_including_future' } });
+    const cleared = await mint(owner, { name: 'MCP cleared', scopes: [...scopes, 'sensitive:read'], projectAccess: { mode: 'all_including_future' } });
+    const reads = [
+      ['tools/call', { name: 'get_tasks', arguments: { ids: [task.ref], include: ['labels', 'relations'] } }],
+      ['resources/read', { uri: `taskoid://task/${task.id}` }],
+    ] as const;
+    for (const [method, params] of reads) {
+      const label = `${method} ${JSON.stringify(params)}`;
+      const hidden = await mcp(owner, blind.secret, method, params);
+      expect(hidden.status, label).toBe(200);
+      const hiddenText = await hidden.text();
+      expect(hiddenText, label).toContain(task.id);
+      expect(hiddenText, label).toContain('[sensitive]');
+      expect(hiddenText, label).not.toContain('MCP IBAN body');
+      expect(hiddenText, label).not.toContain('mcp-inv-1');
+      expect(await (await mcp(owner, cleared.secret, method, params)).text(), label).toContain('MCP IBAN body');
+    }
+    for (const [method, params] of [
+      ['tools/call', { name: 'find_tasks', arguments: { projectId: project } }],
+      ['resources/read', { uri: `taskoid://project/${project}/agent-context` }],
+    ] as const) {
+      const listed = await (await mcp(owner, blind.secret, method, params)).text();
+      expect(listed, method).toContain(task.id);
+      expect(listed, method).not.toContain('MCP IBAN body');
+      expect(listed, method).not.toContain('mcp-inv-1');
+    }
+    const renamed = await mcp(owner, blind.secret, 'tools/call', {
+      name: 'update_tasks', arguments: { commandId: 'mcp-sensitive-rename', mode: 'apply', items: [{ id: task.id, set: { title: 'Payroll renamed' } }] },
+    });
+    const renamedText = await renamed.text();
+    expect(toolResult.parse(JSON.parse(renamedText)).result.structuredContent.ok).toBe(true);
+    expect(renamedText).not.toContain('MCP IBAN body');
+    expect(renamedText).not.toContain('mcp-inv-1');
+  });
+
+  it('redacts a replayed MCP update_epic detach receipt once its project turns sensitive, without writing again', async () => {
+    const owner = required(alice, 'alice');
+    const project = await projectId(owner, 'EDS');
+    const created = await call(owner, '/api/v1/epics', { method: 'POST', body: { name: 'Detach replay' } });
+    const epic = z.object({ data: z.object({ epic: z.object({ id: z.string() }).loose() }) }).parse(await created.json()).data.epic;
+    const task = await addTask(owner, { title: 'Detached payroll', projectId: project, epicId: epic.id, blocked: true, blockedReason: 'Epic blocker reason', externalRefs: [{ source: 'erp', id: 'epc-inv-1' }] });
+    const writer = await mint(owner, { name: 'MCP epic writer', scopes: ['profile:read', 'epics:read', 'epics:write', 'tasks:read', 'tasks:update'], projectAccess: { mode: 'all_including_future' } });
+    const complete = { name: 'update_epic', arguments: { commandId: 'mcp-epic-detach', mode: 'apply', id: epic.id, action: 'complete', openTasks: 'detach' } };
+    const first = await (await mcp(owner, writer.secret, 'tools/call', complete)).text();
+    expect(toolResult.parse(JSON.parse(first)).result.structuredContent.ok).toBe(true);
+    expect(first).toContain(task.id);
+    expect(first).toContain('Epic blocker reason');
+    expect(first).toContain('epc-inv-1');
+
+    await pool.query("UPDATE projects SET sensitivity = 'sensitive' WHERE id = $1", [decodePublicId('prj', project)]);
+    const written = async () => (await pool.query(
+      'SELECT (SELECT version FROM epics WHERE id = $1) AS epic, (SELECT version FROM tasks WHERE id = $2) AS task, (SELECT count(*)::int FROM audit_events) AS audit',
+      [decodePublicId('epc', epic.id), decodePublicId('tsk', task.id)],
+    )).rows[0];
+    const before = await written();
+    const replayed = await (await mcp(owner, writer.secret, 'tools/call', complete)).text();
+    expect(toolResult.parse(JSON.parse(replayed)).result.structuredContent.ok).toBe(true);
+    expect(replayed).toContain(task.id);
+    expect(replayed).toContain('[sensitive]');
+    expect(replayed).not.toContain('Epic blocker reason');
+    expect(replayed).not.toContain('epc-inv-1');
+    expect(await written()).toEqual(before);
+  });
+
+  it('refuses MCP update_tasks terminal moves and reopens without tasks:complete', async () => {
+    const owner = required(alice, 'alice');
+    const project = await projectId(owner, 'MCO');
+    const done = await statusOf(owner, project, 'completed');
+    const cancelled = await statusOf(owner, project, 'cancelled');
+    const open = await statusOf(owner, project, 'unstarted');
+    const task = await addTask(owner, { title: 'MCP guarded', projectId: project });
+    const finished = await addTask(owner, { title: 'MCP finished', projectId: project });
+    expect((await call(owner, `/api/v1/tasks/${finished.ref}`, { method: 'PATCH', body: { statusId: done } })).status).toBe(200);
+    const updater = await mint(owner, { name: 'MCP updater', scopes: ['profile:read', 'tasks:read', 'tasks:update'], projectAccess: { mode: 'all_including_future' } });
+    const update = (commandId: string, id: string, set: Record<string, unknown>, mode = 'apply') =>
+      mcp(owner, updater.secret, 'tools/call', { name: 'update_tasks', arguments: { commandId, mode, items: [{ id, set }] } });
+
+    for (const [commandId, id, statusId, mode] of [
+      ['mcp-complete', task.id, done, 'apply'], ['mcp-complete-dry', task.id, done, 'dry_run'],
+      ['mcp-cancel', task.id, cancelled, 'apply'], ['mcp-reopen', finished.id, open, 'apply'],
+    ] as const) {
+      const denied = toolResult.parse(await (await update(commandId, id, { statusId }, mode)).json());
+      expect(denied.result.isError, commandId).toBe(true);
+      expect(denied.result.structuredContent.error?.code, commandId).toBe('insufficient_scope');
+    }
+    expect(toolResult.parse(await (await update('mcp-rename', task.id, { title: 'MCP renamed' })).json()).result.structuredContent.ok).toBe(true);
+    expect(await taskOf(await call(owner, `/api/v1/tasks/${task.ref}`))).toMatchObject({ title: 'MCP renamed', statusId: task.statusId });
+    expect(await taskOf(await call(owner, `/api/v1/tasks/${finished.ref}`))).toMatchObject({ statusId: done });
+  });
 });
 
 const taskWire = z.object({

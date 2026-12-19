@@ -31,6 +31,9 @@ const MASKED_KEYS: Record<string, string> = {
   requestId: '<request-id>',
   nextCursor: '<cursor>',
   contentVersion: '<content-version>',
+  secret: '<secret>',
+  displayPrefix: '<token-prefix>',
+  tokenPrefix: '<token-prefix>',
 };
 
 const parseJsonDocument = (text: string): { value: unknown } | null => {
