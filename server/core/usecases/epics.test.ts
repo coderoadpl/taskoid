@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { defaultStatuses, encodePublicId, epicProgress, projectSchema, type AuditEvent, type Identity } from '@taskoid/domain';
+import { describe, expect, it, vi } from 'vitest';
+import { defaultStatuses, encodePublicId, epicProgress, ok, projectSchema, type AuditEvent, type Identity } from '@taskoid/domain';
 import { auditRevertOutputSchema, envelopeSchema, epicBatchResultSchema, type EpicWriteResult } from '@taskoid/contract';
 import { taskCatalogFixture } from '../testing/task-catalog.js';
 import { serializeTestWrite, writeRequest } from '../testing/write.js';
@@ -242,6 +242,34 @@ describe('epic batches', () => {
     expect(replay.tasks.map((t) => t.id)).toEqual([kept.id]);
     expect(replay.tasks[0]).toMatchObject({ blockedReason: '[sensitive]', externalRefs: [] });
     expect(JSON.stringify(replay)).not.toContain('Waiting on the vendor');
+  });
+
+  it('re-authorizes a batch revert that the apply step replays after a concurrent commit', async () => {
+    const f = setup();
+    const alpha = f.project('ALPHA');
+    const beta = f.project('BETA');
+    const kept = await f.task({ projectId: alpha.id });
+    const moved = await f.task({ projectId: alpha.id });
+    const receipt = await f.batch([{ key: 'x', name: 'X', rootTaskIds: [kept.id, moved.id] }]);
+    const scoped = f.as({ projectAccess: { mode: 'listed', projectIds: [alpha.uuid] }, scopes: ['epics:write', 'projects:read', 'tasks:read', 'tasks:update'] });
+    const request = { ...writeRequest, idempotencyKey: 'batch-revert-race' };
+    const revert = () => revertAudit(scoped, receipt.revertAuditId, {}, f.deps, request, serializeTestWrite);
+    const read = f.deps.catalog.snapshot;
+    vi.spyOn(f.deps.catalog, 'snapshot').mockImplementationOnce(async (...args) => {
+      const view = await read(...args);
+      const committed = await revert();
+      if (!committed.ok || !('response' in committed.value)) throw new Error(JSON.stringify(committed));
+      const { response } = committed.value;
+      expect(await writeTask(f.ctx, 'update', moved.id, { projectId: beta.id }, f.deps, writeRequest, serializeTestWrite)).toMatchObject({ ok: true });
+      vi.spyOn(f.deps.catalog, 'replay').mockResolvedValueOnce(ok(null));
+      vi.spyOn(f.deps.catalog, 'apply').mockResolvedValueOnce(ok({ response, replayed: true }));
+      return view;
+    });
+    const result = await revert();
+    if (!result.ok || !('response' in result.value)) throw new Error(JSON.stringify(result));
+    expect(result.value.replayed).toBe(true);
+    const output = envelopeSchema(auditRevertOutputSchema).parse(JSON.parse(result.value.response.body));
+    expect(output.ok ? (output.data.tasks ?? []).map((t) => t.id) : []).toEqual([kept.id]);
   });
 
   it('links project-level work logs to a proposal root and unlinks only the untouched batch links on revert', async () => {

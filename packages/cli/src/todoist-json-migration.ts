@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -241,6 +241,15 @@ const isDirectory = (path: string): boolean => {
   }
 };
 
+const isReadable = (path: string): boolean => {
+  try {
+    accessSync(path, constants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const candidateFor = (source: string): TodoistJsonCandidate => {
   const owner = basename(dirname(source)) === '.claude' ? dirname(dirname(source)) : dirname(source);
   if (!isDirectory(owner)) {
@@ -249,6 +258,16 @@ const candidateFor = (source: string): TodoistJsonCandidate => {
       target: join(owner, TASKOID_JSON),
       primary: true,
       error: unreadable('Path is not accessible', 'Expected a regular file or directory'),
+    };
+  }
+  if (!isReadable(owner)) {
+    return {
+      source,
+      target: join(owner, TASKOID_JSON),
+      primary: true,
+      error: isRegularFile(source)
+        ? unreadable('Directory is not readable; no .taskoid.json target is safe', 'Expected a readable directory')
+        : unreadable('.claude/todoist.json is not a regular file', 'Expected a regular file'),
     };
   }
   const git = discoverGit(owner);

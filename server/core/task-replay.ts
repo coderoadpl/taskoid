@@ -1,8 +1,9 @@
 import { allowsProject, appError, decodePublicId, err, ok, type AppError, type Result } from '@taskoid/domain';
+import { taskRelationFromWire } from '@taskoid/contract';
 import { z } from 'zod';
 import { mayWithToken } from './authorize.js';
 import type { Ctx } from './context.js';
-import type { CatalogDeps } from './project-catalog.js';
+import type { CatalogDeps, CatalogSnapshot } from './project-catalog.js';
 import { catalogHidesSensitive, readsSensitive } from './sensitive.js';
 import { redactTaskFields } from './task-redaction.js';
 import type { AppliedWrite } from './write.js';
@@ -50,3 +51,18 @@ const isReplayed = (value: AppliedWrite | { dryRun: true }): value is AppliedWri
 export const guardReplayedTaskWrite = async <V extends AppliedWrite | { dryRun: true }>(ctx: Ctx, tenantId: string, deps: Pick<CatalogDeps, 'catalog'>,
   result: Result<V, AppError>): Promise<Result<V | AppliedWrite, AppError>> =>
   result.ok && isReplayed(result.value) ? guardTaskReplay(ctx, tenantId, deps, result.value) : result;
+
+const missingEdge = () => err(appError('not_found', 'Task relation not found'));
+const endpoint = (snapshot: CatalogSnapshot, id: string) => snapshot.relationEndpoints.find((row) => row.id === id);
+const revertReceiptSchema = z.object({ data: z.object({ entity: z.unknown() }) });
+export const guardTaskRelationReplay = async (ctx: Ctx, tenantId: string, deps: Pick<CatalogDeps, 'catalog'>, replay: AppliedWrite): Promise<Result<AppliedWrite, AppError>> => {
+  const receipt = revertReceiptSchema.safeParse(JSON.parse(replay.response.body));
+  const edge = receipt.success ? taskRelationFromWire(receipt.data.data.entity) : null;
+  if (!edge) return missingEdge();
+  const snapshot = await deps.catalog.snapshot(tenantId, { relationWrite: { keys: [{ id: edge.fromTaskId }, { id: edge.toTaskId }], relationId: edge.id, includeTrashed: true } });
+  const from = endpoint(snapshot, edge.fromTaskId);
+  const to = endpoint(snapshot, edge.toTaskId);
+  if (!from || !to || !allowsProject(ctx.identity.projectAccess, from.projectId) || !allowsProject(ctx.identity.projectAccess, to.projectId)) return missingEdge();
+  if (!mayWithToken(ctx, 'task:read')) return err(appError('conflict', 'This request was already applied; the token cannot read the stored relation', { reason: 'already_applied' }));
+  return ok(replay);
+};
