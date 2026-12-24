@@ -258,23 +258,16 @@ package struct WorkspaceContents: Sendable {
         confirmedTasks = confirmed
         let visible = Set(confirmed.map(\.id))
         let confirmedComments = try snapshot.comments.map { try WorkspaceComment($0) }
-        comments = confirmedComments + Self.unsentComments(in: snapshot.outbox, confirmed: confirmedComments)
+        comments = confirmedComments + Self.unconfirmedComments(in: snapshot.outbox, confirmed: confirmedComments)
             .filter { visible.contains($0.taskID) }
         tasks = try Self.applyingPendingWrites(snapshot.outbox, to: confirmed, statuses: statuses)
     }
 
-    private static func unsentComments(in outbox: [OutboxRecord], confirmed: [WorkspaceComment]) -> [WorkspaceComment] {
-        var unmatched = confirmed
+    private static func unconfirmedComments(in outbox: [OutboxRecord], confirmed: [WorkspaceComment]) -> [WorkspaceComment] {
+        let confirmedIDs = Set(confirmed.map(\.id))
         return outbox.compactMap { row in
-            guard let comment = WorkspaceComment(row) else { return nil }
-            if let window = OutboxReplayer.deliveryWindow(of: row), let match = unmatched.firstIndex(where: { candidate in
-                candidate.taskID == comment.taskID && candidate.body == comment.body &&
-                    candidate.createdAt.map(window.contains) == true
-            }) {
-                unmatched.remove(at: match)
-                return nil
-            }
-            return row.state == .acknowledged ? nil : comment
+            if let sentID = row.acknowledgedCommentID, confirmedIDs.contains(sentID) { return nil }
+            return WorkspaceComment(row)
         }
     }
 
@@ -305,6 +298,13 @@ package struct WorkspaceContents: Sendable {
             }
         }
         return confirmed.compactMap { optimistic[$0.id] }
+    }
+}
+
+private extension OutboxRecord {
+    var acknowledgedCommentID: String? {
+        guard state == .acknowledged, let ackResult else { return nil }
+        return try? WireJSON.decode(SyncReceipt.self, from: ackResult).commentID
     }
 }
 

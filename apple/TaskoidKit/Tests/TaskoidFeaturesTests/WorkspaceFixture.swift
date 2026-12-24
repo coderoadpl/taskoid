@@ -25,7 +25,7 @@ struct WorkspaceFixture {
     }
 
     static func snapshot(title: String = "Triage inbox", version: Int = 4, descriptions: [String: String] = [:],
-                         sentComments: [String] = []) throws -> SyncSnapshot {
+                         sentComments: [String] = [], sentAt: String = "2026-01-02T00:00:01Z") throws -> SyncSnapshot {
         let timestamp = "2026-01-01T10:00:00Z"
         func project(_ id: String, _ key: String, _ title: String, inbox: Bool = false, sensitive: Bool = false) -> String {
             """
@@ -61,7 +61,7 @@ struct WorkspaceFixture {
         ]
         let sent = sentComments.enumerated().map { index, body in
             """
-            ,{"id":"sent-\(index)","taskId":"a","kind":"note","body":"\(body)","authorActorId":"actor","createdAt":"2026-01-02T00:00:01Z","version":1}
+            ,{"id":"sent-\(index)","taskId":"a","kind":"note","body":"\(body)","authorActorId":"actor","createdAt":"\(sentAt)","version":1}
             """
         }
         return try WireJSON.decode(SyncSnapshot.self, from: Data("""
@@ -101,6 +101,7 @@ actor WorkspaceStub: WorkspaceReadTransport {
     private(set) var snapshots = 0
     private(set) var overviews = 0
     private(set) var attempts: [Attempt] = []
+    private var acceptedComments = 0
     private(set) var quickRequests: [QuickRequest] = []
     private(set) var logTaskIDs: [String] = []
     private var taskLogPages: [String: PortfolioPage<EpicWorkLog>] = [:]
@@ -157,7 +158,9 @@ actor WorkspaceStub: WorkspaceReadTransport {
     func send(_ command: SyncCommand, idempotencyKey: String) throws -> SyncReceipt {
         attempts.append(.init(key: idempotencyKey, command: command))
         if let reject { throw reject }
-        return .init(idempotentReplayed: false)
+        guard case .addComment = command else { return .init(idempotentReplayed: false) }
+        defer { acceptedComments += 1 }
+        return .init(idempotentReplayed: false, commentID: "sent-\(acceptedComments)")
     }
 
     func workLog(id: String) -> EpicWorkLog {

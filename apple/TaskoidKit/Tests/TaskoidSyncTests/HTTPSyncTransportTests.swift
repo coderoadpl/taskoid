@@ -29,6 +29,17 @@ import Testing
         }
     }
 
+    @Test func sentCommentReceiptCarriesTheServerCommentID() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [CreatedCommentProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let transport = try HTTPSyncTransport(scope: SyncFixture.identity, workspaceSlug: "acme", sessionID: UUID(),
+                                              host: "test", session: session)
+        let receipt = try await transport.send(.addComment(id: "task", body: .init(body: "Done")), idempotencyKey: UUID().uuidString)
+        #expect(receipt == SyncReceipt(idempotentReplayed: true, etag: "\"1\"", commentID: CreatedCommentProtocol.commentID))
+    }
+
     @Test func rejectsAnIdentityDerivedReceiptBinding() {
         let identity = SyncFixture.identity
         #expect(throws: SyncError.invalidReceiptBinding) {
@@ -78,6 +89,35 @@ private final class UnresolvedQuickAddProtocol: URLProtocol, @unchecked Sendable
                 "status":400,"detail":"Quick add has unresolved tokens","instance":"/api/v1/tasks/quick",
                 "requestId":"test","retryable":false,"details":{"reason":"quick_add_unresolved",
                 "blockers":[{"code":"unknown_name","start":5,"end":13,"text":"#Unknown"}]}}
+                """.utf8)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: body)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
+}
+
+private final class CreatedCommentProtocol: URLProtocol, @unchecked Sendable {
+    static let commentID = "cmt_01kd0000000000000000000000"
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        do {
+            let url = try #require(request.url)
+            try #require(url.path() == "/api/v1/tasks/task/comments" && request.httpMethod == "POST")
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
+                "Content-Type": "application/json", "ETag": "\"1\"", "Idempotent-Replayed": "true",
+            ]))
+            let body = Data("""
+                {"ok":true,"data":{"comment":{"id":"\(Self.commentID)","taskId":"tsk_01kd0000000000000000000000","kind":"note",
+                "body":"Done","authorActorId":"act_01kd0000000000000000000000","createdAt":"2026-01-02T00:00:01Z",
+                "editedAt":null,"deletedAt":null,"version":1}}}
                 """.utf8)
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: body)

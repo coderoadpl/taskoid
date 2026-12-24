@@ -48,6 +48,10 @@ struct PendingCommentTests {
         try await comment("Written on a train", in: fixture)
         await fixture.transport.onNextOverview { throw SyncError.network }
         await #expect(throws: SyncError.network) { try await fixture.repository.synchronize(poll: false) }
+        #expect(try await fixture.store.outbox.entries().map(\.state) == [.acknowledged])
+        let sent = try await fixture.repository.local().comments
+        #expect(sent.map(\.body) == ["Existing note", "Written on a train"])
+        #expect(sent.map(\.delivery) == [.confirmed, .pending])
 
         await fixture.transport.setSnapshot(try WorkspaceFixture.snapshot(sentComments: ["Written on a train"]))
         try await fixture.repository.engine.refreshForDeepLink()
@@ -57,19 +61,48 @@ struct PendingCommentTests {
         #expect(comments.map(\.delivery) == [.confirmed, .confirmed])
     }
 
-    @Test func expiredCommentAlreadyOnTheServerIsNotListedAsUnsent() async throws {
+    @Test func unsentCommentStaysListedNextToAnIdenticalEarlierServerComment() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        await fixture.transport.setSnapshot(try WorkspaceFixture.snapshot(sentComments: ["Done"], sentAt: "2026-01-01T23:59:30Z"))
+        try await fixture.repository.synchronize(poll: false)
+        try await comment("Done", in: fixture)
+        try await loseResponse(in: fixture)
+
+        let comments = try await fixture.repository.local().comments
+        #expect(comments.map(\.body) == ["Existing note", "Done", "Done"])
+        #expect(comments.map(\.delivery) == [.confirmed, .confirmed, .pending])
+    }
+
+    @Test func commentWithALostResponseIsListedOnceAfterItsReplay() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }
         try await fixture.repository.synchronize(poll: false)
         try await comment("Written on a train", in: fixture)
         try await loseResponse(in: fixture)
+        await fixture.transport.setWriteError(nil)
         await fixture.transport.setSnapshot(try WorkspaceFixture.snapshot(sentComments: ["Written on a train"]))
+        await fixture.transport.onNextOverview { throw SyncError.network }
+        await #expect(throws: SyncError.network) { try await fixture.repository.synchronize(poll: false) }
+
+        try await fixture.repository.engine.refreshForDeepLink()
+        #expect(try await fixture.store.outbox.entries().map(\.state) == [.acknowledged])
+        #expect(try await fixture.repository.local().comments.map(\.id) == ["note", "sent-0"])
+    }
+
+    @Test func expiredCommentStaysListedNextToAnIdenticalLaterServerComment() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        try await fixture.repository.synchronize(poll: false)
+        try await comment("Done", in: fixture)
+        try await loseResponse(in: fixture)
+        await fixture.transport.setSnapshot(try WorkspaceFixture.snapshot(sentComments: ["Done"]))
         try await synchronizeAfterReplayWindow(fixture)
 
         let contents = try await fixture.repository.local()
         #expect(contents.pending.map(\.state) == [.blocked])
-        #expect(contents.comments.map(\.id) == ["note", "sent-0"])
-        #expect(contents.comments.map(\.delivery) == [.confirmed, .confirmed])
+        #expect(contents.comments.map(\.body) == ["Existing note", "Done", "Done"])
+        #expect(contents.comments.map(\.delivery) == [.confirmed, .confirmed, .notSent])
     }
 
     @Test func expiredCommentMissingFromTheServerStaysNotSent() async throws {

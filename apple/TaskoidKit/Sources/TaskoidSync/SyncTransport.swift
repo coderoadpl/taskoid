@@ -25,14 +25,16 @@ package struct VerifiedScope: Sendable {
 package struct SyncReceipt: Codable, Equatable, Sendable {
     package let idempotentReplayed: Bool
     package let etag: String?
+    package let commentID: String?
 
-    package init(idempotentReplayed: Bool, etag: String? = nil) {
+    package init(idempotentReplayed: Bool, etag: String? = nil, commentID: String? = nil) {
         self.idempotentReplayed = idempotentReplayed
         self.etag = etag
+        self.commentID = commentID
     }
 
-    init(_ metadata: TaskoidResponseMetadata) {
-        self.init(idempotentReplayed: metadata.idempotentReplayed, etag: metadata.etag)
+    init(_ metadata: TaskoidResponseMetadata, commentID: String? = nil) {
+        self.init(idempotentReplayed: metadata.idempotentReplayed, etag: metadata.etag, commentID: commentID)
     }
 }
 
@@ -203,7 +205,9 @@ package struct HTTPSyncTransport: SyncTransport {
             case .reopenTask(let id, let ifMatch, let body):
                 metadata = try await client.taskReopen(id: id, body: body, write: write, ifMatch: ifMatch).metadata
             case .addComment(let id, let body):
-                metadata = try await client.commentCreate(id: id, body: body, write: write).metadata
+                let response = try await client.commentCreate(id: id, body: body, write: write)
+                guard let comment = response.data.value1?.comment else { throw SyncError.invalidResponse }
+                return SyncReceipt(response.metadata, commentID: comment.id)
             }
             return SyncReceipt(metadata)
         }
