@@ -340,10 +340,14 @@ convergent, sends the passwords to `psql` on stdin and prints none of them.
 
 ## 9. Image supply chain and promotion
 
-1. `release-image.yml` builds the image for the tip of `main` once its `check`,
-   `smoke`, `e2e` and `docker-smoke` are green, pushes it to
-   `ghcr.io/coderoadpl/taskoid` and publishes the **digest** with a provenance
-   attestation. The commit SHA is baked into the image. To check a digest:
+1. `release-image.yml` runs when `ci` or `selfhost` completes on `main`. It
+   builds the image only if the tested commit was still the tip of `main` when
+   the run was triggered and its `check`, `smoke`, `e2e` and `docker-smoke` are
+   green; a merge that lands after the trigger does not stop the run. It pushes
+   the image to `ghcr.io/coderoadpl/taskoid` and publishes the **digest** with a
+   provenance attestation. The commit SHA is baked into the image. A commit that
+   already has an image is never rebuilt: the run verifies its attestation and
+   reports the same digest, or fails. To check a digest:
 
    ```bash
    gh attestation verify oci://ghcr.io/coderoadpl/taskoid@sha256:<digest> --repo coderoadpl/taskoid --signer-workflow coderoadpl/taskoid/.github/workflows/release-image.yml --source-digest <commit>
@@ -541,8 +545,8 @@ must not be promoted:
   rate limit counts every request as coming from Traefik until it does;
 - `TASKOID_TAILSCALE_ALLOW_KUBERNETES_LOOPBACK`;
 - the release-image workflow in `.github/workflows/`: it is staged as
-  [`release-image.yml`](../../.github/workflows-staged/release-image.yml) and
-  runs only after the owner moves it into place;
+  `.github/workflows-staged/release-image.yml` and runs only after the owner
+  moves it into place;
 - an attest-only mode of `pnpm run smoke:remote` for an instance without
   password login;
 - the mock issuer for the `test-1` overlay.
