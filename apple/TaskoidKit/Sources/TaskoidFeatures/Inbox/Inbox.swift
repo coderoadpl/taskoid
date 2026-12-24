@@ -1,9 +1,15 @@
 import TaskoidSync
 
 struct TaskGroup: Identifiable {
+    let id: String
     let title: String
     let tasks: [WorkspaceTask]
-    var id: String { title }
+
+    init(id: String? = nil, title: String, tasks: [WorkspaceTask]) {
+        self.id = id ?? title
+        self.title = title
+        self.tasks = tasks
+    }
 }
 
 struct Inbox {

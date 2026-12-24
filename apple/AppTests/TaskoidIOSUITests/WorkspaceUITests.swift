@@ -83,6 +83,52 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertEqual(app.textFields["task-title"].value as? String, "Server-side triage")
     }
 
+    func testSearchOpensATaskWithItsDescriptionAndKeepsAnOfflineComment() {
+        let app = launch(offline: true)
+        tab("Inbox", in: app).tap()
+        XCTAssertTrue(app.buttons["task-inbox-task"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.navigationBars.buttons.matching(NSPredicate(format: "label IN %@", ["Quick add", "Quick Capture"])).count, 1)
+        app.buttons["search-button"].tap()
+        let field = app.textFields["search-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("supplier")
+        let match = app.buttons["search-task-inbox-task"]
+        XCTAssertTrue(match.waitForExistence(timeout: 5))
+        keepScreenshot("search-results", of: app)
+        match.tap()
+        let description = app.descendants(matching: .any)["task-description"].firstMatch
+        XCTAssertTrue(description.waitForExistence(timeout: 5))
+        XCTAssertEqual(description.value as? String, "Call the supplier")
+        keepScreenshot("task-description", of: app)
+        let comment = app.descendants(matching: .any)["task-comment"].firstMatch
+        reveal(comment, in: app)
+        comment.tap()
+        comment.typeText("Left a voicemail")
+        let post = app.buttons["Post comment"]
+        XCTAssertTrue(post.isHittable)
+        post.tap()
+        XCTAssertTrue(app.staticTexts["Left a voicemail"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Pending sync"].waitForExistence(timeout: 5))
+        keepScreenshot("pending-comment", of: app)
+        app.buttons["Done"].tap()
+        XCTAssertEqual(app.buttons["unsynced-button"].value as? String, "1")
+    }
+
+    func testSearchOpensAProject() {
+        let app = launch(offline: true)
+        app.buttons["search-button"].tap()
+        let field = app.textFields["search-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("planning")
+        let match = app.buttons["search-project-release"]
+        XCTAssertTrue(match.waitForExistence(timeout: 5))
+        match.tap()
+        XCTAssertTrue(app.buttons["task-today-task"].waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    }
+
     func testQuickCaptureSavesRawTextOnlyAfterTappingSave() {
         let app = launch(offline: true)
         let capture = app.buttons["quick-capture-button"]
@@ -115,6 +161,13 @@ final class WorkspaceUITests: XCTestCase {
         app.buttons["Cancel"].tap()
         XCTAssertTrue(title.waitForNonExistence(timeout: 5))
         XCTAssertFalse(app.buttons["unsynced-button"].exists)
+    }
+
+    private func keepScreenshot(_ name: String, of app: XCUIApplication) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     private func tab(_ title: String, in app: XCUIApplication) -> XCUIElement {
@@ -174,9 +227,9 @@ final class WorkspaceUITests: XCTestCase {
             """
         }
         func task(_ id: String, _ ref: String, _ title: String, _ project: String, _ status: String, _ category: String,
-                  _ rank: String, due: String = "null") -> String {
+                  _ rank: String, description: String = "", due: String = "null") -> String {
             """
-            {"id":"\(id)","ref":"\(ref)","title":"\(title)","description":"","projectId":"\(project)","statusId":"\(status)","rank":"\(rank)",
+            {"id":"\(id)","ref":"\(ref)","title":"\(title)","description":"\(description)","projectId":"\(project)","statusId":"\(status)","rank":"\(rank)",
              "statusCategory":"\(category)","priority":2,"blocked":false,"labelIds":[],"externalRefs":[],
              "createdAt":"\(timestamp)","updatedAt":"\(timestamp)","createdBy":"owner","createdByActorId":"actor","tenantId":"acme",
              "updatedByActorId":"actor","workspaceId":"test-workspace","due":\(due),"version":\(version)}
@@ -187,7 +240,7 @@ final class WorkspaceUITests: XCTestCase {
                         status("todo", "release", "To do", "unstarted", "a"),
                         status("doing", "release", "Doing", "started", "b"),
                         status("done", "release", "Done", "completed", "c")]
-        let tasks = [task("inbox-task", "INB-1", inboxTitle, "inbox", "inbox-todo", "unstarted", "a"),
+        let tasks = [task("inbox-task", "INB-1", inboxTitle, "inbox", "inbox-todo", "unstarted", "a", description: "Call the supplier"),
                      task("today-task", "REL-1", "Prepare release", "release", "todo", "unstarted", "a",
                           due: #"{"kind":"date","date":"2026-01-02"}"#),
                      task("next-task", "REL-2", "Review handoff", "release", "doing", "started", "b",

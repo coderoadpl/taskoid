@@ -140,7 +140,8 @@ struct IOSRootView: View {
             }
             .presentationDragIndicator(.visible)
         case .workspace(let model):
-            WorkspaceSheetContent(model: model, retainContentDuringDismissal: true).id(ObjectIdentifier(model))
+            WorkspaceSheetContent(model: model, retainContentDuringDismissal: true, openProject: navigation.showProject)
+                .id(ObjectIdentifier(model))
         case .inspector(let model):
             EpicInspectorView(model: model)
                 .presentationDragIndicator(.visible)

@@ -37,6 +37,14 @@ struct TimelineDay: Equatable, Comparable, Sendable {
 
     var iso: String { Self.iso.format(date) }
 
+    func heading(locale: Locale = .autoupdatingCurrent) -> String {
+        date.formatted(Date.FormatStyle(locale: locale, timeZone: .gmt).weekday(.wide).month(.wide).day())
+    }
+
+    func abbreviated(locale: Locale = .autoupdatingCurrent) -> String {
+        date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale, timeZone: .gmt))
+    }
+
     func adding(_ component: Calendar.Component = .day, _ count: Int) -> Self {
         Self(Self.calendar.date(byAdding: component, value: count, to: date) ?? date)
     }

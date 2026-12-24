@@ -52,6 +52,12 @@ struct IOSWorkspaceToolbar: ToolbarContent {
     let model: MacTasksModel?
 
     var body: some ToolbarContent {
+        if let model, model.canSearch {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { model.dispatch(.search) } label: { Label("Search", systemImage: "magnifyingglass") }
+                    .accessibilityIdentifier("search-button")
+            }
+        }
         if navigation.canCapture {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { navigation.quickCapturePresented = true } label: {

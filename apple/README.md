@@ -46,9 +46,16 @@ Swipe a task right to complete or reopen it, or left to schedule it. In
 tab uses a split view at regular widths. Drop a card in another status column or
 use the card's **Move to** menu.
 
-Tap a task to edit its title, status, priority, or due date, add a comment, or
-view its WorkLogs in chronological order. WorkLogs need a live connection.
-Edits queue locally and replay when connected. The **Unsynced** toolbar badge
+Tap **Search** in the toolbar to find tasks and projects saved on this device,
+offline too. Tasks match on title, task ID, and description, projects on name.
+Search ignores case and Polish diacritics.
+
+Tap a task to edit its title, description, status, priority, or due date, add a
+comment, or view its WorkLogs in chronological order. WorkLogs need a live
+connection. Descriptions of tasks in sensitive projects stay hidden and cannot
+be edited in the app. Edits queue locally and replay when connected. A comment
+that has not reached the server yet is marked **Pending sync**; a rejected one
+says **Not sent, see Unsynced**. The **Unsynced** toolbar badge
 counts pending and blocked writes and captures that need review. If the server
 rejects a stale edit, compare the current server version with your draft before
 saving again.
@@ -152,8 +159,9 @@ card in another status, or select it and use **Move selected task**.
 
 Use `q` for Quick Add, `g p` / `g o` / `g i` / `g t` / `g u` to navigate,
 `j` / `k` to select a task, `x` to complete or reopen, `e` to edit, and `⌘K` for
-commands. Single-key shortcuts leave text entry alone. Task details show
-comments and a live, oldest-first WorkLog timeline.
+commands and saved tasks. Single-key shortcuts leave text entry alone. Task
+details show the editable description, comments, including those still waiting
+to sync, and a live, oldest-first WorkLog timeline.
 
 Edits, status moves, completion and comments are queued locally. **Unsynced**
 shows pending writes, retries, definitive rejections and Quick Adds that need
@@ -613,4 +621,5 @@ these commands without signing or uploading, run `apple/scripts/archive.sh --dry
 |---|---|---|---|---|---|
 | MacBook Pro (2026-12-07) | 26.6 (17F113) | 6.3.3 | macOS 26.5, iOS 26.5, iOS Simulator 26.5 | iOS 18.3.1 (22D8075), iOS 26.5 (23F77) | spm, mac, ios |
 | mac-pro-m1 (2026-12-07) | 27.2 (27B52) | 6.4.2 | macOS 27.2, iOS 27.2, iOS Simulator 27.2 | iOS 26.4 (23E244), iOS 27.0 (24A434), iOS 27.2 (24B8117) | probe only; gates not run there yet |
+| mac-mini-m6 (2026-12-24) | 27.2 (27B52) | 6.4.2 | macOS 27.2, iOS 27.2, iOS Simulator 27.2 | iOS 27.2 (24B8117) | spm, mac, ios |
 | GitHub `macos-26` (arm64), runner image README | 26.6 (default) | as shipped with Xcode 26.6 | iOS Simulator 26.5 | as listed by the image | spm, mac; ios on `workflow_dispatch` |

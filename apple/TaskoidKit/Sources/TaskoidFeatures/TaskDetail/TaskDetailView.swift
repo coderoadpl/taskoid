@@ -6,6 +6,7 @@ struct TaskDetailView: View {
     let review: WorkspacePending?
     @State private var baseline: WorkspaceTask
     @State private var title: String
+    @State private var description: String
     @State private var statusID: String?
     @State private var priority: Int
     @State private var due: TaskDueDraft
@@ -19,6 +20,7 @@ struct TaskDetailView: View {
         var draft = task
         review?.proposedEdit?.apply(to: &draft, statuses: model.statuses(for: task.projectID))
         _title = State(initialValue: draft.title)
+        _description = State(initialValue: draft.description)
         _statusID = State(initialValue: draft.statusID)
         _priority = State(initialValue: draft.priority)
         _due = State(initialValue: TaskDueDraft(draft.due, workspaceZone: model.timezone))
@@ -75,6 +77,12 @@ struct TaskDetailView: View {
             TextField("Title", text: $title)
                 .focused($editingTitle)
                 .accessibilityIdentifier("task-title")
+            if baseline.isDescriptionHidden {
+                LabeledContent("Description", value: Self.hiddenDescription)
+            } else {
+                WorkspaceMultilineField(title: "Description", text: $description)
+                    .accessibilityIdentifier("task-description")
+            }
             Picker("Status", selection: $statusID) {
                 let statuses = model.statuses(for: baseline.projectID)
                 if statuses.allSatisfy({ $0.id != statusID }) {
@@ -95,16 +103,28 @@ struct TaskDetailView: View {
             ForEach((model.contents?.comments ?? []).filter { $0.taskID == baseline.id }) { row in
                 VStack(alignment: .leading) {
                     Text(row.body)
-                    if let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(row.createdAt) {
-                        Text(date, format: .dateTime).font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        if let date = row.createdAt { Text(date, format: .dateTime) }
+                        switch row.delivery {
+                        case .confirmed: EmptyView()
+                        case .pending: Label("Pending sync", systemImage: "clock")
+                        case .notSent: Label("Not sent, see Unsynced", systemImage: "exclamationmark.triangle")
+                        }
                     }
+                    .font(.caption).foregroundStyle(.secondary)
                 }
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             }
-            TextField("Add a comment", text: $comment, axis: .vertical)
-                .lineLimit(2...5)
-                .accessibilityIdentifier("task-comment")
-            Button("Post comment") { postComment() }
-                .disabled(comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.writing)
+            HStack(alignment: .top, spacing: 12) {
+                TextField("Add a comment", text: $comment, axis: .vertical)
+                    .lineLimit(2...5)
+                    .accessibilityIdentifier("task-comment")
+                Button { postComment() } label: { Label("Post comment", systemImage: "arrow.up.circle.fill") }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .imageScale(.large)
+                    .disabled(comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.writing)
+            }
         }
     }
 
@@ -114,6 +134,7 @@ struct TaskDetailView: View {
                     "Compare the server version with your edit. Only the fields you change will be submitted.")
                 .foregroundStyle(.secondary)
             LabeledContent("Title", value: current.title)
+            LabeledContent("Description", value: descriptionSummary(current))
             LabeledContent("Status", value: current.statusID.flatMap { model.statusByID[$0]?.name } ?? current.category.capitalized)
             LabeledContent("Priority", value: "P\(current.priority)")
             LabeledContent("Due", value: current.due?.display ?? "None")
@@ -123,12 +144,21 @@ struct TaskDetailView: View {
         }
     }
 
+    private static let hiddenDescription = "Hidden because this project is sensitive"
+
+    private func descriptionSummary(_ task: WorkspaceTask) -> String {
+        if task.isDescriptionHidden { return Self.hiddenDescription }
+        return task.description.isEmpty ? "None" : task.description
+    }
+
     private var hasChanges: Bool {
-        title != baseline.title || statusID != baseline.statusID || priority != baseline.priority || due.due != baseline.due
+        title != baseline.title || description != baseline.description || statusID != baseline.statusID ||
+        priority != baseline.priority || due.due != baseline.due
     }
 
     private var validFields: Bool {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && title.utf16.count <= 500 &&
+        WorkspaceTaskEdit.isValidDescription(description) &&
         (statusID == baseline.statusID || model.statuses(for: baseline.projectID).contains { $0.id == statusID })
     }
 
@@ -139,6 +169,7 @@ struct TaskDetailView: View {
     private func save() {
         guard let current, !waitingForServer else { return }
         let edit = WorkspaceTaskEdit(title: title == baseline.title ? nil : title,
+                                     description: description == baseline.description ? nil : description,
                                      statusID: statusID == baseline.statusID ? nil : statusID,
                                      priority: priority == baseline.priority ? nil : priority,
                                      due: due.due == baseline.due ? .unchanged : .change(due.due))

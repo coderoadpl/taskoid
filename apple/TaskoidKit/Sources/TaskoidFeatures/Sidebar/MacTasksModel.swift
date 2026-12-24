@@ -7,11 +7,12 @@ import TaskoidSystem
 @Observable
 public final class MacTasksModel {
     enum Sheet: Identifiable {
-        case palette, quickAdd(WorkspacePending?), task(String, WorkspacePending?), schedule(String), workLog(String), unsynced
+        case palette, search, quickAdd(WorkspacePending?), task(String, WorkspacePending?), schedule(String), workLog(String), unsynced
 
         var id: String {
             switch self {
             case .palette: "palette"
+            case .search: "search"
             case .quickAdd(let review): "quick-add-\(review?.id ?? "new")"
             case .task(let id, let review): "task-\(id)-\(review?.id ?? "detail")"
             case .schedule(let id): "schedule-\(id)"
@@ -26,6 +27,7 @@ public final class MacTasksModel {
     }
     public var showsSheet: Bool { sheet != nil }
     public var unsyncedCount: Int { pendings.count }
+    public var canSearch: Bool { contents?.hasSnapshot == true && contents?.accessRevoked == false }
 
     public func dismissSheet() { sheet = nil }
     public var title: String {
@@ -56,7 +58,7 @@ public final class MacTasksModel {
         let today: TimelineDay
     }
 
-    @ObservationIgnored private var contentsRevision = 0
+    @ObservationIgnored private(set) var contentsRevision = 0
     @ObservationIgnored private var groupsCache: (key: DerivedKey, groups: [TaskGroup])?
     @ObservationIgnored private var selectedCache: (key: DerivedKey, id: String, task: WorkspaceTask?)?
     @ObservationIgnored private var statusCache: (revision: Int, index: [String: WorkspaceStatus])?
@@ -135,6 +137,11 @@ public final class MacTasksModel {
     }
 
     func task(_ id: String) -> WorkspaceTask? { contents?.tasks.first { $0.id == id } }
+    func searchTasks(_ query: String) async -> [WorkspaceTask] {
+        guard canSearch, let contents else { return [] }
+        return await TaskSearch.tasks(matching: query, in: contents)
+    }
+
     func serverTask(_ id: String) -> WorkspaceTask? { contents?.confirmedTasks.first { $0.id == id } }
     func statuses(for projectID: String) -> [WorkspaceStatus] {
         (contents?.statuses ?? []).filter { $0.projectID == projectID && !$0.isArchived }
@@ -148,6 +155,9 @@ public final class MacTasksModel {
             guard contents?.accessRevoked != true else { return false }
             sheet = .quickAdd(nil)
         case .palette: sheet = .palette
+        case .search:
+            guard canSearch else { return false }
+            sheet = .search
         case .unsynced: sheet = .unsynced
         case .previous, .next:
             let rows = taskGroups.flatMap(\.tasks)
@@ -161,6 +171,9 @@ public final class MacTasksModel {
         case .edit:
             guard let task = selectedTask else { return false }
             inspect(task.id)
+        case .task(let id):
+            guard canSearch, serverTask(id) != nil else { return false }
+            inspect(id)
         }
         return true
     }
@@ -400,6 +413,7 @@ public final class MacTasksModel {
                 overview = nil
                 if case .task = sheet { sheet = nil }
                 if case .quickAdd = sheet { sheet = nil }
+                if case .search = sheet { sheet = nil }
                 if case .workLog = sheet { sheet = nil }
                 if case .schedule = sheet { sheet = nil }
                 if !previouslyRevoked { onRevoked() }

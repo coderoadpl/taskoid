@@ -24,7 +24,7 @@ struct WorkspaceFixture {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    static func snapshot(title: String = "Triage inbox", version: Int = 4) throws -> SyncSnapshot {
+    static func snapshot(title: String = "Triage inbox", version: Int = 4, descriptions: [String: String] = [:]) throws -> SyncSnapshot {
         let timestamp = "2026-01-01T10:00:00Z"
         func project(_ id: String, _ key: String, _ title: String, inbox: Bool = false, sensitive: Bool = false) -> String {
             """
@@ -40,7 +40,7 @@ struct WorkspaceFixture {
         func task(_ id: String, _ name: String, project: String, status: String, category: String = "unstarted",
                   due: String = "null", blocked: Bool = false, version: Int = 1) -> String {
             """
-            {"id":"\(id)","title":"\(name)","description":"","projectId":"\(project)","statusId":"\(status)","rank":"\(id)",
+            {"id":"\(id)","title":"\(name)","description":"\(descriptions[id] ?? "")","projectId":"\(project)","statusId":"\(status)","rank":"\(id)",
              "statusCategory":"\(category)","ref":"T-\(id)","priority":2,"blocked":\(blocked),"labelIds":[],"externalRefs":[],
              "createdAt":"\(timestamp)","updatedAt":"\(timestamp)","createdBy":"owner","createdByActorId":"actor","tenantId":"acme",
              "updatedByActorId":"actor","workspaceId":"workspace","due":\(due),"version":\(version)}

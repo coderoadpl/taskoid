@@ -249,7 +249,6 @@ package struct WorkspaceContents: Sendable {
     init(_ snapshot: WorkspaceProjection) throws {
         projects = snapshot.projects
         statuses = try snapshot.statuses.map(WorkspaceStatus.init)
-        comments = try snapshot.comments.map(WorkspaceComment.init)
         pending = snapshot.outbox.filter { $0.state != .acknowledged }.map(WorkspacePending.init)
         accessEpoch = snapshot.accessEpoch
         accessRevoked = snapshot.accessRevoked
@@ -257,6 +256,9 @@ package struct WorkspaceContents: Sendable {
         let projects = Set(snapshot.projects.map(\.id))
         let confirmed = try snapshot.tasks.filter { projects.contains($0.projectId) }.map(WorkspaceTask.init)
         confirmedTasks = confirmed
+        let visible = Set(confirmed.map(\.id))
+        comments = try snapshot.comments.map { try WorkspaceComment($0) } +
+            snapshot.outbox.compactMap { WorkspaceComment($0) }.filter { visible.contains($0.taskID) }
         tasks = try Self.applyingPendingWrites(snapshot.outbox, to: confirmed, statuses: statuses)
     }
 
