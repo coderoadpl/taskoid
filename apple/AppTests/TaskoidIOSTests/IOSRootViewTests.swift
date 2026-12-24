@@ -40,6 +40,27 @@ struct IOSRootViewTests {
         #expect(share.object(forInfoDictionaryKey: "TaskoidAppGroup") as? String == Bundle.main.object(forInfoDictionaryKey: "TaskoidAppGroup") as? String)
     }
 
+    @Test func everyBundleShipsItsPrivacyManifest() throws {
+        let plugins = try #require(Bundle.main.builtInPlugInsURL)
+        let expected = [Bundle.main.bundleURL: ["CA92.1", "1C8F.1"]].merging(
+            ["TaskoidIOSWidgets", "TaskoidShare"].map { (plugins.appending(path: "\($0).appex"), ["1C8F.1"]) }, uniquingKeysWith: { first, _ in first })
+        for (url, reasons) in expected {
+            let bundle = try #require(Bundle(url: url))
+            let manifest = try #require(bundle.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"), "\(url.lastPathComponent)")
+            let contents = try #require(PropertyListSerialization.propertyList(from: Data(contentsOf: manifest), format: nil) as? [String: Any])
+            #expect(contents["NSPrivacyTracking"] as? Bool == false)
+            let accessed = try #require(contents["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
+            #expect(accessed.map { $0["NSPrivacyAccessedAPIType"] as? String } == ["NSPrivacyAccessedAPICategoryUserDefaults"])
+            #expect(accessed.first?["NSPrivacyAccessedAPITypeReasons"] as? [String] == reasons)
+        }
+    }
+
+    @Test func appDeclaresItsIcon() throws {
+        let icons = try #require(Bundle.main.object(forInfoDictionaryKey: "CFBundleIcons") as? [String: Any])
+        let primary = try #require(icons["CFBundlePrimaryIcon"] as? [String: Any])
+        #expect(primary["CFBundleIconName"] as? String == "AppIcon")
+    }
+
     @Test func hostedAndFixtureLaunchesDisableTheNotificationDelegate() {
         #expect(!IOSNotificationDelegate.isHostedTest(environment: [:]))
         #expect(IOSNotificationDelegate.isHostedTest(environment: ["TASKOID_IOS_TEST_HOST": "1"]))

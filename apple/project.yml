@@ -40,6 +40,7 @@ targets:
         PRODUCT_NAME: Taskoid
         PRODUCT_MODULE_NAME: Taskoid
         PRODUCT_BUNDLE_IDENTIFIER: $(TASKOID_BUNDLE_ID)
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_ENTITLEMENTS: $(TASKOID_MAC_ENTITLEMENTS)
         INFOPLIST_KEY_CFBundleDisplayName: Taskoid
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
@@ -127,6 +128,7 @@ targets:
         PRODUCT_NAME: Taskoid
         PRODUCT_MODULE_NAME: Taskoid
         PRODUCT_BUNDLE_IDENTIFIER: $(TASKOID_BUNDLE_ID)
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_ENTITLEMENTS: $(TASKOID_IOS_ENTITLEMENTS)
         INFOPLIST_KEY_CFBundleDisplayName: Taskoid
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
