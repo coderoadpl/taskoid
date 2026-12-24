@@ -340,9 +340,18 @@ convergent, sends the passwords to `psql` on stdin and prints none of them.
 
 ## 9. Image supply chain and promotion
 
-1. CI builds the image for a commit on `main` whose `check`, `smoke`, `e2e` and
-   `docker-smoke` are green, pushes it to `ghcr.io/coderoadpl/taskoid` and
-   publishes the **digest** with a provenance attestation.
+1. `release-image.yml` runs when `ci` or `selfhost` completes on `main`. It
+   builds the image only if the tested commit was still the tip of `main` when
+   the run was triggered and its `check`, `smoke`, `e2e` and `docker-smoke` are
+   green; a merge that lands after the trigger does not stop the run. It pushes
+   the image to `ghcr.io/coderoadpl/taskoid` and publishes the **digest** with a
+   provenance attestation. The commit SHA is baked into the image. A commit that
+   already has an image is never rebuilt: the run verifies its attestation and
+   reports the same digest, or fails. To check a digest:
+
+   ```bash
+   gh attestation verify oci://ghcr.io/coderoadpl/taskoid@sha256:<digest> --repo coderoadpl/taskoid --signer-workflow coderoadpl/taskoid/.github/workflows/release-image.yml --source-digest <commit>
+   ```
 2. The agent posts a release candidate: commit SHA, image digest, links to the
    green checks, and the migration list since the last promotion.
 3. The owner runs `promote.sh` inside a clone of the production repository:
@@ -535,10 +544,10 @@ must not be promoted:
   proxy address fixed in code, so the ConfigMap value is inert and the sign-in
   rate limit counts every request as coming from Traefik until it does;
 - `TASKOID_TAILSCALE_ALLOW_KUBERNETES_LOOPBACK`;
-- the migration advisory lock, a baked commit SHA in `/api/health` and a
-  graceful drain on `SIGTERM`;
-- the release-image workflow that publishes the digest and its attestation, and
-  an attest-only mode of `pnpm run smoke:remote` for an instance without
+- the release-image workflow in `.github/workflows/`: it is staged as
+  `.github/workflows-staged/release-image.yml` and runs only after the owner
+  moves it into place;
+- an attest-only mode of `pnpm run smoke:remote` for an instance without
   password login;
 - the mock issuer for the `test-1` overlay.
 

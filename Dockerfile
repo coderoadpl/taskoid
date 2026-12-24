@@ -19,6 +19,7 @@ COPY web/package.json web/
 RUN corepack enable && corepack prepare --activate
 RUN pnpm install --frozen-lockfile
 COPY . .
+ARG APP_COMMIT_SHA=unknown
 # Server TS -> dist/server, SPA -> dist/web (both under the gitignored dist/).
 # The final `touch` stamps the bundle as the newest artifact: the dist-freshness
 # guard compares dist/web against the (compiled) contract/client sources by
@@ -50,7 +51,9 @@ RUN corepack enable && corepack prepare --activate
 RUN pnpm install --frozen-lockfile --prod --filter "@taskoid/server..."
 
 FROM node:24-bookworm-slim@sha256:235600a8101ab264e117b1768e925532262668dc9b581ef1dd7d96ced463b8e7 AS runtime
+ARG APP_COMMIT_SHA=unknown
 ENV NODE_ENV=production \
+    APP_COMMIT_SHA=$APP_COMMIT_SHA \
     PORT=46317 \
     WEB_DIST_DIR=dist/web
 WORKDIR /app
