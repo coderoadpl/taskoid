@@ -447,9 +447,9 @@ Three read-only commands frame the cutover; none of them changes the cluster:
 - `pnpm run k8s:verify-cutover -- --base-url https://<TASKOID_HOST> [--expect-sha <commit>]`
   checks health and the promoted SHA, `/api/config` reporting together-only,
   the authorization server and protected-resource metadata, a `401` with
-  `resource_metadata` from `/mcp`, a `401` from `/api/v1` (its challenge, when
-  present, must name the same metadata), a `401` for requests carrying spoofed
-  Tailscale and proxy headers, and a `404` from password sign-in.
+  `resource_metadata` from `/mcp`, a `401` from `GET /api/v1/me` (its challenge,
+  when present, must name the same metadata), a `401` for requests carrying
+  spoofed Tailscale and proxy headers, and a `404` from password sign-in.
 - `pnpm run k8s:rollback-drill -- [--probe https://<TASKOID_HOST>]` renders
   both stages, proves they differ only in the web replica count,
   `OAUTH_SERVER` and the stage annotation, prints the rollback commands and,
@@ -463,9 +463,11 @@ Three read-only commands frame the cutover; none of them changes the cluster:
 routine check after any later promotion of the web app. The default mode of
 `smoke:remote` signs in with a password, which a together-only instance refuses.
 The attest mode reads no credentials and never calls a sign-in route: it checks
-health, `/api/config` reporting together-only, and a `401` from `/api/v1` and
-`/mcp`, with and without spoofed identity headers. `EXPECTED_SHA` and
-`EXPECTED_VERSION` are compared with the readiness answer when set. Unlike
+health, `/api/config` reporting together-only, and a `401` from
+`GET /api/v1/me` and `POST /mcp`, with and without spoofed identity headers.
+Liveness and readiness must report the same commit and version, and both are
+compared with `EXPECTED_SHA` and `EXPECTED_VERSION` when set, so a rollout that
+still answers from an old pod fails when either probe reaches that pod. Unlike
 `k8s:verify-cutover` it also passes with `OAUTH_SERVER` off. Health does not
 report the image digest; the attestation (§9) ties the digest to the commit.
 

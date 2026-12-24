@@ -67,18 +67,36 @@ const readJson = <T extends z.ZodType>(result: Probe, schema: T): z.infer<T> | u
   return parsed.success ? parsed.data : undefined;
 };
 
+interface RunningRelease {
+  readonly sha: string;
+  readonly version: string;
+}
+
+const releaseProblems = (running: RunningRelease, expected: ExpectedRelease): string[] =>
+  [[running.sha, expected.expectSha], [running.version, expected.expectVersion]]
+    .flatMap(([actual, wanted]) => (wanted === undefined || actual === wanted ? [] : [`the server runs ${actual}, expected ${wanted}`]));
+
+const sameReleaseCheck = (live: RunningRelease | undefined, ready: RunningRelease | undefined): Check => {
+  const name = 'health.release';
+  if (live === undefined || ready === undefined) return fail(name, 'the liveness and readiness releases cannot be compared');
+  return live.sha === ready.sha && live.version === ready.version
+    ? ok(name, `liveness and readiness both run ${ready.version} (${ready.sha})`)
+    : fail(name, `${API_PATHS.healthLive} reports ${live.version} (${live.sha}), ${API_PATHS.healthReady} reports ${ready.version} (${ready.sha})`);
+};
+
 export const healthChecks = async (origin: string, expected: ExpectedRelease, fetchImpl: Fetch): Promise<Check[]> => {
   const live = await probe(fetchImpl, `${origin}${API_PATHS.healthLive}`);
   const ready = await probe(fetchImpl, `${origin}${API_PATHS.healthReady}`);
   const liveBody = readJson(live, envelope(healthLiveOutputSchema));
   const readyBody = readJson(ready, envelope(healthReadyOutputSchema));
-  const releaseProblems = readyBody === undefined ? [] : [[readyBody.data.sha, expected.expectSha], [readyBody.data.version, expected.expectVersion]]
-    .flatMap(([running, wanted]) => (wanted === undefined || running === wanted ? [] : [`the server runs ${running}, expected ${wanted}`]));
   return [
-    liveBody === undefined ? fail('health.live', `${API_PATHS.healthLive}: ${describeProbe(live)}`) : ok('health.live', `version ${liveBody.data.version}`),
+    liveBody === undefined
+      ? fail('health.live', `${API_PATHS.healthLive}: ${describeProbe(live)}`)
+      : problems('health.live', releaseProblems(liveBody.data, expected), `version ${liveBody.data.version}, sha ${liveBody.data.sha}`),
     readyBody === undefined
       ? fail('health.ready', `${API_PATHS.healthReady}: ${describeProbe(ready)}`)
-      : problems('health.ready', releaseProblems, `database up, sha ${readyBody.data.sha}`),
+      : problems('health.ready', releaseProblems(readyBody.data, expected), `database up, sha ${readyBody.data.sha}`),
+    sameReleaseCheck(liveBody?.data, readyBody?.data),
   ];
 };
 

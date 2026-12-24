@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { configMapData, parseManifests, parseParams } from '../scripts/prod1-manifests.js';
 import { BASELINE_OVERLAY, CUTOVER_OVERLAY, cutoverConfigProblems, cutoverWebProblems, migrationOnlyProblems, ownerLinkProblems, renderOverlay } from '../scripts/prod1-preflight.js';
 import { stageDifferences, stageProblems } from '../scripts/prod1-rollback-drill.js';
+import { serverEnvSchema } from '../server/core/config.js';
 
 const require = createRequire(import.meta.url);
 const requireFromKnip = createRequire(require.resolve('knip'));
@@ -477,6 +478,7 @@ const WEB_CONFIG_KEYS = [
   'TOGETHER_OIDC_OWNER_SUBJECT', 'TOGETHER_OIDC_OWNER_USER_ID', 'TOGETHER_OIDC_OWNER_WORKSPACE_ID', 'TOGETHER_OIDC_REQUIRED_CLAIMS',
   'TOKEN_ENV', 'TOKEN_MAX_DAYS',
 ];
+const SERVER_ENV_KEYS = new Set(Object.keys(serverEnvSchema.shape));
 const exampleParams = parseParams(readFileSync(join(k8sRoot, 'overlays/prod-1/params.example.env'), 'utf8')).params;
 const renderProd1 = (overlay: string): { status: number; stdout: string; stderr: string } => {
   const result = render(join(k8sRoot, 'overlays/prod-1', overlay));
@@ -708,7 +710,9 @@ describe('ops/k8s manifests', () => {
     const dataOf = (raw: unknown): Record<string, string> => z.looseObject({ data: z.record(z.string(), z.string()) }).parse(raw).data;
     const patch = dataOf(parseYaml(readFileSync(join(overlay(CUTOVER_OVERLAY), 'oauth-server.yaml'), 'utf8'))[0]);
     expect(patch).toEqual({ TASKOID_AUTH_MODE: 'better-auth', SIGN_IN_POLICY: 'together-only', OAUTH_SERVER: 'on' });
-    const outsideSchema = (data: Record<string, string>): string[] => Object.keys(data).filter((key) => !WEB_CONFIG_KEYS.includes(key));
+    expect(WEB_CONFIG_KEYS.filter((key) => !SERVER_ENV_KEYS.has(key))).toEqual([]);
+    const outsideSchema = (data: Record<string, string>): string[] =>
+      Object.keys(data).filter((key) => !SERVER_ENV_KEYS.has(key) || !WEB_CONFIG_KEYS.includes(key));
     const webConfig = partManifests('app').find(({ object }) => object.kind === 'ConfigMap' && object.metadata.name === 'taskoid-web-config');
     expect(outsideSchema(dataOf(webConfig?.raw))).toEqual([]);
     expect(Object.values(dataOf(webConfig?.raw))).not.toContain('tailscale-single-owner');

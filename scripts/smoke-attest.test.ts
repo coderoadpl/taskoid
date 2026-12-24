@@ -8,8 +8,17 @@ import { runAttest, smokeMode } from './smoke-attest.js';
 const ORIGIN = 'https://taskoid.example';
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 const VERSION = '0.9.0';
+const OLD_SHA = 'fedcba9876543210fedcba9876543210fedcba98';
+const OLD_VERSION = '0.8.0';
+
+interface Release {
+  readonly version: string;
+  readonly sha: string;
+}
 
 interface Instance {
+  readonly live: Release;
+  readonly ready: Release;
   readonly signIn: unknown;
   readonly mcpMetadata: string | undefined;
   readonly trustsIdentityHeaders: boolean;
@@ -17,6 +26,8 @@ interface Instance {
 }
 
 const TOGETHER_ONLY: Instance = {
+  live: { version: VERSION, sha: SHA },
+  ready: { version: VERSION, sha: SHA },
   signIn: { policy: 'together-only', together: true },
   mcpMetadata: undefined,
   trustsIdentityHeaders: false,
@@ -37,8 +48,8 @@ const instance = (overrides: Partial<Instance> = {}): { fetch: Fetch; sent: Sent
     const headers = new Headers(init?.headers);
     const { pathname } = new URL(input);
     sent.push({ route: `${init?.method ?? 'GET'} ${pathname}`, headers });
-    if (pathname === API_PATHS.healthLive) return json(200, { ok: true, data: { status: 'ok', version: VERSION, sha: SHA } });
-    if (pathname === API_PATHS.healthReady) return json(200, { ok: true, data: { status: 'ok', database: 'up', version: VERSION, sha: SHA } });
+    if (pathname === API_PATHS.healthLive) return json(200, { ok: true, data: { status: 'ok', ...behaviour.live } });
+    if (pathname === API_PATHS.healthReady) return json(200, { ok: true, data: { status: 'ok', database: 'up', ...behaviour.ready } });
     if (pathname === API_PATHS.config) return json(200, { ok: true, data: { signIn: behaviour.signIn } });
     if (!behaviour.protected || (behaviour.trustsIdentityHeaders && headers.has('tailscale-user-login'))) return json(200, { ok: true, data: {} });
     const metadata = pathname === MCP_PATH && behaviour.mcpMetadata !== undefined ? `, resource_metadata="${behaviour.mcpMetadata}"` : '';
@@ -76,7 +87,7 @@ describe('runAttest', () => {
     const withOAuth = await attest({ mcpMetadata: `${ORIGIN}${PROTECTED_RESOURCE_METADATA}${MCP_PATH}` });
     expect(withOAuth.failures).toEqual([]);
     expect(withOAuth.checks.map((check) => check.name)).toEqual([
-      'target', 'health.live', 'health.ready', 'config.sign-in', 'api.unauthenticated', 'mcp.unauthenticated', 'spoof.api', 'spoof.mcp',
+      'target', 'health.live', 'health.ready', 'health.release', 'config.sign-in', 'api.unauthenticated', 'mcp.unauthenticated', 'spoof.api', 'spoof.mcp',
     ]);
   });
 
@@ -89,14 +100,40 @@ describe('runAttest', () => {
   });
 
   it.each([
-    ['another commit', {}, { expectSha: 'f'.repeat(40) }, ['health.ready']],
-    ['another version', {}, { expectSha: SHA, expectVersion: '0.9.1' }, ['health.ready']],
+    ['another commit', {}, { expectSha: 'f'.repeat(40) }, ['health.live', 'health.ready']],
+    ['another version', {}, { expectSha: SHA, expectVersion: '0.9.1' }, ['health.live', 'health.ready']],
     ['an instance with open sign-in', { signIn: { policy: 'open', together: true } }, { expectSha: SHA }, ['config.sign-in']],
     ['MCP metadata of another origin', { mcpMetadata: 'https://other.example/x' }, { expectSha: SHA }, ['mcp.unauthenticated']],
     ['trusted spoofed identity headers', { trustsIdentityHeaders: true }, { expectSha: SHA }, ['spoof.api', 'spoof.mcp']],
     ['an API open to anonymous callers', { protected: false }, { expectSha: SHA }, ['api.unauthenticated', 'mcp.unauthenticated', 'spoof.api', 'spoof.mcp']],
   ])('fails on %s', async (_label, overrides, expected, failures) => {
     expect((await attest(overrides, expected)).failures).toEqual(failures);
+  });
+
+  describe('during a RollingUpdate', () => {
+    const current: Release = { version: VERSION, sha: SHA };
+    const old: Release = { version: OLD_VERSION, sha: OLD_SHA };
+    const both = { expectSha: SHA, expectVersion: VERSION };
+
+    it.each([
+      ['liveness on the old release', { live: old }, both, ['health.live', 'health.release']],
+      ['readiness on the old release', { ready: old }, both, ['health.ready', 'health.release']],
+      ['liveness on an old commit of the same version', { live: { ...current, sha: OLD_SHA } }, both, ['health.live', 'health.release']],
+      ['liveness on an old version of the same commit', { live: { ...current, version: OLD_VERSION } }, both, ['health.live', 'health.release']],
+      ['an old liveness with only the commit expected', { live: old }, { expectSha: SHA }, ['health.live', 'health.release']],
+      ['an old liveness with only the version expected', { live: old }, { expectSha: undefined, expectVersion: VERSION }, ['health.live', 'health.release']],
+      ['mixed releases with nothing expected', { live: old }, { expectSha: undefined }, ['health.release']],
+    ])('fails on %s', async (_label, overrides, expected, failures) => {
+      expect((await attest(overrides, expected)).failures).toEqual(failures);
+    });
+
+    it('names the old and the expected release', async () => {
+      const { checks } = await attest({ live: old });
+      expect(checks.find((check) => check.name === 'health.live')?.detail)
+        .toBe(`the server runs ${OLD_SHA}, expected ${SHA}; the server runs ${OLD_VERSION}, expected ${VERSION}`);
+      expect(checks.find((check) => check.name === 'health.release')?.detail)
+        .toBe(`${API_PATHS.healthLive} reports ${OLD_VERSION} (${OLD_SHA}), ${API_PATHS.healthReady} reports ${VERSION} (${SHA})`);
+    });
   });
 
   it('fails every probe of an unreachable instance', async () => {
