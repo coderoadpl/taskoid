@@ -24,7 +24,8 @@ struct WorkspaceFixture {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    static func snapshot(title: String = "Triage inbox", version: Int = 4, descriptions: [String: String] = [:]) throws -> SyncSnapshot {
+    static func snapshot(title: String = "Triage inbox", version: Int = 4, descriptions: [String: String] = [:],
+                         sentComments: [String] = []) throws -> SyncSnapshot {
         let timestamp = "2026-01-01T10:00:00Z"
         func project(_ id: String, _ key: String, _ title: String, inbox: Bool = false, sensitive: Bool = false) -> String {
             """
@@ -58,12 +59,17 @@ struct WorkspaceFixture {
             task("e", "Too far", project: "app", status: "todo", due: #"{"kind":"date","date":"2026-01-10"}"#),
             task("f", "Sensitive title", project: "private", status: "private-todo", due: #"{"kind":"date","date":"2026-01-01"}"#),
         ]
+        let sent = sentComments.enumerated().map { index, body in
+            """
+            ,{"id":"sent-\(index)","taskId":"a","kind":"note","body":"\(body)","authorActorId":"actor","createdAt":"2026-01-02T00:00:01Z","version":1}
+            """
+        }
         return try WireJSON.decode(SyncSnapshot.self, from: Data("""
             {"seq":"\(version)","snapshot": {
               "workspace":{"id":"workspace","name":"Acme","slug":"acme","timezone":"Europe/Warsaw","weekStart":1,"locale":"en","createdAt":"\(timestamp)"},
               "projects":[\(projects.joined(separator: ","))],"statuses":[\(statuses.joined(separator: ","))],
               "tasks":[\(tasks.joined(separator: ","))],"epics":[],"labels":[],"sections":[],"taskRelations":[],
-              "comments":[{"id":"note","taskId":"a","kind":"note","body":"Existing note","authorActorId":"actor","createdAt":"\(timestamp)","version":1}]
+              "comments":[{"id":"note","taskId":"a","kind":"note","body":"Existing note","authorActorId":"actor","createdAt":"\(timestamp)","version":1}\(sent.joined())]
             }}
             """.utf8))
     }

@@ -193,7 +193,7 @@ package struct WorkspaceTaskEdit: Sendable {
 
     package func apply(to task: inout WorkspaceTask, statuses: [WorkspaceStatus]) {
         if let title { task.title = title }
-        if let description { task.description = description }
+        if let description, !task.isDescriptionHidden { task.description = description }
         if let statusID {
             task.statusID = statusID
             task.category = statuses.first { $0.id == statusID }?.category ?? task.category

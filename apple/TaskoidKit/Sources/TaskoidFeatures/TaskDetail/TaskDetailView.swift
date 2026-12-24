@@ -4,9 +4,9 @@ import TaskoidSync
 struct TaskDetailView: View {
     let model: MacTasksModel
     let review: WorkspacePending?
-    @State private var baseline: WorkspaceTask
+    @State private(set) var baseline: WorkspaceTask
     @State private var title: String
-    @State private var description: String
+    @State private(set) var description: String
     @State private var statusID: String?
     @State private var priority: Int
     @State private var due: TaskDueDraft
@@ -16,8 +16,9 @@ struct TaskDetailView: View {
     init(model: MacTasksModel, task: WorkspaceTask, review: WorkspacePending?) {
         self.model = model
         self.review = review
-        _baseline = State(initialValue: task)
-        var draft = task
+        let baseline = review == nil ? model.task(task.id) ?? task : task
+        _baseline = State(initialValue: baseline)
+        var draft = baseline
         review?.proposedEdit?.apply(to: &draft, statuses: model.statuses(for: task.projectID))
         _title = State(initialValue: draft.title)
         _description = State(initialValue: draft.description)
@@ -70,6 +71,9 @@ struct TaskDetailView: View {
         .workspaceSheetSize(width: 620, height: 630)
         .accessibilityIdentifier("task-detail-sheet")
         .workspaceFocusOnAppear { editingTitle = review == nil }
+        .onChange(of: pending) {
+            if !pending, review == nil, !hasChanges, let current { resetFields(to: current) }
+        }
     }
 
     private var fields: some View {
@@ -164,6 +168,15 @@ struct TaskDetailView: View {
 
     private func toggleMatches(_ task: WorkspaceTask) -> Bool {
         review == nil || review?.kind == (task.isClosed ? .reopenTask : .completeTask)
+    }
+
+    private func resetFields(to task: WorkspaceTask) {
+        baseline = task
+        title = task.title
+        description = task.description
+        statusID = task.statusID
+        priority = task.priority
+        due = TaskDueDraft(task.due, workspaceZone: model.timezone)
     }
 
     private func save() {

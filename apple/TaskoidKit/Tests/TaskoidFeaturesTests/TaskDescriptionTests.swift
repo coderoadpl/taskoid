@@ -94,4 +94,61 @@ struct TaskDescriptionTests {
         #expect(conflict.proposedEdit?.description == "My notes")
         #expect(contents.tasks.first { $0.id == "a" }?.description == "Server notes")
     }
+
+    @Test @MainActor func reopenedTaskShowsTheQueuedOfflineEdit() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        await fixture.transport.setSnapshot(try WorkspaceFixture.snapshot(descriptions: ["a": "Call the supplier"]))
+        try await fixture.repository.synchronize(poll: false)
+        let model = MacTasksModel(repository: fixture.repository, timezone: "Europe/Warsaw", now: { WorkspaceFixture.now })
+        await model.reload()
+        let opened = TaskDetailView(model: model, task: try #require(model.serverTask("a")), review: nil)
+        #expect(opened.description == "Call the supplier")
+        #expect(await model.saveTaskEdit(opened.baseline, change: .init(description: "Supplier called"), sync: false))
+
+        let reopened = TaskDetailView(model: model, task: try #require(model.serverTask("a")), review: nil)
+        #expect(reopened.description == "Supplier called")
+        #expect(reopened.baseline.description == "Supplier called")
+        #expect(model.serverTask("a")?.description == "Call the supplier")
+        #expect(model.task("a")?.pending == true)
+    }
+
+    @Test @MainActor func descriptionHiddenAfterAQueuedEditStaysHiddenWhenReopened() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        try await fixture.repository.synchronize(poll: false)
+        let model = MacTasksModel(repository: fixture.repository, timezone: "Europe/Warsaw", now: { WorkspaceFixture.now })
+        await model.reload()
+        #expect(await model.saveTaskEdit(try #require(model.serverTask("a")), change: .init(title: "Renamed", description: "Private notes"),
+                                         sync: false))
+        await fixture.transport.setSnapshot(try WorkspaceFixture.snapshot(descriptions: ["a": "[sensitive]"]))
+        try await fixture.repository.engine.refreshForDeepLink()
+        await model.reload()
+
+        let reopened = TaskDetailView(model: model, task: try #require(model.serverTask("a")), review: nil)
+        #expect(reopened.baseline.isDescriptionHidden)
+        #expect(reopened.baseline.title == "Renamed")
+        #expect(reopened.baseline.description.isEmpty)
+        #expect(reopened.description.isEmpty)
+        #expect(await TaskSearch.tasks(matching: "Private notes", in: try #require(model.contents)).isEmpty)
+    }
+
+    @Test @MainActor func conflictReviewKeepsTheServerBaselineUnderTheRejectedDraft() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        try await fixture.repository.synchronize(poll: false)
+        let model = MacTasksModel(repository: fixture.repository, timezone: "Europe/Warsaw", now: { WorkspaceFixture.now })
+        await model.reload()
+        #expect(await model.saveTaskEdit(try #require(model.serverTask("a")), change: .init(description: "My notes"), sync: false))
+        await fixture.transport.setWriteError(.problem(.preconditionFailed))
+        await fixture.transport.setSnapshot(try WorkspaceFixture.snapshot(version: 5, descriptions: ["a": "Server notes"]))
+        try await fixture.repository.synchronize(poll: false)
+        await model.reload()
+
+        let server = try #require(model.serverTask("a"))
+        let review = TaskDetailView(model: model, task: server, review: model.conflict)
+        #expect(review.description == "My notes")
+        #expect(review.baseline.description == "Server notes")
+        #expect(TaskDetailView(model: model, task: server, review: nil).description == "Server notes")
+    }
 }

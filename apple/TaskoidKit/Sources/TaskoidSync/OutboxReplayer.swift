@@ -19,6 +19,7 @@ package struct SyncClock: Sendable {
 struct OutboxReplayer: Sendable {
     static let replayWindowMilliseconds: Int64 = 86_400_000
     static let serverFailureLimit = 8
+    private static let clockSkewTolerance: TimeInterval = 60
 
     private enum Outcome {
         case sent(SyncReceipt)
@@ -31,6 +32,14 @@ struct OutboxReplayer: Sendable {
     let clock: SyncClock
     let lease: OutboxLease
     let access: AccessGuard
+
+    // The comments API returns no client mutation ID, so a lost response can only be recognised by when it could have landed.
+    static func deliveryWindow(of entry: OutboxRecord) -> ClosedRange<Date>? {
+        guard entry.receiptBinding != nil, let firstAttemptAt = entry.firstAttemptAt else { return nil }
+        let first = Date(storeMilliseconds: firstAttemptAt)
+        let last = Date(storeMilliseconds: firstAttemptAt + replayWindowMilliseconds)
+        return first.addingTimeInterval(-clockSkewTolerance)...last.addingTimeInterval(clockSkewTolerance)
+    }
 
     static func due(_ candidates: [OutboxRecord], now: Date) -> [OutboxRecord] {
         let now = now.storeMilliseconds

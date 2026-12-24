@@ -257,9 +257,25 @@ package struct WorkspaceContents: Sendable {
         let confirmed = try snapshot.tasks.filter { projects.contains($0.projectId) }.map(WorkspaceTask.init)
         confirmedTasks = confirmed
         let visible = Set(confirmed.map(\.id))
-        comments = try snapshot.comments.map { try WorkspaceComment($0) } +
-            snapshot.outbox.compactMap { WorkspaceComment($0) }.filter { visible.contains($0.taskID) }
+        let confirmedComments = try snapshot.comments.map { try WorkspaceComment($0) }
+        comments = confirmedComments + Self.unsentComments(in: snapshot.outbox, confirmed: confirmedComments)
+            .filter { visible.contains($0.taskID) }
         tasks = try Self.applyingPendingWrites(snapshot.outbox, to: confirmed, statuses: statuses)
+    }
+
+    private static func unsentComments(in outbox: [OutboxRecord], confirmed: [WorkspaceComment]) -> [WorkspaceComment] {
+        var unmatched = confirmed
+        return outbox.compactMap { row in
+            guard let comment = WorkspaceComment(row) else { return nil }
+            if let window = OutboxReplayer.deliveryWindow(of: row), let match = unmatched.firstIndex(where: { candidate in
+                candidate.taskID == comment.taskID && candidate.body == comment.body &&
+                    candidate.createdAt.map(window.contains) == true
+            }) {
+                unmatched.remove(at: match)
+                return nil
+            }
+            return row.state == .acknowledged ? nil : comment
+        }
     }
 
     static func applyingPendingWrites(_ outbox: [OutboxRecord], to confirmed: [WorkspaceTask],
