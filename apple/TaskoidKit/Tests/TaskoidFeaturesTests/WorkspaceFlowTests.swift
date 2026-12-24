@@ -31,7 +31,7 @@ struct WorkspaceFlowTests {
         #expect(model.dispatch(.edit))
         #expect(model.sheet?.id == "task-a-detail")
         #expect(model.dispatch(.navigate(.upcoming)))
-        #expect(model.taskGroups.map(\.title) == ["2026-01-03"])
+        #expect(model.taskGroups.map(\.id) == ["2026-01-03"])
         #expect(model.taskGroups.flatMap(\.tasks).map(\.id) == ["c"])
         #expect(model.dispatch(.navigate(.project("app"))))
         #expect(model.title == "App")

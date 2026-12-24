@@ -19,11 +19,44 @@ extension View {
         #endif
     }
 
+    func workspaceTaskToolbar(model: MacTasksModel) -> some View {
+        #if os(macOS)
+        toolbar {
+            ToolbarItemGroup {
+                Button { model.dispatch(.quickAdd) } label: { Label("Quick add", systemImage: "plus") }
+                    .disabled(model.contents?.accessRevoked == true)
+                Button { Task { await model.synchronize() } } label: { Label("Sync workspace", systemImage: "arrow.clockwise") }
+                    .disabled(model.syncing)
+            }
+        }
+        #else
+        self
+        #endif
+    }
+
     func workspaceSheetSize(width: CGFloat, height: CGFloat? = nil) -> some View {
         #if os(macOS)
         frame(width: width, height: height)
         #else
         frame(maxWidth: .infinity, maxHeight: height == nil ? nil : .infinity)
+        #endif
+    }
+}
+
+struct WorkspaceMultilineField: View {
+    let title: String
+    @Binding var text: String
+
+    var body: some View {
+        #if os(macOS)
+        LabeledContent(title) {
+            TextEditor(text: $text)
+                .font(.body)
+                .frame(minHeight: 72, maxHeight: 180)
+                .accessibilityLabel(title)
+        }
+        #else
+        TextField(title, text: $text, axis: .vertical).lineLimit(3...12)
         #endif
     }
 }

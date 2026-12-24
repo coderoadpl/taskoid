@@ -45,12 +45,16 @@ package struct WorkspaceTask: Identifiable, Equatable, Sendable {
     package let ref: String
     package let etag: String
     package var title: String
+    package var description: String
+    package let isDescriptionHidden: Bool
     package var statusID: String?
     package var category: String
     package var priority: Int
     package var due: WorkspaceDue?
     package let blocked: Bool
     package var pending = false
+
+    private static let hiddenDescription = "[sensitive]"
 
     package var isClosed: Bool { ["completed", "cancelled"].contains(category) }
 
@@ -62,6 +66,8 @@ package struct WorkspaceTask: Identifiable, Equatable, Sendable {
         ref = fields.ref
         etag = "\"\(fields.version)\""
         title = record.title
+        isDescriptionHidden = record.description == Self.hiddenDescription
+        description = isDescriptionHidden ? "" : record.description
         statusID = record.statusId
         category = record.statusCategory
         priority = fields.priority
@@ -103,16 +109,32 @@ package struct WorkspaceStatus: Identifiable, Equatable, Sendable {
 }
 
 package struct WorkspaceComment: Identifiable, Sendable {
+    package enum Delivery: Sendable { case confirmed, pending, notSent }
+
     package let id: String
     package let taskID: String
     package let body: String
-    package let createdAt: String
+    package let createdAt: Date?
+    package let delivery: Delivery
 
     init(_ record: CommentRecord) throws {
         id = record.id
         taskID = record.taskId
         body = try JSONDecoder().decode(Fields.self, from: record.json).body
-        createdAt = record.createdAt
+        createdAt = try? DateTranscoding().decode(record.createdAt)
+        delivery = .confirmed
+    }
+
+    init?(_ record: OutboxRecord) {
+        guard record.kind == .addComment, case .addComment(let taskID, let comment) = try? SyncCommand(record) else { return nil }
+        id = record.clientMutationId
+        self.taskID = taskID
+        body = comment.body
+        createdAt = Date(storeMilliseconds: record.createdAt)
+        delivery = switch record.state {
+        case .queued, .attempted, .acknowledged: .pending
+        case .needsReview, .blocked: .notSent
+        }
     }
 
     private struct Fields: Decodable { let body: String }
@@ -120,21 +142,30 @@ package struct WorkspaceComment: Identifiable, Sendable {
 
 package struct WorkspaceTaskEdit: Sendable {
     package enum Due: Sendable { case unchanged, change(WorkspaceDue?) }
+    package static let descriptionByteLimit = 32_768
+
     package var title: String?
+    package var description: String?
     package var statusID: String?
     package var priority: Int?
     package var due: Due
 
-    package init(title: String? = nil, statusID: String? = nil, priority: Int? = nil, due: Due = .unchanged) {
+    package init(title: String? = nil, description: String? = nil, statusID: String? = nil, priority: Int? = nil,
+                 due: Due = .unchanged) {
         self.title = title
+        self.description = description
         self.statusID = statusID
         self.priority = priority
         self.due = due
     }
 
+    package static func isValidDescription(_ text: String) -> Bool {
+        text.utf8.count <= descriptionByteLimit && !text.utf8.contains(0)
+    }
+
     var isEmpty: Bool {
         guard case .unchanged = due else { return false }
-        return title == nil && statusID == nil && priority == nil
+        return title == nil && description == nil && statusID == nil && priority == nil
     }
 
     init(_ body: Components.Schemas.TaskUpdateRequest) throws {
@@ -144,12 +175,16 @@ package struct WorkspaceTaskEdit: Sendable {
         } else {
             due = .unchanged
         }
-        self.init(title: body.title, statusID: body.statusId, priority: body.priority, due: due)
+        self.init(title: body.title, description: body.description, statusID: body.statusId, priority: body.priority, due: due)
     }
 
     func command(for task: WorkspaceTask) throws -> SyncCommand {
         var patch = TaskoidTaskPatch()
         if let title { patch.title = try validatedText(title, maximum: 500) }
+        if let description {
+            guard !task.isDescriptionHidden, Self.isValidDescription(description) else { throw SyncError.invalidCommand }
+            patch.description = description
+        }
         patch.statusId = statusID
         patch.priority = priority
         if case .change(let value) = due { patch.due = value.map { .set($0.spec) } ?? .clear }
@@ -158,6 +193,7 @@ package struct WorkspaceTaskEdit: Sendable {
 
     package func apply(to task: inout WorkspaceTask, statuses: [WorkspaceStatus]) {
         if let title { task.title = title }
+        if let description, !task.isDescriptionHidden { task.description = description }
         if let statusID {
             task.statusID = statusID
             task.category = statuses.first { $0.id == statusID }?.category ?? task.category

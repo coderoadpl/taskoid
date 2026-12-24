@@ -24,7 +24,8 @@ struct WorkspaceFixture {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    static func snapshot(title: String = "Triage inbox", version: Int = 4) throws -> SyncSnapshot {
+    static func snapshot(title: String = "Triage inbox", version: Int = 4, descriptions: [String: String] = [:],
+                         sentComments: [String] = [], sentAt: String = "2026-01-02T00:00:01Z") throws -> SyncSnapshot {
         let timestamp = "2026-01-01T10:00:00Z"
         func project(_ id: String, _ key: String, _ title: String, inbox: Bool = false, sensitive: Bool = false) -> String {
             """
@@ -40,7 +41,7 @@ struct WorkspaceFixture {
         func task(_ id: String, _ name: String, project: String, status: String, category: String = "unstarted",
                   due: String = "null", blocked: Bool = false, version: Int = 1) -> String {
             """
-            {"id":"\(id)","title":"\(name)","description":"","projectId":"\(project)","statusId":"\(status)","rank":"\(id)",
+            {"id":"\(id)","title":"\(name)","description":"\(descriptions[id] ?? "")","projectId":"\(project)","statusId":"\(status)","rank":"\(id)",
              "statusCategory":"\(category)","ref":"T-\(id)","priority":2,"blocked":\(blocked),"labelIds":[],"externalRefs":[],
              "createdAt":"\(timestamp)","updatedAt":"\(timestamp)","createdBy":"owner","createdByActorId":"actor","tenantId":"acme",
              "updatedByActorId":"actor","workspaceId":"workspace","due":\(due),"version":\(version)}
@@ -58,12 +59,17 @@ struct WorkspaceFixture {
             task("e", "Too far", project: "app", status: "todo", due: #"{"kind":"date","date":"2026-01-10"}"#),
             task("f", "Sensitive title", project: "private", status: "private-todo", due: #"{"kind":"date","date":"2026-01-01"}"#),
         ]
+        let sent = sentComments.enumerated().map { index, body in
+            """
+            ,{"id":"sent-\(index)","taskId":"a","kind":"note","body":"\(body)","authorActorId":"actor","createdAt":"\(sentAt)","version":1}
+            """
+        }
         return try WireJSON.decode(SyncSnapshot.self, from: Data("""
             {"seq":"\(version)","snapshot": {
               "workspace":{"id":"workspace","name":"Acme","slug":"acme","timezone":"Europe/Warsaw","weekStart":1,"locale":"en","createdAt":"\(timestamp)"},
               "projects":[\(projects.joined(separator: ","))],"statuses":[\(statuses.joined(separator: ","))],
               "tasks":[\(tasks.joined(separator: ","))],"epics":[],"labels":[],"sections":[],"taskRelations":[],
-              "comments":[{"id":"note","taskId":"a","kind":"note","body":"Existing note","authorActorId":"actor","createdAt":"\(timestamp)","version":1}]
+              "comments":[{"id":"note","taskId":"a","kind":"note","body":"Existing note","authorActorId":"actor","createdAt":"\(timestamp)","version":1}\(sent.joined())]
             }}
             """.utf8))
     }
@@ -95,6 +101,7 @@ actor WorkspaceStub: WorkspaceReadTransport {
     private(set) var snapshots = 0
     private(set) var overviews = 0
     private(set) var attempts: [Attempt] = []
+    private var acceptedComments = 0
     private(set) var quickRequests: [QuickRequest] = []
     private(set) var logTaskIDs: [String] = []
     private var taskLogPages: [String: PortfolioPage<EpicWorkLog>] = [:]
@@ -151,7 +158,9 @@ actor WorkspaceStub: WorkspaceReadTransport {
     func send(_ command: SyncCommand, idempotencyKey: String) throws -> SyncReceipt {
         attempts.append(.init(key: idempotencyKey, command: command))
         if let reject { throw reject }
-        return .init(idempotentReplayed: false)
+        guard case .addComment = command else { return .init(idempotentReplayed: false) }
+        defer { acceptedComments += 1 }
+        return .init(idempotentReplayed: false, commentID: "sent-\(acceptedComments)")
     }
 
     func workLog(id: String) -> EpicWorkLog {

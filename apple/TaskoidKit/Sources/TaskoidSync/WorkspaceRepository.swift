@@ -249,7 +249,6 @@ package struct WorkspaceContents: Sendable {
     init(_ snapshot: WorkspaceProjection) throws {
         projects = snapshot.projects
         statuses = try snapshot.statuses.map(WorkspaceStatus.init)
-        comments = try snapshot.comments.map(WorkspaceComment.init)
         pending = snapshot.outbox.filter { $0.state != .acknowledged }.map(WorkspacePending.init)
         accessEpoch = snapshot.accessEpoch
         accessRevoked = snapshot.accessRevoked
@@ -257,7 +256,19 @@ package struct WorkspaceContents: Sendable {
         let projects = Set(snapshot.projects.map(\.id))
         let confirmed = try snapshot.tasks.filter { projects.contains($0.projectId) }.map(WorkspaceTask.init)
         confirmedTasks = confirmed
+        let visible = Set(confirmed.map(\.id))
+        let confirmedComments = try snapshot.comments.map { try WorkspaceComment($0) }
+        comments = confirmedComments + Self.unconfirmedComments(in: snapshot.outbox, confirmed: confirmedComments)
+            .filter { visible.contains($0.taskID) }
         tasks = try Self.applyingPendingWrites(snapshot.outbox, to: confirmed, statuses: statuses)
+    }
+
+    private static func unconfirmedComments(in outbox: [OutboxRecord], confirmed: [WorkspaceComment]) -> [WorkspaceComment] {
+        let confirmedIDs = Set(confirmed.map(\.id))
+        return outbox.compactMap { row in
+            if let sentID = row.acknowledgedCommentID, confirmedIDs.contains(sentID) { return nil }
+            return WorkspaceComment(row)
+        }
     }
 
     static func applyingPendingWrites(_ outbox: [OutboxRecord], to confirmed: [WorkspaceTask],
@@ -287,6 +298,13 @@ package struct WorkspaceContents: Sendable {
             }
         }
         return confirmed.compactMap { optimistic[$0.id] }
+    }
+}
+
+private extension OutboxRecord {
+    var acknowledgedCommentID: String? {
+        guard state == .acknowledged, let ackResult else { return nil }
+        return try? WireJSON.decode(SyncReceipt.self, from: ackResult).commentID
     }
 }
 

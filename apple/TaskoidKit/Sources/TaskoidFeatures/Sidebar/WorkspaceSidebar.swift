@@ -1,4 +1,5 @@
 import SwiftUI
+import TaskoidSync
 
 #if os(macOS)
 public struct WorkspaceSidebar: View {
@@ -81,10 +82,12 @@ public struct WorkspaceSheets: ViewModifier {
 public struct WorkspaceSheetContent: View {
     private let model: MacTasksModel
     private let retainContentDuringDismissal: Bool
+    private let openProject: (String) -> Void
     @State private var lastSheet: MacTasksModel.Sheet?
 
-    public init(model: MacTasksModel, retainContentDuringDismissal: Bool = false) {
+    public init(model: MacTasksModel, retainContentDuringDismissal: Bool = false, openProject: ((String) -> Void)? = nil) {
         self.model = model
+        self.openProject = openProject ?? { model.destination = .project($0) }
         self.retainContentDuringDismissal = retainContentDuringDismissal
         _lastSheet = State(initialValue: model.sheet)
     }
@@ -104,6 +107,7 @@ public struct WorkspaceSheetContent: View {
         Group {
             switch sheet {
             case .palette: WorkspacePaletteView(model: model)
+            case .search: WorkspaceSearchView(model: model, openProject: openProject)
             case .quickAdd(let item): WorkspaceCaptureSheet(model: model, review: item)
             case .task(let id, let review):
                 if let task = model.serverTask(id) { TaskDetailView(model: model, task: task, review: review) }
@@ -121,6 +125,7 @@ private struct WorkspacePaletteView: View {
     let model: MacTasksModel
     @State private var query = ""
     @State private var selected = 0
+    @State private var tasks: [WorkspaceTask] = []
     @FocusState private var searchFocused: Bool
 
     private var results: [WorkspacePaletteItem] {
@@ -128,7 +133,8 @@ private struct WorkspacePaletteView: View {
             WorkspacePaletteItem(title: "Open project: \($0.name)", hint: "", action: .navigate(.project($0.id)))
         }
         let commands = WorkspacePaletteItem.commands + projects
-        return WorkspacePaletteItem.matching(query, commands: commands.filter { available($0.action) })
+        return WorkspacePaletteItem.matching(query, commands: commands.filter { available($0.action) }) +
+            tasks.map { WorkspacePaletteItem($0) }
     }
 
     private func available(_ action: WorkspaceAction) -> Bool {
@@ -143,16 +149,19 @@ private struct WorkspacePaletteView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TextField("Search commands", text: $query)
+            TextField("Search commands and tasks", text: $query)
                 .textFieldStyle(.roundedBorder)
                 .focused($searchFocused)
                 .onSubmit { if results.indices.contains(selected) { run(results[selected]) } }
-                .onChange(of: query) { selected = 0 }
+                .onChange(of: query) {
+                    selected = 0
+                    tasks = []
+                }
                 .onKeyPress(.downArrow) { step(by: 1) }
                 .onKeyPress(.upArrow) { step(by: -1) }
                 .accessibilityIdentifier("palette-search")
             if results.isEmpty {
-                Text("No matching commands").foregroundStyle(.secondary).padding(.vertical, 16)
+                Text("No matching commands or tasks").foregroundStyle(.secondary).padding(.vertical, 16)
             } else {
                 ScrollViewReader { reader in
                     ScrollView {
@@ -182,6 +191,10 @@ private struct WorkspacePaletteView: View {
         .padding(16)
         .workspaceSheetSize(width: 440)
         .onAppear { searchFocused = true }
+        .task(id: TaskSearch.Request(query: query, revision: model.contentsRevision)) {
+            let found = await model.searchTasks(query)
+            if !Task.isCancelled { tasks = found }
+        }
         .workspaceExitCommand(model.dismissSheet)
     }
 

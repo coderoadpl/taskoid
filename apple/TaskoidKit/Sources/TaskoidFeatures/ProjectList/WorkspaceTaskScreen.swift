@@ -34,14 +34,7 @@ public struct WorkspaceTaskScreen: View {
             screen.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .refreshable { await model.synchronize(waitForCurrent: true) }
         }
-        .toolbar {
-            ToolbarItemGroup {
-                Button { model.dispatch(.quickAdd) } label: { Label("Quick add", systemImage: "plus") }
-                    .disabled(model.contents?.accessRevoked == true)
-                Button { Task { await model.synchronize() } } label: { Label("Sync workspace", systemImage: "arrow.clockwise") }
-                    .disabled(model.syncing)
-            }
-        }
+        .workspaceTaskToolbar(model: model)
     }
 
     @ViewBuilder private var screen: some View {
@@ -221,7 +214,7 @@ public struct WorkspaceProjectIndex: View {
 extension WorkspaceDue {
     var display: String {
         switch self {
-        case .date(let value): value
+        case .date(let value): TimelineDay(iso: value)?.abbreviated() ?? value
         case .instant(let date, let timezone):
             date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: TimeZone(identifier: timezone) ?? .gmt)) + " (\(timezone))"
         }

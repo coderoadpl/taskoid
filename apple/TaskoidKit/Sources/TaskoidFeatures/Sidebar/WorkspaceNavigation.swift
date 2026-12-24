@@ -1,4 +1,5 @@
 import Foundation
+import TaskoidSync
 import TaskoidSystem
 
 public enum WorkspaceDestination: Hashable, Sendable {
@@ -41,7 +42,7 @@ public enum WorkspaceDestination: Hashable, Sendable {
 }
 
 public enum WorkspaceAction: Equatable, Sendable {
-    case navigate(WorkspaceDestination), quickAdd, previous, next, toggleComplete, edit, palette, unsynced
+    case navigate(WorkspaceDestination), quickAdd, previous, next, toggleComplete, edit, palette, search, unsynced, task(String)
 }
 
 public struct WorkspaceShortcuts: Sendable {
@@ -95,5 +96,15 @@ struct WorkspacePaletteItem: Identifiable {
     static func matching(_ query: String, commands: [Self]) -> [Self] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return query.isEmpty ? commands : commands.filter { $0.title.localizedCaseInsensitiveContains(query) }
+    }
+
+    init(title: String, hint: String, action: WorkspaceAction) {
+        self.title = title
+        self.hint = hint
+        self.action = action
+    }
+
+    init(_ task: WorkspaceTask) {
+        self.init(title: task.title, hint: task.ref, action: .task(task.id))
     }
 }
