@@ -4617,6 +4617,17 @@
         }
       }
     },
+    "“%@” needs a “%@” status, which the selected project does not have. Choose another project or change the status of that task first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@” wymaga statusu „%@”, którego nie ma w wybranym projekcie. Wybierz inny projekt albo najpierw zmień status tego zadania."
+          }
+        }
+      }
+    },
     "⌘↩ to save" : {
       "extractionState" : "manual",
       "localizations" : {

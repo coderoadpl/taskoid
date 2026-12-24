@@ -244,6 +244,11 @@ package struct WorkspaceTaskEdit: Equatable, Sendable {
         func apply(to value: inout Value?) {
             if case .change(let next) = self { value = next }
         }
+
+        func remaining(from current: Value?) -> Self {
+            guard case .change(let next) = self else { return .unchanged }
+            return .init(from: current, to: next)
+        }
     }
 
     package struct LabelChange: Equatable, Sendable {
@@ -273,6 +278,7 @@ package struct WorkspaceTaskEdit: Equatable, Sendable {
     package var title: String?
     package var description: String?
     package var projectID: String?
+    package var parentID: Change<String>
     package var sectionID: Change<String>
     package var statusID: String?
     package var priority: Int?
@@ -283,13 +289,15 @@ package struct WorkspaceTaskEdit: Equatable, Sendable {
     package var blocked: Bool?
     package var blockedReason: Change<String>
 
-    package init(title: String? = nil, description: String? = nil, projectID: String? = nil, sectionID: Change<String> = .unchanged,
-                 statusID: String? = nil, priority: Int? = nil, labels: LabelChange = .init(), epicID: Change<String> = .unchanged,
+    package init(title: String? = nil, description: String? = nil, projectID: String? = nil, parentID: Change<String> = .unchanged,
+                 sectionID: Change<String> = .unchanged, statusID: String? = nil, priority: Int? = nil,
+                 labels: LabelChange = .init(), epicID: Change<String> = .unchanged,
                  due: Change<WorkspaceDue> = .unchanged, deadline: Change<WorkspaceDue> = .unchanged,
                  blocked: Bool? = nil, blockedReason: Change<String> = .unchanged) {
         self.title = title
         self.description = description
         self.projectID = projectID
+        self.parentID = parentID
         self.sectionID = sectionID
         self.statusID = statusID
         self.priority = priority
@@ -314,8 +322,8 @@ package struct WorkspaceTaskEdit: Equatable, Sendable {
     init(_ body: Components.Schemas.TaskUpdateRequest) throws {
         let labels = body.labelIds?.value2
         try self.init(
-            title: body.title, description: body.description, projectID: body.projectId, sectionID: Self.change(body.sectionId),
-            statusID: body.statusId, priority: body.priority,
+            title: body.title, description: body.description, projectID: body.projectId, parentID: Self.change(body.parentId),
+            sectionID: Self.change(body.sectionId), statusID: body.statusId, priority: body.priority,
             labels: .init(added: labels?.add ?? [], removed: labels?.remove ?? []), epicID: Self.change(body.epicId),
             due: Self.change(body.due), deadline: Self.change(body.deadline),
             blocked: body.blocked, blockedReason: Self.change(body.blockedReason)
@@ -327,37 +335,43 @@ package struct WorkspaceTaskEdit: Equatable, Sendable {
         return try .change(WireJSON.decode(Value?.self, from: WireJSON.encode(field)))
     }
 
-    func command(for task: WorkspaceTask) throws -> SyncCommand {
+    func command(for task: WorkspaceTask) throws -> SyncCommand? {
         var patch = TaskoidTaskPatch()
-        if let title { patch.title = try validatedText(title, maximum: 500) }
+        if let title {
+            let title = try validatedText(title, maximum: 500)
+            if title != task.title { patch.title = title }
+        }
         if let description {
             guard !task.isDescriptionHidden, Self.isValidDescription(description) else { throw SyncError.invalidCommand }
-            patch.description = description
+            if description != task.description { patch.description = description }
         }
-        if let projectID, projectID != task.projectID {
-            patch.projectId = projectID
-            if task.parentID != nil { patch.parentId = .clear }
-        }
-        patch.sectionId = sectionID.patch { $0 }
-        patch.statusId = statusID
-        patch.priority = priority
+        let moves = projectID != nil && projectID != task.projectID
+        if moves { patch.projectId = projectID }
+        let parentChange = moves && parentID == .unchanged ? .change(nil) : parentID
+        patch.parentId = parentChange.remaining(from: task.parentID).patch { $0 }
+        patch.sectionId = sectionID.remaining(from: moves ? nil : task.sectionID).patch { $0 }
+        if statusID != task.statusID { patch.statusId = statusID }
+        if priority != task.priority { patch.priority = priority }
+        let labelIDs = labels.applied(to: task.labelIDs)
+        let labels = LabelChange(from: task.labelIDs, to: labelIDs)
         if !labels.isEmpty {
-            guard labels.applied(to: task.labelIDs).count <= Self.labelLimit else { throw SyncError.invalidCommand }
+            guard labelIDs.count <= Self.labelLimit else { throw SyncError.invalidCommand }
             patch.labelIds = .init(value2: .init(add: labels.added.isEmpty ? nil : labels.added,
                                                  remove: labels.removed.isEmpty ? nil : labels.removed))
         }
         if epicID != .unchanged {
             guard task.parentID == nil else { throw SyncError.invalidCommand }
-            patch.epicId = epicID.patch { $0 }
+            patch.epicId = epicID.remaining(from: task.epicID).patch { $0 }
         }
-        patch.due = due.patch(\.spec)
-        patch.deadline = deadline.patch(\.spec)
-        patch.blocked = blocked
+        patch.due = due.remaining(from: task.due).patch(\.spec)
+        patch.deadline = deadline.remaining(from: task.deadline).patch(\.spec)
+        if blocked != task.blocked { patch.blocked = blocked }
         if case .change(let reason) = blockedReason {
             guard !task.isBlockedReasonHidden, Self.isValidBlockedReason(reason ?? "") else { throw SyncError.invalidCommand }
-            patch.blockedReason = blockedReason.patch { $0 }
+            patch.blockedReason = blockedReason.remaining(from: task.blockedReason).patch { $0 }
         }
-        return try .updateTask(id: task.id, ifMatch: task.etag, body: patch.encode())
+        let body = try patch.encode()
+        return body == .init() ? nil : .updateTask(id: task.id, ifMatch: task.etag, body: body)
     }
 
     package func apply(to task: inout WorkspaceTask, statuses: [WorkspaceStatus]) {
@@ -367,6 +381,7 @@ package struct WorkspaceTaskEdit: Equatable, Sendable {
             task.move(to: projectID, statuses: statuses)
             task.parentID = nil
         }
+        parentID.apply(to: &task.parentID)
         sectionID.apply(to: &task.sectionID)
         if let statusID {
             task.statusID = statusID

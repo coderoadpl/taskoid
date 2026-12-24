@@ -133,9 +133,18 @@ struct TaskDetailView: View {
                 ForEach(model.movableProjects(including: draft.projectID), id: \.id) { Text($0.name).tag($0.id) }
             }
             .accessibilityIdentifier("task-project")
-            if baseline.parentID != nil, draft.projectID != baseline.projectID {
-                Text("Moving this subtask to another project detaches it from its parent task.")
-                    .font(.caption).foregroundStyle(.secondary)
+            if baseline.parentID != nil, draft.parentID == nil {
+                if draft.projectID == baseline.projectID {
+                    LabeledContent("Parent task", value: Self.none)
+                } else {
+                    Text("Moving this subtask to another project detaches it from its parent task.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if let task = taskBlockingMove {
+                Text("“\(task.title)” needs a “\(task.categoryTitle)” status, which the selected project does not have. Choose another project or change the status of that task first.")
+                    .font(.caption).foregroundStyle(.red)
+                    .accessibilityIdentifier("task-move-blocked")
             }
             let sections = model.sections(for: draft.projectID, including: draft.sectionID)
             if !sections.isEmpty || draft.sectionID != nil {
@@ -244,6 +253,9 @@ struct TaskDetailView: View {
         if difference.projectID != nil {
             LabeledContent("Project", value: model.projectName(current.projectID))
         }
+        if difference.parentID != .unchanged {
+            LabeledContent("Parent task", value: current.parentID.flatMap { model.serverTask($0)?.title } ?? Self.none)
+        }
         if draft.sectionID != current.sectionID {
             LabeledContent("Section", value: sectionSummary(current))
         }
@@ -286,8 +298,15 @@ struct TaskDetailView: View {
 
     private var validFields: Bool {
         guard let current, let contents = model.contents else { return false }
-        return draft.isValid(from: baseline, applyingTo: current, statuses: contents.statuses, sections: contents.sections,
+        return draft.isValid(from: baseline, applyingTo: current, descendants: model.descendants(of: baseline.id),
+                             statuses: contents.statuses, sections: contents.sections,
                              canComplete: !model.hasOpenSubtasks(baseline.id))
+    }
+
+    private var taskBlockingMove: WorkspaceTask? {
+        guard let current, let contents = model.contents else { return nil }
+        return draft.taskBlockingMove(from: baseline, applyingTo: current, descendants: model.descendants(of: baseline.id),
+                                      statuses: contents.statuses)
     }
 
     private func canToggle(_ task: WorkspaceTask) -> Bool { task.isClosed || !model.hasOpenSubtasks(task.id) }

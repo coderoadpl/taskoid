@@ -49,7 +49,7 @@ struct TaskDetailEditingTests {
     }
 
     @Test @MainActor func projectMoveRemapsStatusAndSectionForTheWholeBranch() async throws {
-        let fixture = try await Self.organizedFixture()
+        let fixture = try await Self.organizedFixture(inboxCategories: Self.closedAndStarted)
         defer { fixture.cleanup() }
         let model = try await Self.model(fixture)
         let task = try #require(model.serverTask("p"))
@@ -59,6 +59,7 @@ struct TaskDetailEditingTests {
         #expect(draft.epicID == "launch" && draft.labelIDs == ["home", "work"])
         let edit = draft.edit(from: task, statuses: try #require(model.contents).statuses)
         #expect(edit == .init(projectID: "inb"))
+        #expect(try Self.isValid(draft, from: task, in: model))
         #expect(await model.saveTaskEdit(task, change: edit, sync: false))
 
         let moved = try #require(model.task("p"))
@@ -66,7 +67,8 @@ struct TaskDetailEditingTests {
         let child = try #require(model.task("p1"))
         #expect(child.projectID == "inb" && child.statusID == "inbox-todo" && child.parentID == "p" && child.pending)
         let grandchild = try #require(model.task("p11"))
-        #expect(grandchild.projectID == "inb" && grandchild.sectionID == nil && grandchild.pending)
+        #expect(grandchild.projectID == "inb" && grandchild.statusID == "inbox-started" && grandchild.sectionID == nil && grandchild.pending)
+        #expect(model.task("p2")?.statusID == "inbox-completed" && model.task("p3")?.statusID == "inbox-cancelled")
         #expect(!model.canAddSubtask(to: "p"))
         #expect(try await Self.sentPatch(fixture) == ["projectId": "inb"])
     }
@@ -91,13 +93,137 @@ struct TaskDetailEditingTests {
         let task = try #require(model.serverTask("c"))
         var draft = TaskDetailDraft(task, workspaceZone: model.timezone)
         draft.select(project: "inb", movedFrom: task, statuses: contents.statuses)
-        func isValid() -> Bool {
-            draft.isValid(from: task, applyingTo: task, statuses: contents.statuses, sections: contents.sections, canComplete: true)
-        }
-        #expect(draft.statusID == nil && !isValid())
+        #expect(try draft.statusID == nil && !Self.isValid(draft, from: task, in: model))
         draft.statusID = "inbox-todo"
-        #expect(isValid())
+        #expect(try Self.isValid(draft, from: task, in: model))
         #expect(draft.edit(from: task, statuses: contents.statuses) == .init(projectID: "inb", statusID: "inbox-todo"))
+    }
+
+    @Test(arguments: [("started", "p11"), ("completed", "p2"), ("cancelled", "p3")])
+    @MainActor func moveIsBlockedWhenADescendantHasNoMatchingStatus(missing: String, blocker: String) async throws {
+        let fixture = try await Self.organizedFixture(inboxCategories: Self.closedAndStarted.filter { $0 != missing })
+        defer { fixture.cleanup() }
+        let model = try await Self.model(fixture)
+        let statuses = try #require(model.contents).statuses
+        let task = try #require(model.serverTask("p"))
+        var draft = TaskDetailDraft(task, workspaceZone: model.timezone)
+        draft.select(project: "inb", movedFrom: task, statuses: statuses)
+        #expect(draft.statusID == "inbox-todo")
+        #expect(try !Self.isValid(draft, from: task, in: model))
+        #expect(draft.taskBlockingMove(from: task, applyingTo: task, descendants: model.descendants(of: "p"), statuses: statuses)?.id == blocker)
+
+        draft.select(project: "app", movedFrom: task, statuses: statuses)
+        draft.title = "Renamed in place"
+        #expect(try Self.isValid(draft, from: task, in: model))
+    }
+
+    @Test @MainActor func moveAlreadyAppliedByAnotherClientSettlesWithoutAnEmptyUpdate() async throws {
+        let fixture = try await Self.organizedFixture()
+        defer { fixture.cleanup() }
+        let model = try await Self.model(fixture)
+        let baseline = try #require(model.serverTask("p"))
+        var draft = TaskDetailDraft(baseline, workspaceZone: model.timezone)
+        draft.select(project: "inb", movedFrom: baseline, statuses: try #require(model.contents).statuses)
+
+        await fixture.transport.setSnapshot(try Self.branchMovedOnServer())
+        try await fixture.repository.synchronize(poll: false)
+        await model.reload()
+        let current = try #require(model.serverTask("p"))
+        #expect(current.projectID == "inb" && current.etag != baseline.etag)
+        let edit = draft.edit(from: baseline, statuses: try #require(model.contents).statuses)
+        #expect(edit == .init(projectID: "inb"))
+        #expect(await model.saveTaskEdit(current, change: edit, sync: false))
+        #expect(model.actionError == nil && model.contents?.pending.isEmpty == true)
+        #expect(model.task("p")?.pending == false)
+        try await fixture.repository.synchronize(poll: false)
+        #expect(await fixture.transport.attempts.isEmpty)
+    }
+
+    @Test func editsTheServerAlreadyHasAreNeverQueued() async throws {
+        let fixture = try await Self.organizedFixture()
+        defer { fixture.cleanup() }
+        let task = try await Self.task("p", in: fixture)
+        let alreadyApplied: [WorkspaceTaskEdit] = [
+            .init(title: "  Plan the launch "), .init(description: ""), .init(projectID: "app"), .init(sectionID: .change("now")),
+            .init(statusID: "todo"), .init(priority: 2), .init(labels: .init(added: ["home"], removed: ["phone"])),
+            .init(epicID: .change("launch")), .init(due: .change(nil)), .init(deadline: .change(.date("2026-02-01"))),
+            .init(blocked: true), .init(blockedReason: .change("Waiting for the offer")),
+        ]
+        for change in alreadyApplied { try await fixture.repository.edit(task, change: change) }
+        #expect(try await fixture.repository.local().pending.isEmpty)
+
+        try await fixture.repository.edit(task, change: .init(projectID: "app", priority: 1, labels: .init(added: ["home", "phone"])))
+        #expect(try await Self.sentPatch(fixture) == ["priority": 1, "labelIds": ["add": ["phone"]] as NSDictionary])
+    }
+
+    @Test func settlingAReviewedEditDiscardsItsRejectedCopy() async throws {
+        let fixture = try await Self.organizedFixture()
+        defer { fixture.cleanup() }
+        try await fixture.repository.edit(try await Self.task("p", in: fixture), change: .init(projectID: "inb"))
+        await fixture.transport.setWriteError(.problem(.preconditionFailed))
+        await fixture.transport.setSnapshot(try Self.branchMovedOnServer())
+        try await fixture.repository.synchronize(poll: false)
+        let rejected = try #require(try await fixture.repository.local().pending.first)
+        #expect(rejected.isConflict)
+
+        try await fixture.repository.edit(try await Self.task("p", in: fixture), change: .init(projectID: "inb"), replacing: rejected)
+        #expect(try await fixture.repository.local().pending.isEmpty)
+        #expect(await fixture.transport.attempts.count == 1)
+    }
+
+    @Test func staleEditIsNotSettledAgainstAnOldServerCopy() async throws {
+        let fixture = try await Self.organizedFixture()
+        defer { fixture.cleanup() }
+        let stale = try await Self.task("p", in: fixture)
+        await fixture.transport.setSnapshot(try Self.branchMovedOnServer())
+        try await fixture.repository.synchronize(poll: false)
+        await #expect(throws: SyncError.superseded) {
+            try await fixture.repository.edit(stale, change: .init(projectID: "app"))
+        }
+    }
+
+    @Test @MainActor func reviewKeepsTheDetachAfterTheParentMovedToTheSameProject() async throws {
+        let fixture = try await Self.organizedFixture()
+        defer { fixture.cleanup() }
+        let model = try await Self.model(fixture)
+        let subtask = try #require(model.serverTask("p1"))
+        var draft = TaskDetailDraft(subtask, workspaceZone: model.timezone)
+        draft.select(project: "inb", movedFrom: subtask, statuses: try #require(model.contents).statuses)
+        #expect(await model.saveTaskEdit(subtask, change: draft.edit(from: subtask, statuses: try #require(model.contents).statuses), sync: false))
+        await fixture.transport.setWriteError(.problem(.preconditionFailed))
+        await fixture.transport.setSnapshot(try Self.branchMovedOnServer())
+        try await fixture.repository.synchronize(poll: false)
+        await model.reload()
+
+        let server = try #require(model.serverTask("p1"))
+        #expect(server.projectID == "inb" && server.parentID == "p")
+        let review = TaskDetailView(model: model, task: server, review: model.conflict)
+        let edit = review.draft.edit(from: review.baseline, statuses: try #require(model.contents).statuses)
+        #expect(!edit.isEmpty)
+        #expect(try Self.isValid(review.draft, from: review.baseline, in: model))
+        #expect(await model.saveTaskEdit(server, change: edit, replacing: model.conflict, sync: false))
+        #expect(model.task("p1")?.parentID == nil && model.task("p1")?.projectID == "inb")
+        await fixture.transport.setWriteError(nil)
+        #expect(try await Self.sentPatch(fixture) == ["parentId": NSNull()])
+        guard case .updateTask("p1", "\"2\"", _) = await fixture.transport.attempts.last?.command else {
+            Issue.record("Expected the detach against the reviewed server version")
+            return
+        }
+    }
+
+    @Test @MainActor func openSubtaskMoveKeepsTheDetachWhenTheParentMovesFirst() async throws {
+        let fixture = try await Self.organizedFixture()
+        defer { fixture.cleanup() }
+        let model = try await Self.model(fixture)
+        let baseline = try #require(model.serverTask("p1"))
+        var draft = TaskDetailDraft(baseline, workspaceZone: model.timezone)
+        draft.select(project: "inb", movedFrom: baseline, statuses: try #require(model.contents).statuses)
+        await fixture.transport.setSnapshot(try Self.branchMovedOnServer())
+        try await fixture.repository.synchronize(poll: false)
+        await model.reload()
+        let edit = draft.edit(from: baseline, statuses: try #require(model.contents).statuses)
+        #expect(await model.saveTaskEdit(try #require(model.serverTask("p1")), change: edit, sync: false))
+        #expect(try await Self.sentPatch(fixture) == ["parentId": NSNull()])
     }
 
     @Test func movingASubtaskToAnotherProjectDetachesItFromItsParent() async throws {
@@ -170,12 +296,11 @@ struct TaskDetailEditingTests {
         #expect(model.actionError != nil)
         #expect(model.contents?.pending.isEmpty == true)
 
-        let contents = try #require(model.contents)
         let task = try #require(model.serverTask("p"))
         var draft = TaskDetailDraft(task, workspaceZone: model.timezone)
         draft.statusID = "done"
-        #expect(!draft.isValid(from: task, applyingTo: task, statuses: contents.statuses, sections: contents.sections, canComplete: false))
-        #expect(draft.isValid(from: task, applyingTo: task, statuses: contents.statuses, sections: contents.sections, canComplete: true))
+        #expect(try !Self.isValid(draft, from: task, in: model, canComplete: false))
+        #expect(try Self.isValid(draft, from: task, in: model))
     }
 
     @Test @MainActor func unblockingClearsTheReasonAndBlankReasonsAreNotSent() async throws {
@@ -261,9 +386,22 @@ struct TaskDetailEditingTests {
                 .init(projectID: "inb", labels: .init(added: ["phone"])))
     }
 
-    private static func organizedFixture(fields: [String: String] = [:]) async throws -> WorkspaceFixture {
+    private static let closedAndStarted = ["started", "completed", "cancelled"]
+
+    private static func branchMovedOnServer() throws -> SyncSnapshot {
+        try WorkspaceFixture.snapshot(version: 5, organized: true, inboxCategories: closedAndStarted, branchInInbox: true)
+    }
+
+    @MainActor private static func isValid(_ draft: TaskDetailDraft, from baseline: WorkspaceTask, in model: MacTasksModel,
+                                           canComplete: Bool = true) throws -> Bool {
+        let contents = try #require(model.contents)
+        return draft.isValid(from: baseline, applyingTo: try #require(model.serverTask(baseline.id)), descendants: model.descendants(of: baseline.id),
+                             statuses: contents.statuses, sections: contents.sections, canComplete: canComplete)
+    }
+
+    private static func organizedFixture(fields: [String: String] = [:], inboxCategories: [String] = []) async throws -> WorkspaceFixture {
         let fixture = try WorkspaceFixture()
-        await fixture.transport.setSnapshot(try WorkspaceFixture.snapshot(organized: true, fields: fields))
+        await fixture.transport.setSnapshot(try WorkspaceFixture.snapshot(organized: true, fields: fields, inboxCategories: inboxCategories))
         try await fixture.repository.synchronize(poll: false)
         return fixture
     }

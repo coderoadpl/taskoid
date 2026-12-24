@@ -157,7 +157,13 @@ package struct WorkspaceRepository: Sendable {
             guard item.isConflict, item.kind == .updateTask, item.taskID == task.id, let rejectedETag = item.rejectedETag,
                   rejectedETag != task.etag else { throw SyncError.invalidCommand }
         }
-        try await engine.enqueue(change.command(for: task), replacing: item?.record, requiringNoPendingTaskWriteFor: task.id)
+        guard let command = try change.command(for: task) else { return try await settle(task, discarding: item) }
+        try await engine.enqueue(command, replacing: item?.record, requiringNoPendingTaskWriteFor: task.id)
+    }
+
+    private func settle(_ task: WorkspaceTask, discarding item: WorkspacePending?) async throws {
+        guard try await local().tasks.contains(task) else { throw SyncError.superseded }
+        if let item { try await discard(item) }
     }
 
     package func comment(_ task: WorkspaceTask, body: String) async throws {

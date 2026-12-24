@@ -27,9 +27,9 @@ struct WorkspaceFixture {
     static func snapshot(title: String = "Triage inbox", version: Int = 4, descriptions: [String: String] = [:],
                          sentComments: [String] = [], sentAt: String = "2026-01-02T00:00:01Z",
                          createdTasks: [(title: String, project: String)] = [], organized: Bool = false,
-                         fields: [String: String] = [:]) throws -> SyncSnapshot {
+                         fields: [String: String] = [:], inboxCategories: [String] = [], branchInInbox: Bool = false) throws -> SyncSnapshot {
         let timestamp = "2026-01-01T10:00:00Z"
-        let fields = organized ? organizedFields.merging(fields) { $1 } : fields
+        let fields = organized ? organizedFields.merging(branchInInbox ? unsectionedFields : [:]) { $1 }.merging(fields) { $1 } : fields
         func project(_ id: String, _ key: String, _ title: String, inbox: Bool = false, sensitive: Bool = false) -> String {
             """
             {"id":"\(id)","key":"\(key)","name":"\(title)","isInbox":\(inbox),"sensitivity":"\(sensitive ? "sensitive" : "normal")",
@@ -53,13 +53,20 @@ struct WorkspaceFixture {
         let projects = [project("inb", "INB", "Inbox", inbox: true), project("app", "APP", "App"),
                         project("private", "PVT", "Sensitive", sensitive: true)]
         let statuses = [status("inbox-todo", "inb", "To do", "unstarted"), status("todo", "app", "To do", "unstarted"),
-                        status("doing", "app", "Doing", "started", rank: "b"), status("done", "app", "Done", "completed", rank: "c")]
+                        status("doing", "app", "Doing", "started", rank: "b"), status("done", "app", "Done", "completed", rank: "c")] +
+            inboxCategories.map { status("inbox-\($0)", "inb", $0.capitalized, $0, rank: "b") }
+        func branchTask(_ id: String, _ name: String, status: String, category: String = "unstarted",
+                        blocked: Bool = false, labels: String = "", version: Int = 1) -> String {
+            let inboxStatus = category == "unstarted" ? "inbox-todo" : "inbox-\(category)"
+            return task(id, name, project: branchInInbox ? "inb" : "app", status: branchInInbox ? inboxStatus : status, category: category,
+                        blocked: blocked, labels: labels, version: branchInInbox ? version + 1 : version)
+        }
         let plan = !organized ? [] : [
-            task("p", "Plan the launch", project: "app", status: "todo", blocked: true, labels: #""home","work""#, version: 7),
-            task("p1", "Book the venue", project: "app", status: "todo"),
-            task("p2", "Pick a date", project: "app", status: "done", category: "completed"),
-            task("p3", "Dropped idea", project: "app", status: "cancelled", category: "cancelled"),
-            task("p11", "Call the venue", project: "app", status: "doing", category: "started"),
+            branchTask("p", "Plan the launch", status: "todo", blocked: true, labels: #""home","work""#, version: 7),
+            branchTask("p1", "Book the venue", status: "todo"),
+            branchTask("p2", "Pick a date", status: "done", category: "completed"),
+            branchTask("p3", "Dropped idea", status: "cancelled", category: "cancelled"),
+            branchTask("p11", "Call the venue", status: "doing", category: "started"),
         ]
         let sections = !organized ? [] : [("now", "app", "Now", "null"), ("later", "app", "Later", "null"),
                                           ("old", "app", "Old", "\"\(timestamp)\""), ("calls", "private", "Calls", "null")]
@@ -112,6 +119,11 @@ struct WorkspaceFixture {
         "p": #""sectionId":"now","epicId":"launch","blockedReason":"Waiting for the offer","deadline":{"kind":"date","date":"2026-02-01"}"#,
         "p1": #""parentId":"p","epicId":"launch""#, "p2": #""parentId":"p","epicId":"launch""#,
         "p3": #""parentId":"p","epicId":"launch""#, "p11": #""parentId":"p1","epicId":"launch","sectionId":"later""#,
+    ]
+
+    private static let unsectionedFields = [
+        "p": #""epicId":"launch","blockedReason":"Waiting for the offer","deadline":{"kind":"date","date":"2026-02-01"}"#,
+        "p11": #""parentId":"p1","epicId":"launch""#,
     ]
 
     static func overview(_ name: String) throws -> SyncOverview {
