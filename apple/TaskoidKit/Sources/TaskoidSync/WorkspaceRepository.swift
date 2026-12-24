@@ -162,8 +162,8 @@ package struct WorkspaceRepository: Sendable {
     }
 
     private func settle(_ task: WorkspaceTask, discarding item: WorkspacePending?) async throws {
+        if let item { return try await discard(item, whileCurrent: task) }
         guard try await local().tasks.contains(task) else { throw SyncError.superseded }
-        if let item { try await discard(item) }
     }
 
     package func comment(_ task: WorkspaceTask, body: String) async throws {
@@ -190,8 +190,9 @@ package struct WorkspaceRepository: Sendable {
         try await engine.enqueue(command, replacing: item?.record)
     }
 
-    package func discard(_ item: WorkspacePending) async throws {
+    package func discard(_ item: WorkspacePending, whileCurrent task: WorkspaceTask? = nil) async throws {
         let widgetsChanged = try await store.write { transaction in
+            if let task, try !WorkspaceContents(transaction.workspaceProjection()).tasks.contains(task) { throw SyncError.superseded }
             guard try transaction.discardUnsynced(item.record) else { throw SyncError.superseded }
             guard item.kind == .completeTask else { return false }
             try transaction.setMeta(.projectionRevision, UUID().uuidString)

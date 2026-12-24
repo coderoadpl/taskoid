@@ -139,6 +139,61 @@ struct TaskDetailEditingTests {
         #expect(await fixture.transport.attempts.isEmpty)
     }
 
+    @Test @MainActor func titleEditStaysSavableAfterAnotherClientMovesTheTask() async throws {
+        let fixture = try await Self.organizedFixture()
+        defer { fixture.cleanup() }
+        let model = try await Self.model(fixture)
+        let baseline = try #require(model.serverTask("p"))
+        var draft = TaskDetailDraft(baseline, workspaceZone: model.timezone)
+        draft.title = "Plan the relaunch"
+        let current = try await Self.branchMovedByAnotherClient(fixture, model: model)
+        #expect(current.projectID == "inb" && current.statusID != baseline.statusID)
+
+        #expect(try Self.isValid(draft, from: baseline, in: model))
+        let edit = draft.edit(from: baseline, statuses: try #require(model.contents).statuses)
+        #expect(await model.saveTaskEdit(current, change: edit, sync: false))
+        #expect(model.actionError == nil && model.contents?.pending.count == 1)
+        #expect(model.task("p")?.projectID == "inb" && model.task("p")?.title == "Plan the relaunch")
+        #expect(try await Self.sentPatch(fixture) == ["title": "Plan the relaunch"])
+    }
+
+    @Test @MainActor func unrelatedFieldEditsNeverMoveTheTaskBack() async throws {
+        let fixture = try await Self.organizedFixture()
+        defer { fixture.cleanup() }
+        let model = try await Self.model(fixture)
+        let baseline = try #require(model.serverTask("p"))
+        var draft = TaskDetailDraft(baseline, workspaceZone: model.timezone)
+        draft.description = "Agenda"
+        draft.priority = 1
+        draft.toggle(label: "phone")
+        draft.epicID = "growth"
+        draft.blockedReason = "Waiting for Ola"
+        let current = try await Self.branchMovedByAnotherClient(fixture, model: model)
+
+        #expect(try Self.isValid(draft, from: baseline, in: model))
+        let edit = draft.edit(from: baseline, statuses: try #require(model.contents).statuses)
+        #expect(await model.saveTaskEdit(current, change: edit, sync: false))
+        #expect(try await Self.sentPatch(fixture) == [
+            "description": "Agenda", "priority": 1, "labelIds": ["add": ["phone"]] as NSDictionary,
+            "epicId": "growth", "blockedReason": "Waiting for Ola",
+        ])
+    }
+
+    @Test @MainActor func statusOrSectionOfTheFormerProjectCannotBeSavedAfterAMove() async throws {
+        let fixture = try await Self.organizedFixture()
+        defer { fixture.cleanup() }
+        let model = try await Self.model(fixture)
+        let baseline = try #require(model.serverTask("p"))
+        var status = TaskDetailDraft(baseline, workspaceZone: model.timezone)
+        status.statusID = "doing"
+        var section = TaskDetailDraft(baseline, workspaceZone: model.timezone)
+        section.sectionID = "later"
+        #expect(try Self.isValid(status, from: baseline, in: model) && Self.isValid(section, from: baseline, in: model))
+
+        _ = try await Self.branchMovedByAnotherClient(fixture, model: model)
+        #expect(try !Self.isValid(status, from: baseline, in: model) && !Self.isValid(section, from: baseline, in: model))
+    }
+
     @Test func editsTheServerAlreadyHasAreNeverQueued() async throws {
         let fixture = try await Self.organizedFixture()
         defer { fixture.cleanup() }
@@ -169,6 +224,48 @@ struct TaskDetailEditingTests {
         try await fixture.repository.edit(try await Self.task("p", in: fixture), change: .init(projectID: "inb"), replacing: rejected)
         #expect(try await fixture.repository.local().pending.isEmpty)
         #expect(await fixture.transport.attempts.count == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func settlementKeepsTheRejectedCopyWhenASyncCommitsANewerTaskFirst() async throws {
+        let fixture = try await Self.organizedFixture()
+        defer { fixture.cleanup() }
+        try await fixture.repository.edit(try await Self.task("p", in: fixture), change: .init(projectID: "inb"))
+        await fixture.transport.setWriteError(.problem(.preconditionFailed))
+        await fixture.transport.setSnapshot(try Self.branchMovedOnServer())
+        try await fixture.repository.synchronize(poll: false)
+        let rejected = try #require(try await fixture.repository.local().pending.first)
+        let reviewed = try await Self.task("p", in: fixture)
+
+        let written = AsyncStream<Void>.makeStream()
+        let commit = DispatchSemaphore(value: 0)
+        let sync = Task {
+            try await fixture.store.write { transaction in
+                var record = try #require(try transaction.task(id: "p"))
+                var fields = try #require(try JSONSerialization.jsonObject(with: record.json) as? [String: Any])
+                fields["version"] = 9
+                record.json = try JSONSerialization.data(withJSONObject: fields)
+                try transaction.upsert(record)
+                written.continuation.yield()
+                commit.wait()
+            }
+        }
+        for await _ in written.stream { break }
+        let settlement = Task { try await fixture.repository.edit(reviewed, change: .init(projectID: "inb"), replacing: rejected) }
+        try await Task.sleep(for: .milliseconds(300))
+        commit.signal()
+        try await sync.value
+        await #expect(throws: SyncError.superseded) { try await settlement.value }
+        #expect(try await fixture.repository.local().pending.map(\.id) == [rejected.id])
+
+        await #expect(throws: SyncError.superseded) {
+            try await fixture.repository.edit(reviewed, change: .init(projectID: "inb"), replacing: rejected)
+        }
+        #expect(try await fixture.repository.local().pending.map(\.id) == [rejected.id])
+
+        let refreshed = try await Self.task("p", in: fixture)
+        #expect(refreshed.etag == "\"9\"")
+        try await fixture.repository.edit(refreshed, change: .init(projectID: "inb"), replacing: rejected)
+        #expect(try await fixture.repository.local().pending.isEmpty)
     }
 
     @Test func staleEditIsNotSettledAgainstAnOldServerCopy() async throws {
@@ -390,6 +487,13 @@ struct TaskDetailEditingTests {
 
     private static func branchMovedOnServer() throws -> SyncSnapshot {
         try WorkspaceFixture.snapshot(version: 5, organized: true, inboxCategories: closedAndStarted, branchInInbox: true)
+    }
+
+    @MainActor private static func branchMovedByAnotherClient(_ fixture: WorkspaceFixture, model: MacTasksModel) async throws -> WorkspaceTask {
+        await fixture.transport.setSnapshot(try branchMovedOnServer())
+        try await fixture.repository.synchronize(poll: false)
+        await model.reload()
+        return try #require(model.serverTask("p"))
     }
 
     @MainActor private static func isValid(_ draft: TaskDetailDraft, from baseline: WorkspaceTask, in model: MacTasksModel,

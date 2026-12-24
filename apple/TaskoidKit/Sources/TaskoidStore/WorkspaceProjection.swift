@@ -17,26 +17,27 @@ package struct WorkspaceProjection: Sendable {
 
 extension GRDBTaskoidStore {
     package func workspaceProjection() async throws -> WorkspaceProjection {
-        try await pool.read { db in
-            let transaction = StoreTransaction(db: db)
-            let revoked = try transaction.meta(.accessRevoked) != nil
-            return try WorkspaceProjection(
-                projects: revoked ? [] : ProjectRecord.order(Column("name"), Column("id")).fetchAll(db),
-                statuses: revoked ? [] : StatusRecord.order(Column("rank"), Column("id")).fetchAll(db),
-                sections: revoked ? [] : SectionRecord.order(Column("rank"), Column("id")).fetchAll(db),
-                labels: revoked ? [] : LabelRecord.order(Column("name"), Column("id")).fetchAll(db),
-                epics: revoked ? [] : EpicRecord.order(Column("rank"), Column("id")).fetchAll(db),
-                tasks: revoked ? [] : transaction.tasks(),
-                comments: revoked ? [] : CommentRecord.order(Column("createdAt"), Column("id")).fetchAll(db),
-                outbox: OutboxRecord.order(Column("id")).fetchAll(db),
-                accessEpoch: transaction.meta(.accessEpoch), accessRevoked: revoked,
-                hasSnapshot: transaction.meta(.cursorSeq) != nil
-            )
-        }
+        try await pool.read { db in try StoreTransaction(db: db).workspaceProjection() }
     }
 }
 
 extension StoreTransaction {
+    package func workspaceProjection() throws -> WorkspaceProjection {
+        let revoked = try meta(.accessRevoked) != nil
+        return try WorkspaceProjection(
+            projects: revoked ? [] : ProjectRecord.order(Column("name"), Column("id")).fetchAll(db),
+            statuses: revoked ? [] : StatusRecord.order(Column("rank"), Column("id")).fetchAll(db),
+            sections: revoked ? [] : SectionRecord.order(Column("rank"), Column("id")).fetchAll(db),
+            labels: revoked ? [] : LabelRecord.order(Column("name"), Column("id")).fetchAll(db),
+            epics: revoked ? [] : EpicRecord.order(Column("rank"), Column("id")).fetchAll(db),
+            tasks: revoked ? [] : tasks(),
+            comments: revoked ? [] : CommentRecord.order(Column("createdAt"), Column("id")).fetchAll(db),
+            outbox: OutboxRecord.order(Column("id")).fetchAll(db),
+            accessEpoch: meta(.accessEpoch), accessRevoked: revoked,
+            hasSnapshot: meta(.cursorSeq) != nil
+        )
+    }
+
     package func discardUnsynced(_ expected: OutboxRecord) throws -> Bool {
         guard let id = expected.id, let current = try OutboxRecord.fetchOne(db, key: id),
               current.clientMutationId == expected.clientMutationId, current.state == expected.state,

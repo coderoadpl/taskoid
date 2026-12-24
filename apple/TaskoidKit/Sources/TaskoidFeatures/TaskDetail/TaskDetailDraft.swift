@@ -70,7 +70,8 @@ struct TaskDetailDraft {
         let edit = edit(from: baseline, statuses: statuses)
         let status = statuses.first { $0.id == statusID && $0.projectID == projectID && !$0.isArchived }
         let staysInDraftProject = edit.projectID != nil || current.projectID == projectID
-        let needsStatus = current.projectID != projectID || edit.statusID != nil
+        let requestsMove = edit.projectID != nil && projectID != current.projectID
+        let needsStatus = requestsMove || edit.statusID != nil
         let sectionFits = sectionID == nil || sections.contains { $0.id == sectionID && $0.projectID == projectID && !$0.isArchived }
         return !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && title.utf16.count <= 500 &&
             WorkspaceTaskEdit.isValidDescription(description) && WorkspaceTaskEdit.isValidBlockedReason(blockedReason) &&
