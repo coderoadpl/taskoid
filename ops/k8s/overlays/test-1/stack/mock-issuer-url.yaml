@@ -1,0 +1,3 @@
+- op: replace
+  path: /data/TOGETHER_OIDC_ISSUER
+  value: https://<TASKOID_HOST>/<REHEARSAL_PATH>-issuer

@@ -963,6 +963,51 @@ describe('ops/k8s manifests', () => {
     }
   });
 
+  it('keeps the mock issuer inside the test-1 overlay', () => {
+    const rehearsalRoot = join(k8sRoot, 'overlays/test-1');
+    const mentions = (text: string): boolean => /mock[-_]?(?:oidc[-_]?)?issuer|overlays\/test-1|\.\.\/test-1/i.test(text);
+    const outside = allFiles.filter((file) => !file.startsWith(rehearsalRoot) && file !== join(k8sRoot, 'README.md'));
+    expect(outside.filter((file) => mentions(file) || mentions(readFileSync(file, 'utf8'))).map(rel)).toEqual([]);
+    expect(kustomizationDirs.filter((dir) => mentions(readFileSync(join(dir, 'kustomization.yaml'), 'utf8'))).map(rel)).toEqual(['ops/k8s/overlays/test-1/stack']);
+    if (which('kubectl') === '') return;
+    const rendersIssuer = kustomizationDirs.filter((dir) => mentions(render(dir).stdout)).map(rel);
+    expect(rendersIssuer).toEqual(['ops/k8s/overlays/test-1/stack']);
+  }, 120_000);
+
+  it('points the rehearsal app at the mock issuer and publishes only its OIDC listener', () => {
+    if (which('kubectl') === '') return;
+    const rendered = toManifests(parseYaml(render(join(k8sRoot, 'overlays/test-1/stack')).stdout), 'overlays/test-1/stack', undefined);
+    const rawOf = (kind: string, name: string): unknown => rendered.find(({ object }) => object.kind === kind && object.metadata.name === name)?.raw;
+    const configSchema = z.looseObject({ data: z.record(z.string(), z.string()) });
+    const ingressSchema = z.looseObject({
+      metadata: z.looseObject({ annotations: labelsSchema }),
+      spec: z.looseObject({
+        tls: z.unknown().optional(),
+        rules: z.array(z.object({ host: z.string(), http: z.object({ paths: z.array(z.looseObject({ path: z.string() })) }) })),
+      }),
+    });
+    const issuerUrl = configSchema.parse(rawOf('ConfigMap', 'taskoid-web-config')).data.TOGETHER_OIDC_ISSUER;
+    expect(configSchema.parse(rawOf('ConfigMap', 'taskoid-migrate-config')).data.TOGETHER_OIDC_ISSUER).toBe(issuerUrl);
+
+    const ingresses = ['taskoid-web', 'taskoid-mock-issuer'].map((name) => ingressSchema.parse(rawOf('Ingress', name)));
+    expect(ingresses.map(({ metadata, spec }) => [metadata.annotations, spec.tls])).toEqual(
+      ingresses.map(() => [{ 'traefik.ingress.kubernetes.io/router.entrypoints': 'web' }, undefined]),
+    );
+    const [rule] = ingresses[1]?.spec.rules ?? [];
+    expect(`https://${rule?.host ?? ''}${rule?.http.paths[0]?.path ?? ''}`).toBe(issuerUrl);
+
+    const web = podsOf(rendered).find((pod) => pod.owner === 'Deployment/taskoid-web')?.template.spec;
+    const issuer = web?.containers.find((container) => container.name === 'mock-issuer');
+    const app = web?.containers.find((container) => container.name === 'app');
+    expect(web?.containers.map((container) => container.name).sort()).toEqual(['app', 'mock-issuer']);
+    expect(web?.hostAliases).toEqual([{ ip: '127.0.0.1', hostnames: [rule?.host] }]);
+    expect(envOf(app).NODE_EXTRA_CA_CERTS).toBe('/mock-issuer-ca/ca.crt');
+    expect(app?.volumeMounts.map((mount) => mount.name)).not.toContain('mock-issuer-tls');
+    expect(issuer?.ports).toEqual([{ name: 'issuer', containerPort: Number(envOf(issuer).MOCK_ISSUER_HTTP_PORT) }]);
+    expect(z.looseObject({ spec: z.looseObject({ ports: z.array(z.looseObject({ targetPort: z.string() })) }) }).parse(rawOf('Service', 'taskoid-mock-issuer')).spec.ports.map((port) => port.targetPort)).toEqual(['issuer']);
+    expect(networkPolicySchema.parse(rawOf('NetworkPolicy', 'mock-issuer-ingress')).spec.ingress?.map((entry) => entry.ports)).toEqual([[{ protocol: 'TCP', port: 8080 }]]);
+  }, 60_000);
+
   it('declares every placeholder a promotion must fill', () => {
     const placeholders = (files: string[]): string[] =>
       [...new Set(files.flatMap((file) => [...readFileSync(file, 'utf8').matchAll(/<([A-Z][A-Z0-9_]*)>/g)].map((match) => match[1] ?? '')))].sort();
@@ -970,7 +1015,7 @@ describe('ops/k8s manifests', () => {
     const promoted = placeholders(yamlFiles.filter((file) => file.startsWith(join(k8sRoot, 'base')) || file.startsWith(join(k8sRoot, 'overlays/prod-1'))));
     expect(promoted).toEqual([...parameters, 'APP_DIGEST', 'CONFIG_REVISION', 'RELEASE_SHA'].sort());
     expect(placeholders(yamlFiles.filter((file) => file.startsWith(join(k8sRoot, 'bootstrap'))))).toEqual(['PRODUCTION_REPO_SSH_URL']);
-    expect(placeholders(yamlFiles.filter((file) => file.startsWith(join(k8sRoot, 'overlays/test-1'))))).toEqual(['REHEARSAL_PATH']);
+    expect(placeholders(yamlFiles.filter((file) => file.startsWith(join(k8sRoot, 'overlays/test-1'))))).toEqual(['APP_DIGEST', 'REHEARSAL_PATH', 'TASKOID_HOST']);
     const example = readFileSync(join(k8sRoot, 'overlays/prod-1/params.example.env'), 'utf8');
     expect(example.match(/[a-z0-9-]+\.[a-z0-9.-]+/g)?.filter((host) => !/(^|\.)example\.test$|\.example-tailnet\.ts\.net$|^10\.42\.0\.0$/.test(host))).toEqual([]);
     for (const [name, annotation] of [['Deployment/taskoid-web', 'taskoid/config-revision'], ['Job/taskoid-migrate', 'taskoid/release-sha'], ['CronJob/taskoid-restore-verify', 'taskoid/release-sha']] as const) {

@@ -1,0 +1,71 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: taskoid-mock-issuer
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: taskoid-mock-issuer
+spec:
+  secretName: taskoid-mock-issuer-tls
+  dnsNames: ["<TASKOID_HOST>"]
+  issuerRef:
+    kind: Issuer
+    name: taskoid-mock-issuer
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: taskoid-mock-issuer
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: taskoid
+    app.kubernetes.io/component: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: issuer
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: taskoid-mock-issuer
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: <TASKOID_HOST>
+      http:
+        paths:
+          - path: /<REHEARSAL_PATH>-issuer
+            pathType: Prefix
+            backend:
+              service:
+                name: taskoid-mock-issuer
+                port:
+                  name: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mock-issuer-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: web
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - { protocol: TCP, port: 8080 }

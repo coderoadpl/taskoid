@@ -1,6 +1,11 @@
 - op: remove
   path: /metadata/annotations/cert-manager.io~1cluster-issuer
 - op: remove
+  path: /metadata/annotations/traefik.ingress.kubernetes.io~1router.tls
+- op: replace
+  path: /metadata/annotations/traefik.ingress.kubernetes.io~1router.entrypoints
+  value: web
+- op: remove
   path: /spec/tls
 - op: replace
   path: /spec/rules/0/http/paths/0/path

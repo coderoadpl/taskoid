@@ -1,0 +1,93 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: taskoid-web
+spec:
+  template:
+    spec:
+      hostAliases:
+        - ip: 127.0.0.1
+          hostnames: ["<TASKOID_HOST>"]
+      securityContext:
+        sysctls:
+          - name: net.ipv4.ip_unprivileged_port_start
+            value: "443"
+      containers:
+        - name: app
+          env:
+            - name: NODE_EXTRA_CA_CERTS
+              value: /mock-issuer-ca/ca.crt
+          volumeMounts:
+            - name: mock-issuer-ca
+              mountPath: /mock-issuer-ca
+              readOnly: true
+        - name: mock-issuer
+          image: ghcr.io/coderoadpl/taskoid@sha256:<APP_DIGEST>
+          command: ["node", "/mock-issuer/mock-issuer.mjs"]
+          env:
+            - name: APP_BASE_URL
+              valueFrom:
+                configMapKeyRef: { name: taskoid-web-config, key: APP_BASE_URL }
+            - name: TOGETHER_OIDC_ISSUER
+              valueFrom:
+                configMapKeyRef: { name: taskoid-web-config, key: TOGETHER_OIDC_ISSUER }
+            - name: TOGETHER_OIDC_CLIENT_ID
+              valueFrom:
+                configMapKeyRef: { name: taskoid-web-config, key: TOGETHER_OIDC_CLIENT_ID }
+            - name: TOGETHER_OIDC_OWNER_SUBJECT
+              valueFrom:
+                configMapKeyRef: { name: taskoid-web-config, key: TOGETHER_OIDC_OWNER_SUBJECT }
+            - name: TOGETHER_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: { name: taskoid-app-env, key: TOGETHER_OIDC_CLIENT_SECRET }
+            - { name: MOCK_ISSUER_HTTP_PORT, value: "8080" }
+            - { name: MOCK_ISSUER_TLS_PORT, value: "443" }
+            - { name: MOCK_ISSUER_CONTROL_PORT, value: "8081" }
+            - { name: MOCK_ISSUER_TLS_CERT_FILE, value: /mock-issuer-tls/tls.crt }
+            - { name: MOCK_ISSUER_TLS_KEY_FILE, value: /mock-issuer-tls/tls.key }
+          ports:
+            - name: issuer
+              containerPort: 8080
+          startupProbe:
+            httpGet: { path: /healthz, port: issuer }
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /healthz, port: issuer }
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /healthz, port: issuer }
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
+          resources:
+            requests: { cpu: 25m, memory: 64Mi, ephemeral-storage: 16Mi }
+            limits: { cpu: 250m, memory: 128Mi, ephemeral-storage: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: mock-issuer
+              mountPath: /mock-issuer
+              readOnly: true
+            - name: mock-issuer-tls
+              mountPath: /mock-issuer-tls
+              readOnly: true
+      volumes:
+        - name: mock-issuer
+          configMap:
+            name: taskoid-mock-issuer
+        - name: mock-issuer-tls
+          secret:
+            secretName: taskoid-mock-issuer-tls
+            defaultMode: 0440
+        - name: mock-issuer-ca
+          secret:
+            secretName: taskoid-mock-issuer-tls
+            defaultMode: 0440
+            items:
+              - { key: ca.crt, path: ca.crt }

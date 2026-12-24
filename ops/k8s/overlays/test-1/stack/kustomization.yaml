@@ -5,6 +5,12 @@ resources:
   - ../../../base/data
   - ../../../base/migrate
   - ../../../base/app
+  - mock-issuer.yaml
+configMapGenerator:
+  - name: taskoid-mock-issuer
+    files:
+      - mock-issuer.mjs
+      - mock-oidc-issuer.ts=../../../../../scripts/mock-oidc-issuer.ts
 labels:
   - pairs:
       app.kubernetes.io/part-of: taskoid
@@ -15,3 +21,8 @@ patches:
     target:
       kind: Ingress
       name: taskoid-web
+  - path: mock-issuer-sidecar.yaml
+  - path: mock-issuer-url.yaml
+    target:
+      kind: ConfigMap
+      name: taskoid-(web|migrate)-config

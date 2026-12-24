@@ -68,7 +68,7 @@ ops/k8s/
     drill/     restore-verify-cronjob.yaml  networkpolicies.yaml  scripts/ (ConfigMap taskoid-drill-scripts)
   overlays/
     prod-1/    data  migrate  migrate-cutover  app  app-cutover  tailnet  drill  params.example.env
-    test-1/    stack  drill  generate-throwaway-secrets.sh
+    test-1/    stack (with the mock issuer)  drill  generate-throwaway-secrets.sh
   bootstrap/prod-1/
     stage-1-namespaces.yaml         owner applies
     stage-2-rbac-network.yaml       owner applies
@@ -395,22 +395,52 @@ convergent, sends the passwords to `psql` on stdin and prints none of them.
 
 ## 11. Rehearsal on `test-1` (agent, before any owner step)
 
-**Not run yet.** The overlay renders; nothing has been applied.
+**Not run yet.** On 2026-12-24 only the web Deployment of `overlays/test-1/stack`,
+its Services, Ingresses, policies and the mock issuer ran on `test-1`, with a
+public Node image in place of the unpublished release image and a stand-in for
+the app process. The product's OIDC adapter, run inside the `app` container,
+completed the code flow against the issuer. The namespace is removed.
 
 1. `overlays/test-1/generate-throwaway-secrets.sh` creates random throwaway
    Secrets in `taskoid-rehearsal` and `taskoid-rehearsal-drill` (it refuses any
    other namespace and needs `KUBECONFIG` set explicitly). The storage keys for
-   a throwaway bucket are added by hand.
+   a throwaway bucket and the pull secret `taskoid-registry` are added by hand.
 2. Apply `overlays/test-1/stack` (database, migrate Job, app behind a path
-   ingress without TLS) and `overlays/test-1/drill` with example parameters.
-   The mock issuer workload is not in the overlay yet (§14).
-3. Run the sign-in end to end through the path ingress, then the negative cases
-   through the mock issuer's fault switches.
+   ingress on Traefik's `web` entrypoint, where Tailscale Serve forwards after it
+   terminates TLS) and `overlays/test-1/drill` with example parameters. The
+   stack sets the issuer URL itself: `https://<TASKOID_HOST>/<REHEARSAL_PATH>-issuer`.
+3. Run the sign-in end to end, then the negative cases through the mock issuer's
+   fault switches (below). The browser half is blocked until the callback URL is
+   routable (§14).
 4. Run a backup, the restore verification and the migrate Job twice in parallel
    (advisory lock).
 5. Run the tailnet pod and prove an agent write appears in the web live stream.
 6. Record the evidence (commands, run ids, timings) in the PR and remove the
    namespaces.
+
+**Mock issuer.** `overlays/test-1/stack` runs `scripts/mock-oidc-issuer.ts`
+behind `mock-issuer.mjs` as a second container of the web pod. The app accepts
+one https issuer origin for the browser and for its own requests, but a pod on
+`test-1` cannot reach the tailnet address: the cluster's load balancer answers
+there with Traefik's default certificate. The pod therefore resolves
+`<TASKOID_HOST>` to its own loopback, where the sidecar serves TLS with a
+self-signed certificate from cert-manager that only this pod trusts. The browser
+reaches the same issuer through its own Ingress. The issuer signs in whoever
+opens it as the configured owner, so the namespace holds throwaway data only.
+
+The control listener is bound to the pod's loopback and is reachable only with
+`kubectl port-forward`. Each write replaces the previous state, and `{}` resets it:
+
+```bash
+kubectl -n taskoid-rehearsal port-forward deploy/taskoid-web 8081:8081
+curl -X PUT http://127.0.0.1:8081/state -d '{"subject":"someone-else"}'
+curl -X PUT http://127.0.0.1:8081/state -d '{"faults":{"tokenError":"invalid_grant"}}'
+curl -X PUT http://127.0.0.1:8081/state -d '{"claims":{"aud":"another-client"}}'
+curl -X PUT http://127.0.0.1:8081/state -d '{"rotateSigningKey":true}'
+```
+
+`faults` takes the fields of `MockIssuerFaults` in `scripts/mock-oidc-issuer.ts`,
+except the function `claims`, which the top-level `claims` object replaces.
 
 ## 12. Cutover (owner-only steps are marked)
 
@@ -555,14 +585,19 @@ On `main`:
 - `TASKOID_TAILSCALE_ALLOW_KUBERNETES_LOOPBACK`: lifts only the refusal to boot
   `tailscale-single-owner` inside a pod. The loopback bind, the pinned host and
   the Tailscale identity check of every request stay as they are;
-- the attest-only mode of `pnpm run smoke:remote` (§12).
+- the attest-only mode of `pnpm run smoke:remote` (§12);
+- the mock issuer workload in `overlays/test-1/stack` (§11). `config-regression`
+  keeps it out of `base`, `overlays/prod-1` and `bootstrap`.
 
-Still missing. The first item blocks a promotion, the second the rehearsal:
+Still missing. The first item blocks a promotion and a full rehearsal, the second
+the browser sign-in of the rehearsal:
 
 - **Owner:** move `.github/workflows-staged/release-image.yml` to
   `.github/workflows/`. Until then no release image is published;
-- the mock issuer workload in `overlays/test-1/stack`. The issuer itself is
-  `scripts/mock-oidc-issuer.ts`; it has no manifest yet.
+- a routable callback on `test-1`. The app serves the SPA, `/api` and the callback
+  `/api/auth/together/callback` at the host root, while the overlay's ingress
+  owns only `/<REHEARSAL_PATH>` on a host shared with other apps. It needs either
+  a hostname of its own for the rehearsal or base-path support in the product.
 
 ## 15. Where this differs from the blueprint
 
@@ -611,4 +646,4 @@ Still missing. The first item blocks a promotion, the second the rehearsal:
   labelled `acme.cert-manager.io/http01-solver: "true"` on port 8089.
 - The cluster is single-stack IPv4 (the egress blocks are IPv4 only).
 - The cluster runs Kubernetes 1.29 or newer (the drill uses a native sidecar).
-- The web app works under a path prefix (`test-1` only).
+- The web app does not work under a path prefix today (`test-1` only, §14).
