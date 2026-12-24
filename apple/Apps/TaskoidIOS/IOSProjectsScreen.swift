@@ -39,7 +39,7 @@ struct IOSProjectsScreen: View {
 
     @ViewBuilder private var project: some View {
         if navigation.tab == .projects {
-            WorkspaceTaskScreen(model: model, directNavigation: true)
+            WorkspaceTaskScreen(model: model, directNavigation: true, openEpic: navigation.showEpic)
                 .navigationTitle(model.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { IOSWorkspaceToolbar(navigation: navigation, model: model) }

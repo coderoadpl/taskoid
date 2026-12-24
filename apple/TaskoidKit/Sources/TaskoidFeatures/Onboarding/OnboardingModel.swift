@@ -313,6 +313,14 @@ public final class MacWorkspaceModel {
         pollingTask = Task { await tasks.runPolling(cadence: pollingCadence) }
     }
 
+    public func captureSaved() async { await tasks?.reload() }
+
+    public func showEpic(_ id: String) {
+        guard let portfolio, let tasks, tasks.contents?.accessRevoked != true else { return }
+        tasks.destination = .portfolio
+        portfolio.selectEpic(id)
+    }
+
     public func setQuickAddForegroundActive(_ active: Bool) {
         quickAddForegroundActive = active
         updateQuickAddMonitor()

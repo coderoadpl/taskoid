@@ -50,7 +50,11 @@ package actor WorkspaceUITestTransport: WorkspaceReadTransport, PortfolioReadTra
                      timestamp: Date(timeIntervalSince1970: 1_767_312_000), action: .url("https://example.test/threads/fixture"))
     }
 
-    package func epicSummary(id: String) throws -> EpicSummary { throw SyncError.invalidCommand }
+    package func epicSummary(id: String) throws -> EpicSummary {
+        guard !offline else { throw SyncError.network }
+        return .init(name: "Launch the app", ref: "E-1", description: "Everything needed for launch day", state: "active",
+                     percent: 50, completed: 1, total: 2)
+    }
     package func epicTasks(epicID: String, cursor: String?) -> PortfolioPage<EpicTask> { .init(items: [], nextCursor: nil) }
     package func epicWorkLogs(epicID: String, cursor: String?) -> PortfolioPage<EpicWorkLog> { .init(items: [], nextCursor: nil) }
     package func taskWorkLogs(taskID: String, cursor: String?) -> PortfolioPage<EpicWorkLog> {

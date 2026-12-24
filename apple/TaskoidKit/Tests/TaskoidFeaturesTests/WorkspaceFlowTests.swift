@@ -36,7 +36,7 @@ struct WorkspaceFlowTests {
         #expect(model.dispatch(.navigate(.project("app"))))
         #expect(model.title == "App")
         #expect(model.taskGroups.flatMap(\.tasks).map(\.id) == ["b", "c", "d", "e"])
-        let lanes = BoardColumn.make(model.statuses(for: "app"), tasks: model.taskGroups.flatMap(\.tasks))
+        let lanes = BoardColumn.make(model.statuses(for: "app"), groups: model.taskGroups)
         #expect(lanes.map(\.title) == ["To do", "Doing", "Done"])
         #expect(lanes.map { $0.tasks.map(\.id) } == [["b", "e"], ["c"], ["d"]])
         model.filter = .blocked

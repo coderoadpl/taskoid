@@ -39,6 +39,9 @@ in a sheet on iPhone or beside the list at regular width on iPad. Epic details,
 linked tasks, and WorkLogs need a live connection. **Open thread** hands a
 validated HTTPS URL to the system; resume commands and IDs can only be copied.
 
+In **Overview**, tap a task, project, or epic to open it, or a WorkLog to see its
+details and resume action. An epic opens its inspector in **Portfolio**.
+
 In the **Inbox** tab, switch between Inbox, Today, and Upcoming. Today separates
 past-due tasks; Upcoming shows the next seven days in the workspace time zone.
 Swipe a task right to complete or reopen it, or left to schedule it. In
@@ -59,6 +62,11 @@ says **Not sent, see Unsynced**. The **Unsynced** toolbar badge
 counts pending and blocked writes and captures that need review. If the server
 rejects a stale edit, compare the current server version with your draft before
 saving again.
+
+A task created offline with Quick Capture or the share sheet appears at once in
+its project, or in Inbox when it has no project. It is marked **Pending sync** until
+the server copy arrives, or **Not sent, see Unsynced** if it needs review. Tap it
+to open **Unsynced**. Today, Upcoming, and search list it only after it syncs.
 
 - `taskoid://task/<id>`, `taskoid://project/<id>`, `taskoid://worklog/<id>`, and
   `taskoid://epic/<id>` open accessible items in the active workspace.
@@ -155,7 +163,8 @@ register a system shortcut.
 Open Overview, Inbox, Today, Upcoming, or Projects from the sidebar. Today
 separates overdue and due-today work; Upcoming groups the following seven days
 in the workspace time zone. A project can switch between list and board. Drop a
-card in another status, or select it and use **Move selected task**.
+card in another status, or select it and use **Move selected task**. Overview
+rows open the task, project, epic inspector, or WorkLog they name.
 
 Use `q` for Quick Add, `g p` / `g o` / `g i` / `g t` / `g u` to navigate,
 `j` / `k` to select a task, `x` to complete or reopen, `e` to edit, and `⌘K` for
@@ -166,7 +175,8 @@ to sync, and a live, oldest-first WorkLog timeline.
 Edits, status moves, completion and comments are queued locally. **Unsynced**
 shows pending writes, retries, definitive rejections and Quick Adds that need
 review. If the task changed on the server, compare its current version with
-your preserved draft before applying your edit again.
+your preserved draft before applying your edit again. Tasks that have not reached
+the server yet are listed at the top of their project or Inbox.
 
 Run `apple/scripts/gate.sh mac-ui` only in an interactive MacBook Pro session,
 where you can accept the **Enable UI Automation** prompt. Do not run it on
@@ -494,6 +504,23 @@ with a stubbed `URLSession`, without a running server or network access.
 The native client distinguishes a tailnet identity outage from an ordinary
 503 by `code: "unavailable"` and `details.reason: "tailnet_identity_unavailable"`,
 not by the human-readable problem detail.
+
+## App icon and privacy manifests
+
+Each app target has an `AppIcon` set in its `Assets.xcassets`: one opaque
+1024 px image for iOS, and 16 to 512 pt images at 1x and 2x for macOS. The mark
+is the Raycast extension's check in white on the terracotta accent `#c2410c` from
+[ui-direction.md](../docs/design/ui-direction.md).
+
+Every app and extension folder has its own `PrivacyInfo.xcprivacy`; both widget
+targets share the one in `Apps/TaskoidWidgets`. The manifests declare no
+tracking and no collected data, because data goes only to the workspace server
+you connect to. The only required-reason API in use is `UserDefaults`: `1C8F.1`
+for the App Group suite in every bundle, and `CA92.1` for app-only settings in the
+two apps. If you add another
+[required-reason API](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api),
+declare it in every bundle that uses it. The hosted tests check that each built
+bundle contains its manifest.
 
 ## Toolchain
 

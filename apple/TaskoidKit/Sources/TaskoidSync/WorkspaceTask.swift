@@ -89,7 +89,7 @@ package struct WorkspaceStatus: Identifiable, Equatable, Sendable {
     package let name: String
     package let category: String
     package let isArchived: Bool
-    let isDefault: Bool
+    package let isDefault: Bool
 
     init(_ record: StatusRecord) throws {
         let fields = try JSONDecoder().decode(Fields.self, from: record.json)
@@ -138,6 +138,37 @@ package struct WorkspaceComment: Identifiable, Sendable {
     }
 
     private struct Fields: Decodable { let body: String }
+}
+
+package struct WorkspaceUnsentTask: Identifiable, Equatable, Sendable {
+    package enum Delivery: Sendable { case pending, notSent }
+
+    package let id: String
+    package let title: String
+    package let projectID: String?
+    package let due: WorkspaceDue?
+    package let delivery: Delivery
+
+    init?(_ record: OutboxRecord, openProjectIDs: Set<String>, inboxProjectID: String?) {
+        let requestedProjectID: String?
+        switch try? SyncCommand(record) {
+        case .createTask(let body):
+            title = body.title
+            requestedProjectID = body.projectId
+            due = body.due.flatMap { try? WireJSON.decode(WorkspaceDue.self, from: WireJSON.encode($0)) }
+        case .quickCapture(let capture):
+            title = capture.text
+            requestedProjectID = capture.context.projectId
+            due = nil
+        default: return nil
+        }
+        id = record.clientMutationId
+        projectID = requestedProjectID.flatMap { openProjectIDs.contains($0) ? $0 : nil } ?? inboxProjectID
+        delivery = switch record.state {
+        case .queued, .attempted, .acknowledged: .pending
+        case .needsReview, .blocked: .notSent
+        }
+    }
 }
 
 package struct WorkspaceTaskEdit: Sendable {

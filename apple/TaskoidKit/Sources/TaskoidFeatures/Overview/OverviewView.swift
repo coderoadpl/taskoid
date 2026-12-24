@@ -3,10 +3,12 @@ import TaskoidSync
 
 public struct OverviewView: View {
     private let model: MacTasksModel
+    private let openEpic: (String) -> Void
     private let openProject: ((String) -> Void)?
 
-    public init(model: MacTasksModel, openProject: ((String) -> Void)? = nil) {
+    public init(model: MacTasksModel, openEpic: @escaping (String) -> Void, openProject: ((String) -> Void)? = nil) {
         self.model = model
+        self.openEpic = openEpic
         self.openProject = openProject
     }
 
@@ -18,12 +20,12 @@ public struct OverviewView: View {
                         Label("Showing the saved overview. \(error)", systemImage: "externaldrive")
                             .foregroundStyle(.secondary)
                     }
-                    rows("Needs decision", overview.needsDecision, taskLinks: true)
-                    rows("Blocked", overview.blocked, taskLinks: true)
-                    rows("Projects", overview.projects, projectLinks: true)
-                    rows("Epics", overview.epics)
-                    rows("Active WorkLogs", overview.activeWorkLogs)
-                    rows("Unrouted WorkLogs", overview.unroutedWorkLogs)
+                    rows("Needs decision", overview.needsDecision, kind: "task", isOpenable: hasTask) { model.inspect($0) }
+                    rows("Blocked", overview.blocked, kind: "task", isOpenable: hasTask) { model.inspect($0) }
+                    rows("Projects", overview.projects, kind: "project", isOpenable: hasProject, open: showProject)
+                    rows("Epics", overview.epics, kind: "epic", open: openEpic)
+                    rows("Active WorkLogs", overview.activeWorkLogs, kind: "worklog", open: model.inspectWorkLog)
+                    rows("Unrouted WorkLogs", overview.unroutedWorkLogs, kind: "worklog", open: model.inspectWorkLog)
                 }
             } else if let error = model.overviewError {
                 ContentUnavailableView {
@@ -39,24 +41,34 @@ public struct OverviewView: View {
         .accessibilityIdentifier("overview-screen")
     }
 
-    private func rows(_ title: String, _ rows: [WorkspaceOverview.Row], taskLinks: Bool = false, projectLinks: Bool = false) -> some View {
+    private func hasTask(_ id: String) -> Bool { model.task(id) != nil }
+
+    private func hasProject(_ id: String) -> Bool { model.activeProjects.contains { $0.id == id } }
+
+    private func showProject(_ id: String) {
+        if let openProject { openProject(id) } else { model.destination = .project(id) }
+    }
+
+    private func rows(_ title: String, _ rows: [WorkspaceOverview.Row], kind: String,
+                      isOpenable: @escaping (String) -> Bool = { _ in true }, open: @escaping (String) -> Void) -> some View {
         Section(title) {
             if rows.isEmpty { Text("None").foregroundStyle(.secondary) }
             ForEach(rows) { row in
-                if taskLinks, model.task(row.id) != nil {
-                    Button { model.inspect(row.id) } label: { rowLabel(row) }.buttonStyle(.plain)
-                } else if projectLinks, model.activeProjects.contains(where: { $0.id == row.id }) {
-                    Button {
-                        if let openProject { openProject(row.id) } else { model.destination = .project(row.id) }
-                    } label: { rowLabel(row) }.buttonStyle(.plain)
+                if isOpenable(row.id) {
+                    Button { open(row.id) } label: {
+                        HStack {
+                            LabeledContent(row.title, value: row.detail)
+                            Image(systemName: "chevron.forward")
+                                .font(.caption.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("overview-\(kind)-\(row.id)")
                 } else {
-                    rowLabel(row)
+                    LabeledContent(row.title, value: row.detail)
                 }
             }
         }
-    }
-
-    private func rowLabel(_ row: WorkspaceOverview.Row) -> some View {
-        LabeledContent(row.title, value: row.detail)
     }
 }

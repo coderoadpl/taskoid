@@ -3,14 +3,21 @@ import TaskoidSync
 struct BoardColumn: Identifiable {
     let status: WorkspaceStatus?
     let tasks: [WorkspaceTask]
+    let unsent: [WorkspaceUnsentTask]
     var id: String { status?.id ?? "other" }
     var title: String { status?.name ?? "Other statuses" }
+    var count: Int { tasks.count + unsent.count }
 
-    static func make(_ statuses: [WorkspaceStatus], tasks: [WorkspaceTask]) -> [Self] {
+    static func make(_ statuses: [WorkspaceStatus], groups taskGroups: [TaskGroup]) -> [Self] {
+        let tasks = taskGroups.flatMap(\.tasks)
+        let unsent = taskGroups.flatMap(\.unsent)
+        let entry = statuses.first(where: \.isDefault) ?? statuses.first { $0.category == "unstarted" } ?? statuses.first
         let groups = Dictionary(grouping: tasks, by: \.statusID)
         let ids = Set(statuses.map(\.id))
         let other = tasks.filter { !ids.contains($0.statusID ?? "") }
-        return statuses.map { .init(status: $0, tasks: groups[$0.id] ?? []) } + (other.isEmpty ? [] : [.init(status: nil, tasks: other)])
+        let columns = statuses.map { Self(status: $0, tasks: groups[$0.id] ?? [], unsent: $0.id == entry?.id ? unsent : []) }
+        let uncolumned = Self(status: nil, tasks: other, unsent: entry == nil ? unsent : [])
+        return uncolumned.count == 0 ? columns : columns + [uncolumned]
     }
 }
 
@@ -75,10 +82,15 @@ struct BoardView: View {
             HStack {
                 Text(column.title).font(.headline)
                 Spacer()
-                Text("\(column.tasks.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Text("\(column.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }.padding(.horizontal, 5)
             ScrollView {
                 LazyVStack(spacing: 8) {
+                    ForEach(column.unsent) { task in
+                        UnsentTaskButton(model: model, task: task)
+                            .padding(8)
+                            .background(.background, in: .rect(cornerRadius: 7))
+                    }
                     ForEach(column.tasks) { task in
                         if task.pending { card(task, in: column) }
                         else { card(task, in: column).draggable(BoardTaskDrag(id: task.id, projectID: task.projectID)) }

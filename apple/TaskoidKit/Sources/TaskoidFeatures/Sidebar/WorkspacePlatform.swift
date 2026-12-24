@@ -85,7 +85,6 @@ struct SwiftUILinkOpener: LinkOpener {
 
 struct WorkspaceTaskListRows: View {
     @Bindable var model: MacTasksModel
-    let rawInboxItems: [WorkspacePending]
 
     var body: some View {
         #if os(macOS)
@@ -102,18 +101,10 @@ struct WorkspaceTaskListRows: View {
     }
 
     private var sections: some View {
-        Group {
-            ForEach(model.taskGroups) { group in
-                Section(group.title) { ForEach(group.tasks) { row($0) } }
-            }
-            if !rawInboxItems.isEmpty {
-                Section("Unparsed quick adds") {
-                    ForEach(rawInboxItems) { item in
-                        Button { model.dispatch(.unsynced) } label: {
-                            Label(item.rawText ?? "Quick add", systemImage: "clock")
-                        }.buttonStyle(.plain)
-                    }
-                }
+        ForEach(model.taskGroups) { group in
+            Section(group.title) {
+                ForEach(group.unsent) { UnsentTaskButton(model: model, task: $0).selectionDisabled() }
+                ForEach(group.tasks) { row($0) }
             }
         }
     }

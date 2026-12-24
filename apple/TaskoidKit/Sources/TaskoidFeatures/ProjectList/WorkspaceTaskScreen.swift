@@ -5,9 +5,11 @@ public struct WorkspaceTaskScreen: View {
     @Bindable var model: MacTasksModel
 
     private let directNavigation: Bool
+    private let openEpic: (String) -> Void
 
-    public init(model: MacTasksModel, directNavigation: Bool = false) {
+    public init(model: MacTasksModel, directNavigation: Bool = false, openEpic: @escaping (String) -> Void) {
         self.model = model
+        self.openEpic = openEpic
         self.directNavigation = directNavigation
     }
 
@@ -42,7 +44,7 @@ public struct WorkspaceTaskScreen: View {
             ContentUnavailableView("Workspace access revoked", systemImage: "lock", description: Text("Reconnect in Settings. Pending changes are still in Unsynced."))
         } else {
             switch model.destination {
-            case .overview: OverviewView(model: model)
+            case .overview: OverviewView(model: model, openEpic: openEpic)
             case .projects: WorkspaceProjectIndex(model: model) { model.destination = .project($0) }
             case .project(let id): project(id)
             case .inbox, .today, .upcoming: taskList
@@ -66,7 +68,7 @@ public struct WorkspaceTaskScreen: View {
             .padding(12)
             Divider()
             if model.board {
-                BoardView(model: model, columns: BoardColumn.make(model.statuses(for: id), tasks: model.taskGroups.flatMap(\.tasks)),
+                BoardView(model: model, columns: BoardColumn.make(model.statuses(for: id), groups: model.taskGroups),
                           directNavigation: directNavigation)
             } else {
                 taskList
@@ -75,17 +77,12 @@ public struct WorkspaceTaskScreen: View {
         .accessibilityIdentifier("project-screen")
     }
 
-    private var rawInboxItems: [WorkspacePending] {
-        guard model.destination == .inbox else { return [] }
-        return model.pendings.filter { $0.kind == .quickCapture && ($0.isRetryable || $0.canEditCapture) }
-    }
-
     private var taskList: some View {
         Group {
-            if model.taskGroups.isEmpty && rawInboxItems.isEmpty {
+            if model.taskGroups.isEmpty {
                 empty("No tasks", icon: model.destination.icon)
             } else {
-                WorkspaceTaskListRows(model: model, rawInboxItems: rawInboxItems)
+                WorkspaceTaskListRows(model: model)
             }
         }
         .accessibilityIdentifier("\(model.destination.title.lowercased())-tasks")
@@ -137,6 +134,36 @@ struct WorkspaceTaskRow: View {
         if task.blocked {
             Label("Blocked", systemImage: "lock.fill").foregroundStyle(.orange)
         }
+    }
+}
+
+struct UnsentTaskButton: View {
+    let model: MacTasksModel
+    let task: WorkspaceUnsentTask
+
+    var body: some View {
+        Button { model.review(task) } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 7) {
+                    Image(systemName: "circle.dashed").foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text(task.title).lineLimit(2)
+                    Spacer(minLength: 0)
+                }
+                HStack(spacing: 8) {
+                    switch task.delivery {
+                    case .pending: Label("Pending sync", systemImage: "clock")
+                    case .notSent: Label("Not sent, see Unsynced", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    }
+                    if let due = task.due { Label(due.display, systemImage: "calendar") }
+                }
+                .font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("unsent-task")
     }
 }
 

@@ -167,7 +167,8 @@ struct MacQuickAddContent: View {
         let error = shortcutError()
         VStack(alignment: .leading, spacing: 0) {
             if let model = workspace.quickAdd {
-                QuickAddView(model: model).id(ObjectIdentifier(model))
+                QuickAddView(model: model) { Task { await workspace.captureSaved() } }
+                    .id(ObjectIdentifier(model))
             } else {
                 VStack(alignment: .leading, spacing: 10) {
                     Label("Quick Add", systemImage: "plus.circle.fill").font(.headline)

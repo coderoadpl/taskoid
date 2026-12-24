@@ -40,6 +40,21 @@ import Testing
         #expect(receipt == SyncReceipt(idempotentReplayed: true, etag: "\"1\"", commentID: CreatedCommentProtocol.commentID))
     }
 
+    @Test(arguments: [true, false])
+    func createdTaskReceiptCarriesTheServerTaskID(quickCapture: Bool) async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [CreatedTaskProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let transport = try HTTPSyncTransport(scope: SyncFixture.identity, workspaceSlug: "acme", sessionID: UUID(),
+                                              host: "test", session: session)
+        let command: SyncCommand = quickCapture ?
+            .quickCapture(.init(text: "Release notes", referenceInstant: .now, timezone: "UTC", locale: .en)) :
+            .createTask(.init(title: "Release notes"))
+        let receipt = try await transport.send(command, idempotencyKey: UUID().uuidString)
+        #expect(receipt == SyncReceipt(idempotentReplayed: true, etag: "\"1\"", taskID: "<tsk#1>"))
+    }
+
     @Test func rejectsAnIdentityDerivedReceiptBinding() {
         let identity = SyncFixture.identity
         #expect(throws: SyncError.invalidReceiptBinding) {
@@ -119,6 +134,35 @@ private final class CreatedCommentProtocol: URLProtocol, @unchecked Sendable {
                 "body":"Done","authorActorId":"act_01kd0000000000000000000000","createdAt":"2026-01-02T00:00:01Z",
                 "editedAt":null,"deletedAt":null,"version":1}}}
                 """.utf8)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: body)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
+}
+
+private final class CreatedTaskProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        do {
+            let url = try #require(request.url)
+            try #require(["/api/v1/tasks", "/api/v1/tasks/quick"].contains(url.path()) && request.httpMethod == "POST")
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
+                "Content-Type": "application/json", "ETag": "\"1\"", "Idempotent-Replayed": "true",
+            ]))
+            let fixture = try #require(Bundle.module.url(forResource: "quickCaptureCreate", withExtension: "json", subdirectory: "Fixtures"))
+            var body = try Data(contentsOf: fixture)
+            if url.lastPathComponent == "tasks" {
+                let quick = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+                let data = try #require(quick["data"] as? [String: Any])
+                body = try JSONSerialization.data(withJSONObject: ["ok": true, "data": ["task": try #require(data["task"])]])
+            }
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: body)
             client?.urlProtocolDidFinishLoading(self)

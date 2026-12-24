@@ -148,6 +148,36 @@ final class WorkspaceUITests: XCTestCase {
         let unsynced = app.buttons["unsynced-button"]
         XCTAssertTrue(unsynced.waitForExistence(timeout: 5))
         XCTAssertEqual(unsynced.value as? String, "1")
+        tab("Inbox", in: app).tap()
+        let row = app.buttons["unsent-task"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("Capture from iOS") && row.label.contains("Pending sync"), row.label)
+        keepScreenshot("offline-task-in-inbox", of: app)
+        row.tap()
+        XCTAssertTrue(app.staticTexts["Unsynced changes"].waitForExistence(timeout: 5))
+    }
+
+    func testOverviewRowsOpenTheEpicInspectorAndWorkLogDetail() {
+        let app = launch()
+        tab("Overview", in: app).tap()
+        for id in ["active-log", "unrouted-log"] {
+            let row = app.buttons["overview-worklog-\(id)"]
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            reveal(row, in: app)
+            row.tap()
+            XCTAssertTrue(app.staticTexts["Recorded a WorkLog"].waitForExistence(timeout: 5))
+            keepScreenshot("overview-\(id)", of: app)
+            app.buttons["Close"].tap()
+            XCTAssertTrue(app.staticTexts["Recorded a WorkLog"].waitForNonExistence(timeout: 5))
+        }
+        let epic = app.buttons["overview-epic-epic"]
+        reveal(epic, in: app)
+        keepScreenshot("overview-rows", of: app)
+        epic.tap()
+        XCTAssertTrue(app.staticTexts["Everything needed for launch day"].waitForExistence(timeout: 5))
+        keepScreenshot("overview-epic-inspector", of: app)
+        app.buttons["Close inspector"].tap()
+        XCTAssertTrue(app.navigationBars["Portfolio"].waitForExistence(timeout: 5))
     }
 
     func testAddDeepLinkPrefillsWithoutWriting() throws {
@@ -205,7 +235,14 @@ final class WorkspaceUITests: XCTestCase {
             "TASKOID_TEST_CONFLICT": Self.snapshot(version: 2, inboxTitle: "Server-side triage"),
             "TASKOID_TEST_OVERVIEW": """
             {"projects":[{"id":"release","key":"REL","name":"Release planning","color":"gray","openCount":2,"startedCount":0,"lastActivityAt":"2026-01-02T00:00:00Z"}],
-             "epics":[],"blocked":[],"needsDecision":[],"activeWorkLogs":[],"unroutedWorkLogs":[]}
+             "blocked":[],"needsDecision":[],
+             "epics":[{"id":"epic","ref":"E-1","name":"Launch the app","state":"active",
+                       "progress":{"total":2,"notStarted":1,"started":0,"completed":1,"cancelled":0,"percent":50,"points":null}}],
+             "activeWorkLogs":[{"id":"active-log","agentKind":"codex","projectId":"release","taskIds":["today-task"],"host":"studio",
+                                "lastActivityAt":"2026-01-02T00:00:00Z","open":{"kind":"copy","text":"codex","label":"Copy"}}],
+             "unroutedWorkLogs":[{"id":"unrouted-log","agentKind":"codex","state":"active","displayState":"active","host":"studio",
+                                  "title":"Loose session","lastActivityAt":"2026-01-02T00:00:00Z",
+                                  "open":{"kind":"copy","text":"codex","label":"Copy"}}]}
             """,
         ]
         app.launch()

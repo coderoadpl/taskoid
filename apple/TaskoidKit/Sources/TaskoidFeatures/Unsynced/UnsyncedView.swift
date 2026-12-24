@@ -48,7 +48,7 @@ struct UnsyncedView: View {
                         Text(item.label).font(.headline)
                         if let task = item.taskID.flatMap({ model.serverTask($0) }) {
                             Text("\(task.ref) · \(task.title)").lineLimit(2)
-                        } else if let raw = item.rawText, model.contents?.accessRevoked != true {
+                        } else if let raw = item.rawText ?? item.createdTitle, model.contents?.accessRevoked != true {
                             Text(raw).lineLimit(2)
                         }
                         Text(item.reason).font(.callout).foregroundStyle(.secondary)

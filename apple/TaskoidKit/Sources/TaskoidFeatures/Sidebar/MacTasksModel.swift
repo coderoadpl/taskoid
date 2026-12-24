@@ -131,7 +131,8 @@ public final class MacTasksModel {
         case .upcoming: return Upcoming.groups(in: contents, days: days)
         case .project(let id):
             let tasks = ProjectList.tasks(in: contents, projectID: id, filter: filter)
-            return tasks.isEmpty ? [] : [.init(title: title, tasks: tasks)]
+            let unsent = ProjectList.unsentTasks(in: contents, projectID: id, filter: filter)
+            return tasks.isEmpty && unsent.isEmpty ? [] : [.init(title: title, tasks: tasks, unsent: unsent)]
         default: return []
         }
     }
@@ -268,6 +269,15 @@ public final class MacTasksModel {
     func inspect(_ id: String, review: WorkspacePending? = nil) {
         selectedTaskID = id
         sheet = .task(id, review)
+    }
+
+    func inspectWorkLog(_ id: String) {
+        guard contents?.accessRevoked != true else { return }
+        sheet = .workLog(id)
+    }
+
+    func review(_ task: WorkspaceUnsentTask) {
+        if pendings.contains(where: { $0.id == task.id }) { sheet = .unsynced }
     }
 
     @discardableResult
