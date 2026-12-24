@@ -7,8 +7,8 @@ public struct QuickAddView: View {
     @State private var submitting = false
     @Environment(\.appearsActive) private var appearsActive
 
-    private let close: (() -> Void)?
-    private let didSave: () -> Void
+    let close: (() -> Void)?
+    let didSave: () -> Void
 
     public init(model: QuickAddModel, close: (() -> Void)? = nil, didSave: @escaping () -> Void = {}) {
         self.model = model

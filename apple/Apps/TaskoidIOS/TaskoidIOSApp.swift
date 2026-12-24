@@ -133,9 +133,8 @@ struct IOSRootView: View {
             LinkedQuickAddView(workspace: workspace, capture: capture).id(capture.id)
         case .quickCapture(let model):
             ScrollView {
-                QuickAddView(model: model, close: { navigation.quickCapturePresented = false }) {
-                    Task { await navigation.captureSaved() }
-                }
+                QuickAddView(model: model, close: { navigation.quickCapturePresented = false },
+                             didSave: { Task { await navigation.captureSaved() } })
                 .frame(maxWidth: .infinity)
             }
             .presentationDragIndicator(.visible)

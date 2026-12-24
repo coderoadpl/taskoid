@@ -161,13 +161,14 @@ struct MacQuickAddContent: View {
     let workspace: MacWorkspaceModel
     let shortcutError: () -> String?
     let dismissPanel: () -> Void
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         let error = shortcutError()
         VStack(alignment: .leading, spacing: 0) {
             if let model = workspace.quickAdd {
-                QuickAddView(model: model) { Task { await workspace.captureSaved() } }
+                quickAddView(for: model)
                     .id(ObjectIdentifier(model))
             } else {
                 VStack(alignment: .leading, spacing: 10) {
@@ -186,6 +187,13 @@ struct MacQuickAddContent: View {
             }
         }
         .frame(width: 440, alignment: .leading)
+    }
+
+    func quickAddView(for model: QuickAddModel) -> QuickAddView {
+        QuickAddView(model: model, close: {
+            dismissPanel()
+            dismiss()
+        }, didSave: { Task { await workspace.captureSaved() } })
     }
 
     private var settingsButton: some View {
