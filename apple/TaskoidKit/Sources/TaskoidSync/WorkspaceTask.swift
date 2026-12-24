@@ -61,7 +61,7 @@ package struct WorkspaceTask: Identifiable, Equatable, Sendable {
     package let isBlockedReasonHidden: Bool
     package var pending = false
 
-    private static let hiddenText = "[sensitive]"
+    static let hiddenText = "[sensitive]"
 
     package var isClosed: Bool { ["completed", "cancelled"].contains(category) }
 
@@ -130,20 +130,6 @@ package struct WorkspaceLabel: Identifiable, Equatable, Sendable {
     }
 }
 
-package struct WorkspaceEpic: Identifiable, Equatable, Sendable {
-    package let id: String
-    package let name: String
-    package let isOpen: Bool
-
-    init(_ record: EpicRecord) throws {
-        id = record.id
-        name = try JSONDecoder().decode(Fields.self, from: record.json).name
-        isOpen = !["completed", "cancelled"].contains(record.state)
-    }
-
-    private struct Fields: Decodable { let name: String }
-}
-
 package struct WorkspaceStatus: Identifiable, Equatable, Sendable {
     package let id: String
     package let projectID: String
@@ -167,38 +153,6 @@ package struct WorkspaceStatus: Identifiable, Equatable, Sendable {
         let archivedAt: String?
         let isDefault: Bool
     }
-}
-
-package struct WorkspaceComment: Identifiable, Sendable {
-    package enum Delivery: Sendable { case confirmed, pending, notSent }
-
-    package let id: String
-    package let taskID: String
-    package let body: String
-    package let createdAt: Date?
-    package let delivery: Delivery
-
-    init(_ record: CommentRecord) throws {
-        id = record.id
-        taskID = record.taskId
-        body = try JSONDecoder().decode(Fields.self, from: record.json).body
-        createdAt = try? DateTranscoding().decode(record.createdAt)
-        delivery = .confirmed
-    }
-
-    init?(_ record: OutboxRecord) {
-        guard record.kind == .addComment, case .addComment(let taskID, let comment) = try? SyncCommand(record) else { return nil }
-        id = record.clientMutationId
-        self.taskID = taskID
-        body = comment.body
-        createdAt = Date(storeMilliseconds: record.createdAt)
-        delivery = switch record.state {
-        case .queued, .attempted, .acknowledged: .pending
-        case .needsReview, .blocked: .notSent
-        }
-    }
-
-    private struct Fields: Decodable { let body: String }
 }
 
 package struct WorkspaceUnsentTask: Identifiable, Equatable, Sendable {

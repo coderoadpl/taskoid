@@ -76,7 +76,7 @@ public struct EpicInspectorView: View {
             .foregroundStyle(.secondary)
             Text(verbatim: detail?.name ?? bar?.name ?? String(localized: "Epic")).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
             if let description = detail?.description, !description.isEmpty {
-                Text(verbatim: description).font(.callout).textSelection(.enabled)
+                MarkdownText(description).font(.callout)
             }
             if let bar {
                 Text(verbatim: "\(bar.start) → \(bar.end)").font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)

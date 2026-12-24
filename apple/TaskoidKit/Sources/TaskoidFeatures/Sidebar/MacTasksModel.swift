@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import TaskoidStore
 import TaskoidSync
 import TaskoidSystem
 
@@ -8,6 +9,8 @@ import TaskoidSystem
 public final class MacTasksModel {
     enum Sheet: Identifiable {
         case palette, search, quickAdd(WorkspacePending?), task(String, WorkspacePending?), schedule(String), workLog(String), unsynced
+        case project(id: String?, parentID: String? = nil, review: WorkspacePending? = nil)
+        case epic(id: String?, review: WorkspacePending? = nil)
 
         var id: String {
             switch self {
@@ -18,6 +21,8 @@ public final class MacTasksModel {
             case .schedule(let id): "schedule-\(id)"
             case .workLog(let id): "worklog-\(id)"
             case .unsynced: "unsynced"
+            case let .project(id, parentID, review): "project-\(id ?? "new")-\(parentID ?? "root")-\(review?.id ?? "form")"
+            case let .epic(id, review): "epic-\(id ?? "new")-\(review?.id ?? "form")"
             }
         }
     }
@@ -93,9 +98,10 @@ public final class MacTasksModel {
 
     var pendings: [WorkspacePending] { contents?.pending ?? [] }
     var conflict: WorkspacePending? { pendings.first { $0.isConflict } }
-    var activeProjects: [(id: String, name: String)] {
-        (contents?.projects ?? []).filter { $0.archivedAt == nil && !$0.isInbox }.map { ($0.id, $0.name) }
+    var activeProjects: [WorkspaceProject] {
+        (contents?.catalog ?? []).filter { !$0.isArchived && !$0.isInbox }
     }
+    var projectKeys: Set<String> { Set((contents?.catalog ?? []).map(\.key)) }
 
     var taskGroups: [TaskGroup] {
         guard let contents else { return [] }
@@ -142,6 +148,10 @@ public final class MacTasksModel {
         guard canSearch, let contents else { return [] }
         return await TaskSearch.tasks(matching: query, in: contents)
     }
+
+    func confirmedProject(_ id: String?) -> WorkspaceProject? { contents?.confirmedCatalog.first { $0.id == id } }
+    func confirmedEpic(_ id: String?) -> WorkspaceEpic? { contents?.confirmedEpics.first { $0.id == id } }
+    func write(_ kinds: Set<OutboxKind>, for id: String) -> WorkspacePending? { contents?.pendingWrite(kinds, for: id) }
 
     func serverTask(_ id: String) -> WorkspaceTask? { contents?.confirmedTasks.first { $0.id == id } }
     func statuses(for projectID: String) -> [WorkspaceStatus] {
@@ -276,8 +286,26 @@ public final class MacTasksModel {
         sheet = .workLog(id)
     }
 
-    func review(_ task: WorkspaceUnsentTask) {
-        if pendings.contains(where: { $0.id == task.id }) { sheet = .unsynced }
+    func reviewUnsent(_ id: String) {
+        guard let item = pendings.first(where: { $0.id == id }) else { return }
+        sheet = catalogReview(of: item) ?? .unsynced
+    }
+
+    func catalogReview(of item: WorkspacePending) -> Sheet? {
+        guard item.canReplace, contents?.accessRevoked == false else { return nil }
+        switch item.kind {
+        case .createProject: return .project(id: nil, review: item)
+        case .createEpic: return .epic(id: nil, review: item)
+        case .updateProject: return confirmedProject(item.entityID).map { .project(id: $0.id, review: item) }
+        case .updateEpic, .transitionEpic: return confirmedEpic(item.entityID).map { .epic(id: $0.id, review: item) }
+        default: return nil
+        }
+    }
+
+    func commentedTask(of item: WorkspacePending) -> String? {
+        guard item.kind == .updateComment || item.kind == .deleteComment,
+              let comment = contents?.comments.first(where: { $0.id == item.entityID }), task(comment.taskID) != nil else { return nil }
+        return comment.taskID
     }
 
     @discardableResult
@@ -430,11 +458,15 @@ public final class MacTasksModel {
                 if case .search = sheet { sheet = nil }
                 if case .workLog = sheet { sheet = nil }
                 if case .schedule = sheet { sheet = nil }
+                if case .project = sheet { sheet = nil }
+                if case .epic = sheet { sheet = nil }
                 if !previouslyRevoked { onRevoked() }
             } else if case .task(let id, _) = sheet, task(id) == nil {
                 sheet = nil
             }
             if case .schedule(let id) = sheet, task(id) == nil { sheet = nil }
+            if case .project(let id?, _, _) = sheet, confirmedProject(id) == nil { sheet = nil }
+            if case .epic(let id?, _) = sheet, confirmedEpic(id) == nil { sheet = nil }
             if case .project(let id) = destination, next.project(matching: id) == nil {
                 destination = .projects
             }

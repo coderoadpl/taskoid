@@ -47,7 +47,8 @@ past-due tasks; Upcoming shows the next seven days in the workspace time zone.
 Swipe a task right to complete or reopen it, or left to schedule it. In
 **Projects**, select a project and switch between List and Board. The Projects
 tab uses a split view at regular widths. Drop a card in another status column or
-use the card's **Move to** menu.
+use the card's **Move to** menu. The tab also creates projects and opens the
+**Epics** list; see [Projects and epics](#projects-and-epics).
 
 Tap **Search** in the toolbar to find tasks and projects saved on this device,
 offline too. Tasks match on title, task ID, and description, projects on name.
@@ -161,7 +162,9 @@ register a system shortcut.
 
 Open Overview, Inbox, Today, Upcoming, or Projects from the sidebar. Today
 separates overdue and due-today work; Upcoming groups the following seven days
-in the workspace time zone. A project can switch between list and board. Drop a
+in the workspace time zone. **Epics** lists every epic by state, and **New
+project** is in the sidebar; see [Projects and epics](#projects-and-epics). A
+project can switch between list and board. Drop a
 card in another status, or select it and use **Move selected task**. Overview
 rows open the task, project, epic inspector, or WorkLog they name.
 
@@ -203,6 +206,39 @@ change is sent when the app reconnects.
 
 A task takes one queued edit at a time. Until that edit is sent, its fields are
 read-only, but you can still add subtasks and comments.
+
+Descriptions and comments are rendered as Markdown: headings, lists, checkboxes,
+quotes, code, emphasis, and links. Only `http`, `https`, and `mailto` links open;
+images are not loaded. Very long or unusual text is shown as plain text. Tap
+**Edit description** to change the source.
+
+You can edit or delete your own comments. An unsent comment is replaced or removed
+on this device without reaching the server. If the app cannot tell whether a
+comment was sent, it stays read-only until you decide in **Unsynced**. Comments by
+other people are read-only here, even for a workspace owner.
+
+A due date with a time names its time zone, such as `10:30 CET`, in rows, on the
+board, and in the details. A date without a time has no zone.
+
+## Projects and epics
+
+Both apps create and edit projects and epics, offline too.
+
+- **Project.** Name, key, description, color, icon, and parent project. The key is
+  suggested from the name until you change it; it has 2 to 6 letters and is unique
+  in the workspace. Projects nest up to three levels. Inbox keeps its key and place.
+- **Epic.** Name, description, color, start and target dates. An epic belongs to the
+  workspace, not to a project: tasks from any project join it through their **Epic**
+  field. The server creates it as planned; start, complete, cancel, or reopen it in
+  its form. Closing an epic with open tasks asks whether to keep or detach them.
+- **Unsent.** A new project or epic is listed as **Pending sync** until the server
+  copy arrives. It cannot hold tasks before that. If the server rejects it, for
+  example because the key is taken, open it from the list or **Unsynced** and fix it.
+- **Conflicts.** If the server copy changed first, the form keeps your fields, takes
+  the other fields from the server, and shows what differs before you save again.
+
+A project or epic takes one queued edit at a time. Sensitivity, estimate scheme,
+archiving, and the epic owner are set in the web app or CLI.
 
 ## Offline sync
 
@@ -390,8 +426,9 @@ follows the same rules:
   (FTS5, kept in step with `task` by triggers), `read_model`, `outbox`, the six
   `widget_*` tables and `reminder_schedule`. Migration `v2` retains each outbox
   entry's receipt binding and Quick Add create phase. Migration `v3` adds a
-  widget project catalog and task rows keyed by project. A store written by a
-  newer schema refuses to open.
+  widget project catalog and task rows keyed by project. Migration `v5` lets the
+  outbox hold project, epic, and comment edits; queued rows keep their IDs. A store
+  written by a newer schema refuses to open.
 - **Outbox.** A sender claims a row with one compare-and-set `UPDATE`. Only the
   matching lease owner and attempt can acknowledge, release or block it, even
   when the same owner claims an expired lease again.
@@ -467,11 +504,14 @@ which applies these rules in order:
    In requests, preserve explicit null with free-form schemas for:
    - `taskUpdateRequest`: `parentId`, `epicId`, `sectionId`, `due`, `deadline`,
      `start`, `durationMinutes`, `estimate`, `blockedReason`, `assigneeActorId`.
+   - `projectUpdateRequest`: `icon`, `parentId`.
+   - `epicUpdateRequest`: `ownerActorId`, `startOn`, `targetOn`.
    - `workLogRouteRequest`: `projectId`, which stays required.
 
-   The other nullable fields in `tasksCreateRequest` keep their Swift types,
-   so `nil` omits the key. Nine of them default to null, and the transform
-   fails if one loses that default. `epicId` has no default, but an explicit
+   The other nullable fields in `tasksCreateRequest`, `projectCreateRequest`,
+   and `epicCreateRequest` keep their Swift types, so `nil` omits the key. All but
+   the task's `epicId` default to null, and the transform fails if one loses that
+   default. `epicId` has no default, but an explicit
    null never helps: without a parent it equals omission, and with a parent
    only omission inherits the parent's epic. Unlisted nullable request
    schemas fail the transform with their JSON pointer.

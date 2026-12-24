@@ -1,0 +1,40 @@
+{
+  "body": {
+    "data": {
+      "epic": {
+        "cancelledAt": null,
+        "color": "violet",
+        "completedAt": null,
+        "createdAt": "2026-12-01T10:00:00.000Z",
+        "createdByActorId": "<act#1>",
+        "description": "Ship both apps",
+        "id": "<epc#1>",
+        "name": "Native launch",
+        "ownerActorId": null,
+        "progress": {
+          "cancelled": 0,
+          "completed": 0,
+          "notStarted": 0,
+          "percent": null,
+          "points": null,
+          "started": 0,
+          "total": 0
+        },
+        "rank": "V1V",
+        "ref": "E-2",
+        "startOn": "2026-12-01",
+        "startedAt": "2026-12-01T10:00:00.000Z",
+        "state": "active",
+        "targetOn": null,
+        "updatedAt": "2026-12-01T10:00:00.000Z",
+        "updatedByActorId": "<act#1>",
+        "version": 5,
+        "workspaceId": "<wsp#1>"
+      },
+      "tasks": []
+    },
+    "ok": true
+  },
+  "etag": "\"5\"",
+  "status": 200
+}

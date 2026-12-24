@@ -19,6 +19,9 @@ struct TaskDueDraft {
     var date: Date
     private var zoneID: String
     var zone: TimeZone { TimeZone(identifier: zoneID) ?? workspaceZone }
+    func zoneAbbreviation(locale: Locale = .autoupdatingCurrent) -> String {
+        date.formatted(Date.FormatStyle(locale: locale, timeZone: zone).timeZone(.specificName(.short)))
+    }
     private let workspaceZone: TimeZone
 
     init(_ due: WorkspaceDue?, workspaceZone: TimeZone, now: Date = .now) {
@@ -75,9 +78,9 @@ enum TaskDateField: String {
 
     func pickerTitle(_ draft: TaskDueDraft) -> String {
         switch (self, draft.mode) {
-        case (.due, .timed): String(localized: "Due time (\(draft.zone.identifier))")
+        case (.due, .timed): String(localized: "Due time (\(draft.zoneAbbreviation()))")
         case (.due, _): String(localized: "Due date")
-        case (.deadline, .timed): String(localized: "Deadline time (\(draft.zone.identifier))")
+        case (.deadline, .timed): String(localized: "Deadline time (\(draft.zoneAbbreviation()))")
         case (.deadline, _): String(localized: "Deadline date")
         }
     }

@@ -9,6 +9,7 @@ package enum MetaKey: String, CaseIterable, Sendable {
     case receiptBinding
     case origin
     case principalId
+    case actorId
     case workspaceId
     case workspaceSlug
     case workspaceTimezone

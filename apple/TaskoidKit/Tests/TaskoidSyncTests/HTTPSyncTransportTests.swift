@@ -55,6 +55,23 @@ import Testing
         #expect(receipt == SyncReceipt(idempotentReplayed: true, etag: "\"1\"", taskID: "<tsk#1>"))
     }
 
+    @Test(arguments: [
+        (SyncCommand.createProject(.init(key: "NAT", name: "Native apps")), SyncReceipt(idempotentReplayed: true, etag: "\"1\"", projectID: "<prj#1>")),
+        (.createEpic(.init(name: "Launch")), SyncReceipt(idempotentReplayed: true, etag: "\"1\"", epicID: "<epc#1>")),
+        (.transitionEpic(id: "epic", ifMatch: "\"4\"", .init(.start)), SyncReceipt(idempotentReplayed: true, etag: "\"5\"")),
+        (.transitionEpic(id: "epic", ifMatch: "\"4\"", .init(.complete, openTasks: .detach)), SyncReceipt(idempotentReplayed: true, etag: "\"5\"")),
+        (.deleteComment(id: "comment", ifMatch: "\"4\""), SyncReceipt(idempotentReplayed: true, etag: "\"5\"")),
+    ])
+    func catalogAndCommentWritesReachTheirOwnRoute(command: SyncCommand, expected: SyncReceipt) async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [CatalogWriteProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let transport = try HTTPSyncTransport(scope: SyncFixture.identity, workspaceSlug: "acme", sessionID: UUID(),
+                                              host: "test", session: session)
+        #expect(try await transport.send(command, idempotencyKey: UUID().uuidString) == expected)
+    }
+
     @Test func rejectsAnIdentityDerivedReceiptBinding() {
         let identity = SyncFixture.identity
         #expect(throws: SyncError.invalidReceiptBinding) {
@@ -172,4 +189,53 @@ private final class CreatedTaskProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func stopLoading() {}
+}
+
+private final class CatalogWriteProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        do {
+            let url = try #require(request.url)
+            try #require(request.value(forHTTPHeaderField: "Idempotency-Key") != nil)
+            let (data, etag) = try Self.response(to: "\(request.httpMethod ?? "") \(url.path())", ifMatch: request.value(forHTTPHeaderField: "If-Match"))
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
+                "Content-Type": "application/json", "ETag": etag, "Idempotent-Replayed": "true",
+            ]))
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(#"{"ok":true,"data":\#(data)}"#.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
+
+    private static func response(to request: String, ifMatch: String?) throws -> (data: String, etag: String) {
+        switch (request, ifMatch) {
+        case ("POST /api/v1/projects", nil): (project, "\"1\"")
+        case ("POST /api/v1/epics", nil): (epic, "\"1\"")
+        case ("POST /api/v1/epics/epic/start", "\"4\""), ("POST /api/v1/epics/epic/complete", "\"4\""): (epic, "\"5\"")
+        case ("DELETE /api/v1/comments/comment", "\"4\""): (comment, "\"5\"")
+        default: throw URLError(.unsupportedURL)
+        }
+    }
+
+    private static let project = """
+        {"id":"<prj#1>","key":"NAT","name":"Native apps","description":"","color":"gray","icon":null,"parentId":null,"isInbox":false,
+        "estimateScheme":"count","sensitivity":"normal","archivedAt":null,"createdAt":"2026-01-02T00:00:00.000Z",
+        "updatedAt":"2026-01-02T00:00:00.000Z","version":1}
+        """
+    private static let epic = """
+        {"epic":{"id":"<epc#1>","workspaceId":"<wsp#1>","ref":"E-2","name":"Launch","description":"","state":"planned","color":"gray","rank":"a",
+        "ownerActorId":null,"startOn":null,"targetOn":null,"startedAt":null,"completedAt":null,"cancelledAt":null,"createdByActorId":"<act#1>",
+        "updatedByActorId":"<act#1>","createdAt":"2026-01-02T00:00:00.000Z","updatedAt":"2026-01-02T00:00:00.000Z","version":1,
+        "progress":{"total":0,"notStarted":0,"started":0,"completed":0,"cancelled":0,"percent":null,"points":null}},"tasks":[]}
+        """
+    private static let comment = """
+        {"comment":{"id":"<cmt#1>","taskId":"<tsk#1>","kind":"note","body":"Done","authorActorId":"<act#1>","createdAt":"2026-01-02T00:00:00.000Z",
+        "editedAt":null,"deletedAt":"2026-01-02T00:00:00.000Z","version":5}}
+        """
 }

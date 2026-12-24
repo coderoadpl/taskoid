@@ -14,7 +14,7 @@ struct WorkspaceFlowTests {
         await fixture.transport.setVerification(.network)
         let model = MacTasksModel(repository: fixture.repository, timezone: "Europe/Warsaw", now: { WorkspaceFixture.now })
         #expect(model.destination == .portfolio)
-        #expect(WorkspaceDestination.primary == [.portfolio, .overview, .inbox, .today, .upcoming, .projects])
+        #expect(WorkspaceDestination.primary == [.portfolio, .overview, .inbox, .today, .upcoming, .projects, .epics])
         await model.reload()
         #expect(model.activeProjects.map(\.name) == ["App", "Sensitive"])
         #expect(model.dispatch(.navigate(.inbox)))

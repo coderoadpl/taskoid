@@ -22,7 +22,7 @@ public struct WorkspaceTaskScreen: View {
             }
             if model.conflict != nil {
                 HStack {
-                    Label("A task changed on the server. Your edit is still in Unsynced.", systemImage: "exclamationmark.triangle")
+                    Label("Something you edited changed on the server. Your edit is still in Unsynced.", systemImage: "exclamationmark.triangle")
                     Spacer()
                     Button("Review changes") { model.dispatch(.unsynced) }
                 }
@@ -48,6 +48,7 @@ public struct WorkspaceTaskScreen: View {
             case .projects: WorkspaceProjectIndex(model: model) { model.destination = .project($0) }
             case .project(let id): project(id)
             case .inbox, .today, .upcoming: taskList
+            case .epics: epics
             case .portfolio: EmptyView()
             }
         }
@@ -64,6 +65,15 @@ public struct WorkspaceTaskScreen: View {
                 Picker("Filter", selection: $model.filter) {
                     ForEach(ProjectList.Filter.allCases) { Text($0.title).tag($0) }
                 }.pickerStyle(.menu)
+                Menu {
+                    WorkspaceProjectActions(model: model, projectID: id)
+                    Button("New epic") { model.sheet = .epic(id: nil) }.accessibilityIdentifier("project-new-epic")
+                } label: {
+                    Label("Project actions", systemImage: "ellipsis.circle")
+                }
+                .labelStyle(.iconOnly)
+                .fixedSize()
+                .accessibilityIdentifier("project-menu")
             }
             .padding(12)
             Divider()
@@ -74,7 +84,13 @@ public struct WorkspaceTaskScreen: View {
                 taskList
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("project-screen")
+    }
+
+    @ViewBuilder private var epics: some View {
+        if model.contents?.hasSnapshot == true { WorkspaceEpicsView(model: model) }
+        else { empty(String(localized: "Epics"), icon: model.destination.icon) }
     }
 
     private var taskList: some View {
@@ -142,7 +158,7 @@ struct UnsentTaskButton: View {
     let task: WorkspaceUnsentTask
 
     var body: some View {
-        Button { model.review(task) } label: {
+        Button { model.reviewUnsent(task.id) } label: {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 7) {
                     Image(systemName: "circle.dashed").foregroundStyle(.secondary).accessibilityHidden(true)
@@ -164,6 +180,22 @@ struct UnsentTaskButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("unsent-task")
+    }
+}
+
+struct WorkspaceProjectActions: View {
+    let model: MacTasksModel
+    let projectID: String
+
+    var body: some View {
+        Button("Edit project") { model.sheet = .project(id: projectID) }.accessibilityIdentifier("project-edit")
+        Button("New subproject") { model.sheet = .project(id: nil, parentID: projectID) }
+            .disabled(!canHaveSubprojects)
+            .accessibilityIdentifier("project-new-subproject")
+    }
+
+    private var canHaveSubprojects: Bool {
+        WorkspaceProject.possibleParents(of: nil, in: model.contents?.catalog ?? []).contains { $0.id == projectID }
     }
 }
 
@@ -202,10 +234,12 @@ struct TaskStatusMoveMenu: View {
 public struct WorkspaceProjectIndex: View {
     private let model: MacTasksModel
     private let openProject: (String) -> Void
+    private let openEpics: (() -> Void)?
 
-    public init(model: MacTasksModel, openProject: @escaping (String) -> Void) {
+    public init(model: MacTasksModel, openProject: @escaping (String) -> Void, openEpics: (() -> Void)? = nil) {
         self.model = model
         self.openProject = openProject
+        self.openEpics = openEpics
     }
 
     public var body: some View {
@@ -213,21 +247,7 @@ public struct WorkspaceProjectIndex: View {
             if model.contents?.accessRevoked == true {
                 ContentUnavailableView("Workspace access revoked", systemImage: "lock")
             } else if model.contents?.hasSnapshot == true {
-                if model.activeProjects.isEmpty {
-                    ContentUnavailableView("No projects", systemImage: "folder")
-                } else {
-                    List(model.activeProjects, id: \.id) { project in
-                        Button { openProject(project.id) } label: {
-                            HStack {
-                                Label(project.name, systemImage: "folder")
-                                Spacer()
-                                Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("project-\(project.id)")
-                    }
-                }
+                list
             } else if let message = model.connectionMessage {
                 ContentUnavailableView("No local snapshot", systemImage: "externaldrive", description: Text(message))
             } else {
@@ -236,6 +256,45 @@ public struct WorkspaceProjectIndex: View {
         }
         .accessibilityIdentifier("projects-screen")
     }
+
+    private var list: some View {
+        List {
+            if let openEpics {
+                Section {
+                    row(action: openEpics, label: { Label("Epics", systemImage: WorkspaceDestination.epics.icon) })
+                        .accessibilityIdentifier("open-epics")
+                }
+            }
+            Section {
+                ForEach(model.activeProjects) { project in
+                    row(action: { openProject(project.id) }, label: { WorkspaceProjectLabel(project: project) })
+                        .accessibilityIdentifier("project-\(project.id)")
+                        .contextMenu { WorkspaceProjectActions(model: model, projectID: project.id) }
+                }
+                ForEach(model.contents?.unsentProjects ?? []) {
+                    WorkspaceUnsentRow(model: model, item: $0).accessibilityIdentifier("unsent-project")
+                }
+                if model.activeProjects.isEmpty, model.contents?.unsentProjects.isEmpty != false {
+                    Text("No projects").foregroundStyle(.secondary)
+                }
+                Button { model.sheet = .project(id: nil) } label: { Label("New project", systemImage: "plus") }
+                    .accessibilityIdentifier("new-project")
+            }
+        }
+    }
+
+    private func row(action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View {
+        let label = label()
+        return Button(action: action) {
+            HStack {
+                label
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
 }
 
 extension WorkspaceTask {
@@ -243,11 +302,14 @@ extension WorkspaceTask {
 }
 
 extension WorkspaceDue {
-    var display: String {
+    var display: String { display() }
+
+    func display(locale: Locale = .autoupdatingCurrent) -> String {
         switch self {
-        case .date(let value): TimelineDay(iso: value)?.abbreviated() ?? value
+        case .date(let value): TimelineDay(iso: value)?.abbreviated(locale: locale) ?? value
         case .instant(let date, let timezone):
-            date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: TimeZone(identifier: timezone) ?? .gmt)) + " (\(timezone))"
+            date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale, timeZone: TimeZone(identifier: timezone) ?? .gmt)
+                .timeZone(.specificName(.short)))
         }
     }
 }

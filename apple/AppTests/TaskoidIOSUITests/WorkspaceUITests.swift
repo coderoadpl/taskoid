@@ -97,10 +97,12 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertTrue(match.waitForExistence(timeout: 5))
         keepScreenshot("search-results", of: app)
         match.tap()
+        XCTAssertTrue(app.staticTexts["Call the supplier"].waitForExistence(timeout: 5))
+        keepScreenshot("task-description", of: app)
+        app.buttons["task-description-edit"].tap()
         let description = app.descendants(matching: .any)["task-description"].firstMatch
         XCTAssertTrue(description.waitForExistence(timeout: 5))
-        XCTAssertEqual(description.value as? String, "Call the supplier")
-        keepScreenshot("task-description", of: app)
+        XCTAssertEqual(description.value as? String, "Call the **supplier**")
         let comment = app.descendants(matching: .any)["task-comment"].firstMatch
         reveal(comment, in: app)
         comment.tap()
@@ -111,8 +113,52 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Left a voicemail"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Pending sync"].waitForExistence(timeout: 5))
         keepScreenshot("pending-comment", of: app)
+        app.buttons["comment-menu"].tap()
+        app.buttons["comment-edit"].tap()
+        type(" twice", into: "comment-editor", in: app)
+        app.buttons["comment-save"].tap()
+        XCTAssertTrue(app.staticTexts["Left a voicemail twice"].waitForExistence(timeout: 5))
+        keepScreenshot("edited-comment", of: app)
+        app.buttons["comment-menu"].tap()
+        app.buttons["comment-delete"].tap()
+        app.buttons["Delete comment"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Left a voicemail twice"].waitForNonExistence(timeout: 5))
         app.buttons["Done"].tap()
-        XCTAssertEqual(app.buttons["unsynced-button"].value as? String, "1")
+        XCTAssertTrue(app.buttons["unsynced-button"].waitForNonExistence(timeout: 5))
+    }
+
+    func testProjectAndEpicFormsQueueOfflineChanges() {
+        let app = launch(offline: true)
+        tab("Projects", in: app).tap()
+        app.buttons["new-project"].tap()
+        type("Camper", into: "project-name", in: app)
+        XCTAssertEqual(app.textFields["project-key"].value as? String, "CAMP")
+        keepScreenshot("project-form", of: app)
+        app.buttons["project-save"].tap()
+        let unsent = app.buttons["unsent-project"]
+        XCTAssertTrue(unsent.waitForExistence(timeout: 5))
+        XCTAssertTrue(unsent.label.contains("Camper") && unsent.label.contains("Pending sync"), unsent.label)
+        keepScreenshot("unsent-project", of: app)
+
+        openProject(in: app)
+        app.buttons["project-menu"].tap()
+        app.buttons["project-edit"].tap()
+        type(" 2026", into: "project-name", in: app)
+        app.buttons["project-save"].tap()
+        XCTAssertTrue(app.staticTexts["Release planning 2026"].firstMatch.waitForExistence(timeout: 5))
+
+        app.buttons["Projects"].firstMatch.tap()
+        app.buttons["open-epics"].tap()
+        let epic = app.buttons["epic-row-epic"]
+        XCTAssertTrue(epic.waitForExistence(timeout: 5))
+        epic.tap()
+        type(" this year", into: "epic-name", in: app)
+        keepScreenshot("epic-form", of: app)
+        app.buttons["epic-save"].tap()
+        XCTAssertTrue(epic.waitForExistence(timeout: 5))
+        XCTAssertTrue(epic.label.contains("Launch the app this year"), epic.label)
+        keepScreenshot("epics", of: app)
+        XCTAssertEqual(app.buttons["unsynced-button"].value as? String, "3")
     }
 
     func testSearchOpensAProject() {
@@ -225,7 +271,12 @@ final class WorkspaceUITests: XCTestCase {
         keepScreenshot("pl-overview", of: app)
         tab("Skrzynka", in: app).tap()
         XCTAssertTrue(agenda("Dziś", in: app).exists)
-        XCTAssertTrue(agenda("Nadchodzące", in: app).exists)
+        agenda("Nadchodzące", in: app).tap()
+        let timed = app.buttons["task-next-task"]
+        XCTAssertTrue(timed.waitForExistence(timeout: 5))
+        XCTAssertTrue(timed.label.contains("10:30 CET"), timed.label)
+        keepScreenshot("pl-timed-due", of: app)
+        agenda("Skrzynka", in: app).tap()
         app.buttons["task-inbox-task"].tap()
         XCTAssertTrue(app.staticTexts["Szczegóły zadania"].waitForExistence(timeout: 5))
         keepScreenshot("pl-task-detail", of: app)
@@ -254,6 +305,13 @@ final class WorkspaceUITests: XCTestCase {
         app.buttons["Cancel"].tap()
         XCTAssertTrue(title.waitForNonExistence(timeout: 5))
         XCTAssertFalse(app.buttons["unsynced-button"].exists)
+    }
+
+    private func type(_ text: String, into identifier: String, in app: XCUIApplication) {
+        let field = app.textFields[identifier]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        field.typeText(text)
     }
 
     private func keepScreenshot(_ name: String, of app: XCUIApplication) {
@@ -351,11 +409,11 @@ final class WorkspaceUITests: XCTestCase {
                         status("todo", "release", "To do", "unstarted", "a"),
                         status("doing", "release", "Doing", "started", "b"),
                         status("done", "release", "Done", "completed", "c")]
-        let tasks = [task("inbox-task", "INB-1", inboxTitle, "inbox", "inbox-todo", "unstarted", "a", description: "Call the supplier"),
+        let tasks = [task("inbox-task", "INB-1", inboxTitle, "inbox", "inbox-todo", "unstarted", "a", description: "Call the **supplier**"),
                      task("today-task", "REL-1", "Prepare release", "release", "todo", "unstarted", "a",
                           due: #"{"kind":"date","date":"2026-01-02"}"#),
                      task("next-task", "REL-2", "Review handoff", "release", "doing", "started", "b",
-                          due: #"{"kind":"date","date":"2026-01-03"}"#),
+                          due: #"{"kind":"instant","at":"2026-01-03T09:30:00Z","tz":"Europe/Warsaw"}"#),
                      task("done-task", "REL-3", "Archive checklist", "release", "done", "completed", "c")]
         let epic = """
         {"id":"epic","workspaceId":"test-workspace","ref":"E-1","name":"Launch the app","description":"","state":"active","color":"gray",

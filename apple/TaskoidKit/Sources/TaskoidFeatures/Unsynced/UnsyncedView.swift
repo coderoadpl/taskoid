@@ -48,8 +48,8 @@ struct UnsyncedView: View {
                         Text(item.label).font(.headline)
                         if let task = item.taskID.flatMap({ model.serverTask($0) }) {
                             Text(verbatim: "\(task.ref) · \(task.title)").lineLimit(2)
-                        } else if let raw = item.rawText ?? item.createdTitle, model.contents?.accessRevoked != true {
-                            Text(raw).lineLimit(2)
+                        } else if model.contents?.accessRevoked != true, let text = item.rawText ?? item.createdTitle ?? model.contents?.subject(of: item) {
+                            Text(verbatim: text).lineLimit(2)
                         }
                         Text(item.reason).font(.callout).foregroundStyle(.secondary)
                         ViewThatFits(in: .horizontal) {
@@ -79,6 +79,13 @@ struct UnsyncedView: View {
             if item.isConflict, let id = item.taskID, model.serverTask(id) != nil {
                 Button("Review server version") { model.inspect(id, review: item) }
             }
+            if let sheet = model.catalogReview(of: item) {
+                Button(item.isConflict ? "Review server version" : "Review change") { model.sheet = sheet }
+                    .accessibilityIdentifier("unsynced-review")
+            }
+            if let id = model.commentedTask(of: item) {
+                Button("Open task") { model.inspect(id) }
+            }
             Button("Copy local change") { _ = SystemPasteboardWriter().write(item.copyText) }
             if item.canDiscard { Button("Discard", role: .destructive) { discard = item } }
         }
@@ -95,6 +102,13 @@ extension WorkspacePending {
         case .completeTask: String(localized: "Complete task")
         case .reopenTask: String(localized: "Reopen task")
         case .addComment: String(localized: "Add comment")
+        case .updateComment: String(localized: "Edit comment")
+        case .deleteComment: String(localized: "Delete comment")
+        case .createProject: String(localized: "Create project")
+        case .updateProject: String(localized: "Edit project")
+        case .createEpic: String(localized: "Create epic")
+        case .updateEpic: String(localized: "Edit epic")
+        case .transitionEpic: String(localized: "Change epic state")
         }
     }
 }

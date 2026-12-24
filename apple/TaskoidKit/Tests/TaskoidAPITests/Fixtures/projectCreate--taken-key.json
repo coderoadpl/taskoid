@@ -1,0 +1,14 @@
+{
+  "body": {
+    "code": "conflict",
+    "detail": "Project key is already in use",
+    "instance": "/api/v1/projects",
+    "ok": false,
+    "requestId": "<request-id>",
+    "retryable": false,
+    "status": 409,
+    "title": "conflict",
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#conflict"
+  },
+  "status": 409
+}

@@ -12,7 +12,7 @@ struct IOSProjectsScreen: View {
                 index
                     .navigationSplitViewColumnWidth(min: 200, ideal: 260)
             } detail: {
-                if navigation.selectedProject != nil {
+                if showsDetail {
                     project
                 } else {
                     ContentUnavailableView("Select a project", systemImage: "folder")
@@ -24,15 +24,17 @@ struct IOSProjectsScreen: View {
                 index
                     .toolbar { IOSWorkspaceToolbar(navigation: navigation, model: model) }
                     .navigationDestination(isPresented: Binding(
-                        get: { navigation.selectedProject != nil },
+                        get: { showsDetail },
                         set: { if !$0 { navigation.showProjects() } }
                     )) { project }
             }
         }
     }
 
+    private var showsDetail: Bool { navigation.selectedProject != nil || navigation.showsEpics }
+
     private var index: some View {
-        WorkspaceProjectIndex(model: model, openProject: navigation.showProject)
+        WorkspaceProjectIndex(model: model, openProject: navigation.showProject, openEpics: navigation.showEpics)
             .navigationTitle("Projects")
             .navigationBarTitleDisplayMode(.inline)
     }

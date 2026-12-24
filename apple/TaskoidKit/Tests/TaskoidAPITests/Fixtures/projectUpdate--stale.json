@@ -1,0 +1,32 @@
+{
+  "body": {
+    "code": "precondition_failed",
+    "detail": "Resource version has changed",
+    "details": {
+      "current": {
+        "archivedAt": null,
+        "color": "blue",
+        "createdAt": "2026-12-01T10:00:00.000Z",
+        "description": "Apple clients",
+        "estimateScheme": "count",
+        "icon": null,
+        "id": "<prj#1>",
+        "isInbox": false,
+        "key": "NAT",
+        "name": "Native clients",
+        "parentId": null,
+        "sensitivity": "normal",
+        "updatedAt": "2026-12-01T10:00:00.000Z",
+        "version": 2
+      }
+    },
+    "instance": "/api/v1/projects/<prj#1>",
+    "ok": false,
+    "requestId": "<request-id>",
+    "retryable": false,
+    "status": 412,
+    "title": "precondition failed",
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#precondition_failed"
+  },
+  "status": 412
+}

@@ -13,12 +13,14 @@ package struct VerifiedScope: Sendable {
     package let workspaceSlug: String
     package let timezone: String
     package let inboxProjectId: String
+    package let actorID: String?
 
-    package init(identity: StoreIdentity, workspaceSlug: String, timezone: String, inboxProjectId: String) {
+    package init(identity: StoreIdentity, workspaceSlug: String, timezone: String, inboxProjectId: String, actorID: String? = nil) {
         self.identity = identity
         self.workspaceSlug = workspaceSlug
         self.timezone = timezone
         self.inboxProjectId = inboxProjectId
+        self.actorID = actorID
     }
 }
 
@@ -27,16 +29,22 @@ package struct SyncReceipt: Codable, Equatable, Sendable {
     package let etag: String?
     package let commentID: String?
     package let taskID: String?
+    package let projectID: String?
+    package let epicID: String?
 
-    package init(idempotentReplayed: Bool, etag: String? = nil, commentID: String? = nil, taskID: String? = nil) {
+    package init(idempotentReplayed: Bool, etag: String? = nil, commentID: String? = nil, taskID: String? = nil,
+                 projectID: String? = nil, epicID: String? = nil) {
         self.idempotentReplayed = idempotentReplayed
         self.etag = etag
         self.commentID = commentID
         self.taskID = taskID
+        self.projectID = projectID
+        self.epicID = epicID
     }
 
-    init(_ metadata: TaskoidResponseMetadata, commentID: String? = nil, taskID: String? = nil) {
-        self.init(idempotentReplayed: metadata.idempotentReplayed, etag: metadata.etag, commentID: commentID, taskID: taskID)
+    init(_ metadata: TaskoidResponseMetadata, commentID: String? = nil, taskID: String? = nil, projectID: String? = nil, epicID: String? = nil) {
+        self.init(idempotentReplayed: metadata.idempotentReplayed, etag: metadata.etag, commentID: commentID, taskID: taskID,
+                  projectID: projectID, epicID: epicID)
     }
 }
 
@@ -157,7 +165,8 @@ package struct HTTPSyncTransport: SyncTransport {
         let me = try await request { try await client.currentMe().data }
         guard me.user.id == scope.principalId, me.workspace.id == scope.workspaceId,
               me.workspace.slug == workspaceSlug else { throw SyncError.scopeMismatch }
-        return .init(identity: scope, workspaceSlug: me.workspace.slug, timezone: me.workspace.timezone, inboxProjectId: me.inboxProjectId)
+        return .init(identity: scope, workspaceSlug: me.workspace.slug, timezone: me.workspace.timezone,
+                     inboxProjectId: me.inboxProjectId, actorID: me.actor?.id)
     }
 
     package func hasChanges(since: String) async throws -> Bool {
@@ -212,8 +221,42 @@ package struct HTTPSyncTransport: SyncTransport {
                 let response = try await client.commentCreate(id: id, body: body, write: write)
                 guard let comment = response.data.value1?.comment else { throw SyncError.invalidResponse }
                 return SyncReceipt(response.metadata, commentID: comment.id)
+            case .updateComment(let id, let ifMatch, let body):
+                metadata = try await client.commentUpdate(id: id, body: body, write: write, ifMatch: ifMatch).metadata
+            case .deleteComment(let id, let ifMatch):
+                metadata = try await client.commentDelete(id: id, write: write, ifMatch: ifMatch).metadata
+            case .createProject(let body):
+                let response = try await client.projectCreate(body, write: write)
+                guard let project = response.data.value1 else { throw SyncError.invalidResponse }
+                return SyncReceipt(response.metadata, projectID: project.id)
+            case .updateProject(let id, let ifMatch, let body):
+                metadata = try await client.projectUpdate(id: id, body: body, write: write, ifMatch: ifMatch).metadata
+            case .createEpic(let body):
+                let response = try await client.epicCreate(body, write: write)
+                guard let epic = response.data.value1?.epic else { throw SyncError.invalidResponse }
+                return SyncReceipt(response.metadata, epicID: epic.id)
+            case .updateEpic(let id, let ifMatch, let body):
+                metadata = try await client.epicUpdate(id: id, body: body, write: write, ifMatch: ifMatch).metadata
+            case .transitionEpic(let id, let ifMatch, let transition):
+                metadata = try await move(epicID: id, by: transition, write: write, ifMatch: ifMatch)
             }
             return SyncReceipt(metadata)
+        }
+    }
+
+    private func move(epicID id: String, by transition: EpicTransition, write: TaskoidWriteOptions,
+                      ifMatch: String) async throws -> TaskoidResponseMetadata {
+        switch transition.action {
+        case .start:
+            try await client.epicStart(id: id, write: write, ifMatch: ifMatch).metadata
+        case .complete:
+            try await client.epicComplete(id: id, body: .init(openTasks: transition.openTasks.flatMap { .init(rawValue: $0.rawValue) }),
+                                          write: write, ifMatch: ifMatch).metadata
+        case .cancel:
+            try await client.epicCancel(id: id, body: .init(openTasks: transition.openTasks.flatMap { .init(rawValue: $0.rawValue) }),
+                                        write: write, ifMatch: ifMatch).metadata
+        case .reopen:
+            try await client.epicReopen(id: id, write: write, ifMatch: ifMatch).metadata
         }
     }
 

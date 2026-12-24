@@ -13,7 +13,7 @@ struct WorkspaceSearchView: View {
         var tasks: [WorkspaceTask] = []
     }
 
-    private var projects: [(id: String, name: String)] {
+    private var projects: [WorkspaceProject] {
         guard let search = TaskSearch(results.query) else { return [] }
         return model.activeProjects.filter { search.matches($0.name) }
     }
@@ -52,7 +52,7 @@ struct WorkspaceSearchView: View {
                 if !projects.isEmpty {
                     Section("Projects") {
                         ForEach(projects, id: \.id) { project in
-                            Button { open(project: project.id) } label: { Label(project.name, systemImage: "folder") }
+                            Button { open(project: project.id) } label: { WorkspaceProjectLabel(project: project) }
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("search-project-\(project.id)")
                         }

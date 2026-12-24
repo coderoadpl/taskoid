@@ -21,7 +21,7 @@ package actor WorkspaceUITestTransport: WorkspaceReadTransport, PortfolioReadTra
 
     package func verifyScope() throws -> VerifiedScope {
         if offline { throw SyncError.network }
-        return .init(identity: scope, workspaceSlug: "ui-tests", timezone: "UTC", inboxProjectId: "inbox")
+        return .init(identity: scope, workspaceSlug: "ui-tests", timezone: "UTC", inboxProjectId: "inbox", actorID: "actor")
     }
 
     package func hasChanges(since: String) -> Bool { current.seq != since }

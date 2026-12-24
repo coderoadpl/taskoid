@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Testing
 import TaskoidStore
 
@@ -19,6 +20,44 @@ struct StoreMigrations {
         #expect(meta[.principalId] == StoreFixture.identity.principalId)
         #expect(meta[.workspaceId] == StoreFixture.identity.workspaceId)
         #expect(meta[.installId] != nil)
+    }
+
+    @Test func upgradingAVersionFourOutboxKeepsUnsentWritesAndNeverReusesTheirIDs() async throws {
+        let directory = try TemporaryDirectory()
+        let queue = try DatabaseQueue(path: directory.databaseURL.path(percentEncoded: false))
+        defer { try? queue.close() }
+        try StoreSchema.migrator.migrate(queue, upTo: "v4")
+        try await queue.write { db in
+            try db.execute(sql: """
+                INSERT INTO outbox (id, clientMutationId, kind, payload, rawText, state, blockReason, attempts, firstAttemptAt, leaseOwner, leaseUntil,
+                    lastErrorCode, createdAt, ackResult, receiptBinding, quickCreatePrepared, retryAt, serverFailures)
+                VALUES (3, 'm-3', 'updateTask', x'01', 'raw', 'blocked', 'why', 2, 10, 'me', 20, 'code', 30, x'02', 'binding', 1, 40, 5),
+                       (9, 'm-9', 'addComment', x'03', NULL, 'queued', NULL, 0, NULL, NULL, NULL, NULL, 50, NULL, NULL, 0, NULL, 0);
+                """)
+            #expect(throws: DatabaseError.self) { try Self.insert("createProject", into: db) }
+        }
+        let before = try await queue.read { try Row.fetchAll($0, sql: "SELECT * FROM outbox ORDER BY id").map(Self.values) }
+        try await queue.write { try $0.execute(sql: "DELETE FROM outbox WHERE id = 9") }
+
+        try StoreSchema.migrator.migrate(queue)
+
+        let after = try await queue.read { try Row.fetchAll($0, sql: "SELECT * FROM outbox ORDER BY id").map(Self.values) }
+        #expect(after == [before[0]])
+        try await queue.write { db in
+            for kind in OutboxKind.allCases { try Self.insert(kind.rawValue, into: db) }
+            #expect(throws: DatabaseError.self) { try Self.insert("unknown", into: db) }
+        }
+        let ids = try await queue.read { try Int64.fetchAll($0, sql: "SELECT id FROM outbox ORDER BY id") }
+        #expect(ids == [3] + OutboxKind.allCases.indices.map { Int64($0 + 10) })
+        #expect(try await queue.read { try String.fetchOne($0, sql: "SELECT value FROM meta WHERE key = 'schemaVersion'") } == "5")
+    }
+
+    private static func insert(_ kind: String, into db: Database) throws {
+        try db.execute(sql: "INSERT INTO outbox (clientMutationId, kind, payload, createdAt) VALUES (?, ?, x'00', 1)", arguments: [UUID().uuidString, kind])
+    }
+
+    private static func values(_ row: Row) -> [String: DatabaseValue] {
+        Dictionary(uniqueKeysWithValues: row.map { ($0.0, $0.1) })
     }
 
     @Test func reopeningIsIdempotentAndKeepsData() async throws {

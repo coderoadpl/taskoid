@@ -7,6 +7,8 @@ struct TaskDetailView: View {
     @State private(set) var baseline: WorkspaceTask
     @State private(set) var draft: TaskDetailDraft
     @State private var comment = ""
+    @State private var commentEdit: CommentEdit?
+    @State private var editsDescription = false
     @FocusState private var editingTitle: Bool
 
     init(model: MacTasksModel, task: WorkspaceTask, review: WorkspacePending?) {
@@ -43,8 +45,8 @@ struct TaskDetailView: View {
                     fields
                 }
                 if review == nil {
-                    TaskSubtasksSection(model: model, task: model.task(baseline.id) ?? baseline, canLeave: !hasChanges && comment.isEmpty)
-                    comments
+                    TaskSubtasksSection(model: model, task: model.task(baseline.id) ?? baseline, canLeave: !hasChanges && comment.isEmpty && commentEdit == nil)
+                    TaskCommentsSection(model: model, task: current, taskID: baseline.id, newComment: $comment, edit: $commentEdit)
                 }
                 WorkLogTimeline(model: model, taskID: baseline.id)
             }
@@ -83,6 +85,8 @@ struct TaskDetailView: View {
                     .accessibilityIdentifier("task-title")
                 if baseline.isDescriptionHidden {
                     LabeledContent("Description", value: Self.hiddenText)
+                } else if showsDescriptionPreview {
+                    descriptionPreview
                 } else {
                     WorkspaceMultilineField(title: String(localized: "Description"), text: $draft.description)
                         .accessibilityIdentifier("task-description")
@@ -98,6 +102,20 @@ struct TaskDetailView: View {
             organization
         }
         .disabled(pending || waitingForServer)
+    }
+
+    private var showsDescriptionPreview: Bool { review == nil && !editsDescription && !baseline.description.isEmpty }
+
+    private var descriptionPreview: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Description").font(.caption).foregroundStyle(.secondary)
+            MarkdownText(draft.description)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("task-description-preview")
+            Button("Edit description") { editsDescription = true }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("task-description-edit")
+        }
     }
 
     private var statusPicker: some View {
@@ -195,36 +213,6 @@ struct TaskDetailView: View {
         Binding(get: { draft.projectID }, set: { draft.select(project: $0, movedFrom: baseline, statuses: model.contents?.statuses ?? []) })
     }
 
-    private var comments: some View {
-        Section("Comments") {
-            ForEach((model.contents?.comments ?? []).filter { $0.taskID == baseline.id }) { row in
-                VStack(alignment: .leading) {
-                    Text(row.body)
-                    HStack(spacing: 8) {
-                        if let date = row.createdAt { Text(date, format: .dateTime) }
-                        switch row.delivery {
-                        case .confirmed: EmptyView()
-                        case .pending: Label("Pending sync", systemImage: "clock")
-                        case .notSent: Label("Not sent, see Unsynced", systemImage: "exclamationmark.triangle")
-                        }
-                    }
-                    .font(.caption).foregroundStyle(.secondary)
-                }
-                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-            }
-            HStack(alignment: .top, spacing: 12) {
-                TextField("Add a comment", text: $comment, axis: .vertical)
-                    .lineLimit(2...5)
-                    .accessibilityIdentifier("task-comment")
-                Button { postComment() } label: { Label("Post comment", systemImage: "arrow.up.circle.fill") }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .imageScale(.large)
-                    .disabled(comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.writing)
-            }
-        }
-    }
-
     private func conflictSummary(_ current: WorkspaceTask) -> some View {
         Section("Current server version") {
             Text(waitingForServer ? "Waiting to refresh this task. Your local edit is still saved in Unsynced." :
@@ -317,6 +305,7 @@ struct TaskDetailView: View {
 
     private func resetFields(to task: WorkspaceTask) {
         baseline = task
+        editsDescription = false
         draft = TaskDetailDraft(task, workspaceZone: model.timezone)
     }
 
@@ -331,14 +320,6 @@ struct TaskDetailView: View {
     private func toggle(_ current: WorkspaceTask) {
         Task {
             if await model.mutate({ try await model.repository.toggle(current, replacing: review) }) { close() }
-        }
-    }
-
-    private func postComment() {
-        guard let current else { return }
-        let body = comment
-        Task {
-            if await model.mutate({ try await model.repository.comment(current, body: body) }), comment == body { comment = "" }
         }
     }
 
