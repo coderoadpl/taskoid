@@ -13,7 +13,7 @@ public struct EpicInspectorView: View {
     }
 
     private var actions: WorkLogActions {
-        workspaceWorkLogActions(openURL: openURL) { actionFeedback = "This action could not be completed." }
+        workspaceWorkLogActions(openURL: openURL) { actionFeedback = String(localized: "This action could not be completed.") }
     }
 
     public var body: some View {
@@ -65,7 +65,7 @@ public struct EpicInspectorView: View {
     }
 
     private func summary(_ bar: PortfolioData.Bar?, detail: EpicSummary?) -> some View {
-        let state = detail?.state.capitalized
+        let state = (detail?.state).map(StateLabel.epic)
         let progress = (detail == nil ? bar?.percent : detail?.percent).map { $0 / 100 }
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -74,16 +74,16 @@ public struct EpicInspectorView: View {
                 if let state { Text(verbatim: state).font(.caption) }
             }
             .foregroundStyle(.secondary)
-            Text(verbatim: detail?.name ?? bar?.name ?? "Epic").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            Text(verbatim: detail?.name ?? bar?.name ?? String(localized: "Epic")).font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
             if let description = detail?.description, !description.isEmpty {
                 Text(verbatim: description).font(.callout).textSelection(.enabled)
             }
             if let bar {
-                Text("\(bar.start) → \(bar.end)").font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+                Text(verbatim: "\(bar.start) → \(bar.end)").font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
                 if !["completedAt", "cancelledAt", "targetOn"].contains(bar.endSource) {
                     Text("Derived end").font(.caption2).foregroundStyle(.secondary)
                 }
-                if bar.blocked { Label("Blocked", systemImage: "exclamationmark.circle.fill").font(.caption).foregroundStyle(.orange) }
+                if bar.blocked { Label(StateLabel.blockedEpic, systemImage: "exclamationmark.circle.fill").font(.caption).foregroundStyle(.orange) }
             }
             if let progress {
                 ProgressView(value: min(1, max(0, progress))) {
@@ -107,7 +107,7 @@ public struct EpicInspectorView: View {
                     Text(verbatim: task.ref).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
                     Text(verbatim: task.title).font(.callout)
                     Spacer(minLength: 4)
-                    Text(verbatim: task.status.replacingOccurrences(of: "_", with: " "))
+                    Text(verbatim: StateLabel.category(task.status))
                         .font(.caption2).foregroundStyle(.secondary)
                 }
             }
@@ -126,7 +126,7 @@ public struct EpicInspectorView: View {
             ForEach(page.items) { log in
                 VStack(alignment: .leading, spacing: 5) {
                     Text(verbatim: log.title).font(.callout.weight(.medium))
-                    Text("\(log.agentKind) · \(log.state)").font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim: "\(log.agentKind) · \(StateLabel.session(log.state))").font(.caption).foregroundStyle(.secondary)
                     Text(verbatim: log.host).font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
                     Text(verbatim: Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: model.timezone)
                         .timeZone(.specificName(.short)).format(log.timestamp))
@@ -148,16 +148,16 @@ public struct EpicInspectorView: View {
         let icon: String
         let help: String
         switch action {
-        case .url: (icon, help) = ("arrow.up.right", "Open the WorkLog thread in its default app.")
-        case .terminal: (icon, help) = ("document.on.document", "Copy the command without running it.")
+        case .url: (icon, help) = ("arrow.up.right", String(localized: "Open the WorkLog thread in its default app."))
+        case .terminal: (icon, help) = ("document.on.document", String(localized: "Copy the command without running it."))
         case .copy(_, let hint): (icon, help) = ("document.on.document", hint)
         }
         return Button {
             actionFeedback = nil
             if !actions.perform(action) {
-                actionFeedback = "This action could not be completed."
+                actionFeedback = String(localized: "This action could not be completed.")
             } else if icon != "arrow.up.right" {
-                actionFeedback = "Copied to the clipboard."
+                actionFeedback = String(localized: "Copied to the clipboard.")
             }
         } label: {
             Label(label, systemImage: icon)

@@ -57,7 +57,7 @@ package enum ReminderPlanner {
         calendar.timeZone = TimeZone(secondsFromGMT: zone.secondsFromGMT(for: triggerDate)) ?? .gmt
         var components = calendar.dateComponents(triggerUnits, from: triggerDate)
         components.calendar = calendar
-        let title = redact ? "Taskoid reminder" : task.title
+        let title = redact ? String(localized: "Taskoid reminder") : task.title
         let content = ReminderContent(title: title, dateComponents: components, url: "taskoid://task/\(task.id)")
         let prefix = snoozed ? namespace.snoozePrefix : namespace.reminderPrefix
         let payload = ReminderNotificationPayload(taskID: task.id, storeKey: namespace.storeKey, isRedacted: redact)

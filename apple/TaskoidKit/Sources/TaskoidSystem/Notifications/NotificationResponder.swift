@@ -37,7 +37,7 @@ package struct NotificationResponder {
         case ReminderNotificationCategory.snooze:
             do { try await scheduler.snooze(payload, isCurrent: isCurrent) }
             catch {
-                if isCurrent() { showNotice("This reminder could not be snoozed. Check that the task is still available.") }
+                if isCurrent() { showNotice(String(localized: "This reminder could not be snoozed. Check that the task is still available.")) }
             }
         default:
             break
@@ -49,18 +49,18 @@ package struct NotificationResponder {
             let action = try await loadWorkLogAction(taskID)
             guard isCurrent(), !Task.isCancelled else { return }
             if let action {
-                if !actions.perform(action) { showNotice("The WorkLog thread could not be opened or copied.") }
+                if !actions.perform(action) { showNotice(String(localized: "The WorkLog thread could not be opened or copied.")) }
             } else {
-                showNotice("This task has no WorkLog thread to open.")
+                showNotice(String(localized: "This task has no WorkLog thread to open."))
             }
         } catch is CancellationError {
         } catch {
             guard isCurrent(), !Task.isCancelled else { return }
             switch error as? SyncError {
             case .network, .problem(.unavailable):
-                showNotice("No WorkLog is cached for this task. Connect to the workspace to open its thread.")
+                showNotice(String(localized: "No WorkLog is cached for this task. Connect to the workspace to open its thread."))
             default:
-                showNotice("This task’s WorkLog is not available in the active workspace.")
+                showNotice(String(localized: "This task’s WorkLog is not available in the active workspace."))
             }
         }
     }

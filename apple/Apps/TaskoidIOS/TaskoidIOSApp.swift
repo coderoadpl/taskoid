@@ -227,8 +227,8 @@ private struct IOSConnectionSettings: View {
         Form {
             Section("Tailscale connection") {
                 LabeledContent("Status", value: navigation.connectionStatus)
-                LabeledContent("Server", value: workspace.originAddress ?? "Not configured")
-                LabeledContent("Workspace", value: workspace.workspaceName ?? "Not selected")
+                LabeledContent("Server", value: workspace.originAddress ?? String(localized: "Not configured"))
+                LabeledContent("Workspace", value: workspace.workspaceName ?? String(localized: "Not selected"))
                 if let slug = workspace.workspaceSlug { LabeledContent("Workspace slug", value: slug) }
                 Button(workspace.portfolio == nil ? "Connect to workspace" : "Switch workspace", action: navigation.connect)
                     .disabled(workspace.signOutInProgress || workspace.signOutError != nil)

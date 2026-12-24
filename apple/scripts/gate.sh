@@ -92,24 +92,31 @@ xcodebuild_test() {
     -onlyUsePackageVersionsFromResolvedFile \
     -derivedDataPath "$apple_dir/build/$derived" \
     "$@" \
+    LM_SKIP_METADATA_EXTRACTION=YES SWIFT_EMIT_LOC_STRINGS=YES \
     test
+}
+
+localization_check() {
+  (cd "$repo_root" && pnpm --silent run apple:localization-check "$apple_dir/build/$1")
 }
 
 gate_mac() {
   "$apple_dir/scripts/bootstrap.sh"
-  xcodebuild_test TaskoidMac 'platform=macOS,arch=arm64' dd LM_SKIP_METADATA_EXTRACTION=YES
+  xcodebuild_test TaskoidMac 'platform=macOS,arch=arm64' dd
+  localization_check dd
 }
 
 gate_mac_ui() {
   "$apple_dir/scripts/bootstrap.sh"
-  xcodebuild_test TaskoidMacUI 'platform=macOS,arch=arm64' dd-ui LM_SKIP_METADATA_EXTRACTION=YES
+  xcodebuild_test TaskoidMacUI 'platform=macOS,arch=arm64' dd-ui
 }
 
 gate_ios() {
   "$apple_dir/scripts/bootstrap.sh"
   local udid
   udid="$("$apple_dir/scripts/pick-sim.sh")"
-  xcodebuild_test TaskoidIOS "platform=iOS Simulator,id=$udid" dd-ios LM_SKIP_METADATA_EXTRACTION=YES
+  xcodebuild_test TaskoidIOS "platform=iOS Simulator,id=$udid" dd-ios
+  localization_check dd-ios
 }
 
 [[ $# -eq 1 ]] || usage

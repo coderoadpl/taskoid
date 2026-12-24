@@ -115,6 +115,11 @@ package struct WorkspaceRepository: Sendable {
         try await engine.enqueue(.createTask(.init(title: validatedText(title, maximum: 500), projectId: projectID, due: dueField)))
     }
 
+    package func createSubtask(of parent: WorkspaceTask, title: String) async throws {
+        try await engine.enqueue(.createTask(.init(title: validatedText(title, maximum: 500), parentId: parent.id,
+                                                   projectId: parent.projectID)))
+    }
+
     package func local() async throws -> WorkspaceContents {
         try await WorkspaceContents(store.workspaceProjection())
     }
@@ -152,7 +157,13 @@ package struct WorkspaceRepository: Sendable {
             guard item.isConflict, item.kind == .updateTask, item.taskID == task.id, let rejectedETag = item.rejectedETag,
                   rejectedETag != task.etag else { throw SyncError.invalidCommand }
         }
-        try await engine.enqueue(change.command(for: task), replacing: item?.record, requiringNoPendingTaskWriteFor: task.id)
+        guard let command = try change.command(for: task) else { return try await settle(task, discarding: item) }
+        try await engine.enqueue(command, replacing: item?.record, requiringNoPendingTaskWriteFor: task.id)
+    }
+
+    private func settle(_ task: WorkspaceTask, discarding item: WorkspacePending?) async throws {
+        if let item { return try await discard(item, whileCurrent: task) }
+        guard try await local().tasks.contains(task) else { throw SyncError.superseded }
     }
 
     package func comment(_ task: WorkspaceTask, body: String) async throws {
@@ -179,8 +190,9 @@ package struct WorkspaceRepository: Sendable {
         try await engine.enqueue(command, replacing: item?.record)
     }
 
-    package func discard(_ item: WorkspacePending) async throws {
+    package func discard(_ item: WorkspacePending, whileCurrent task: WorkspaceTask? = nil) async throws {
         let widgetsChanged = try await store.write { transaction in
+            if let task, try !WorkspaceContents(transaction.workspaceProjection()).tasks.contains(task) { throw SyncError.superseded }
             guard try transaction.discardUnsynced(item.record) else { throw SyncError.superseded }
             guard item.kind == .completeTask else { return false }
             try transaction.setMeta(.projectionRevision, UUID().uuidString)
@@ -222,6 +234,9 @@ private final class WidgetStoreBinding: Sendable {
 package struct WorkspaceContents: Sendable {
     package let projects: [ProjectRecord]
     package let statuses: [WorkspaceStatus]
+    package let sections: [WorkspaceSection]
+    package let labels: [WorkspaceLabel]
+    package let epics: [WorkspaceEpic]
     package let confirmedTasks: [WorkspaceTask]
     package let tasks: [WorkspaceTask]
     package let unsentTasks: [WorkspaceUnsentTask]
@@ -250,6 +265,9 @@ package struct WorkspaceContents: Sendable {
     init(_ snapshot: WorkspaceProjection) throws {
         projects = snapshot.projects
         statuses = try snapshot.statuses.map(WorkspaceStatus.init)
+        sections = try snapshot.sections.map(WorkspaceSection.init)
+        labels = snapshot.labels.map(WorkspaceLabel.init)
+        epics = try snapshot.epics.map(WorkspaceEpic.init)
         pending = snapshot.outbox.filter { $0.state != .acknowledged }.map(WorkspacePending.init)
         accessEpoch = snapshot.accessEpoch
         accessRevoked = snapshot.accessRevoked
@@ -292,9 +310,18 @@ package struct WorkspaceContents: Sendable {
             switch try? SyncCommand(row) {
             case let .updateTask(id, etag, body):
                 guard var task = optimistic[id] else { continue }
+                let before = task
                 if task.etag == etag { try WorkspaceTaskEdit(body).apply(to: &task, statuses: statuses) }
                 task.pending = true
                 optimistic[id] = task
+                guard task.projectID != before.projectID || task.epicID != before.epicID else { continue }
+                for child in descendants(of: id, in: optimistic) {
+                    var child = child
+                    if child.projectID != task.projectID { child.move(to: task.projectID, statuses: statuses) }
+                    child.epicID = task.epicID
+                    child.pending = true
+                    optimistic[child.id] = child
+                }
             case let .completeTask(id, etag, _), let .reopenTask(id, etag, _):
                 guard var task = optimistic[id] else { continue }
                 if task.etag == etag {
@@ -312,6 +339,19 @@ package struct WorkspaceContents: Sendable {
             }
         }
         return confirmed.compactMap { optimistic[$0.id] }
+    }
+
+    private static func descendants(of id: String, in tasks: [String: WorkspaceTask]) -> [WorkspaceTask] {
+        let children = Dictionary(grouping: tasks.values.filter { $0.parentID != nil }) { $0.parentID }
+        var found: [String: WorkspaceTask] = [:]
+        var queue = [id]
+        while let parent = queue.popLast() {
+            for child in children[parent] ?? [] where child.id != id && found[child.id] == nil {
+                found[child.id] = child
+                queue.append(child.id)
+            }
+        }
+        return Array(found.values)
     }
 }
 
@@ -363,19 +403,19 @@ package struct WorkspacePending: Identifiable, Sendable {
     }
 
     package var reason: String {
-        if isConflict { return "The server has a newer version. Review it before submitting your changes again." }
+        if isConflict { return String(localized: "The server has a newer version. Review it before submitting your changes again.") }
         switch (state, record.blockReason) {
-        case (.needsReview, _): return "The quick-add text needs your review before Taskoid can create the task."
-        case (_, "access_lost"): return "Access to this workspace was revoked."
-        case (_, "receipt_window_elapsed"): return "The safe retry window expired. Check the server before entering this change again."
-        case (_, "receipt_binding_changed"): return "The original connection changed. This write cannot be retried safely."
-        case (_, "rejected:forbidden"), (_, "rejected:insufficient_scope"): return "The server did not permit this change."
-        case (_, "rejected:not_found"): return "The task or project is no longer available."
-        case (_, "rejected:validation"): return "The server did not accept these fields."
-        case (_, "retry_exhausted"): return "The server kept failing to apply this change. Check the current task before entering it again."
-        case (.blocked, _): return "The server rejected this change. Check the current task before trying again."
-        case (.attempted, _): return "Sending or waiting for the original attempt to finish."
-        default: return record.attempts > 0 ? "Waiting to retry the original request." : "Waiting to sync."
+        case (.needsReview, _): return String(localized: "The quick-add text needs your review before Taskoid can create the task.")
+        case (_, "access_lost"): return String(localized: "Access to this workspace was revoked.")
+        case (_, "receipt_window_elapsed"): return String(localized: "The safe retry window expired. Check the server before entering this change again.")
+        case (_, "receipt_binding_changed"): return String(localized: "The original connection changed. This write cannot be retried safely.")
+        case (_, "rejected:forbidden"), (_, "rejected:insufficient_scope"): return String(localized: "The server did not permit this change.")
+        case (_, "rejected:not_found"): return String(localized: "The task or project is no longer available.")
+        case (_, "rejected:validation"): return String(localized: "The server did not accept these fields.")
+        case (_, "retry_exhausted"): return String(localized: "The server kept failing to apply this change. Check the current task before entering it again.")
+        case (.blocked, _): return String(localized: "The server rejected this change. Check the current task before trying again.")
+        case (.attempted, _): return String(localized: "Sending or waiting for the original attempt to finish.")
+        default: return record.attempts > 0 ? String(localized: "Waiting to retry the original request.") : String(localized: "Waiting to sync.")
         }
     }
 }

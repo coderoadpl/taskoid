@@ -53,10 +53,9 @@ Tap **Search** in the toolbar to find tasks and projects saved on this device,
 offline too. Tasks match on title, task ID, and description, projects on name.
 Search ignores case and Polish diacritics.
 
-Tap a task to edit its title, description, status, priority, or due date, add a
-comment, or view its WorkLogs in chronological order. WorkLogs need a live
-connection. Descriptions of tasks in sensitive projects stay hidden and cannot
-be edited in the app. Edits queue locally and replay when connected. A comment
+Tap a task to edit it, add a comment, or view its WorkLogs in chronological
+order. WorkLogs need a live connection. See [Task details](#task-details) for
+the fields. Edits queue locally and replay when connected. A comment
 that has not reached the server yet is marked **Pending sync**; a rejected one
 says **Not sent, see Unsynced**. The **Unsynced** toolbar badge
 counts pending and blocked writes and captures that need review. If the server
@@ -169,7 +168,7 @@ rows open the task, project, epic inspector, or WorkLog they name.
 Use `q` for Quick Add, `g p` / `g o` / `g i` / `g t` / `g u` to navigate,
 `j` / `k` to select a task, `x` to complete or reopen, `e` to edit, and `⌘K` for
 commands and saved tasks. Single-key shortcuts leave text entry alone. Task
-details show the editable description, comments, including those still waiting
+details show the editable fields, comments, including those still waiting
 to sync, and a live, oldest-first WorkLog timeline.
 
 Edits, status moves, completion and comments are queued locally. **Unsynced**
@@ -183,6 +182,27 @@ where you can accept the **Enable UI Automation** prompt. Do not run it on
 headless `mac-pro-m1`: waiting for that prompt can also stall subsequent hosted
 unit tests. Use `gate.sh spm` and `gate.sh mac` on the headless host. The UI
 fixture uses a temporary database and never connects to a real workspace.
+
+## Task details
+
+Both apps edit the title, description, status, priority, due date, deadline,
+blocked flag and reason, project, section, epic, labels, and subtasks. All of it
+works offline: the task shows your version at once and after a restart, and the
+change is sent when the app reconnects.
+
+- **Project move.** The section is cleared, because sections belong to one
+  project, and the task takes the matching status in the new project. Its subtasks
+  move with it. A subtask moved on its own leaves its parent task.
+- **Epic.** Set it on the top-level task; subtasks show their parent's epic. Only
+  planned and active epics can be assigned.
+- **Blocked reason.** Up to 280 characters. Clearing **Blocked** clears the reason.
+- **Subtasks.** Add, complete, reopen, or open them from the parent. A task with
+  open subtasks cannot be completed until they are finished.
+- **Sensitive projects.** The description and blocked reason stay hidden and are
+  never overwritten.
+
+A task takes one queued edit at a time. Until that edit is sent, its fields are
+read-only, but you can still add subtasks and comments.
 
 ## Offline sync
 
@@ -522,6 +542,24 @@ two apps. If you add another
 declare it in every bundle that uses it. The hosted tests check that each built
 bundle contains its manifest.
 
+## Languages
+
+The apps, widgets, share sheet, and Shortcuts are in English and Polish and
+follow the system language. Every target ships the same catalogue,
+`Apps/Localization/Localizable.xcstrings`. TaskoidKit has no strings of its own:
+its text resolves in the app bundle, so `swift test` sees the English keys. Siri
+phrases are in `Apps/SharedIntents/AppShortcuts.xcstrings`.
+
+To add text, write the English string in Swift as a literal in a SwiftUI view or
+as `String(localized:)`, then add the key with its Polish value to the catalogue.
+Use the terms from `web/src/lib/copy.ts`. Accessibility identifiers are never
+translated; UI tests launch in English unless they test Polish.
+
+`gate.sh mac` and `gate.sh ios` have the compiler emit every key it finds and run
+`pnpm run apple:localization-check`, which fails on a key that is missing from the
+catalogue, has no Polish value, or changes a placeholder. The hosted app tests
+then check the compiled Polish tables in the app and each extension.
+
 ## Toolchain
 
 You need Xcode 26.6 or newer with the macOS 26 and iOS 26 SDKs. You also need
@@ -533,7 +571,7 @@ xcodebuild -downloadPlatform iOS
 ```
 
 The JS side of the repo needs Node 24 and pnpm (see the root README), because
-`gate.sh spm` runs the Swift licence check through `pnpm`.
+the gates run the Swift licence check and the localization check through `pnpm`.
 
 ## Bootstrap and gates
 

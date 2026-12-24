@@ -5,8 +5,10 @@ import TaskoidStore
 extension ReminderProjection {
     package func applyingPendingWrites() throws -> [TaskRecord] {
         guard !pendingWrites.isEmpty else { return tasks }
-        let pendingIDs = Set(pendingWrites.compactMap { (try? SyncCommand($0))?.taskID })
-        let confirmed = try tasks.filter { pendingIDs.contains($0.id) }.map(WorkspaceTask.init)
+        let commands = pendingWrites.compactMap { try? SyncCommand($0) }
+        let pendingIDs = Set(commands.compactMap(\.taskID))
+        let affectsSubtasks = commands.contains(where: \.movesToAnotherProject)
+        let confirmed = try tasks.filter { affectsSubtasks || pendingIDs.contains($0.id) }.map(WorkspaceTask.init)
         let statuses = try statuses.map(WorkspaceStatus.init)
         let projected = try WorkspaceContents.applyingPendingWrites(pendingWrites, to: confirmed, statuses: statuses)
         let byID = Dictionary(uniqueKeysWithValues: projected.map { ($0.id, $0) })
@@ -14,6 +16,7 @@ extension ReminderProjection {
             guard let task = byID[record.id] else { return record }
             var updated = record
             updated.title = task.title
+            updated.projectId = task.projectID
             updated.statusCategory = task.category
             if task.due != WorkspaceDue(record) {
                 switch task.due {
@@ -25,5 +28,12 @@ extension ReminderProjection {
             }
             return updated
         }
+    }
+}
+
+private extension SyncCommand {
+    var movesToAnotherProject: Bool {
+        guard case .updateTask(_, _, let body) = self else { return false }
+        return body.projectId != nil
     }
 }

@@ -7,7 +7,7 @@ public enum IOSWorkspaceTab: String, CaseIterable, Identifiable, Sendable {
     case portfolio, overview, inbox, projects, settings
 
     public var id: Self { self }
-    public var title: String { rawValue.capitalized }
+    public var title: String { destination?.title ?? String(localized: "Settings") }
 
     public var icon: String {
         switch self {
@@ -121,19 +121,19 @@ public final class IOSWorkspaceNavigation {
     public var syncInProgress: Bool { workspace.tasks?.syncing == true }
 
     public var connectionStatus: String {
-        if workspace.signOutInProgress { return "Signing out…" }
+        if workspace.signOutInProgress { return String(localized: "Signing out…") }
         if let message = workspace.signOutError { return message }
-        if workspace.isStarting { return "Opening workspace…" }
+        if workspace.isStarting { return String(localized: "Opening workspace…") }
         if let message = workspace.startupError { return message }
-        guard let tasks = workspace.tasks else { return "Not connected" }
-        if tasks.syncing { return "Syncing…" }
-        if tasks.contents?.accessRevoked == true { return "Workspace access lost" }
+        guard let tasks = workspace.tasks else { return String(localized: "Not connected") }
+        if tasks.syncing { return String(localized: "Syncing…") }
+        if tasks.contents?.accessRevoked == true { return String(localized: "Workspace access lost") }
         if let message = tasks.connectionMessage { return message }
-        return tasks.contents == nil ? "Workspace pinned" : "Up to date"
+        return tasks.contents == nil ? String(localized: "Workspace pinned") : String(localized: "Up to date")
     }
 
     public func showReminderLinkError() {
-        workspace.deepLinkRouter.showNotice("The WorkLog thread could not be opened.")
+        workspace.deepLinkRouter.showNotice(String(localized: "The WorkLog thread could not be opened."))
     }
 
     public func signOut() async {

@@ -40,14 +40,14 @@ struct UnsyncedView: View {
         }
     }
 
-    @ViewBuilder private func section(_ title: String, _ items: [WorkspacePending]) -> some View {
+    @ViewBuilder private func section(_ title: LocalizedStringKey, _ items: [WorkspacePending]) -> some View {
         if !items.isEmpty {
             Section(title) {
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(item.label).font(.headline)
                         if let task = item.taskID.flatMap({ model.serverTask($0) }) {
-                            Text("\(task.ref) · \(task.title)").lineLimit(2)
+                            Text(verbatim: "\(task.ref) · \(task.title)").lineLimit(2)
                         } else if let raw = item.rawText ?? item.createdTitle, model.contents?.accessRevoked != true {
                             Text(raw).lineLimit(2)
                         }
@@ -89,12 +89,12 @@ struct UnsyncedView: View {
 extension WorkspacePending {
     var label: String {
         switch kind {
-        case .quickCapture: "Quick add"
-        case .createTask: "Create task"
-        case .updateTask: "Edit task"
-        case .completeTask: "Complete task"
-        case .reopenTask: "Reopen task"
-        case .addComment: "Add comment"
+        case .quickCapture: String(localized: "Quick add")
+        case .createTask: String(localized: "Create task")
+        case .updateTask: String(localized: "Edit task")
+        case .completeTask: String(localized: "Complete task")
+        case .reopenTask: String(localized: "Reopen task")
+        case .addComment: String(localized: "Add comment")
         }
     }
 }
@@ -131,6 +131,7 @@ struct WorkspaceCaptureSheet: View {
         .padding(16)
         .workspaceSheetSize(width: 450)
         .onAppear { typing = true }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("quick-add-sheet")
     }
 

@@ -91,7 +91,7 @@ public struct PortfolioTimelineView: View {
             return Date.FormatStyle(timeZone: .gmt).month(.wide).year().format(start)
         case .quarter:
             let quarter = (TimelineDay.calendar.component(.month, from: start) - 1) / 3 + 1
-            return "Q\(quarter) · \(TimelineDay.calendar.component(.year, from: start))"
+            return String(localized: "Q\(quarter) · \(String(TimelineDay.calendar.component(.year, from: start)))")
         }
     }
 
@@ -174,7 +174,7 @@ public struct PortfolioTimelineView: View {
                 Label("Progress", systemImage: "rectangle.lefthalf.filled")
                 Label("Derived end", systemImage: "line.3.horizontal.decrease")
                 Label("WorkLog", systemImage: "line.diagonal")
-                Label("Blocked", systemImage: "exclamationmark.circle")
+                Label(StateLabel.blockedEpic, systemImage: "exclamationmark.circle")
                 Spacer(minLength: 0)
                 Label("Today", systemImage: "line.vertical")
                 Text("T").font(.system(.caption2, design: .monospaced)).padding(.horizontal, 4)
@@ -226,7 +226,7 @@ private struct TimelineSlice: View {
                 case .ended: hoveredID = nil
                 }
             }
-            .help(hoveredID.flatMap(bar(withID:)).map(details) ?? "Select an epic bar to open the inspector.")
+            .help(hoveredID.flatMap(bar(withID:)).map(details) ?? String(localized: "Select an epic bar to open the inspector."))
             .accessibilityHidden(true)
         }
     }
@@ -278,7 +278,7 @@ private struct TimelineSlice: View {
             Text(verbatim: source.name).lineLimit(1)
             Spacer(minLength: 0)
             if source.blocked {
-                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange).accessibilityLabel("Blocked")
+                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange).accessibilityLabel(StateLabel.blockedEpic)
             }
             Text(verbatim: formattedProgress(source) ?? "—")
                 .font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
@@ -289,8 +289,8 @@ private struct TimelineSlice: View {
     }
 
     private func details(_ source: PortfolioData.Bar) -> String {
-        let percent = formattedProgress(source) ?? "No progress estimate"
-        return "\(source.name) · \(source.start) → \(source.end) · \(percent)" + (source.blocked ? " · Blocked" : "")
+        let percent = formattedProgress(source) ?? String(localized: "No progress estimate")
+        return "\(source.name) · \(source.start) → \(source.end) · \(percent)" + (source.blocked ? " · \(StateLabel.blockedEpic)" : "")
     }
 
     private func formattedProgress(_ source: PortfolioData.Bar) -> String? {

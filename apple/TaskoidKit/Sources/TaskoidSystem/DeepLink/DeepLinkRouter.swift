@@ -21,7 +21,7 @@ public final class DeepLinkRouter {
     @discardableResult
     public func receive(_ url: URL, navigate: @escaping @MainActor (DeepLink) async throws -> Void) -> Task<Void, Never>? {
         guard let link = try? DeepLinkParser.parse(url) else {
-            notice = Notice(message: "This Taskoid link is invalid.")
+            notice = Notice(message: String(localized: "This Taskoid link is invalid."))
             return nil
         }
         cancelNavigation()
@@ -34,9 +34,9 @@ public final class DeepLinkRouter {
             } catch {
                 guard !Task.isCancelled else { return }
                 let message = switch error {
-                case NavigationError.connectWorkspace: "Connect to a workspace to open this Taskoid link."
-                case NavigationError.formOpen: "Finish or close the open form before opening another link."
-                default: "This item is not available in the active workspace."
+                case NavigationError.connectWorkspace: String(localized: "Connect to a workspace to open this Taskoid link.")
+                case NavigationError.formOpen: String(localized: "Finish or close the open form before opening another link.")
+                default: String(localized: "This item is not available in the active workspace.")
                 }
                 self?.notice = Notice(message: message)
             }

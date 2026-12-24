@@ -16,9 +16,9 @@ struct LinkedCaptureInput {
 
         var errorDescription: String? {
             switch self {
-            case .title: "Enter a task title of up to \(DeepLinkParser.titleLimit) characters."
-            case .project: "Enter a project key or ID from the active workspace."
-            case .due: "Enter a due date as YYYY-MM-DD or an ISO 8601 timestamp with a time zone."
+            case .title: String(localized: "Enter a task title of up to \(DeepLinkParser.titleLimit) characters.")
+            case .project: String(localized: "Enter a project key or ID from the active workspace.")
+            case .due: String(localized: "Enter a due date as YYYY-MM-DD or an ISO 8601 timestamp with a time zone.")
             }
         }
     }

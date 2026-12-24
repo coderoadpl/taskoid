@@ -5,7 +5,7 @@ struct BoardColumn: Identifiable {
     let tasks: [WorkspaceTask]
     let unsent: [WorkspaceUnsentTask]
     var id: String { status?.id ?? "other" }
-    var title: String { status?.name ?? "Other statuses" }
+    var title: String { status?.name ?? String(localized: "Other statuses") }
     var count: Int { tasks.count + unsent.count }
 
     static func make(_ statuses: [WorkspaceStatus], groups taskGroups: [TaskGroup]) -> [Self] {

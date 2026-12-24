@@ -7,6 +7,8 @@ public struct HotKeyBinding: Codable, Equatable, Sendable {
         case space = "Space"
         case f5 = "F5", f6 = "F6", f7 = "F7", f8 = "F8", f9 = "F9", f10 = "F10", f11 = "F11", f12 = "F12"
 
+        public var title: String { self == .space ? String(localized: "Space") : rawValue }
+
         var carbonCode: UInt32 {
             let value = switch self {
             case .space: kVK_Space
@@ -54,7 +56,7 @@ public struct HotKeyBinding: Codable, Equatable, Sendable {
 
     public var isValid: Bool { !modifiers.subtracting([.shift]).isEmpty }
     public var displayName: String {
-        Modifier.allCases.filter { modifiers.contains($0) }.map(\.glyph).joined() + key.rawValue
+        Modifier.allCases.filter { modifiers.contains($0) }.map(\.glyph).joined() + key.title
     }
     var carbonModifiers: UInt32 { modifiers.reduce(0) { $0 | $1.carbonFlag } }
 

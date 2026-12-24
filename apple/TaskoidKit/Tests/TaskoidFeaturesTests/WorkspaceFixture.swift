@@ -26,8 +26,10 @@ struct WorkspaceFixture {
 
     static func snapshot(title: String = "Triage inbox", version: Int = 4, descriptions: [String: String] = [:],
                          sentComments: [String] = [], sentAt: String = "2026-01-02T00:00:01Z",
-                         createdTasks: [(title: String, project: String)] = []) throws -> SyncSnapshot {
+                         createdTasks: [(title: String, project: String)] = [], organized: Bool = false,
+                         fields: [String: String] = [:], inboxCategories: [String] = [], branchInInbox: Bool = false) throws -> SyncSnapshot {
         let timestamp = "2026-01-01T10:00:00Z"
+        let fields = organized ? organizedFields.merging(branchInInbox ? unsectionedFields : [:]) { $1 }.merging(fields) { $1 } : fields
         func project(_ id: String, _ key: String, _ title: String, inbox: Bool = false, sensitive: Bool = false) -> String {
             """
             {"id":"\(id)","key":"\(key)","name":"\(title)","isInbox":\(inbox),"sensitivity":"\(sensitive ? "sensitive" : "normal")",
@@ -40,10 +42,10 @@ struct WorkspaceFixture {
             """
         }
         func task(_ id: String, _ name: String, project: String, status: String, category: String = "unstarted",
-                  due: String = "null", blocked: Bool = false, version: Int = 1) -> String {
+                  due: String = "null", blocked: Bool = false, labels: String = "", version: Int = 1) -> String {
             """
             {"id":"\(id)","title":"\(name)","description":"\(descriptions[id] ?? "")","projectId":"\(project)","statusId":"\(status)","rank":"\(id)",
-             "statusCategory":"\(category)","ref":"T-\(id)","priority":2,"blocked":\(blocked),"labelIds":[],"externalRefs":[],
+             "statusCategory":"\(category)","ref":"T-\(id)","priority":2,"blocked":\(blocked),"labelIds":[\(labels)],"externalRefs":[],\(fields[id].map { $0 + "," } ?? "")
              "createdAt":"\(timestamp)","updatedAt":"\(timestamp)","createdBy":"owner","createdByActorId":"actor","tenantId":"acme",
              "updatedByActorId":"actor","workspaceId":"workspace","due":\(due),"version":\(version)}
             """
@@ -51,8 +53,43 @@ struct WorkspaceFixture {
         let projects = [project("inb", "INB", "Inbox", inbox: true), project("app", "APP", "App"),
                         project("private", "PVT", "Sensitive", sensitive: true)]
         let statuses = [status("inbox-todo", "inb", "To do", "unstarted"), status("todo", "app", "To do", "unstarted"),
-                        status("doing", "app", "Doing", "started", rank: "b"), status("done", "app", "Done", "completed", rank: "c")]
-        let tasks = [
+                        status("doing", "app", "Doing", "started", rank: "b"), status("done", "app", "Done", "completed", rank: "c")] +
+            inboxCategories.map { status("inbox-\($0)", "inb", $0.capitalized, $0, rank: "b") }
+        func branchTask(_ id: String, _ name: String, status: String, category: String = "unstarted",
+                        blocked: Bool = false, labels: String = "", version: Int = 1) -> String {
+            let inboxStatus = category == "unstarted" ? "inbox-todo" : "inbox-\(category)"
+            return task(id, name, project: branchInInbox ? "inb" : "app", status: branchInInbox ? inboxStatus : status, category: category,
+                        blocked: blocked, labels: labels, version: branchInInbox ? version + 1 : version)
+        }
+        let plan = !organized ? [] : [
+            branchTask("p", "Plan the launch", status: "todo", blocked: true, labels: #""home","work""#, version: 7),
+            branchTask("p1", "Book the venue", status: "todo"),
+            branchTask("p2", "Pick a date", status: "done", category: "completed"),
+            branchTask("p3", "Dropped idea", status: "cancelled", category: "cancelled"),
+            branchTask("p11", "Call the venue", status: "doing", category: "started"),
+        ]
+        let sections = !organized ? [] : [("now", "app", "Now", "null"), ("later", "app", "Later", "null"),
+                                          ("old", "app", "Old", "\"\(timestamp)\""), ("calls", "private", "Calls", "null")]
+            .enumerated().map { rank, section in
+                """
+                {"id":"\(section.0)","projectId":"\(section.1)","name":"\(section.2)","rank":"\(rank)","archivedAt":\(section.3),"version":1}
+                """
+            }
+        let labels = !organized ? [] : ["home", "work", "phone"].map { id in
+            """
+            {"id":"\(id)","workspaceId":"workspace","name":"\(id.capitalized)","color":"gray","rank":"\(id)",
+             "createdAt":"\(timestamp)","updatedAt":"\(timestamp)","version":1}
+            """
+        }
+        let epics = !organized ? [] : [("launch", "active"), ("growth", "planned"), ("retired", "completed")].map { id, state in
+            """
+            {"id":"\(id)","workspaceId":"workspace","ref":"E-\(id)","name":"\(id.capitalized)","description":"","state":"\(state)","color":"gray",
+             "rank":"\(id)","ownerActorId":null,"startOn":null,"targetOn":null,"startedAt":null,"completedAt":null,"cancelledAt":null,
+             "createdByActorId":"actor","updatedByActorId":"actor","createdAt":"\(timestamp)","updatedAt":"\(timestamp)","version":1,
+             "progress":{"total":0,"completed":0,"started":0,"notStarted":0,"cancelled":0,"percent":null,"points":null}}
+            """
+        }
+        let tasks = plan + [
             task("a", title, project: "inb", status: "inbox-todo", due: #"{"kind":"date","date":"2026-01-01"}"#, version: version),
             task("b", "Today in Warsaw", project: "app", status: "todo", due: #"{"kind":"instant","at":"2026-01-01T23:30:00Z","tz":"UTC"}"#),
             task("c", "Tomorrow", project: "app", status: "doing", category: "started", due: #"{"kind":"date","date":"2026-01-03"}"#, blocked: true),
@@ -71,11 +108,23 @@ struct WorkspaceFixture {
             {"seq":"\(version)","snapshot": {
               "workspace":{"id":"workspace","name":"Acme","slug":"acme","timezone":"Europe/Warsaw","weekStart":1,"locale":"en","createdAt":"\(timestamp)"},
               "projects":[\(projects.joined(separator: ","))],"statuses":[\(statuses.joined(separator: ","))],
-              "tasks":[\(tasks.joined(separator: ","))],"epics":[],"labels":[],"sections":[],"taskRelations":[],
+              "tasks":[\(tasks.joined(separator: ","))],"epics":[\(epics.joined(separator: ","))],"labels":[\(labels.joined(separator: ","))],
+              "sections":[\(sections.joined(separator: ","))],"taskRelations":[],
               "comments":[{"id":"note","taskId":"a","kind":"note","body":"Existing note","authorActorId":"actor","createdAt":"\(timestamp)","version":1}\(sent.joined())]
             }}
             """.utf8))
     }
+
+    private static let organizedFields = [
+        "p": #""sectionId":"now","epicId":"launch","blockedReason":"Waiting for the offer","deadline":{"kind":"date","date":"2026-02-01"}"#,
+        "p1": #""parentId":"p","epicId":"launch""#, "p2": #""parentId":"p","epicId":"launch""#,
+        "p3": #""parentId":"p","epicId":"launch""#, "p11": #""parentId":"p1","epicId":"launch","sectionId":"later""#,
+    ]
+
+    private static let unsectionedFields = [
+        "p": #""epicId":"launch","blockedReason":"Waiting for the offer","deadline":{"kind":"date","date":"2026-02-01"}"#,
+        "p11": #""parentId":"p1","epicId":"launch""#,
+    ]
 
     static func overview(_ name: String) throws -> SyncOverview {
         try WireJSON.decode(SyncOverview.self, from: Data("""

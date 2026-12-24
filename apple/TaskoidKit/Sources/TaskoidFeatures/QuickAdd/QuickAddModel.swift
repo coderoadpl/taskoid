@@ -63,11 +63,11 @@ public final class QuickAddModel {
     }
 
     private struct ShareWorkspaceUnavailable: LocalizedError {
-        var errorDescription: String? { "Open Taskoid and sync a workspace before sharing to it." }
+        var errorDescription: String? { String(localized: "Open Taskoid and sync a workspace before sharing to it.") }
     }
 
     struct ShareWorkspaceBusy: LocalizedError {
-        var errorDescription: String? { "Taskoid is still updating its data. Try sharing again in a moment." }
+        var errorDescription: String? { String(localized: "Taskoid is still updating its data. Try sharing again in a moment.") }
     }
 
     public static func shareCapture(appGroup: String, loadPayload: @MainActor () async throws -> SharePayload) async throws -> QuickAddModel {
@@ -157,7 +157,7 @@ public final class QuickAddModel {
         confirmationShown = false
         guard !stopped, phase != .accessLost else { return }
         guard let capture else { phase = .idle; return }
-        guard capture.text.utf16.count <= Self.inputLimit else { phase = .failed("Use up to 2,000 characters."); return }
+        guard capture.text.utf16.count <= Self.inputLimit else { phase = .failed(String(localized: "Use up to 2,000 characters.")); return }
         guard let engine, networkAvailable else { phase = .offline; return }
         phase = .loading
         previewTask = Task { [weak self, engine, debounce] in
@@ -214,9 +214,9 @@ public final class QuickAddModel {
         } catch ExtensionCaptureWriter.Failure.workspaceUnavailable {
             markAccessLost()
         } catch ExtensionCaptureWriter.Failure.storeBusy {
-            saveError = "Taskoid is busy updating its data. Your text is still here, so try saving again."
+            saveError = String(localized: "Taskoid is busy updating its data. Your text is still here, so try saving again.")
         } catch {
-            saveError = "Could not save this capture. Your text is still here."
+            saveError = String(localized: "Could not save this capture. Your text is still here.")
         }
         return false
     }

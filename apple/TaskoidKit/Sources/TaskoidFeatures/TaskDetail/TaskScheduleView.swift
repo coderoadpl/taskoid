@@ -2,9 +2,17 @@ import SwiftUI
 import TaskoidSync
 
 struct TaskDueDraft {
-    enum Mode: String, CaseIterable, Identifiable {
-        case none = "None", date = "Date", timed = "Date and time"
+    enum Mode: CaseIterable, Identifiable {
+        case none, date, timed
         var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .none: String(localized: "None")
+            case .date: String(localized: "Date")
+            case .timed: String(localized: "Date and time")
+            }
+        }
     }
 
     var mode: Mode
@@ -55,19 +63,40 @@ struct TaskDueDraft {
     }
 }
 
+enum TaskDateField: String {
+    case due, deadline
+
+    var title: String {
+        switch self {
+        case .due: String(localized: "Due")
+        case .deadline: String(localized: "Deadline")
+        }
+    }
+
+    func pickerTitle(_ draft: TaskDueDraft) -> String {
+        switch (self, draft.mode) {
+        case (.due, .timed): String(localized: "Due time (\(draft.zone.identifier))")
+        case (.due, _): String(localized: "Due date")
+        case (.deadline, .timed): String(localized: "Deadline time (\(draft.zone.identifier))")
+        case (.deadline, _): String(localized: "Deadline date")
+        }
+    }
+}
+
 struct TaskDueFields: View {
+    var field = TaskDateField.due
     @Binding var draft: TaskDueDraft
 
     var body: some View {
-        Picker("Due", selection: Binding(get: { draft.mode }, set: { draft.select($0) })) {
-            ForEach(TaskDueDraft.Mode.allCases) { Text($0.rawValue).tag($0) }
+        Picker(field.title, selection: Binding(get: { draft.mode }, set: { draft.select($0) })) {
+            ForEach(TaskDueDraft.Mode.allCases) { Text($0.title).tag($0) }
         }
-        .accessibilityIdentifier("task-due-mode")
+        .accessibilityIdentifier("task-\(field.rawValue)-mode")
         if draft.mode != .none {
-            DatePicker(draft.mode == .date ? "Due date" : "Due time (\(draft.zone.identifier))", selection: $draft.date,
+            DatePicker(field.pickerTitle(draft), selection: $draft.date,
                        displayedComponents: draft.mode == .date ? [.date] : [.date, .hourAndMinute])
                 .environment(\.timeZone, draft.zone)
-                .accessibilityIdentifier("task-due-picker")
+                .accessibilityIdentifier("task-\(field.rawValue)-picker")
         }
     }
 }

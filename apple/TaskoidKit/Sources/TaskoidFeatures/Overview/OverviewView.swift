@@ -49,7 +49,7 @@ public struct OverviewView: View {
         if let openProject { openProject(id) } else { model.destination = .project(id) }
     }
 
-    private func rows(_ title: String, _ rows: [WorkspaceOverview.Row], kind: String,
+    private func rows(_ title: LocalizedStringKey, _ rows: [WorkspaceOverview.Row], kind: String,
                       isOpenable: @escaping (String) -> Bool = { _ in true }, open: @escaping (String) -> Void) -> some View {
         Section(title) {
             if rows.isEmpty { Text("None").foregroundStyle(.secondary) }

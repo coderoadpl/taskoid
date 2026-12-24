@@ -28,11 +28,11 @@ struct WorkLogTimeline: View {
             ForEach(TaskWorkLogOrder.chronological(logs)) { log in
                 VStack(alignment: .leading, spacing: 5) {
                     Text(log.title).font(.headline)
-                    Text("\(log.agentKind) · \(log.host) · \(log.state)").foregroundStyle(.secondary)
+                    Text(verbatim: "\(log.agentKind) · \(log.host) · \(StateLabel.session(log.state))").foregroundStyle(.secondary)
                     Text(log.timestamp, format: .dateTime).font(.caption).foregroundStyle(.secondary)
                     if let action = log.action {
                         Button(WorkLogActions.buttonTitle(for: action)) {
-                            let failed = { error = "Taskoid could not perform this action." }
+                            let failed = { error = String(localized: "Taskoid could not perform this action.") }
                             if !workspaceWorkLogActions(openURL: openURL, rejected: failed).perform(action) { failed() }
                         }
                     }

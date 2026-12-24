@@ -326,7 +326,7 @@ extension HTTPSyncTransport: WorkspaceReadTransport {
         case .case3(let open): .copy(open.text, label: open.label)
         case .case4: nil
         }
-        return .init(id: log.id, title: log.title ?? "Untitled WorkLog", host: log.host, agentKind: log.agentKind,
+        return .init(id: log.id, title: log.title ?? String(localized: "Untitled WorkLog"), host: log.host, agentKind: log.agentKind,
                      state: log.state, timestamp: log.lastActivityAt, action: action)
     }
 

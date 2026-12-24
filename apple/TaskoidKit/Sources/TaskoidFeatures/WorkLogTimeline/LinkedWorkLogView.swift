@@ -14,11 +14,11 @@ struct LinkedWorkLogView: View {
             Label("WorkLog", systemImage: "clock.arrow.circlepath").font(.headline)
             if let workLog {
                 Text(verbatim: workLog.title).font(.title2.bold())
-                Text("\(workLog.agentKind) · \(workLog.host) · \(workLog.state)").foregroundStyle(.secondary)
+                Text(verbatim: "\(workLog.agentKind) · \(workLog.host) · \(StateLabel.session(workLog.state))").foregroundStyle(.secondary)
                 Text(workLog.timestamp, format: .dateTime).font(.callout).foregroundStyle(.secondary)
                 if let action = workLog.action {
                     Button(WorkLogActions.buttonTitle(for: action)) {
-                        let failed = { error = "Taskoid could not perform this action." }
+                        let failed = { error = String(localized: "Taskoid could not perform this action.") }
                         if !workspaceWorkLogActions(openURL: openURL, rejected: failed).perform(action) { failed() }
                     }
                 }

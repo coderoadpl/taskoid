@@ -78,7 +78,7 @@ final class WorkspaceFlowUITests: XCTestCase {
     private func launchWorkspace() -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["--workspace-ui-test"]
+        app.launchArguments = ["--workspace-ui-test", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launchEnvironment = ["TASKOID_TEST_SNAPSHOT": Self.snapshot(title: "Triage inbox", version: 1),
                                  "TASKOID_TEST_CONFLICT": Self.snapshot(title: "Server-side title", version: 2),
                                  "TASKOID_TEST_OVERVIEW": Self.overview]
