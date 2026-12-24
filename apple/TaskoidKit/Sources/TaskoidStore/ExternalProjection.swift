@@ -101,10 +101,11 @@ extension StoreTransaction {
         return changed
     }
 
-    package func hasPendingConditionalTaskWrite(id: String) throws -> Bool {
-        try Bool.fetchOne(db, sql: """
+    package func hasPendingConditionalWrite(id: String) throws -> Bool {
+        let kinds = OutboxKind.allCases.filter(\.isConditionalWrite).map { "'\($0.rawValue)'" }.joined(separator: ", ")
+        return try Bool.fetchOne(db, sql: """
             SELECT EXISTS (SELECT 1 FROM outbox WHERE state IN ('queued', 'attempted', 'acknowledged')
-            AND kind IN ('updateTask', 'completeTask', 'reopenTask')
+            AND kind IN (\(kinds))
             AND json_extract(CAST(payload AS TEXT), '$.id') = ?)
             """, arguments: [id]) == true
     }

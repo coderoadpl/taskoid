@@ -96,6 +96,7 @@ package struct WorkspaceRepository: Sendable {
                 try transaction.setMeta(.receiptBinding, nil)
                 try transaction.setMeta(.workspaceSlug, nil)
                 try transaction.setMeta(.workspaceTimezone, nil)
+                try transaction.setMeta(.actorId, nil)
                 try transaction.setMeta(.accessEpoch, UUID().uuidString)
                 try transaction.setMeta(.projectionRevision, UUID().uuidString)
             }
@@ -237,6 +238,11 @@ package struct WorkspaceContents: Sendable {
     package let sections: [WorkspaceSection]
     package let labels: [WorkspaceLabel]
     package let epics: [WorkspaceEpic]
+    package let confirmedEpics: [WorkspaceEpic]
+    package let catalog: [WorkspaceProject]
+    package let confirmedCatalog: [WorkspaceProject]
+    package let unsentProjects: [WorkspaceUnsentItem]
+    package let unsentEpics: [WorkspaceUnsentItem]
     package let confirmedTasks: [WorkspaceTask]
     package let tasks: [WorkspaceTask]
     package let unsentTasks: [WorkspaceUnsentTask]
@@ -254,6 +260,22 @@ package struct WorkspaceContents: Sendable {
         return project
     }
 
+    package func pendingWrite(_ kinds: Set<OutboxKind>, for entityID: String) -> WorkspacePending? {
+        pending.last { kinds.contains($0.kind) && $0.entityID == entityID }
+    }
+
+    package func openRootTasks(inEpic id: String) -> [WorkspaceTask] {
+        tasks.filter { $0.epicID == id && $0.parentID == nil && !$0.isClosed }
+    }
+
+    package func subject(of item: WorkspacePending) -> String? {
+        if let body = item.proposedCommentBody { return body }
+        guard let id = item.entityID else { return nil }
+        if let project = confirmedCatalog.first(where: { $0.id == id }) { return "\(project.key) · \(project.name)" }
+        if let epic = confirmedEpics.first(where: { $0.id == id }) { return "\(epic.ref) · \(epic.name)" }
+        return comments.first { $0.id == id }?.body
+    }
+
     package func project(matching reference: String, includeArchived: Bool = false) -> ProjectRecord? {
         struct Fields: Decodable { let key: String }
         return projects.first { project in
@@ -263,12 +285,32 @@ package struct WorkspaceContents: Sendable {
     }
 
     init(_ snapshot: WorkspaceProjection) throws {
-        projects = snapshot.projects
+        let overlay = try CatalogOverlay(projects: snapshot.projects, epics: snapshot.epics, outbox: snapshot.outbox)
+        projects = overlay.projects
         statuses = try snapshot.statuses.map(WorkspaceStatus.init)
         sections = try snapshot.sections.map(WorkspaceSection.init)
         labels = snapshot.labels.map(WorkspaceLabel.init)
-        epics = try snapshot.epics.map(WorkspaceEpic.init)
-        pending = snapshot.outbox.filter { $0.state != .acknowledged }.map(WorkspacePending.init)
+        confirmedEpics = try snapshot.epics.map(WorkspaceEpic.init)
+        epics = try overlay.epics.map {
+            var epic = try WorkspaceEpic($0)
+            epic.pending = overlay.pendingIDs.contains(epic.id)
+            return epic
+        }
+        confirmedCatalog = try snapshot.projects.map(WorkspaceProject.init)
+        catalog = try overlay.projects.map {
+            var project = try WorkspaceProject($0)
+            project.pending = overlay.pendingIDs.contains(project.id)
+            return project
+        }
+        let knownProjects = Set(snapshot.projects.map(\.id))
+        let knownEpics = Set(snapshot.epics.map(\.id))
+        let creations = snapshot.accessRevoked ? [] : snapshot.outbox.filter { row in
+            guard let receipt = row.receipt else { return true }
+            return !(receipt.projectID.map(knownProjects.contains) ?? false) && !(receipt.epicID.map(knownEpics.contains) ?? false)
+        }
+        unsentProjects = creations.filter { $0.kind == .createProject }.compactMap(WorkspaceUnsentItem.init)
+        unsentEpics = creations.filter { $0.kind == .createEpic }.compactMap(WorkspaceUnsentItem.init)
+        pending = snapshot.outbox.filter { $0.state != .acknowledged }.map(WorkspacePending.init(record:))
         accessEpoch = snapshot.accessEpoch
         accessRevoked = snapshot.accessRevoked
         hasSnapshot = snapshot.hasSnapshot
@@ -277,7 +319,7 @@ package struct WorkspaceContents: Sendable {
         confirmedTasks = confirmed
         let visible = Set(confirmed.map(\.id))
         let confirmedComments = try snapshot.comments.map { try WorkspaceComment($0) }
-        comments = confirmedComments + Self.unconfirmedComments(in: snapshot.outbox, confirmed: confirmedComments)
+        comments = WorkspaceComment.applying(snapshot.outbox, to: confirmedComments, actorID: snapshot.actorID) + Self.unconfirmedComments(in: snapshot.outbox, confirmed: confirmedComments)
             .filter { visible.contains($0.taskID) }
         unsentTasks = snapshot.accessRevoked ? [] :
             Self.unsentTasks(in: snapshot.outbox, projects: snapshot.projects, serverTaskIDs: Set(snapshot.tasks.map(\.id)))
@@ -306,7 +348,7 @@ package struct WorkspaceContents: Sendable {
     static func applyingPendingWrites(_ outbox: [OutboxRecord], to confirmed: [WorkspaceTask],
                                       statuses: [WorkspaceStatus]) throws -> [WorkspaceTask] {
         var optimistic = Dictionary(uniqueKeysWithValues: confirmed.map { ($0.id, $0) })
-        for row in outbox where row.state == .queued || row.state == .attempted || row.state == .acknowledged {
+        for row in outbox where row.isInFlight {
             switch try? SyncCommand(row) {
             case let .updateTask(id, etag, body):
                 guard var task = optimistic[id] else { continue }
@@ -335,6 +377,14 @@ package struct WorkspaceContents: Sendable {
                 }
                 task.pending = true
                 optimistic[id] = task
+            case let .transitionEpic(id, _, transition) where transition.openTasks == .detach:
+                for task in optimistic.values where task.epicID == id && task.parentID == nil && !task.isClosed {
+                    for var member in [task] + descendants(of: task.id, in: optimistic) {
+                        member.epicID = nil
+                        member.pending = true
+                        optimistic[member.id] = member
+                    }
+                }
             default: break
             }
         }
@@ -377,11 +427,45 @@ package struct WorkspacePending: Identifiable, Sendable {
 
     package var taskID: String? { command?.taskID }
 
-    package var rejectedETag: String? {
+    package var ifMatch: String? { command?.ifMatch }
+
+    package var rejectedETag: String? { ifMatch }
+
+    package var canReplace: Bool { record.isReplaceable }
+
+    package var entityID: String? {
         switch command {
-        case .updateTask(_, let etag, _): etag
-        case .completeTask(_, let etag, _), .reopenTask(_, let etag, _): etag
+        case .updateComment(let id, _, _), .deleteComment(let id, _), .updateProject(let id, _, _), .updateEpic(let id, _, _),
+             .transitionEpic(let id, _, _): id
         default: nil
+        }
+    }
+
+    package var proposedCommentBody: String? {
+        switch command {
+        case .addComment(_, let body): body.body
+        case .updateComment(_, _, let body): body.body
+        default: nil
+        }
+    }
+
+    package func projectDraft(over project: WorkspaceProject?) -> ProjectDraft? {
+        switch command {
+        case .createProject(let body): return ProjectDraft(body)
+        case .updateProject(_, _, let body):
+            guard var draft = project.map({ ProjectDraft($0) }) else { return nil }
+            return (try? draft.apply(body)).map { draft }
+        default: return nil
+        }
+    }
+
+    package func epicDraft(over epic: WorkspaceEpic?) -> EpicDraft? {
+        switch command {
+        case .createEpic(let body): return EpicDraft(body)
+        case .updateEpic(_, _, let body):
+            guard var draft = epic.map({ EpicDraft($0) }) else { return nil }
+            return (try? draft.apply(body)).map { draft }
+        default: return nil
         }
     }
 
@@ -391,14 +475,18 @@ package struct WorkspacePending: Identifiable, Sendable {
     }
 
     package var createdTitle: String? {
-        guard case .createTask(let body) = command else { return nil }
-        return body.title
+        switch command {
+        case .createTask(let body): body.title
+        case .createProject(let body): body.name
+        case .createEpic(let body): body.name
+        default: nil
+        }
     }
 
     package var copyText: String {
         if let rawText { return rawText }
         if let createdTitle { return createdTitle }
-        if case .addComment(_, let body) = command { return body.body }
+        if let proposedCommentBody { return proposedCommentBody }
         return String(decoding: record.payload, as: UTF8.self)
     }
 
@@ -411,6 +499,10 @@ package struct WorkspacePending: Identifiable, Sendable {
         case (_, "receipt_binding_changed"): return String(localized: "The original connection changed. This write cannot be retried safely.")
         case (_, "rejected:forbidden"), (_, "rejected:insufficient_scope"): return String(localized: "The server did not permit this change.")
         case (_, "rejected:not_found"): return String(localized: "The task or project is no longer available.")
+        case (_, "rejected:conflict") where kind == .createProject || kind == .updateProject:
+            return String(localized: "Another project already uses this key, or this parent project cannot be used.")
+        case (_, "rejected:conflict") where kind == .transitionEpic:
+            return String(localized: "The epic still has open tasks. Choose what happens to them and try again.")
         case (_, "rejected:validation"): return String(localized: "The server did not accept these fields.")
         case (_, "retry_exhausted"): return String(localized: "The server kept failing to apply this change. Check the current task before entering it again.")
         case (.blocked, _): return String(localized: "The server rejected this change. Check the current task before trying again.")

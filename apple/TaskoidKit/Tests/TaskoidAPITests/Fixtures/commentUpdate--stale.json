@@ -1,0 +1,27 @@
+{
+  "body": {
+    "code": "precondition_failed",
+    "detail": "Resource version has changed",
+    "details": {
+      "current": {
+        "authorActorId": "<act#1>",
+        "body": "Final wording.",
+        "createdAt": "2026-12-01T10:00:00.000Z",
+        "deletedAt": null,
+        "editedAt": "2026-12-01T10:00:00.000Z",
+        "id": "<cmt#1>",
+        "kind": "note",
+        "taskId": "<tsk#1>",
+        "version": 2
+      }
+    },
+    "instance": "/api/v1/comments/<cmt#1>",
+    "ok": false,
+    "requestId": "<request-id>",
+    "retryable": false,
+    "status": 412,
+    "title": "precondition failed",
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#precondition_failed"
+  },
+  "status": 412
+}

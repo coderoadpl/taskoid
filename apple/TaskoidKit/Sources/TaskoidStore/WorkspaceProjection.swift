@@ -10,6 +10,7 @@ package struct WorkspaceProjection: Sendable {
     package let tasks: [TaskRecord]
     package let comments: [CommentRecord]
     package let outbox: [OutboxRecord]
+    package let actorID: String?
     package let accessEpoch: String?
     package let accessRevoked: Bool
     package let hasSnapshot: Bool
@@ -33,7 +34,7 @@ extension StoreTransaction {
             tasks: revoked ? [] : tasks(),
             comments: revoked ? [] : CommentRecord.order(Column("createdAt"), Column("id")).fetchAll(db),
             outbox: OutboxRecord.order(Column("id")).fetchAll(db),
-            accessEpoch: meta(.accessEpoch), accessRevoked: revoked,
+            actorID: meta(.actorId), accessEpoch: meta(.accessEpoch), accessRevoked: revoked,
             hasSnapshot: meta(.cursorSeq) != nil
         )
     }

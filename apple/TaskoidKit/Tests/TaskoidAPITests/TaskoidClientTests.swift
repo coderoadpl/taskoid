@@ -112,6 +112,18 @@ private func replay(_ operation: String, using client: TaskoidClient) async thro
     case Operations.TaskReopen.id: try await metadata(of: client.taskReopen(id: "INB-1", write: write, ifMatch: ifMatch))
     case Operations.CommentCreate.id: try await metadata(of: client.commentCreate(id: "INB-1", body: .init(body: "Ready"), write: write))
     case Operations.WorkLogRoute.id: try await metadata(of: client.workLogRoute(id: "fixture", project: .unrouted, write: write, ifMatch: ifMatch))
+    case Operations.CommentUpdate.id: try await metadata(of: client.commentUpdate(id: "fixture", body: .init(body: "Ready"), write: write, ifMatch: ifMatch))
+    case Operations.CommentDelete.id: try await metadata(of: client.commentDelete(id: "fixture", write: write, ifMatch: ifMatch))
+    case Operations.ProjectCreate.id: try await metadata(of: client.projectCreate(.init(key: "CAMP", name: "Camper"), write: write))
+    case Operations.ProjectUpdate.id:
+        try await metadata(of: client.projectUpdate(id: "fixture", body: TaskoidProjectPatch().encode(), write: write, ifMatch: ifMatch))
+    case Operations.EpicCreate.id: try await metadata(of: client.epicCreate(.init(name: "Camper"), write: write))
+    case Operations.EpicUpdate.id:
+        try await metadata(of: client.epicUpdate(id: "fixture", body: TaskoidEpicPatch().encode(), write: write, ifMatch: ifMatch))
+    case Operations.EpicStart.id: try await metadata(of: client.epicStart(id: "fixture", write: write, ifMatch: ifMatch))
+    case Operations.EpicComplete.id: try await metadata(of: client.epicComplete(id: "fixture", write: write, ifMatch: ifMatch))
+    case Operations.EpicCancel.id: try await metadata(of: client.epicCancel(id: "fixture", write: write, ifMatch: ifMatch))
+    case Operations.EpicReopen.id: try await metadata(of: client.epicReopen(id: "fixture", write: write, ifMatch: ifMatch))
     default: throw FixtureError.missingOperation(operation)
     }
 }
@@ -129,7 +141,7 @@ private enum FixtureError: Error { case missingOperation(String), unreadableBody
         let reply = try fixture(name)
         do {
             try await withClient(reply: { request in
-                if [Operations.TasksCreate.id, Operations.TasksQuick.id, Operations.CommentCreate.id].contains(operation) {
+                if [Operations.TasksCreate.id, Operations.TasksQuick.id, Operations.CommentCreate.id, Operations.ProjectCreate.id, Operations.EpicCreate.id].contains(operation) {
                     #expect(request.value(forHTTPHeaderField: "If-Match") == nil)
                 }
                 return reply

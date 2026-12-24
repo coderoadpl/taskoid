@@ -48,11 +48,12 @@ public final class IOSWorkspaceNavigation {
 
     public private(set) var agenda: WorkspaceDestination = .inbox
     public private(set) var selectedProject: String?
+    public private(set) var showsEpics = false
 
     private func destination(for tab: IOSWorkspaceTab) -> WorkspaceDestination? {
         switch tab {
         case .inbox: agenda
-        case .projects: selectedProject.map(WorkspaceDestination.project) ?? .projects
+        case .projects: showsEpics ? .epics : selectedProject.map(WorkspaceDestination.project) ?? .projects
         default: tab.destination
         }
     }
@@ -73,6 +74,8 @@ public final class IOSWorkspaceNavigation {
     }
 
     public func showProject(_ id: String) { display(.project(id)) }
+
+    public func showEpics() { display(.epics) }
 
     public func showEpic(_ id: String) {
         guard workspace.tasks?.contents?.accessRevoked != true else { return }
@@ -104,6 +107,7 @@ public final class IOSWorkspaceNavigation {
     public func didConnect() {
         quickCapturePresented = false
         selectedProject = nil
+        showsEpics = false
         if let destination = destination(for: tab) { workspace.tasks?.destination = destination }
     }
 
@@ -140,6 +144,7 @@ public final class IOSWorkspaceNavigation {
         if await workspace.disconnect() {
             agenda = .inbox
             selectedProject = nil
+            showsEpics = false
             display(.portfolio)
         }
     }
@@ -191,11 +196,13 @@ public final class IOSWorkspaceNavigation {
         case .inbox, .today, .upcoming:
             agenda = destination
             tab = .inbox
-        case .projects:
+        case .projects, .epics:
             selectedProject = nil
+            showsEpics = destination == .epics
             tab = .projects
         case .project(let id):
             selectedProject = id
+            showsEpics = false
             tab = .projects
         }
         if tab != .portfolio { workspace.portfolio?.closeInspector() }

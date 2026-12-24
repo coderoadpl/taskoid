@@ -27,6 +27,16 @@ export const SWIFT_OPERATION_IDS: readonly string[] = [
   'taskReopen',
   'commentCreate',
   'workLogRoute',
+  'commentUpdate',
+  'commentDelete',
+  'projectCreate',
+  'projectUpdate',
+  'epicCreate',
+  'epicUpdate',
+  'epicStart',
+  'epicComplete',
+  'epicCancel',
+  'epicReopen',
 ];
 
 interface OpenEnum {
@@ -334,15 +344,24 @@ const taskNullDefaultFields = [
   'parentId', 'sectionId', 'due', 'deadline', 'start', 'durationMinutes', 'estimate', 'blockedReason', 'assigneeActorId',
 ];
 
+const projectNullDefaultFields = ['icon', 'parentId'];
+const epicNullDefaultFields = ['ownerActorId', 'startOn', 'targetOn'];
+
 const componentPropertyPointers = (name: string, fields: readonly string[]): string[] =>
   fields.map((field) => pointerAt('/components/schemas', name, 'properties', field));
 
 const EXPLICIT_NULL_REQUESTS: ReadonlySet<string> = new Set([
   ...componentPropertyPointers('taskUpdateRequest', [...taskNullDefaultFields, 'epicId']),
   ...componentPropertyPointers('workLogRouteRequest', ['projectId']),
+  ...componentPropertyPointers('projectUpdateRequest', projectNullDefaultFields),
+  ...componentPropertyPointers('epicUpdateRequest', epicNullDefaultFields),
 ]);
 
-const NULL_DEFAULT_REQUESTS: ReadonlySet<string> = new Set(componentPropertyPointers('tasksCreateRequest', taskNullDefaultFields));
+const NULL_DEFAULT_REQUESTS: ReadonlySet<string> = new Set([
+  ...componentPropertyPointers('tasksCreateRequest', taskNullDefaultFields),
+  ...componentPropertyPointers('projectCreateRequest', projectNullDefaultFields),
+  ...componentPropertyPointers('epicCreateRequest', epicNullDefaultFields),
+]);
 
 const NULL_AS_OMISSION_REQUESTS: ReadonlySet<string> = new Set(componentPropertyPointers('tasksCreateRequest', ['epicId']));
 

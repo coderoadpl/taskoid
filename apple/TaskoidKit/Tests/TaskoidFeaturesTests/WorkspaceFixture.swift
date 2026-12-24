@@ -27,7 +27,8 @@ struct WorkspaceFixture {
     static func snapshot(title: String = "Triage inbox", version: Int = 4, descriptions: [String: String] = [:],
                          sentComments: [String] = [], sentAt: String = "2026-01-02T00:00:01Z",
                          createdTasks: [(title: String, project: String)] = [], organized: Bool = false,
-                         fields: [String: String] = [:], inboxCategories: [String] = [], branchInInbox: Bool = false) throws -> SyncSnapshot {
+                         fields: [String: String] = [:], inboxCategories: [String] = [], branchInInbox: Bool = false,
+                         rewriting: KeyValuePairs<String, String> = [:]) throws -> SyncSnapshot {
         let timestamp = "2026-01-01T10:00:00Z"
         let fields = organized ? organizedFields.merging(branchInInbox ? unsectionedFields : [:]) { $1 }.merging(fields) { $1 } : fields
         func project(_ id: String, _ key: String, _ title: String, inbox: Bool = false, sensitive: Bool = false) -> String {
@@ -104,7 +105,7 @@ struct WorkspaceFixture {
             ,{"id":"sent-\(index)","taskId":"a","kind":"note","body":"\(body)","authorActorId":"actor","createdAt":"\(sentAt)","version":1}
             """
         }
-        return try WireJSON.decode(SyncSnapshot.self, from: Data("""
+        let json = """
             {"seq":"\(version)","snapshot": {
               "workspace":{"id":"workspace","name":"Acme","slug":"acme","timezone":"Europe/Warsaw","weekStart":1,"locale":"en","createdAt":"\(timestamp)"},
               "projects":[\(projects.joined(separator: ","))],"statuses":[\(statuses.joined(separator: ","))],
@@ -112,7 +113,8 @@ struct WorkspaceFixture {
               "sections":[\(sections.joined(separator: ","))],"taskRelations":[],
               "comments":[{"id":"note","taskId":"a","kind":"note","body":"Existing note","authorActorId":"actor","createdAt":"\(timestamp)","version":1}\(sent.joined())]
             }}
-            """.utf8))
+            """
+        return try WireJSON.decode(SyncSnapshot.self, from: Data(rewriting.reduce(json) { $0.replacing($1.key, with: $1.value) }.utf8))
     }
 
     private static let organizedFields = [
@@ -179,7 +181,7 @@ actor WorkspaceStub: WorkspaceReadTransport {
         verifications += 1
         try Task.checkCancellation()
         if let verification { throw verification }
-        return .init(identity: scope, workspaceSlug: "acme", timezone: "Europe/Warsaw", inboxProjectId: "inb")
+        return .init(identity: scope, workspaceSlug: "acme", timezone: "Europe/Warsaw", inboxProjectId: "inb", actorID: "actor")
     }
 
     func hasChanges(since: String) -> Bool { currentSnapshot.seq != since }
@@ -218,6 +220,10 @@ actor WorkspaceStub: WorkspaceReadTransport {
         case .createTask, .quickCapture:
             defer { acceptedTasks += 1 }
             return .init(idempotentReplayed: false, taskID: "created-\(acceptedTasks)")
+        case .createProject:
+            return .init(idempotentReplayed: false, projectID: "created-project")
+        case .createEpic:
+            return .init(idempotentReplayed: false, epicID: "created-epic")
         default:
             return .init(idempotentReplayed: false)
         }

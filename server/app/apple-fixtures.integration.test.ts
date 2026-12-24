@@ -186,6 +186,32 @@ it.each(['2026-12-01T10:00Z', '2026-12-01T10:00:00Z', '2026-12-01T10:00:00.12345
   },
 );
 
+const recordProjectWrites = async (capture: ReturnType<typeof record>, send: Send) => {
+  const body = { key: 'NAT', name: 'Native apps', description: 'Apple clients', color: 'blue' };
+  const id = entityId({ project: await capture(send, 'projectCreate', { body }) }, 'project');
+  await capture(send, 'projectCreate', { body: { ...body, name: 'Taken key' } }, 'taken-key', 409);
+  const update = { params: { id }, headers: { 'If-Match': '"1"' } };
+  await capture(send, 'projectUpdate', { ...update, body: { name: 'Native clients', icon: null, parentId: null } });
+  await capture(send, 'projectUpdate', { ...update, body: { name: 'Stale' } }, 'stale', 412);
+};
+
+const recordEpicWrites = async (capture: ReturnType<typeof record>, send: Send) => {
+  const body = { name: 'Native launch', description: 'Ship both apps', startOn: '2026-12-01', targetOn: '2026-12-31', color: 'violet' };
+  const params = { id: entityId(await capture(send, 'epicCreate', { body }), 'epic') };
+  await capture(send, 'epicUpdate', { params, headers: { 'If-Match': '"1"' }, body: { targetOn: null } });
+  await capture(send, 'epicStart', { params, headers: { 'If-Match': '"2"' }, body: {} });
+  await capture(send, 'epicComplete', { params, headers: { 'If-Match': '"3"' }, body: {} });
+  await capture(send, 'epicReopen', { params, headers: { 'If-Match': '"4"' }, body: {} });
+  await capture(send, 'epicCancel', { params, headers: { 'If-Match': '"5"' }, body: { openTasks: 'detach' } });
+};
+
+const recordCommentWrites = async (capture: ReturnType<typeof record>, send: Send, task: { readonly params: Record<string, string> }) => {
+  const params = { id: entityId(await setup(send, 'commentCreate', { ...task, body: { kind: 'note', body: 'Draft wording.' } }), 'comment') };
+  await capture(send, 'commentUpdate', { params, headers: { 'If-Match': '"1"' }, body: { body: 'Final wording.' } });
+  await capture(send, 'commentUpdate', { params, headers: { 'If-Match': '"1"' }, body: { body: 'Stale' } }, 'stale', 412);
+  await capture(send, 'commentDelete', { params, headers: { 'If-Match': '"2"' }, body: {} });
+};
+
 it('records the native API surface from a bounded seeded workspace', async () => {
   const send = devSender(seeded.baseUrl, authorization);
   const capture = record(seeded.baseUrl);
@@ -228,6 +254,9 @@ it('records the native API surface from a bounded seeded workspace', async () =>
   await capture(send, 'overview');
   await capture(send, 'syncSnapshot');
   await capture(send, 'changes', { query: { since: '0', limit: '5' } });
+  await recordProjectWrites(capture, send);
+  await recordEpicWrites(capture, send);
+  await recordCommentWrites(capture, send, task);
   recordedNativeSurface = true;
 }, 30_000);
 

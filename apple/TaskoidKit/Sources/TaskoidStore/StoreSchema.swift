@@ -1,8 +1,8 @@
 import GRDB
 
 package enum StoreSchema {
-    package static let version = 4
-    package static let migrationIdentifiers = ["v1", "v2", "v3", "v4"]
+    package static let version = 5
+    package static let migrationIdentifiers = ["v1", "v2", "v3", "v4", "v5"]
 
     package static let projectionTables = [
         "project", "status", "section", "label", "task", "epic", "comment", "task_relation", "task_label",
@@ -51,7 +51,47 @@ package enum StoreSchema {
                 UPDATE meta SET value = '4' WHERE key = 'schemaVersion';
                 """)
         }
+        migrator.registerMigration("v5", migrate: allowProjectEpicAndCommentWrites)
         return migrator
+    }
+
+    private static func allowProjectEpicAndCommentWrites(_ db: Database) throws {
+        let columns = """
+            id, clientMutationId, kind, payload, rawText, state, blockReason, attempts, firstAttemptAt, leaseOwner, leaseUntil,
+            lastErrorCode, createdAt, ackResult, receiptBinding, quickCreatePrepared, retryAt, serverFailures
+            """
+        try db.execute(sql: """
+            CREATE TABLE outbox_v5 (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                clientMutationId TEXT NOT NULL UNIQUE,
+                kind TEXT NOT NULL CHECK (kind IN (
+                    'quickCapture', 'createTask', 'updateTask', 'completeTask', 'reopenTask', 'addComment', 'updateComment', 'deleteComment',
+                    'createProject', 'updateProject', 'createEpic', 'updateEpic', 'transitionEpic'
+                )),
+                payload BLOB NOT NULL,
+                rawText TEXT,
+                state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN ('queued', 'attempted', 'acknowledged', 'blocked', 'needsReview')),
+                blockReason TEXT,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                firstAttemptAt INTEGER,
+                leaseOwner TEXT,
+                leaseUntil INTEGER,
+                lastErrorCode TEXT,
+                createdAt INTEGER NOT NULL,
+                ackResult BLOB,
+                receiptBinding TEXT,
+                quickCreatePrepared INTEGER NOT NULL DEFAULT 0,
+                retryAt INTEGER,
+                serverFailures INTEGER NOT NULL DEFAULT 0
+            );
+            INSERT INTO outbox_v5 (\(columns)) SELECT \(columns) FROM outbox;
+            DELETE FROM sqlite_sequence WHERE name = 'outbox_v5';
+            INSERT INTO sqlite_sequence (name, seq) SELECT 'outbox_v5', seq FROM sqlite_sequence WHERE name = 'outbox';
+            DROP TABLE outbox;
+            ALTER TABLE outbox_v5 RENAME TO outbox;
+            CREATE INDEX outbox_state_id ON outbox(state, id);
+            UPDATE meta SET value = '5' WHERE key = 'schemaVersion';
+            """)
     }
 
     private static func createVersion1(_ db: Database) throws {

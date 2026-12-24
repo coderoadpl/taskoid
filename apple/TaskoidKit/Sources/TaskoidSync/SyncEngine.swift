@@ -81,13 +81,10 @@ package actor SyncEngine {
         let (record, widgetsChanged, projectionChanged) = try await store.write { transaction in
             try access.checkOpen()
             guard try transaction.meta(.accessRevoked) == nil else { throw SyncError.accessLost }
-            if let taskID, try transaction.hasPendingConditionalTaskWrite(id: taskID) {
+            if let taskID, try transaction.hasPendingConditionalWrite(id: taskID) {
                 throw SyncError.busy
             }
-            if let reviewed {
-                guard reviewed.state == .needsReview || reviewed.blockReason == "rejected:precondition_failed",
-                      try transaction.discardUnsynced(reviewed) else { throw SyncError.superseded }
-            }
+            if let reviewed { try transaction.discard(replaceable: reviewed) }
             let record = try transaction.enqueue(entry)
             guard let optimisticTask, try transaction.meta(.cursorSeq) != nil else { return (record, false, record.kind.isConditionalTaskWrite) }
             try transaction.upsert(optimisticTask)
@@ -107,6 +104,32 @@ package actor SyncEngine {
         if widgetsChanged { await effects.widgetsChanged() }
         if projectionChanged { await effects.projectionChanged() }
         return record
+    }
+
+    package func submit(
+        for entityID: String? = nil, replacing reviewed: OutboxRecord? = nil,
+        command: @escaping @Sendable (StoreTransaction) throws -> SyncCommand?
+    ) async throws {
+        let now = try clock.now()
+        try await store.write { transaction in
+            try access.checkOpen()
+            guard try transaction.meta(.accessRevoked) == nil else { throw SyncError.accessLost }
+            if let reviewed { try transaction.discard(replaceable: reviewed) }
+            if let entityID, try transaction.hasPendingConditionalWrite(id: entityID) { throw SyncError.busy }
+            guard let command = try command(transaction) else { return }
+            if let reviewed, reviewed.blockReason == "rejected:precondition_failed", try SyncCommand(reviewed).ifMatch == command.ifMatch {
+                throw SyncError.superseded
+            }
+            try transaction.enqueue(command.entry(createdAt: now, mutationID: UUID()))
+        }
+    }
+
+    private func rememberActor(_ actorID: String?, known: String?) async throws {
+        guard let actorID, actorID != known else { return }
+        try await store.write { transaction in
+            try access.checkOpen()
+            try transaction.setMeta(.actorId, actorID)
+        }
     }
 
     package func quickPreview(_ capture: QuickCapture) async throws -> QuickPreview {
@@ -194,6 +217,7 @@ package actor SyncEngine {
         do {
             let scope = try await access.verify()
             try Task.checkCancellation()
+            try await rememberActor(scope.actorID, known: meta[.actorId])
             phase = .read
             var receipts: [String: SyncReceipt] = [:]
             if mode != .linkRefresh {
@@ -348,6 +372,10 @@ package actor SyncEngine {
 }
 
 private extension StoreTransaction {
+    func discard(replaceable record: OutboxRecord) throws {
+        guard record.isReplaceable, try discardUnsynced(record) else { throw SyncError.superseded }
+    }
+
     func finishProjection(
         scope: VerifiedScope, acknowledged: [Int64], readModels: [ReadModelRecord], presentation: ProjectionWidgets,
         projects: [ProjectRecord], tasks: [TaskRecord]
@@ -362,5 +390,16 @@ private extension StoreTransaction {
         for model in readModels { try putReadModel(model) }
         let widgetsChanged = try writeWidgets(presentation, projects: projects, tasks: tasks, timezone: scope.timezone)
         return widgetsChanged || timezoneChanged
+    }
+}
+
+extension OutboxRecord {
+    var isReplaceable: Bool {
+        switch state {
+        case .needsReview: true
+        case .queued: receiptBinding == nil
+        case .blocked: receiptBinding == nil || blockReason?.hasPrefix("rejected:") == true
+        case .attempted, .acknowledged: false
+        }
     }
 }

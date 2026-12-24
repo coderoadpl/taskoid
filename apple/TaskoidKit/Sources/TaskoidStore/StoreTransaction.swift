@@ -15,6 +15,18 @@ package struct StoreTransaction {
         )
     }
 
+    package func project(id: String) throws -> ProjectRecord? {
+        try ProjectRecord.fetchOne(db, key: id)
+    }
+
+    package func epic(id: String) throws -> EpicRecord? {
+        try EpicRecord.fetchOne(db, key: id)
+    }
+
+    package func comment(id: String) throws -> CommentRecord? {
+        try CommentRecord.fetchOne(db, key: id)
+    }
+
     package func upsert(_ task: TaskRecord) throws {
         try task.upsert(db)
     }

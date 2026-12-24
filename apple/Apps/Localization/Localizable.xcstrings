@@ -75,6 +75,17 @@
         }
       }
     },
+    "2–6 letters; task IDs start with it" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2–6 liter; od nich zaczynają się identyfikatory zadań"
+          }
+        }
+      }
+    },
     "99+" : {
       "extractionState" : "manual",
       "shouldTranslate" : false
@@ -86,17 +97,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Zmiana tego zadania czeka na synchronizację."
-          }
-        }
-      }
-    },
-    "A task changed on the server. Your edit is still in Unsynced." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zadanie zmieniło się na serwerze. Twoja zmiana nadal czeka w Niezsynchronizowanych."
           }
         }
       }
@@ -130,6 +130,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Aktywne sesje agentów."
+          }
+        }
+      }
+    },
+    "Active epics" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktywne epiki"
           }
         }
       }
@@ -277,6 +288,50 @@
         }
       }
     },
+    "Amber" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bursztynowy"
+          }
+        }
+      }
+    },
+    "An earlier change is still being sent. You can edit again after it syncs." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wcześniejsza zmiana jest jeszcze wysyłana. Edycja będzie możliwa po synchronizacji."
+          }
+        }
+      }
+    },
+    "Another project already uses this key" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten klucz ma już inny projekt"
+          }
+        }
+      }
+    },
+    "Another project already uses this key, or this parent project cannot be used." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten klucz ma już inny projekt albo nie można użyć tego projektu nadrzędnego."
+          }
+        }
+      }
+    },
     "Apply my edit" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -317,6 +372,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Powód blokady"
+          }
+        }
+      }
+    },
+    "Blue" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niebieski"
           }
         }
       }
@@ -376,6 +442,17 @@
         }
       }
     },
+    "Cancelled epics" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anulowane epiki"
+          }
+        }
+      }
+    },
     "Change connection…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -383,6 +460,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Zmień połączenie…"
+          }
+        }
+      }
+    },
+    "Change epic state" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zmień stan epiku"
           }
         }
       }
@@ -464,6 +552,17 @@
         }
       }
     },
+    "Color" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kolor"
+          }
+        }
+      }
+    },
     "Command Palette…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -471,6 +570,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Paleta poleceń…"
+          }
+        }
+      }
+    },
+    "Comment actions" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Akcje komentarza"
           }
         }
       }
@@ -570,6 +680,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Gotowe"
+          }
+        }
+      }
+    },
+    "Completed epics" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ukończone epiki"
           }
         }
       }
@@ -761,6 +882,28 @@
         }
       }
     },
+    "Create epic" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utwórz epik"
+          }
+        }
+      }
+    },
+    "Create project" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utwórz projekt"
+          }
+        }
+      }
+    },
     "Create task" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -801,6 +944,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Obecny status"
+          }
+        }
+      }
+    },
+    "Cyan" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turkusowy"
           }
         }
       }
@@ -882,6 +1036,39 @@
         }
       }
     },
+    "Delete" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usuń"
+          }
+        }
+      }
+    },
+    "Delete comment" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usuń komentarz"
+          }
+        }
+      }
+    },
+    "Delete this comment?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usunąć ten komentarz?"
+          }
+        }
+      }
+    },
     "Derived end" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -911,6 +1098,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Miejsce docelowe"
+          }
+        }
+      }
+    },
+    "Detach them" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odłącz je"
           }
         }
       }
@@ -1036,6 +1234,61 @@
         }
       }
     },
+    "Edit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edytuj"
+          }
+        }
+      }
+    },
+    "Edit comment" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edytuj komentarz"
+          }
+        }
+      }
+    },
+    "Edit description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edytuj opis"
+          }
+        }
+      }
+    },
+    "Edit epic" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edytuj epik"
+          }
+        }
+      }
+    },
+    "Edit project" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edytuj projekt"
+          }
+        }
+      }
+    },
     "Edit selected task" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1131,6 +1384,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Epik"
+          }
+        }
+      }
+    },
+    "Epic name" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nazwa epiku"
           }
         }
       }
@@ -1234,6 +1498,17 @@
         }
       }
     },
+    "Go to Epics" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przejdź do epików"
+          }
+        }
+      }
+    },
     "Go to Inbox" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1311,6 +1586,28 @@
         }
       }
     },
+    "Gray" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Szary"
+          }
+        }
+      }
+    },
+    "Green" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zielony"
+          }
+        }
+      }
+    },
     "Hidden because this project is sensitive" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1318,6 +1615,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ukryte, bo projekt jest poufny"
+          }
+        }
+      }
+    },
+    "Icon" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ikona"
+          }
+        }
+      }
+    },
+    "Icon (emoji)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ikona (emoji)"
           }
         }
       }
@@ -1351,6 +1670,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Wróć do dzisiaj (T)"
+          }
+        }
+      }
+    },
+    "Keep them linked" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zostaw je w epiku"
+          }
+        }
+      }
+    },
+    "Kept tasks stay in the epic and show as open in a closed epic. Detached tasks leave the epic." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zostawione zadania pozostaną w epiku jako otwarte. Odłączone zadania opuszczą epik."
           }
         }
       }
@@ -1553,6 +1894,17 @@
         }
       }
     },
+    "Name" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nazwa"
+          }
+        }
+      }
+    },
     "Name not found: %@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1593,6 +1945,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Do sprawdzenia: %lld"
+          }
+        }
+      }
+    },
+    "New epic" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nowy epik"
+          }
+        }
+      }
+    },
+    "New project" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nowy projekt"
+          }
+        }
+      }
+    },
+    "New subproject" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nowy podprojekt"
           }
         }
       }
@@ -1736,6 +2121,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Brak epików w tym okresie"
+          }
+        }
+      }
+    },
+    "No epics yet. An epic gathers tasks from several projects under one outcome." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie ma jeszcze epików. Epik zbiera pod jednym celem zadania z kilku projektów."
           }
         }
       }
@@ -1916,6 +2312,17 @@
         }
       }
     },
+    "None (top-level)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brak (projekt główny)"
+          }
+        }
+      }
+    },
     "Not configured" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2092,6 +2499,17 @@
         }
       }
     },
+    "Open task" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otwórz zadanie"
+          }
+        }
+      }
+    },
     "Open tasks in a project you choose." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2132,6 +2550,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Otwieranie przestrzeni roboczej…"
+          }
+        }
+      }
+    },
+    "Orange" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pomarańczowy"
           }
         }
       }
@@ -2228,6 +2657,17 @@
         }
       }
     },
+    "Parent project" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projekt nadrzędny"
+          }
+        }
+      }
+    },
     "Parent task" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2290,6 +2730,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Przypnij przestrzeń roboczą, aby zobaczyć jej portfolio i projekty."
+          }
+        }
+      }
+    },
+    "Planned epics" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Planowane epiki"
           }
         }
       }
@@ -2389,6 +2840,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Projekt"
+          }
+        }
+      }
+    },
+    "Project actions" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Akcje projektu"
           }
         }
       }
@@ -2674,6 +3136,17 @@
         }
       }
     },
+    "Review change" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przejrzyj zmianę"
+          }
+        }
+      }
+    },
     "Review changes" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2718,6 +3191,28 @@
         }
       }
     },
+    "Rose" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Różowy"
+          }
+        }
+      }
+    },
+    "Save" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zapisz"
+          }
+        }
+      }
+    },
     "Save as plain Inbox title" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2725,6 +3220,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Zapisz w Skrzynce jako zwykły tytuł"
+          }
+        }
+      }
+    },
+    "Save comment" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zapisz komentarz"
           }
         }
       }
@@ -2780,6 +3286,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Zapisz w Taskoidzie"
+          }
+        }
+      }
+    },
+    "Save your edits before changing the state." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zapisz zmiany, zanim zmienisz stan."
           }
         }
       }
@@ -3158,6 +3675,17 @@
         }
       }
     },
+    "Slate" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grafitowy"
+          }
+        }
+      }
+    },
     "Snooze 15 min" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3165,6 +3693,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Odłóż o 15 min"
+          }
+        }
+      }
+    },
+    "Something you edited changed on the server. Your edit is still in Unsynced." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Coś, co edytujesz, zmieniło się na serwerze. Twoja zmiana nadal jest w Niezsynchronizowanych."
           }
         }
       }
@@ -3198,6 +3737,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Początek: %@"
+          }
+        }
+      }
+    },
+    "State" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stan"
           }
         }
       }
@@ -3301,6 +3851,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Połączenie przez Tailscale"
+          }
+        }
+      }
+    },
+    "Target" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Termin"
           }
         }
       }
@@ -3529,6 +4090,17 @@
         }
       }
     },
+    "The epic still has open tasks. Choose what happens to them and try again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Epik ma jeszcze otwarte zadania. Wybierz, co się z nimi stanie, i spróbuj ponownie."
+          }
+        }
+      }
+    },
     "The local edit will be removed. The server version will not change." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3705,6 +4277,17 @@
         }
       }
     },
+    "The target date cannot be earlier than the start date." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Termin nie może być wcześniejszy niż początek."
+          }
+        }
+      }
+    },
     "The task or project is no longer available." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3778,6 +4361,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Zmiana jest niepełna lub nieaktualna. Sprawdź pola i spróbuj ponownie."
+          }
+        }
+      }
+    },
+    "This comment changed elsewhere. Its latest text is below; save again to replace it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten komentarz zmieniono w innym miejscu. Poniżej jego najnowsza treść; zapisz ponownie, aby ją zastąpić."
+          }
+        }
+      }
+    },
+    "This comment is being sent. You can save your edit after it syncs." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten komentarz jest właśnie wysyłany. Zmianę zapiszesz po synchronizacji."
+          }
+        }
+      }
+    },
+    "This comment no longer exists. Copy your text before closing the editor." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten komentarz już nie istnieje. Skopiuj swój tekst, zanim zamkniesz edytor."
           }
         }
       }
@@ -3877,6 +4493,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sesji agenta dla tego zadania nie ma w aktywnej przestrzeni roboczej."
+          }
+        }
+      }
+    },
+    "This was changed elsewhere. Your edits are kept: save again to apply them on top of the latest version." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ktoś w międzyczasie to zmienił. Twoje zmiany zostały w formularzu: zapisz ponownie, aby nałożyć je na najnowszą wersję."
+          }
+        }
+      }
+    },
+    "This was sent while you were editing it. Close this form and open the saved version." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta pozycja została wysłana w trakcie edycji. Zamknij ten formularz i otwórz zapisaną wersję."
           }
         }
       }
@@ -4167,6 +4805,17 @@
         }
       }
     },
+    "Violet" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fioletowy"
+          }
+        }
+      }
+    },
     "Visible period" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4174,6 +4823,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Widoczny okres"
+          }
+        }
+      }
+    },
+    "Waiting for the latest version from the server. Your change is still saved in Unsynced." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Czekam na najnowszą wersję z serwera. Twoja zmiana jest nadal zapisana w Niezsynchronizowanych."
           }
         }
       }
@@ -4229,6 +4889,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Co jest do zrobienia?"
+          }
+        }
+      }
+    },
+    "What outcome does this epic deliver?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jaki cel ma osiągnąć ten epik?"
+          }
+        }
+      }
+    },
+    "What should happen to the open tasks in this epic?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Co zrobić z otwartymi zadaniami w tym epiku?"
           }
         }
       }
@@ -4409,6 +5091,85 @@
         }
       }
     },
+    "edited" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "edytowano"
+          }
+        }
+      }
+    },
+    "epic.action.cancel" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel epic"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anuluj epik"
+          }
+        }
+      }
+    },
+    "epic.action.complete" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Complete epic"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zakończ epik"
+          }
+        }
+      }
+    },
+    "epic.action.reopen" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reopen epic"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wznów epik"
+          }
+        }
+      }
+    },
+    "epic.action.start" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start epic"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rozpocznij epik"
+          }
+        }
+      }
+    },
     "epic.blocked" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4422,6 +5183,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Zablokowany"
+          }
+        }
+      }
+    },
+    "epic.start" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Początek"
           }
         }
       }

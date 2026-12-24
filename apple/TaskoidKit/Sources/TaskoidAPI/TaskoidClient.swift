@@ -88,6 +88,35 @@ package struct TaskoidTaskPatch: Sendable {
     }
 }
 
+package struct TaskoidProjectPatch: Sendable {
+    package var key: String?
+    package var name: String?
+    package var description: String?
+    package var color: String?
+    package var icon: Patch<String> = .unchanged
+    package var parentId: Patch<String> = .unchanged
+
+    package init() {}
+
+    package func encode() throws -> Components.Schemas.ProjectUpdateRequest {
+        try .init(key: key, name: name, description: description, color: color, icon: icon.encode(), parentId: parentId.encode())
+    }
+}
+
+package struct TaskoidEpicPatch: Sendable {
+    package var name: String?
+    package var description: String?
+    package var color: String?
+    package var startOn: Patch<String> = .unchanged
+    package var targetOn: Patch<String> = .unchanged
+
+    package init() {}
+
+    package func encode() throws -> Components.Schemas.EpicUpdateRequest {
+        try .init(name: name, description: description, startOn: startOn.encode(), targetOn: targetOn.encode(), color: color)
+    }
+}
+
 package enum TaskoidSource: String, Sendable {
     case macos, ios
 
@@ -224,6 +253,46 @@ package struct TaskoidClient: Sendable {
         let body = try Components.Schemas.WorkLogRouteRequest(projectId: project.encode())
         return try await perform(write, ifMatch: ifMatch) { try await $0.workLogRoute(.init(path: .init(id: id), query: query, body: .json(body))).ok.body.json }
     }
+
+    package func commentUpdate(id: String, body: Components.Schemas.CommentUpdateRequest, write: TaskoidWriteOptions, ifMatch: String, query: Operations.CommentUpdate.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.CommentUpdateResponse.DataPayload> {
+        try await perform(write, ifMatch: ifMatch) { try await $0.commentUpdate(.init(path: .init(id: id), query: query, body: .json(body))).ok.body.json }
+    }
+
+    package func commentDelete(id: String, body: Components.Schemas.CommentDeleteRequest = .init(), write: TaskoidWriteOptions, ifMatch: String, query: Operations.CommentDelete.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.CommentDeleteResponse.DataPayload> {
+        try await perform(write, ifMatch: ifMatch) { try await $0.commentDelete(.init(path: .init(id: id), query: query, body: .json(body))).ok.body.json }
+    }
+
+    package func projectCreate(_ body: Components.Schemas.ProjectCreateRequest, write: TaskoidWriteOptions, query: Operations.ProjectCreate.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.ProjectCreateResponse.DataPayload> {
+        try await perform(write) { try await $0.projectCreate(.init(query: query, body: .json(body))).ok.body.json }
+    }
+
+    package func projectUpdate(id: String, body: Components.Schemas.ProjectUpdateRequest, write: TaskoidWriteOptions, ifMatch: String, query: Operations.ProjectUpdate.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.ProjectUpdateResponse.DataPayload> {
+        try await perform(write, ifMatch: ifMatch) { try await $0.projectUpdate(.init(path: .init(id: id), query: query, body: .json(body))).ok.body.json }
+    }
+
+    package func epicCreate(_ body: Components.Schemas.EpicCreateRequest, write: TaskoidWriteOptions, query: Operations.EpicCreate.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.EpicCreateResponse.DataPayload> {
+        try await perform(write) { try await $0.epicCreate(.init(query: query, body: .json(body))).ok.body.json }
+    }
+
+    package func epicUpdate(id: String, body: Components.Schemas.EpicUpdateRequest, write: TaskoidWriteOptions, ifMatch: String, query: Operations.EpicUpdate.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.EpicUpdateResponse.DataPayload> {
+        try await perform(write, ifMatch: ifMatch) { try await $0.epicUpdate(.init(path: .init(id: id), query: query, body: .json(body))).ok.body.json }
+    }
+
+    package func epicStart(id: String, body: Components.Schemas.EpicStartRequest = .init(), write: TaskoidWriteOptions, ifMatch: String, query: Operations.EpicStart.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.EpicStartResponse.DataPayload> {
+        try await perform(write, ifMatch: ifMatch) { try await $0.epicStart(.init(path: .init(id: id), query: query, body: .json(body))).ok.body.json }
+    }
+
+    package func epicComplete(id: String, body: Components.Schemas.EpicCompleteRequest = .init(), write: TaskoidWriteOptions, ifMatch: String, query: Operations.EpicComplete.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.EpicCompleteResponse.DataPayload> {
+        try await perform(write, ifMatch: ifMatch) { try await $0.epicComplete(.init(path: .init(id: id), query: query, body: .json(body))).ok.body.json }
+    }
+
+    package func epicCancel(id: String, body: Components.Schemas.EpicCancelRequest = .init(), write: TaskoidWriteOptions, ifMatch: String, query: Operations.EpicCancel.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.EpicCancelResponse.DataPayload> {
+        try await perform(write, ifMatch: ifMatch) { try await $0.epicCancel(.init(path: .init(id: id), query: query, body: .json(body))).ok.body.json }
+    }
+
+    package func epicReopen(id: String, body: Components.Schemas.EpicReopenRequest = .init(), write: TaskoidWriteOptions, ifMatch: String, query: Operations.EpicReopen.Input.Query = .init()) async throws -> TaskoidResponse<Components.Schemas.EpicReopenResponse.DataPayload> {
+        try await perform(write, ifMatch: ifMatch) { try await $0.epicReopen(.init(path: .init(id: id), query: query, body: .json(body))).ok.body.json }
+    }
 }
 
 private protocol SuccessEnvelope {
@@ -253,3 +322,13 @@ extension Components.Schemas.TaskCompleteResponse: SuccessEnvelope {}
 extension Components.Schemas.TaskReopenResponse: SuccessEnvelope {}
 extension Components.Schemas.CommentCreateResponse: SuccessEnvelope {}
 extension Components.Schemas.WorkLogRouteResponse: SuccessEnvelope {}
+extension Components.Schemas.CommentUpdateResponse: SuccessEnvelope {}
+extension Components.Schemas.CommentDeleteResponse: SuccessEnvelope {}
+extension Components.Schemas.ProjectCreateResponse: SuccessEnvelope {}
+extension Components.Schemas.ProjectUpdateResponse: SuccessEnvelope {}
+extension Components.Schemas.EpicCreateResponse: SuccessEnvelope {}
+extension Components.Schemas.EpicUpdateResponse: SuccessEnvelope {}
+extension Components.Schemas.EpicStartResponse: SuccessEnvelope {}
+extension Components.Schemas.EpicCompleteResponse: SuccessEnvelope {}
+extension Components.Schemas.EpicCancelResponse: SuccessEnvelope {}
+extension Components.Schemas.EpicReopenResponse: SuccessEnvelope {}

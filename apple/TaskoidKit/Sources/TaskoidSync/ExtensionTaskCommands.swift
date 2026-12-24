@@ -15,7 +15,7 @@ package enum ExtensionTaskCommands {
             guard let record = try transaction.normalTask(id: id) else { throw SyncError.invalidCommand }
             let task = try WorkspaceTask(record)
             guard ["backlog", "unstarted", "started"].contains(task.category) else { throw SyncError.invalidCommand }
-            guard try !transaction.hasPendingConditionalTaskWrite(id: id) else { throw SyncError.busy }
+            guard try !transaction.hasPendingConditionalWrite(id: id) else { throw SyncError.busy }
             let entry = try SyncCommand.completeTask(id: id, ifMatch: task.etag, body: .init())
                 .entry(createdAt: now, mutationID: UUID())
             let row = try transaction.enqueue(entry)

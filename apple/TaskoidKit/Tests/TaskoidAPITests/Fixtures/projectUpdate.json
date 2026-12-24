@@ -1,0 +1,23 @@
+{
+  "body": {
+    "data": {
+      "archivedAt": null,
+      "color": "blue",
+      "createdAt": "2026-12-01T10:00:00.000Z",
+      "description": "Apple clients",
+      "estimateScheme": "count",
+      "icon": null,
+      "id": "<prj#1>",
+      "isInbox": false,
+      "key": "NAT",
+      "name": "Native clients",
+      "parentId": null,
+      "sensitivity": "normal",
+      "updatedAt": "2026-12-01T10:00:00.000Z",
+      "version": 2
+    },
+    "ok": true
+  },
+  "etag": "\"2\"",
+  "status": 200
+}

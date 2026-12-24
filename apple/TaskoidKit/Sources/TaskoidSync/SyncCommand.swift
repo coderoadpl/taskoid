@@ -57,11 +57,28 @@ package enum SyncCommand: Sendable {
     case completeTask(id: String, ifMatch: String?, body: Components.Schemas.TaskCompleteRequest)
     case reopenTask(id: String, ifMatch: String?, body: Components.Schemas.TaskReopenRequest)
     case addComment(id: String, body: Components.Schemas.CommentCreateRequest)
+    case updateComment(id: String, ifMatch: String, body: Components.Schemas.CommentUpdateRequest)
+    case deleteComment(id: String, ifMatch: String)
+    case createProject(Components.Schemas.ProjectCreateRequest)
+    case updateProject(id: String, ifMatch: String, body: Components.Schemas.ProjectUpdateRequest)
+    case createEpic(Components.Schemas.EpicCreateRequest)
+    case updateEpic(id: String, ifMatch: String, body: Components.Schemas.EpicUpdateRequest)
+    case transitionEpic(id: String, ifMatch: String, EpicTransition)
 
     var taskID: String? {
         switch self {
         case .updateTask(let id, _, _), .completeTask(let id, _, _), .reopenTask(let id, _, _), .addComment(let id, _): id
-        case .quickCapture, .createTask: nil
+        case .quickCapture, .createTask, .updateComment, .deleteComment, .createProject, .updateProject,
+             .createEpic, .updateEpic, .transitionEpic: nil
+        }
+    }
+
+    var ifMatch: String? {
+        switch self {
+        case .completeTask(_, let etag, _), .reopenTask(_, let etag, _): etag
+        case .updateTask(_, let etag, _), .updateComment(_, let etag, _), .deleteComment(_, let etag), .updateProject(_, let etag, _),
+             .updateEpic(_, let etag, _), .transitionEpic(_, let etag, _): etag
+        case .quickCapture, .createTask, .addComment, .createProject, .createEpic: nil
         }
     }
 
@@ -79,6 +96,20 @@ package enum SyncCommand: Sendable {
             try makeEntry(.reopenTask, Target(id: id, ifMatch: ifMatch, body: body), createdAt, mutationID)
         case .addComment(let id, let body):
             try makeEntry(.addComment, Target(id: id, ifMatch: nil, body: body), createdAt, mutationID)
+        case .updateComment(let id, let ifMatch, let body):
+            try makeEntry(.updateComment, Target(id: id, ifMatch: ifMatch, body: body), createdAt, mutationID)
+        case .deleteComment(let id, let ifMatch):
+            try makeEntry(.deleteComment, Target(id: id, ifMatch: ifMatch, body: Components.Schemas.CommentDeleteRequest()), createdAt, mutationID)
+        case .createProject(let body):
+            try makeEntry(.createProject, body, createdAt, mutationID)
+        case .updateProject(let id, let ifMatch, let body):
+            try makeEntry(.updateProject, Target(id: id, ifMatch: ifMatch, body: DurableUpdate(body)), createdAt, mutationID)
+        case .createEpic(let body):
+            try makeEntry(.createEpic, body, createdAt, mutationID)
+        case .updateEpic(let id, let ifMatch, let body):
+            try makeEntry(.updateEpic, Target(id: id, ifMatch: ifMatch, body: DurableUpdate(body)), createdAt, mutationID)
+        case .transitionEpic(let id, let ifMatch, let transition):
+            try makeEntry(.transitionEpic, Target(id: id, ifMatch: ifMatch, body: transition), createdAt, mutationID)
         }
     }
 
@@ -89,9 +120,8 @@ package enum SyncCommand: Sendable {
         case .createTask:
             self = .createTask(try WireJSON.decode(Components.Schemas.TasksCreateRequest.self, from: entry.payload))
         case .updateTask:
-            let target = try WireJSON.decode(Target<DurableTaskUpdate>.self, from: entry.payload)
-            guard let ifMatch = target.ifMatch else { throw SyncError.invalidCommand }
-            self = .updateTask(id: target.id, ifMatch: ifMatch, body: target.body.body)
+            let target = try Self.conditional(DurableTaskUpdate.self, in: entry)
+            self = .updateTask(id: target.id, ifMatch: target.ifMatch, body: target.body.body)
         case .completeTask:
             let target = try WireJSON.decode(Target<Components.Schemas.TaskCompleteRequest>.self, from: entry.payload)
             self = .completeTask(id: target.id, ifMatch: target.ifMatch, body: target.body)
@@ -101,7 +131,32 @@ package enum SyncCommand: Sendable {
         case .addComment:
             let target = try WireJSON.decode(Target<Components.Schemas.CommentCreateRequest>.self, from: entry.payload)
             self = .addComment(id: target.id, body: target.body)
+        case .updateComment:
+            let target = try Self.conditional(Components.Schemas.CommentUpdateRequest.self, in: entry)
+            self = .updateComment(id: target.id, ifMatch: target.ifMatch, body: target.body)
+        case .deleteComment:
+            let target = try Self.conditional(Components.Schemas.CommentDeleteRequest.self, in: entry)
+            self = .deleteComment(id: target.id, ifMatch: target.ifMatch)
+        case .createProject:
+            self = .createProject(try WireJSON.decode(Components.Schemas.ProjectCreateRequest.self, from: entry.payload))
+        case .updateProject:
+            let target = try Self.conditional(DurableUpdate<Components.Schemas.ProjectUpdateRequest>.self, in: entry)
+            self = .updateProject(id: target.id, ifMatch: target.ifMatch, body: target.body.body)
+        case .createEpic:
+            self = .createEpic(try WireJSON.decode(Components.Schemas.EpicCreateRequest.self, from: entry.payload))
+        case .updateEpic:
+            let target = try Self.conditional(DurableUpdate<Components.Schemas.EpicUpdateRequest>.self, in: entry)
+            self = .updateEpic(id: target.id, ifMatch: target.ifMatch, body: target.body.body)
+        case .transitionEpic:
+            let target = try Self.conditional(EpicTransition.self, in: entry)
+            self = .transitionEpic(id: target.id, ifMatch: target.ifMatch, target.body)
         }
+    }
+
+    private static func conditional<Body: Codable>(_ type: Body.Type, in entry: OutboxRecord) throws -> (id: String, ifMatch: String, body: Body) {
+        let target = try WireJSON.decode(Target<Body>.self, from: entry.payload)
+        guard let ifMatch = target.ifMatch else { throw SyncError.invalidCommand }
+        return (target.id, ifMatch, target.body)
     }
 
     private struct Target<Body: Codable>: Codable {
@@ -112,6 +167,19 @@ package enum SyncCommand: Sendable {
 
     private func makeEntry(_ kind: OutboxKind, _ body: some Encodable, _ createdAt: Date, _ mutationID: UUID) throws -> NewOutboxEntry {
         .init(clientMutationId: mutationID, kind: kind, payload: try WireJSON.encode(body), createdAt: createdAt)
+    }
+}
+
+package struct EpicTransition: Codable, Equatable, Sendable {
+    package enum Action: String, Codable, CaseIterable, Sendable { case start, complete, cancel, reopen }
+    package enum OpenTasks: String, Codable, Sendable { case keep, detach }
+
+    package let action: Action
+    package let openTasks: OpenTasks?
+
+    package init(_ action: Action, openTasks: OpenTasks? = nil) {
+        self.action = action
+        self.openTasks = openTasks
     }
 }
 

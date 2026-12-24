@@ -16,12 +16,25 @@ public struct WorkspaceSidebar: View {
                         .accessibilityIdentifier("navigation-\(item.identifier)")
                 }
             }
-            if let model, !model.activeProjects.isEmpty {
-                Section("Projects") {
-                    ForEach(model.activeProjects, id: \.id) { project in
-                        Label(project.name, systemImage: "folder")
+            if let model, model.canSearch {
+                Section {
+                    ForEach(model.activeProjects) { project in
+                        WorkspaceProjectLabel(project: project)
                             .tag(WorkspaceDestination.project(project.id))
                             .accessibilityIdentifier("project-\(project.id)")
+                            .contextMenu { WorkspaceProjectActions(model: model, projectID: project.id) }
+                    }
+                    ForEach(model.contents?.unsentProjects ?? []) {
+                        WorkspaceUnsentRow(model: model, item: $0).accessibilityIdentifier("unsent-project")
+                    }
+                } header: {
+                    HStack {
+                        Text("Projects")
+                        Spacer()
+                        Button { model.sheet = .project(id: nil) } label: { Label("New project", systemImage: "plus") }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                            .accessibilityIdentifier("sidebar-new-project")
                     }
                 }
             }
@@ -115,6 +128,8 @@ public struct WorkspaceSheetContent: View {
                 if let task = model.serverTask(id) { TaskScheduleView(model: model, task: task) }
             case .workLog(let id): LinkedWorkLogView(model: model, id: id)
             case .unsynced: UnsyncedView(model: model)
+            case let .project(id, parentID, review): ProjectFormView(model: model, projectID: id, parentID: parentID, review: review)
+            case let .epic(id, review): EpicFormView(model: model, epicID: id, review: review)
             }
         }
         .id(sheet.id)

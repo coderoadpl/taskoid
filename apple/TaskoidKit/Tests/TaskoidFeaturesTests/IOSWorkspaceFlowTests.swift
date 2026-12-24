@@ -76,6 +76,51 @@ struct IOSWorkspaceFlowTests {
         #expect(navigation.selectedProject == nil && tasks.destination == .projects)
     }
 
+    @Test func theEpicListOpensFromProjectsAndIsRestoredWithTheTab() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        let navigation = try await makeNavigation(fixture)
+        let tasks = try #require(navigation.workspace.tasks)
+        await navigation.syncNow()
+
+        navigation.showProject("app")
+        navigation.showEpics()
+        #expect(navigation.tab == .projects && navigation.showsEpics && navigation.selectedProject == nil)
+        navigation.select(.inbox)
+        navigation.select(.projects)
+        #expect(tasks.destination == .epics)
+        navigation.showProjects()
+        #expect(!navigation.showsEpics && tasks.destination == .projects)
+    }
+
+    @Test func unsentAndRejectedCatalogChangesReopenInTheirForm() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        await fixture.transport.setSnapshot(try WorkspaceFixture.snapshot(organized: true))
+        let navigation = try await makeNavigation(fixture)
+        let tasks = try #require(navigation.workspace.tasks)
+        await navigation.syncNow()
+        var draft = ProjectDraft(parentID: nil)
+        (draft.name, draft.key) = ("Camper", "CAMP")
+        let epic = try #require(tasks.confirmedEpic("growth"))
+        #expect(await tasks.mutate(sync: false) { try await tasks.repository.save(draft, over: nil) })
+        #expect(await tasks.mutate(sync: false) { try await tasks.repository.move(epic, by: .init(.start)) })
+
+        let creation = try #require(tasks.pendings.first { $0.kind == .createProject })
+        tasks.reviewUnsent(creation.id)
+        #expect(tasks.sheet?.id == "project-new-root-\(creation.id)")
+        let transition = try #require(tasks.pendings.first { $0.kind == .transitionEpic })
+        tasks.reviewUnsent(transition.id)
+        #expect(tasks.sheet?.id == "epic-growth-\(transition.id)")
+
+        tasks.sheet = .project(id: "missing")
+        #expect(await tasks.reload())
+        #expect(tasks.sheet == nil)
+        tasks.sheet = .epic(id: "growth")
+        #expect(await tasks.reload())
+        #expect(tasks.sheet?.id == "epic-growth-form")
+    }
+
     @Test func keepsSelectedProjectBeforeContentsAreLoaded() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }

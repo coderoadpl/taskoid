@@ -8,11 +8,26 @@ package enum OutboxKind: String, Codable, CaseIterable, Sendable {
     case completeTask
     case reopenTask
     case addComment
+    case updateComment
+    case deleteComment
+    case createProject
+    case updateProject
+    case createEpic
+    case updateEpic
+    case transitionEpic
 
     package var isConditionalTaskWrite: Bool {
         switch self {
         case .updateTask, .completeTask, .reopenTask: true
-        case .addComment, .quickCapture, .createTask: false
+        case .quickCapture, .createTask, .addComment, .updateComment, .deleteComment,
+             .createProject, .updateProject, .createEpic, .updateEpic, .transitionEpic: false
+        }
+    }
+
+    package var isConditionalWrite: Bool {
+        switch self {
+        case .updateTask, .completeTask, .reopenTask, .updateComment, .deleteComment, .updateProject, .updateEpic, .transitionEpic: true
+        case .quickCapture, .createTask, .addComment, .createProject, .createEpic: false
         }
     }
 }

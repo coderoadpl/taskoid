@@ -3,7 +3,7 @@ import TaskoidSync
 import TaskoidSystem
 
 public enum WorkspaceDestination: Hashable, Sendable {
-    case portfolio, overview, inbox, today, upcoming, projects, project(String)
+    case portfolio, overview, inbox, today, upcoming, projects, epics, project(String)
 
     init(_ view: DeepLink.View) {
         self = switch view {
@@ -15,7 +15,7 @@ public enum WorkspaceDestination: Hashable, Sendable {
         }
     }
 
-    public static let primary: [Self] = [.portfolio, .overview, .inbox, .today, .upcoming, .projects]
+    public static let primary: [Self] = [.portfolio, .overview, .inbox, .today, .upcoming, .projects, .epics]
 
     public var title: String {
         switch self {
@@ -25,6 +25,7 @@ public enum WorkspaceDestination: Hashable, Sendable {
         case .today: String(localized: "Today")
         case .upcoming: String(localized: "Upcoming")
         case .projects: String(localized: "Projects")
+        case .epics: String(localized: "Epics")
         case .project: String(localized: "Project")
         }
     }
@@ -37,6 +38,7 @@ public enum WorkspaceDestination: Hashable, Sendable {
         case .today: String(localized: "Go to Today")
         case .upcoming: String(localized: "Go to Upcoming")
         case .projects: String(localized: "Go to Projects")
+        case .epics: String(localized: "Go to Epics")
         case .project: String(localized: "Go to project")
         }
     }
@@ -49,6 +51,7 @@ public enum WorkspaceDestination: Hashable, Sendable {
         case .today: "today"
         case .upcoming: "upcoming"
         case .projects: "projects"
+        case .epics: "epics"
         case .project: "project"
         }
     }
@@ -61,6 +64,7 @@ public enum WorkspaceDestination: Hashable, Sendable {
         case .today: "calendar"
         case .upcoming: "calendar.badge.clock"
         case .projects, .project: "folder"
+        case .epics: "flag"
         }
     }
 }
@@ -108,7 +112,7 @@ struct WorkspacePaletteItem: Identifiable {
     let action: WorkspaceAction
     var id: String { title }
 
-    static var commands: [Self] { zip(WorkspaceDestination.primary, ["G P", "G O", "G I", "G T", "G U", ""]).map {
+    static var commands: [Self] { zip(WorkspaceDestination.primary, ["G P", "G O", "G I", "G T", "G U", "", ""]).map {
         .init(title: $0.title, hint: $1, action: .navigate($0))
     } + [
         .init(title: String(localized: "Quick add"), hint: "Q", action: .quickAdd),
