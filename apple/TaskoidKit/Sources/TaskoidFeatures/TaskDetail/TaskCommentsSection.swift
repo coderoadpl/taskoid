@@ -55,7 +55,7 @@ struct TaskCommentsSection: View {
             Spacer(minLength: 0)
             if row.canModify {
                 Menu {
-                    Button("Edit") { edit = CommentEdit(row, among: comments) }
+                    Button("Edit") { edit = CommentEdit(row) }
                         .disabled(edit != nil)
                         .accessibilityIdentifier("comment-edit")
                     Button("Delete", role: .destructive) { deletion = row }.accessibilityIdentifier("comment-delete")

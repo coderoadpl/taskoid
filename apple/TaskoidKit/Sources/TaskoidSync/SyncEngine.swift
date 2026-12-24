@@ -291,7 +291,7 @@ package actor SyncEngine {
         scope: VerifiedScope, portfolio: PortfolioQuery?, expectedRevision: String?, accessEpoch: String?, reconcileOutbox: Bool
     ) async throws -> String {
         try Task.checkCancellation()
-        let acknowledged = reconcileOutbox ? try await store.outbox.entries().filter { $0.state == .acknowledged }.compactMap(\.id) : []
+        let acknowledged = reconcileOutbox ? try await settledOutboxIDs() : []
         try Task.checkCancellation()
         try access.checkOpen()
         let snapshot = try await transport.snapshot()
@@ -323,7 +323,7 @@ package actor SyncEngine {
         expectedRevision: String?, accessEpoch: String?
     ) async throws -> String? {
         try Task.checkCancellation()
-        let acknowledged = try await store.outbox.entries().filter { $0.state == .acknowledged }.compactMap(\.id)
+        let acknowledged = try await settledOutboxIDs()
         let cached = try await store.tasks()
         try Task.checkCancellation()
         try access.checkOpen()
@@ -361,6 +361,12 @@ package actor SyncEngine {
         }
         try await announce(widgetsChanged: widgetsChanged)
         return delta.head
+    }
+
+    private func settledOutboxIDs() async throws -> [Int64] {
+        let acknowledged = try await store.outbox.entries().filter { $0.state == .acknowledged }
+        store.recordDeliveredComments(acknowledged.deliveredCommentIDs)
+        return acknowledged.compactMap(\.id)
     }
 
     private func announce(widgetsChanged: Bool) async throws {

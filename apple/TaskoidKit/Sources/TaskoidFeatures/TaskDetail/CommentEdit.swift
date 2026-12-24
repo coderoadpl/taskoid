@@ -8,14 +8,12 @@ struct CommentEdit: Equatable {
     private(set) var changedElsewhere: Bool
     private(set) var isMissing = false
     private var original: String
-    private var knownIDs: Set<String>
 
-    init(_ comment: WorkspaceComment, among comments: [WorkspaceComment]) {
+    init(_ comment: WorkspaceComment) {
         self.comment = comment
         original = comment.rejectedBody ?? comment.body
         text = original
         changedElsewhere = comment.rejectedBody != nil && comment.write?.isConflict == true
-        knownIDs = Set(comments.map(\.id))
     }
 
     var canSave: Bool {
@@ -25,25 +23,18 @@ struct CommentEdit: Equatable {
     }
 
     mutating func refresh(with comments: [WorkspaceComment]) {
-        guard let latest = comments.first(where: { $0.id == comment.id }) ?? deliveredCopy(in: comments) else {
+        guard let latest = comments.first(where: { $0.id == comment.id })
+            ?? comments.first(where: { $0.clientMutationID == comment.id }) else {
             isMissing = true
             return
         }
         isMissing = false
-        if latest.body != comment.body {
-            if text == original {
-                original = latest.body
-                text = latest.body
-            } else if latest.body != text {
-                changedElsewhere = true
-            }
+        if text == original {
+            original = latest.rejectedBody ?? latest.body
+            text = original
         }
+        let isConflict = latest.rejectedBody != nil && latest.write?.isConflict == true
+        changedElsewhere = latest.body != text && (changedElsewhere || isConflict || latest.body != comment.body)
         comment = latest
-        knownIDs.formUnion(comments.map(\.id))
-    }
-
-    private func deliveredCopy(in comments: [WorkspaceComment]) -> WorkspaceComment? {
-        guard !comment.isSent else { return nil }
-        return comments.first { $0.isSent && !knownIDs.contains($0.id) && $0.canModify && $0.body == comment.body }
     }
 }

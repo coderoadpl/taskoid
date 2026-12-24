@@ -122,7 +122,8 @@ package struct WorkspaceRepository: Sendable {
     }
 
     package func local() async throws -> WorkspaceContents {
-        try await WorkspaceContents(store.workspaceProjection())
+        let projection = try await store.workspaceProjection()
+        return try WorkspaceContents(projection, deliveredComments: store.deliveredCommentIDs)
     }
 
     package func isActiveWidgetStore(_ key: String) -> Bool {
@@ -284,7 +285,7 @@ package struct WorkspaceContents: Sendable {
         }
     }
 
-    init(_ snapshot: WorkspaceProjection) throws {
+    init(_ snapshot: WorkspaceProjection, deliveredComments: [String: String] = [:]) throws {
         let overlay = try CatalogOverlay(projects: snapshot.projects, epics: snapshot.epics, outbox: snapshot.outbox)
         projects = overlay.projects
         statuses = try snapshot.statuses.map(WorkspaceStatus.init)
@@ -318,7 +319,9 @@ package struct WorkspaceContents: Sendable {
         let confirmed = try snapshot.tasks.filter { projects.contains($0.projectId) }.map(WorkspaceTask.init)
         confirmedTasks = confirmed
         let visible = Set(confirmed.map(\.id))
-        let confirmedComments = try snapshot.comments.map { try WorkspaceComment($0) }
+        let commentIDs = deliveredComments.merging(snapshot.outbox.deliveredCommentIDs) { $1 }
+        let mutationIDs = Dictionary(commentIDs.map { ($0.value, $0.key) }) { $1 }
+        let confirmedComments = try snapshot.comments.map { try WorkspaceComment($0, clientMutationID: mutationIDs[$0.id]) }
         comments = WorkspaceComment.applying(snapshot.outbox, to: confirmedComments, actorID: snapshot.actorID) + Self.unconfirmedComments(in: snapshot.outbox, confirmed: confirmedComments)
             .filter { visible.contains($0.taskID) }
         unsentTasks = snapshot.accessRevoked ? [] :
@@ -409,6 +412,12 @@ private extension OutboxRecord {
     var receipt: SyncReceipt? {
         guard state == .acknowledged, let ackResult else { return nil }
         return try? WireJSON.decode(SyncReceipt.self, from: ackResult)
+    }
+}
+
+extension [OutboxRecord] {
+    var deliveredCommentIDs: [String: String] {
+        reduce(into: [:]) { $0[$1.clientMutationId] = $1.receipt?.commentID }
     }
 }
 

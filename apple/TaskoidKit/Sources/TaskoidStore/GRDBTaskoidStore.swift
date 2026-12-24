@@ -14,6 +14,7 @@ package final class GRDBTaskoidStore: TaskoidStore {
     package let outbox: OutboxRepository
     package let installID: String
     let pool: DatabasePool
+    private let deliveredComments = Mutex<[String: String]>([:])
 
     private init(identity: StoreIdentity, databaseURL: URL, pool: DatabasePool, installID: String) {
         self.identity = identity
@@ -118,6 +119,12 @@ package final class GRDBTaskoidStore: TaskoidStore {
 
     package func write<T: Sendable>(_ body: @Sendable (StoreTransaction) throws -> T) async throws -> T {
         try await pool.write { db in try body(StoreTransaction(db: db)) }
+    }
+
+    package var deliveredCommentIDs: [String: String] { deliveredComments.withLock { $0 } }
+
+    package func recordDeliveredComments(_ idsByMutation: [String: String]) {
+        deliveredComments.withLock { $0.merge(idsByMutation) { $1 } }
     }
 
     package func meta() async throws -> [MetaKey: String] {

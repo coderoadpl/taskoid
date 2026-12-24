@@ -8,6 +8,7 @@ package struct WorkspaceComment: Identifiable, Sendable {
     package static let bodyLimit = 15_000
 
     package let id: String
+    package let clientMutationID: String?
     package let taskID: String
     package private(set) var body: String
     package let createdAt: Date?
@@ -32,9 +33,10 @@ package struct WorkspaceComment: Identifiable, Sendable {
 
     package var isRejectedDeletion: Bool { delivery == .notSent && write?.kind == .deleteComment }
 
-    init(_ record: CommentRecord) throws {
+    init(_ record: CommentRecord, clientMutationID: String? = nil) throws {
         let fields = try WireJSON.decode(Fields.self, from: record.json)
         id = record.id
+        self.clientMutationID = clientMutationID
         taskID = record.taskId
         body = fields.body
         createdAt = try? DateTranscoding().decode(record.createdAt)
@@ -49,6 +51,7 @@ package struct WorkspaceComment: Identifiable, Sendable {
     init?(_ record: OutboxRecord) {
         guard record.kind == .addComment, case .addComment(let taskID, let comment) = try? SyncCommand(record) else { return nil }
         id = record.clientMutationId
+        clientMutationID = record.clientMutationId
         self.taskID = taskID
         body = comment.body
         createdAt = Date(storeMilliseconds: record.createdAt)

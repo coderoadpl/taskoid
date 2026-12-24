@@ -93,7 +93,7 @@ struct CommentEditingTests {
         let fixture = try await connected()
         defer { fixture.cleanup() }
         let comments = try await fixture.repository.local().comments
-        var untouched = CommentEdit(comments[0], among: comments)
+        var untouched = CommentEdit(comments[0])
         var typed = untouched
         typed.text = "My version"
         #expect(!untouched.canSave)
@@ -119,7 +119,7 @@ struct CommentEditingTests {
         let task = try #require(try await fixture.repository.local().tasks.first { $0.id == "a" })
         try await fixture.repository.comment(task, body: "Draft")
         let comments = try await fixture.repository.local().comments
-        var edit = CommentEdit(try #require(comments.last), among: comments)
+        var edit = CommentEdit(try #require(comments.last))
         edit.text = "Final"
         await fixture.transport.setSnapshot(try WorkspaceFixture.snapshot(version: 5, sentComments: ["Draft"]))
         try await fixture.repository.synchronize(poll: false)
@@ -129,6 +129,100 @@ struct CommentEditingTests {
         #expect(!edit.changedElsewhere)
         try await fixture.repository.edit(edit.comment, body: edit.text)
         #expect(try await fixture.repository.local().comments.map(\.body) == ["Existing note", "Final"])
+    }
+
+    @Test func anEditorFollowsItsOwnCommentWhenTwoOfflineCommentsHaveTheSameText() async throws {
+        let fixture = try await connected()
+        defer { fixture.cleanup() }
+        var edit = try await editorOfTheSecondIdenticalComment(in: fixture)
+        await fixture.transport.setSnapshot(try WorkspaceFixture.snapshot(version: 5, sentComments: ["OK", "OK"]))
+        try await fixture.repository.synchronize(poll: false)
+        #expect(try await fixture.store.outbox.entries().isEmpty)
+        edit.refresh(with: try await fixture.repository.local().comments)
+        #expect(edit.comment.id == "sent-1")
+        #expect(edit.text == "OK, second")
+        try await fixture.repository.edit(edit.comment, body: edit.text)
+        #expect(try await fixture.repository.local().comments.map(\.body) == ["Existing note", "OK", "OK, second"])
+        try await fixture.repository.synchronize(poll: false)
+        guard case .updateComment("sent-1", "\"1\"", let body)? = await fixture.transport.attempts.last?.command else {
+            Issue.record("The edit did not reach the second comment")
+            return
+        }
+        #expect(body.body == "OK, second")
+    }
+
+    @Test func anEditorFollowsItsOwnCommentBeforeTheOutboxIsSettled() async throws {
+        let fixture = try await connected()
+        defer { fixture.cleanup() }
+        var edit = try await editorOfTheSecondIdenticalComment(in: fixture)
+        await fixture.transport.onNextOverview { throw SyncError.network }
+        await #expect(throws: SyncError.network) { try await fixture.repository.synchronize(poll: false) }
+        await fixture.transport.setSnapshot(try WorkspaceFixture.snapshot(version: 5, sentComments: ["OK", "OK"]))
+        try await fixture.repository.engine.refreshForDeepLink()
+        #expect(try await fixture.store.outbox.entries().map(\.state) == [.acknowledged, .acknowledged])
+        edit.refresh(with: try await fixture.repository.local().comments)
+        #expect(edit.comment.id == "sent-1")
+    }
+
+    @Test(arguments: [TaskoidError.preconditionFailed, .forbidden])
+    func aRejectedEditStaysInTheOpenEditorAndIsSentAgain(refusal: TaskoidError) async throws {
+        let fixture = try await connected()
+        defer { fixture.cleanup() }
+        try await rejectEdit("My version", with: refusal, in: fixture)
+        var edit = CommentEdit(try await note(in: fixture))
+        #expect(edit.text == "My version")
+        try await receiveTheirVersion(in: fixture)
+        edit.refresh(with: try await fixture.repository.local().comments)
+        try await expectMyVersionIsSentAgain(edit, in: fixture)
+    }
+
+    @Test func anEditRejectedWhileItsEditorIsOpenIsKept() async throws {
+        let fixture = try await connected()
+        defer { fixture.cleanup() }
+        try await fixture.repository.edit(note(in: fixture), body: "My version")
+        var edit = CommentEdit(try await note(in: fixture))
+        await fixture.transport.setWriteError(.problem(.preconditionFailed))
+        try await receiveTheirVersion(in: fixture)
+        edit.refresh(with: try await fixture.repository.local().comments)
+        try await expectMyVersionIsSentAgain(edit, in: fixture)
+    }
+
+    private func editorOfTheSecondIdenticalComment(in fixture: WorkspaceFixture) async throws -> CommentEdit {
+        let task = try #require(try await fixture.repository.local().tasks.first { $0.id == "a" })
+        try await fixture.repository.comment(task, body: "OK")
+        try await fixture.repository.comment(task, body: "OK")
+        var edit = CommentEdit(try #require(try await fixture.repository.local().comments.last))
+        edit.text = "OK, second"
+        return edit
+    }
+
+    private func rejectEdit(_ body: String, with refusal: TaskoidError, in fixture: WorkspaceFixture) async throws {
+        try await fixture.repository.edit(note(in: fixture), body: body)
+        await fixture.transport.setWriteError(.problem(refusal))
+        try? await fixture.repository.synchronize(poll: false)
+    }
+
+    private func receiveTheirVersion(in fixture: WorkspaceFixture) async throws {
+        await fixture.transport.setSnapshot(try WorkspaceFixture.snapshot(version: 5, rewriting: [
+            #""body":"Existing note","authorActorId":"actor","createdAt":"2026-01-01T10:00:00Z","version":1"#:
+                #""body":"Their version","authorActorId":"actor","createdAt":"2026-01-01T10:00:00Z","version":2"#,
+        ]))
+        try await fixture.repository.synchronize(poll: false)
+    }
+
+    private func expectMyVersionIsSentAgain(_ edit: CommentEdit, in fixture: WorkspaceFixture) async throws {
+        #expect(edit.text == "My version")
+        #expect(edit.comment.body == "Their version")
+        #expect(edit.changedElsewhere)
+        #expect(edit.canSave)
+        await fixture.transport.setWriteError(nil)
+        try await fixture.repository.edit(edit.comment, body: edit.text)
+        try await fixture.repository.synchronize(poll: false)
+        guard case .updateComment("note", "\"2\"", let body)? = await fixture.transport.attempts.last?.command else {
+            Issue.record("The rejected edit was not sent again")
+            return
+        }
+        #expect(body.body == "My version")
     }
 
     private func connected() async throws -> WorkspaceFixture {
