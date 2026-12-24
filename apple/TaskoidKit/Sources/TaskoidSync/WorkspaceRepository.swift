@@ -224,6 +224,7 @@ package struct WorkspaceContents: Sendable {
     package let statuses: [WorkspaceStatus]
     package let confirmedTasks: [WorkspaceTask]
     package let tasks: [WorkspaceTask]
+    package let unsentTasks: [WorkspaceUnsentTask]
     package let comments: [WorkspaceComment]
     package let pending: [WorkspacePending]
     package let accessEpoch: String?
@@ -260,14 +261,27 @@ package struct WorkspaceContents: Sendable {
         let confirmedComments = try snapshot.comments.map { try WorkspaceComment($0) }
         comments = confirmedComments + Self.unconfirmedComments(in: snapshot.outbox, confirmed: confirmedComments)
             .filter { visible.contains($0.taskID) }
+        unsentTasks = snapshot.accessRevoked ? [] :
+            Self.unsentTasks(in: snapshot.outbox, projects: snapshot.projects, serverTaskIDs: Set(snapshot.tasks.map(\.id)))
         tasks = try Self.applyingPendingWrites(snapshot.outbox, to: confirmed, statuses: statuses)
     }
 
     private static func unconfirmedComments(in outbox: [OutboxRecord], confirmed: [WorkspaceComment]) -> [WorkspaceComment] {
         let confirmedIDs = Set(confirmed.map(\.id))
         return outbox.compactMap { row in
-            if let sentID = row.acknowledgedCommentID, confirmedIDs.contains(sentID) { return nil }
+            if let sentID = row.receipt?.commentID, confirmedIDs.contains(sentID) { return nil }
             return WorkspaceComment(row)
+        }
+    }
+
+    private static func unsentTasks(in outbox: [OutboxRecord], projects: [ProjectRecord],
+                                    serverTaskIDs: Set<String>) -> [WorkspaceUnsentTask] {
+        let open = projects.filter { $0.archivedAt == nil }
+        let openIDs = Set(open.map(\.id))
+        let inboxID = open.first(where: \.isInbox)?.id
+        return outbox.compactMap { row in
+            if let createdID = row.receipt?.taskID, serverTaskIDs.contains(createdID) { return nil }
+            return WorkspaceUnsentTask(row, openProjectIDs: openIDs, inboxProjectID: inboxID)
         }
     }
 
@@ -302,9 +316,9 @@ package struct WorkspaceContents: Sendable {
 }
 
 private extension OutboxRecord {
-    var acknowledgedCommentID: String? {
+    var receipt: SyncReceipt? {
         guard state == .acknowledged, let ackResult else { return nil }
-        return try? WireJSON.decode(SyncReceipt.self, from: ackResult).commentID
+        return try? WireJSON.decode(SyncReceipt.self, from: ackResult)
     }
 }
 
@@ -336,8 +350,14 @@ package struct WorkspacePending: Identifiable, Sendable {
         return try? .init(body)
     }
 
+    package var createdTitle: String? {
+        guard case .createTask(let body) = command else { return nil }
+        return body.title
+    }
+
     package var copyText: String {
         if let rawText { return rawText }
+        if let createdTitle { return createdTitle }
         if case .addComment(_, let body) = command { return body.body }
         return String(decoding: record.payload, as: UTF8.self)
     }

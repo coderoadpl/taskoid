@@ -39,7 +39,7 @@ public final class IOSWorkspaceNavigation {
         workspace.quickAdd != nil && workspace.tasks?.contents?.accessRevoked != true && !workspace.signOutInProgress
     }
 
-    public func captureSaved() async { await workspace.tasks?.reload() }
+    public func captureSaved() async { await workspace.captureSaved() }
 
     public init(workspace: MacWorkspaceModel) {
         self.workspace = workspace
@@ -73,6 +73,12 @@ public final class IOSWorkspaceNavigation {
     }
 
     public func showProject(_ id: String) { display(.project(id)) }
+
+    public func showEpic(_ id: String) {
+        guard workspace.tasks?.contents?.accessRevoked != true else { return }
+        display(.portfolio)
+        workspace.showEpic(id)
+    }
 
     public func showProjects() {
         if tab == .projects { display(.projects) }

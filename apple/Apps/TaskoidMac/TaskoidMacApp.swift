@@ -114,7 +114,7 @@ struct MacRootView: View {
 
     @ViewBuilder private var detail: some View {
         if let tasks = workspace.tasks, tasks.destination != .portfolio {
-            WorkspaceTaskScreen(model: tasks)
+            WorkspaceTaskScreen(model: tasks, openEpic: workspace.showEpic)
         } else {
             if let model = workspace.portfolio {
                 HSplitView {

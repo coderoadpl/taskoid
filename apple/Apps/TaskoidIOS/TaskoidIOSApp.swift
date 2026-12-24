@@ -133,9 +133,8 @@ struct IOSRootView: View {
             LinkedQuickAddView(workspace: workspace, capture: capture).id(capture.id)
         case .quickCapture(let model):
             ScrollView {
-                QuickAddView(model: model, close: { navigation.quickCapturePresented = false }) {
-                    Task { await navigation.captureSaved() }
-                }
+                QuickAddView(model: model, close: { navigation.quickCapturePresented = false },
+                             didSave: { Task { await navigation.captureSaved() } })
                 .frame(maxWidth: .infinity)
             }
             .presentationDragIndicator(.visible)
@@ -184,7 +183,8 @@ struct IOSRootView: View {
             }
         case .overview:
             if let model = workspace.tasks {
-                OverviewView(model: model, openProject: navigation.showProject).id(ObjectIdentifier(model))
+                OverviewView(model: model, openEpic: navigation.showEpic, openProject: navigation.showProject)
+                    .id(ObjectIdentifier(model))
             } else {
                 connectPlaceholder
             }
@@ -200,7 +200,7 @@ struct IOSRootView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                     .accessibilityIdentifier("agenda-picker")
-                    if tab == selectedTab { WorkspaceTaskScreen(model: model, directNavigation: true) }
+                    if tab == selectedTab { WorkspaceTaskScreen(model: model, directNavigation: true, openEpic: navigation.showEpic) }
                 }
                 .id(ObjectIdentifier(model))
             } else {

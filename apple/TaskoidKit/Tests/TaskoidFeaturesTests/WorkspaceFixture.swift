@@ -25,7 +25,8 @@ struct WorkspaceFixture {
     }
 
     static func snapshot(title: String = "Triage inbox", version: Int = 4, descriptions: [String: String] = [:],
-                         sentComments: [String] = [], sentAt: String = "2026-01-02T00:00:01Z") throws -> SyncSnapshot {
+                         sentComments: [String] = [], sentAt: String = "2026-01-02T00:00:01Z",
+                         createdTasks: [(title: String, project: String)] = []) throws -> SyncSnapshot {
         let timestamp = "2026-01-01T10:00:00Z"
         func project(_ id: String, _ key: String, _ title: String, inbox: Bool = false, sensitive: Bool = false) -> String {
             """
@@ -58,7 +59,9 @@ struct WorkspaceFixture {
             task("d", "Done", project: "app", status: "done", category: "completed", due: #"{"kind":"date","date":"2026-01-02"}"#),
             task("e", "Too far", project: "app", status: "todo", due: #"{"kind":"date","date":"2026-01-10"}"#),
             task("f", "Sensitive title", project: "private", status: "private-todo", due: #"{"kind":"date","date":"2026-01-01"}"#),
-        ]
+        ] + createdTasks.enumerated().map { index, created in
+            task("created-\(index)", created.title, project: created.project, status: created.project == "app" ? "todo" : "inbox-todo")
+        }
         let sent = sentComments.enumerated().map { index, body in
             """
             ,{"id":"sent-\(index)","taskId":"a","kind":"note","body":"\(body)","authorActorId":"actor","createdAt":"\(sentAt)","version":1}
@@ -102,6 +105,7 @@ actor WorkspaceStub: WorkspaceReadTransport {
     private(set) var overviews = 0
     private(set) var attempts: [Attempt] = []
     private var acceptedComments = 0
+    private var acceptedTasks = 0
     private(set) var quickRequests: [QuickRequest] = []
     private(set) var logTaskIDs: [String] = []
     private var taskLogPages: [String: PortfolioPage<EpicWorkLog>] = [:]
@@ -158,9 +162,16 @@ actor WorkspaceStub: WorkspaceReadTransport {
     func send(_ command: SyncCommand, idempotencyKey: String) throws -> SyncReceipt {
         attempts.append(.init(key: idempotencyKey, command: command))
         if let reject { throw reject }
-        guard case .addComment = command else { return .init(idempotentReplayed: false) }
-        defer { acceptedComments += 1 }
-        return .init(idempotentReplayed: false, commentID: "sent-\(acceptedComments)")
+        switch command {
+        case .addComment:
+            defer { acceptedComments += 1 }
+            return .init(idempotentReplayed: false, commentID: "sent-\(acceptedComments)")
+        case .createTask, .quickCapture:
+            defer { acceptedTasks += 1 }
+            return .init(idempotentReplayed: false, taskID: "created-\(acceptedTasks)")
+        default:
+            return .init(idempotentReplayed: false)
+        }
     }
 
     func workLog(id: String) -> EpicWorkLog {

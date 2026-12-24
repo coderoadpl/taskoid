@@ -26,15 +26,17 @@ package struct SyncReceipt: Codable, Equatable, Sendable {
     package let idempotentReplayed: Bool
     package let etag: String?
     package let commentID: String?
+    package let taskID: String?
 
-    package init(idempotentReplayed: Bool, etag: String? = nil, commentID: String? = nil) {
+    package init(idempotentReplayed: Bool, etag: String? = nil, commentID: String? = nil, taskID: String? = nil) {
         self.idempotentReplayed = idempotentReplayed
         self.etag = etag
         self.commentID = commentID
+        self.taskID = taskID
     }
 
-    init(_ metadata: TaskoidResponseMetadata, commentID: String? = nil) {
-        self.init(idempotentReplayed: metadata.idempotentReplayed, etag: metadata.etag, commentID: commentID)
+    init(_ metadata: TaskoidResponseMetadata, commentID: String? = nil, taskID: String? = nil) {
+        self.init(idempotentReplayed: metadata.idempotentReplayed, etag: metadata.etag, commentID: commentID, taskID: taskID)
     }
 }
 
@@ -194,10 +196,12 @@ package struct HTTPSyncTransport: SyncTransport {
             switch command {
             case .quickCapture(let capture):
                 let response = try await client.tasksQuick(capture.request(.create), write: write)
-                guard response.data.value2 != nil else { throw SyncError.invalidResponse }
-                metadata = response.metadata
+                guard let task = response.data.value2?.task else { throw SyncError.invalidResponse }
+                return SyncReceipt(response.metadata, taskID: task.id)
             case .createTask(let body):
-                metadata = try await client.tasksCreate(body, write: write).metadata
+                let response = try await client.tasksCreate(body, write: write)
+                guard let task = response.data.value1?.task else { throw SyncError.invalidResponse }
+                return SyncReceipt(response.metadata, taskID: task.id)
             case .updateTask(let id, let ifMatch, let body):
                 metadata = try await client.taskUpdate(id: id, body: body, write: write, ifMatch: ifMatch).metadata
             case .completeTask(let id, let ifMatch, let body):

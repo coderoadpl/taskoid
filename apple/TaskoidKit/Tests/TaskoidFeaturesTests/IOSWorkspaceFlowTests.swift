@@ -36,7 +36,7 @@ struct IOSWorkspaceFlowTests {
         #expect(navigation.tab == .projects && navigation.selectedProject == "app")
         #expect(tasks.taskGroups.flatMap(\.tasks).contains { $0.id == Self.taskID })
         tasks.board = true
-        let columns = BoardColumn.make(tasks.statuses(for: "app"), tasks: tasks.taskGroups.flatMap(\.tasks))
+        let columns = BoardColumn.make(tasks.statuses(for: "app"), groups: tasks.taskGroups)
         #expect(columns.first(where: { $0.id == "todo" })?.tasks.contains { $0.id == Self.taskID } == true)
         navigation.showProjects()
         #expect(navigation.selectedProject == nil)
