@@ -90,7 +90,7 @@ jobs:
             "https://ghcr.io/v2/$repository/manifests/$GITHUB_SHA")"
 
           if [ "$status" = 404 ] &&
-            jq -e 'any(.errors[]; .code == "MANIFEST_UNKNOWN" or .code == "NAME_UNKNOWN")' "$body" > /dev/null; then
+            jq -e '(.errors | type == "array" and length > 0 and all(type == "object" and (.code == "MANIFEST_UNKNOWN" or .code == "NAME_UNKNOWN")))' "$body" > /dev/null; then
             echo "::notice::no image of $GITHUB_SHA yet"
             exit 0
           fi
