@@ -11,6 +11,11 @@ export interface VerifyOptions {
   readonly expectSha: string | undefined;
 }
 
+export interface ExpectedRelease {
+  readonly expectSha: string | undefined;
+  readonly expectVersion?: string | undefined;
+}
+
 export interface VerifyDeps {
   readonly fetch: Fetch;
   readonly probePassword: (origin: string) => Promise<Probe>;
@@ -62,19 +67,18 @@ const readJson = <T extends z.ZodType>(result: Probe, schema: T): z.infer<T> | u
   return parsed.success ? parsed.data : undefined;
 };
 
-const healthChecks = async (origin: string, options: VerifyOptions, fetchImpl: Fetch): Promise<Check[]> => {
+export const healthChecks = async (origin: string, expected: ExpectedRelease, fetchImpl: Fetch): Promise<Check[]> => {
   const live = await probe(fetchImpl, `${origin}${API_PATHS.healthLive}`);
   const ready = await probe(fetchImpl, `${origin}${API_PATHS.healthReady}`);
   const liveBody = readJson(live, envelope(healthLiveOutputSchema));
   const readyBody = readJson(ready, envelope(healthReadyOutputSchema));
-  const shaProblem = readyBody !== undefined && options.expectSha !== undefined && readyBody.data.sha !== options.expectSha
-    ? [`the server runs ${readyBody.data.sha}, expected ${options.expectSha}`]
-    : [];
+  const releaseProblems = readyBody === undefined ? [] : [[readyBody.data.sha, expected.expectSha], [readyBody.data.version, expected.expectVersion]]
+    .flatMap(([running, wanted]) => (wanted === undefined || running === wanted ? [] : [`the server runs ${running}, expected ${wanted}`]));
   return [
     liveBody === undefined ? fail('health.live', `${API_PATHS.healthLive}: ${describeProbe(live)}`) : ok('health.live', `version ${liveBody.data.version}`),
     readyBody === undefined
       ? fail('health.ready', `${API_PATHS.healthReady}: ${describeProbe(ready)}`)
-      : problems('health.ready', shaProblem, `database up, sha ${readyBody.data.sha}`),
+      : problems('health.ready', releaseProblems, `database up, sha ${readyBody.data.sha}`),
   ];
 };
 
@@ -82,7 +86,7 @@ const signInConfigSchema = envelope(z.looseObject({
   signIn: z.looseObject({ policy: z.string(), together: z.boolean() }).optional(),
 }));
 
-const signInCheck = async (origin: string, fetchImpl: Fetch): Promise<Check> => {
+export const signInCheck = async (origin: string, fetchImpl: Fetch): Promise<Check> => {
   const result = await probe(fetchImpl, `${origin}${API_PATHS.config}`);
   const body = readJson(result, signInConfigSchema);
   if (body === undefined) return fail('config.sign-in', `${API_PATHS.config}: ${describeProbe(result)}`);
@@ -154,15 +158,16 @@ const challengeProblems = (result: Probe, expectedMetadata: string, required: bo
   return metadata === expectedMetadata ? [] : [`resource_metadata is ${metadata}, expected ${expectedMetadata}`];
 };
 
-const unauthenticatedChecks = async (origin: string, fetchImpl: Fetch): Promise<Check[]> => {
+export const unauthenticatedChecks = async (origin: string, fetchImpl: Fetch, oauthServer: 'required' | 'optional' = 'required'): Promise<Check[]> => {
   const api = await probe(fetchImpl, `${origin}${API_PATHS.currentMe}`);
   const mcp = await probe(fetchImpl, `${origin}${MCP_PATH}`, { method: 'POST', headers: MCP_HEADERS, body: MCP_PING });
   const apiChallenge = api.kind === 'response' ? api.headers.get('www-authenticate') : null;
+  const mcpMetadata = mcp.kind === 'response' ? resourceMetadataOf(mcp.headers.get('www-authenticate')) : undefined;
   return [
     problems('api.unauthenticated', challengeProblems(api, `${origin}${PROTECTED_RESOURCE_METADATA}`, false).map((problem) => `${API_PATHS.currentMe} ${problem}`),
       apiChallenge === null ? `${API_PATHS.currentMe} answers 401 (problem body, no challenge)` : `${API_PATHS.currentMe} answers 401 with ${apiChallenge}`),
-    problems('mcp.unauthenticated', challengeProblems(mcp, `${origin}${PROTECTED_RESOURCE_METADATA}${MCP_PATH}`, true).map((problem) => `${MCP_PATH} ${problem}`),
-      `${MCP_PATH} answers 401 pointing at ${PROTECTED_RESOURCE_METADATA}${MCP_PATH}`),
+    problems('mcp.unauthenticated', challengeProblems(mcp, `${origin}${PROTECTED_RESOURCE_METADATA}${MCP_PATH}`, oauthServer === 'required').map((problem) => `${MCP_PATH} ${problem}`),
+      mcpMetadata === undefined ? `${MCP_PATH} answers 401 without OAuth metadata` : `${MCP_PATH} answers 401 pointing at ${PROTECTED_RESOURCE_METADATA}${MCP_PATH}`),
   ];
 };
 
@@ -174,7 +179,7 @@ const spoofCheck = (name: string, path: string, result: Probe): Check => {
     : `${path} answers ${result.status} to the spoofed identity headers, expected 401`);
 };
 
-const spoofChecks = async (url: URL, fetchImpl: Fetch): Promise<Check[]> => {
+export const spoofChecks = async (url: URL, fetchImpl: Fetch): Promise<Check[]> => {
   const headers = spoofedHeaders(url.host);
   const api = await probe(fetchImpl, `${url.origin}${API_PATHS.currentMe}`, { headers });
   const mcp = await probe(fetchImpl, `${url.origin}${MCP_PATH}`, { method: 'POST', headers: { ...MCP_HEADERS, ...headers }, body: MCP_PING });
