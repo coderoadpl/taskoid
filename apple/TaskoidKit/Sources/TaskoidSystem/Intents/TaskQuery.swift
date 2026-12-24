@@ -71,10 +71,10 @@ enum TaskIntentFailure: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .unavailable: "Open Taskoid and connect a workspace first."
-        case .storeUnreadable: "Taskoid could not read its tasks. Open Taskoid and try again."
-        case .invalidTitle: "Enter a task title up to 500 characters long."
-        case .invalidTask: "This task is not available in the active workspace."
+        case .unavailable: String(localized: "Open Taskoid and connect a workspace first.")
+        case .storeUnreadable: String(localized: "Taskoid could not read its tasks. Open Taskoid and try again.")
+        case .invalidTitle: String(localized: "Enter a task title up to 500 characters long.")
+        case .invalidTask: String(localized: "This task is not available in the active workspace.")
         }
     }
 }

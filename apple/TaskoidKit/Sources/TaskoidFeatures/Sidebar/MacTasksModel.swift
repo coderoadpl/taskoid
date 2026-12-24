@@ -31,7 +31,7 @@ public final class MacTasksModel {
 
     public func dismissSheet() { sheet = nil }
     public var title: String {
-        if case .project(let id) = destination { return contents?.projects.first { $0.id == id }?.name ?? "Project" }
+        if case .project(let id) = destination { return contents?.projects.first { $0.id == id }?.name ?? String(localized: "Project") }
         return destination.title
     }
 
@@ -132,7 +132,7 @@ public final class MacTasksModel {
         case .project(let id):
             let tasks = ProjectList.tasks(in: contents, projectID: id, filter: filter)
             let unsent = ProjectList.unsentTasks(in: contents, projectID: id, filter: filter)
-            return tasks.isEmpty && unsent.isEmpty ? [] : [.init(title: title, tasks: tasks, unsent: unsent)]
+            return tasks.isEmpty && unsent.isEmpty ? [] : [.init(id: id, title: title, tasks: tasks, unsent: unsent)]
         default: return []
         }
     }
@@ -283,6 +283,10 @@ public final class MacTasksModel {
     @discardableResult
     func toggle(_ id: String) -> Bool {
         guard let task = task(id), !task.pending else { return false }
+        guard task.isClosed || !hasOpenSubtasks(id) else {
+            actionError = String(localized: "Finish the open subtasks before completing this task.")
+            return false
+        }
         enqueueMutation { try await self.repository.toggle(task) }
         return true
     }
@@ -520,8 +524,8 @@ public final class MacTasksModel {
             return true
         } catch {
             actionError = switch error as? SyncError {
-            case .invalidCommand: "This change is incomplete or no longer applies. Check the fields and try again."
-            case .superseded: "This entry changed while you were reviewing it. The list has been refreshed."
+            case .invalidCommand: String(localized: "This change is incomplete or no longer applies. Check the fields and try again.")
+            case .superseded: String(localized: "This entry changed while you were reviewing it. The list has been refreshed.")
             default: ConnectionFeedback.message(for: error)
             }
             await reload()

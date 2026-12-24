@@ -19,13 +19,37 @@ public enum WorkspaceDestination: Hashable, Sendable {
 
     public var title: String {
         switch self {
-        case .portfolio: "Portfolio"
-        case .overview: "Overview"
-        case .inbox: "Inbox"
-        case .today: "Today"
-        case .upcoming: "Upcoming"
-        case .projects: "Projects"
-        case .project: "Project"
+        case .portfolio: String(localized: "Portfolio")
+        case .overview: String(localized: "Overview")
+        case .inbox: String(localized: "Inbox")
+        case .today: String(localized: "Today")
+        case .upcoming: String(localized: "Upcoming")
+        case .projects: String(localized: "Projects")
+        case .project: String(localized: "Project")
+        }
+    }
+
+    public var commandTitle: String {
+        switch self {
+        case .portfolio: String(localized: "Go to Portfolio")
+        case .overview: String(localized: "Go to Overview")
+        case .inbox: String(localized: "Go to Inbox")
+        case .today: String(localized: "Go to Today")
+        case .upcoming: String(localized: "Go to Upcoming")
+        case .projects: String(localized: "Go to Projects")
+        case .project: String(localized: "Go to project")
+        }
+    }
+
+    var identifier: String {
+        switch self {
+        case .portfolio: "portfolio"
+        case .overview: "overview"
+        case .inbox: "inbox"
+        case .today: "today"
+        case .upcoming: "upcoming"
+        case .projects: "projects"
+        case .project: "project"
         }
     }
 
@@ -84,14 +108,14 @@ struct WorkspacePaletteItem: Identifiable {
     let action: WorkspaceAction
     var id: String { title }
 
-    static let commands: [Self] = zip(WorkspaceDestination.primary, ["G P", "G O", "G I", "G T", "G U", ""]).map {
+    static var commands: [Self] { zip(WorkspaceDestination.primary, ["G P", "G O", "G I", "G T", "G U", ""]).map {
         .init(title: $0.title, hint: $1, action: .navigate($0))
     } + [
-        .init(title: "Quick add", hint: "Q", action: .quickAdd),
-        .init(title: "Edit selected task", hint: "E", action: .edit),
-        .init(title: "Complete or reopen selected task", hint: "X", action: .toggleComplete),
-        .init(title: "Unsynced changes", hint: "", action: .unsynced),
-    ]
+        .init(title: String(localized: "Quick add"), hint: "Q", action: .quickAdd),
+        .init(title: String(localized: "Edit selected task"), hint: "E", action: .edit),
+        .init(title: String(localized: "Complete or reopen selected task"), hint: "X", action: .toggleComplete),
+        .init(title: String(localized: "Unsynced changes"), hint: "", action: .unsynced),
+    ] }
 
     static func matching(_ query: String, commands: [Self]) -> [Self] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)

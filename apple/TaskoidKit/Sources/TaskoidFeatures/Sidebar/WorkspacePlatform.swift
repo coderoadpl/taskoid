@@ -3,6 +3,14 @@ import TaskoidSync
 import TaskoidSystem
 
 extension View {
+    func workspaceMenuKeepsOpen() -> some View {
+        #if os(iOS)
+        menuActionDismissBehavior(.disabled)
+        #else
+        self
+        #endif
+    }
+
     func workspaceFocusOnAppear(_ action: @escaping () -> Void) -> some View {
         #if os(macOS)
         onAppear(perform: action)

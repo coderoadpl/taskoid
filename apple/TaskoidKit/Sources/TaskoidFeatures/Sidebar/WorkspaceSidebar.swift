@@ -13,7 +13,7 @@ public struct WorkspaceSidebar: View {
                 ForEach(WorkspaceDestination.primary, id: \.self) { item in
                     Label(item.title, systemImage: item.icon)
                         .tag(item)
-                        .accessibilityIdentifier("navigation-\(item.title.lowercased())")
+                        .accessibilityIdentifier("navigation-\(item.identifier)")
                 }
             }
             if let model, !model.activeProjects.isEmpty {
@@ -130,7 +130,7 @@ private struct WorkspacePaletteView: View {
 
     private var results: [WorkspacePaletteItem] {
         let projects = model.activeProjects.map {
-            WorkspacePaletteItem(title: "Open project: \($0.name)", hint: "", action: .navigate(.project($0.id)))
+            WorkspacePaletteItem(title: String(localized: "Open project: \($0.name)"), hint: "", action: .navigate(.project($0.id)))
         }
         let commands = WorkspacePaletteItem.commands + projects
         return WorkspacePaletteItem.matching(query, commands: commands.filter { available($0.action) }) +

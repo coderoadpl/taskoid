@@ -23,11 +23,11 @@ package struct WorkLogActions {
 
     package static func buttonTitle(for action: EpicWorkLog.Action) -> String {
         switch action {
-        case .url: return "Open thread"
-        case .terminal: return "Copy resume command"
+        case .url: return String(localized: "Open thread")
+        case .terminal: return String(localized: "Copy resume command")
         case .copy(let value, _):
-            guard let url = URLComponents(string: value), url.scheme != nil, let host = url.host, !host.isEmpty else { return "Copy ID" }
-            return "Copy link"
+            guard let url = URLComponents(string: value), url.scheme != nil, let host = url.host, !host.isEmpty else { return String(localized: "Copy ID") }
+            return String(localized: "Copy link")
         }
     }
 

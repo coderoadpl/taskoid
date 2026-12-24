@@ -111,7 +111,7 @@ struct ProjectionWidgets: Sendable {
             .agents: overview.activeWorkLogs.compactMap { log in
                 guard let projectID = log.projectId, widgetProjects.contains(projectID),
                       log.taskIds.allSatisfy({ tasksByID[$0]?.projectId == projectID }) else { return nil }
-                return WidgetRows.row("worklog", log.id, "Agent working")
+                return WidgetRows.row("worklog", log.id, String(localized: "Agent working"))
             },
         ]) { current, _ in current }
     }

@@ -20,7 +20,7 @@ struct WorkspaceCommands: Commands {
                 .disabled(model == nil || model?.showsSheet == true)
             Divider()
             ForEach(WorkspaceDestination.primary, id: \.self) { destination in
-                Button("Go to \(destination.title)") { model?.dispatch(.navigate(destination)) }
+                Button(destination.commandTitle) { model?.dispatch(.navigate(destination)) }
                     .disabled(model == nil || model?.showsSheet == true)
             }
         }

@@ -22,6 +22,7 @@
     "depcruise": "depcruise packages server web scripts api raycast",
     "license-check": "tsx scripts/license-check.ts",
     "apple:license-check": "tsx scripts/apple-license-check.ts",
+    "apple:localization-check": "tsx scripts/apple-localization-check.ts",
     "knip": "knip",
     "doc-lint": "tsx scripts/doc-lint.ts",
     "openapi:generate": "tsx scripts/openapi.ts",

@@ -14,7 +14,7 @@ struct MacQuickAddSettings: View {
         Section("Quick Add shortcut") {
             LabeledContent("Current shortcut", value: shortcut.binding.displayName)
             Picker("Key", selection: $draft.key) {
-                ForEach(HotKeyBinding.Key.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                ForEach(HotKeyBinding.Key.allCases, id: \.self) { Text(verbatim: $0.title).tag($0) }
             }
             HStack {
                 ForEach(HotKeyBinding.Modifier.allCases, id: \.self) { modifier in

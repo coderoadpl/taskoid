@@ -49,6 +49,7 @@ final class PortfolioUITests: XCTestCase {
     private func launchPortfolio(offline: Bool) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launchEnvironment["TASKOID_IOS_PORTFOLIO_FIXTURE"] = offline ? "offline" : "online"
         app.launch()
         return app

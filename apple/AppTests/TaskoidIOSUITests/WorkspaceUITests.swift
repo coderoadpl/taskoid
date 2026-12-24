@@ -180,6 +180,69 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Portfolio"].waitForExistence(timeout: 5))
     }
 
+    func testOfflineTaskEditSurvivesReopening() {
+        let app = launch(offline: true)
+        openProject(in: app)
+        let task = app.buttons["task-today-task"]
+        XCTAssertTrue(task.waitForExistence(timeout: 5))
+        task.tap()
+        let form = app.collectionViews["task-form"]
+        let blocked = app.switches["task-blocked"].firstMatch
+        XCTAssertTrue(blocked.waitForExistence(timeout: 5))
+        drag(blocked, into: form)
+        blocked.switches.firstMatch.tap()
+        let reason = app.descendants(matching: .any)["task-blocked-reason"].firstMatch
+        drag(reason, into: form)
+        reason.tap()
+        reason.typeText("Waiting for legal")
+        let epic = app.buttons["task-epic"].firstMatch
+        drag(epic, into: form)
+        epic.tap()
+        app.buttons["Launch the app"].firstMatch.tap()
+        keepScreenshot("task-fields", of: app)
+        app.buttons["task-save"].tap()
+        XCTAssertTrue(epic.waitForNonExistence(timeout: 5))
+
+        task.tap()
+        XCTAssertTrue(reason.waitForExistence(timeout: 5))
+        XCTAssertEqual(reason.value as? String, "Waiting for legal")
+        XCTAssertEqual(blocked.value as? String, "1")
+        let subtask = app.textFields["subtask-title"]
+        drag(subtask, into: form)
+        subtask.tap()
+        subtask.typeText("Ask for a second opinion")
+        app.buttons["subtask-add"].tap()
+        XCTAssertTrue(app.staticTexts["Ask for a second opinion"].waitForExistence(timeout: 5))
+        keepScreenshot("offline-subtask", of: app)
+    }
+
+    func testPolishInterfaceKeepsLanguageIndependentIdentifiers() {
+        let app = launch(offline: true, language: "pl", inbox: "Skrzynka")
+        XCTAssertTrue(app.navigationBars["Portfolio"].waitForExistence(timeout: 5))
+        keepScreenshot("pl-portfolio", of: app)
+        tab("Przegląd", in: app).tap()
+        XCTAssertTrue(app.staticTexts["Aktywne sesje agentów"].firstMatch.waitForExistence(timeout: 5))
+        keepScreenshot("pl-overview", of: app)
+        tab("Skrzynka", in: app).tap()
+        XCTAssertTrue(agenda("Dziś", in: app).exists)
+        XCTAssertTrue(agenda("Nadchodzące", in: app).exists)
+        app.buttons["task-inbox-task"].tap()
+        XCTAssertTrue(app.staticTexts["Szczegóły zadania"].waitForExistence(timeout: 5))
+        keepScreenshot("pl-task-detail", of: app)
+        let labels = app.descendants(matching: .any)["task-labels"].firstMatch
+        reveal(labels, in: app)
+        XCTAssertEqual(labels.label, "Etykiety, Brak etykiet")
+        keepScreenshot("pl-task-organization", of: app)
+        app.buttons["task-close"].tap()
+        app.buttons["quick-capture-button"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["quick-add-text"].firstMatch.waitForExistence(timeout: 5))
+        keepScreenshot("pl-quick-add", of: app)
+        app.buttons["quick-add-close"].tap()
+        tab("Ustawienia", in: app).tap()
+        XCTAssertTrue(app.buttons["Wyloguj się"].waitForExistence(timeout: 5))
+        keepScreenshot("pl-settings", of: app)
+    }
+
     func testAddDeepLinkPrefillsWithoutWriting() throws {
         let app = launch(offline: true)
         let url = try XCTUnwrap(URL(string: "taskoid://add?title=Test"))
@@ -218,6 +281,16 @@ final class WorkspaceUITests: XCTestCase {
         project.tap()
     }
 
+    private func drag(_ element: XCUIElement, into form: XCUIElement) {
+        for _ in 0..<12 {
+            if element.isHittable { break }
+            let start = form.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5))
+            let end = form.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.2))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0.1)
+        }
+        XCTAssertTrue(element.isHittable)
+    }
+
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
         for _ in 0..<4 {
             if element.isHittable { break }
@@ -226,9 +299,10 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertTrue(element.isHittable)
     }
 
-    private func launch(offline: Bool = false) -> XCUIApplication {
+    private func launch(offline: Bool = false, language: String = "en", inbox: String = "Inbox") -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(\(language))", "-AppleLocale", language == "pl" ? "pl_PL" : "en_US"]
         app.launchEnvironment = [
             "TASKOID_IOS_WORKSPACE_FIXTURE": offline ? "offline" : "online",
             "TASKOID_TEST_SNAPSHOT": Self.snapshot(version: 1, inboxTitle: "Triage inbox"),
@@ -246,7 +320,7 @@ final class WorkspaceUITests: XCTestCase {
             """,
         ]
         app.launch()
-        XCTAssertTrue(tab("Inbox", in: app).waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(tab(inbox, in: app).waitForExistence(timeout: 10), app.debugDescription)
         return app
     }
 
@@ -283,11 +357,21 @@ final class WorkspaceUITests: XCTestCase {
                      task("next-task", "REL-2", "Review handoff", "release", "doing", "started", "b",
                           due: #"{"kind":"date","date":"2026-01-03"}"#),
                      task("done-task", "REL-3", "Archive checklist", "release", "done", "completed", "c")]
+        let epic = """
+        {"id":"epic","workspaceId":"test-workspace","ref":"E-1","name":"Launch the app","description":"","state":"active","color":"gray",
+         "rank":"a","ownerActorId":null,"startOn":null,"targetOn":null,"startedAt":null,"completedAt":null,"cancelledAt":null,
+         "createdByActorId":"actor","updatedByActorId":"actor","createdAt":"\(timestamp)","updatedAt":"\(timestamp)","version":1,
+         "progress":{"total":0,"completed":0,"started":0,"notStarted":0,"cancelled":0,"percent":null,"points":null}}
+        """
+        let label = """
+        {"id":"home","workspaceId":"test-workspace","name":"Home","color":"gray","rank":"a",
+         "createdAt":"\(timestamp)","updatedAt":"\(timestamp)","version":1}
+        """
         return """
         {"seq":"\(version)","snapshot":{
           "workspace":{"id":"test-workspace","name":"Test workspace","slug":"ui-tests","timezone":"UTC","weekStart":1,"locale":"en","createdAt":"\(timestamp)"},
           "projects":[\(projects.joined(separator: ","))],"statuses":[\(statuses.joined(separator: ","))],
-          "tasks":[\(tasks.joined(separator: ","))],"epics":[],"labels":[],"sections":[],"taskRelations":[],"comments":[]}}
+          "tasks":[\(tasks.joined(separator: ","))],"epics":[\(epic)],"labels":[\(label)],"sections":[],"taskRelations":[],"comments":[]}}
         """
     }
 }

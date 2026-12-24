@@ -384,7 +384,7 @@ public final class MacWorkspaceModel {
             try await tasks?.repository.purgeForSignOut()
         } catch {
             await tasks?.reminders?.purgeCachedContent()
-            signOutError = "Taskoid could not clear its offline data. Try signing out again."
+            signOutError = String(localized: "Taskoid could not clear its offline data. Try signing out again.")
             return false
         }
         await tasks?.reminders?.purgeCachedContent()
@@ -518,39 +518,41 @@ extension MacWorkspaceModel {
 enum ConnectionFeedback {
     static func message(for error: any Error) -> String {
         if let failure = error as? OAuthFailure { return message(for: failure) }
-        guard let error = error as? SyncError else { return "Taskoid could not open or update its local data." }
+        guard let error = error as? SyncError else { return String(localized: "Taskoid could not open or update its local data.") }
         switch error {
-        case .invalidOrigin: return "Enter a server origin, without credentials, a path, or a query."
-        case .httpsRequired: return "Use an HTTPS origin. Debug builds allow HTTP only on loopback."
-        case .network, .problem(.unavailable): return "The server is unreachable. Check your Tailscale connection and the server address."
-        case .problem(.tailnetIdentityUnavailable): return "The server could not verify your Tailscale identity. Try again when the service is available."
-        case .problem(.signInDenied): return "This Together account is not the owner of this Taskoid server. Sign in with the owner's account."
-        case .problem(.signInUnavailable): return "Together sign-in is unavailable on this server. Its operator has to restore it before anyone can sign in."
+        case .invalidOrigin: return String(localized: "Enter a server origin, without credentials, a path, or a query.")
+        case .httpsRequired: return String(localized: "Use an HTTPS origin. Debug builds allow HTTP only on loopback.")
+        case .network, .problem(.unavailable): return String(localized: "The server is unreachable. Check your Tailscale connection and the server address.")
+        case .problem(.tailnetIdentityUnavailable): return String(localized: "The server could not verify your Tailscale identity. Try again when the service is available.")
+        case .problem(.signInDenied): return String(localized: "This Together account is not the owner of this Taskoid server. Sign in with the owner's account.")
+        case .problem(.signInUnavailable): return String(localized: "Together sign-in is unavailable on this server. Its operator has to restore it before anyone can sign in.")
         case .accessLost, .scopeMismatch, .httpDenial, .problem(.unauthorized), .problem(.authRequired), .problem(.forbidden),
              .problem(.insufficientScope), .problem(.workspaceNotFound):
-            return "The server did not grant access to this workspace. Check the Tailscale owner and pinned connection."
-        case .signInRequired: return "Your Taskoid sign-in has ended. Open the connection settings and sign in again."
-        case .busy: return "This task has a change waiting to sync."
-        case .superseded: return "Workspace access changed during the request. Refresh to try again."
-        default: return "Taskoid could not read this data from the server. Try again."
+            return String(localized: "The server did not grant access to this workspace. Check the Tailscale owner and pinned connection.")
+        case .signInRequired: return String(localized: "Your Taskoid sign-in has ended. Open the connection settings and sign in again.")
+        case .busy: return String(localized: "This task has a change waiting to sync.")
+        case .superseded: return String(localized: "Workspace access changed during the request. Refresh to try again.")
+        default: return String(localized: "Taskoid could not read this data from the server. Try again.")
         }
     }
 
     private static func message(for failure: OAuthFailure) -> String {
         switch failure {
-        case .authorizationDenied: "Sign-in was declined in the browser."
-        case .serverUnavailable: "The server is unreachable. Check your connection and the server address."
-        case .signInRequired: "Your Taskoid sign-in has ended. Sign in again."
-        case .keychain: "Taskoid could not keep the sign-in in the Keychain."
+        case .authorizationDenied: String(localized: "Sign-in was declined in the browser.")
+        case .serverUnavailable: String(localized: "The server is unreachable. Check your connection and the server address.")
+        case .signInRequired: String(localized: "Your Taskoid sign-in has ended. Sign in again.")
+        case .keychain: String(localized: "Taskoid could not keep the sign-in in the Keychain.")
         case .invalidCallback, .stateMismatch, .issuerMismatch, .insecureEndpoint, .invalidMetadata, .unsupportedServer:
-            "Taskoid could not verify the sign-in response. Try again."
-        default: "Sign-in did not complete. Try again."
+            String(localized: "Taskoid could not verify the sign-in response. Try again.")
+        default: String(localized: "Sign-in did not complete. Try again.")
         }
     }
 }
 
 struct SignInGuidance: Equatable {
-    static let togetherOnlyMessage = "This server accepts only Together sign-in in a browser. The app connects through the server's Tailscale address; enter that address instead."
+    static var togetherOnlyMessage: String {
+        String(localized: "This server accepts only Together sign-in in a browser. The app connects through the server's Tailscale address; enter that address instead.")
+    }
 
     let message: String
     let browserSignIn: URL?

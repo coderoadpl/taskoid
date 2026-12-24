@@ -9,8 +9,8 @@ public enum ReminderNotificationCategory {
 
     public static func make() -> UNNotificationCategory {
         UNNotificationCategory(identifier: identifier, actions: [
-            UNNotificationAction(identifier: openThread, title: "Open thread", options: [.foreground]),
-            UNNotificationAction(identifier: snooze, title: "Snooze 15 min", options: []),
+            UNNotificationAction(identifier: openThread, title: String(localized: "Open thread"), options: [.foreground]),
+            UNNotificationAction(identifier: snooze, title: String(localized: "Snooze 15 min"), options: []),
         ], intentIdentifiers: [])
     }
 }

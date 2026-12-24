@@ -22,14 +22,14 @@ package struct WorkspaceOverview: Sendable {
     package let unroutedWorkLogs: [Row]
 
     init(_ data: SyncOverview) {
-        projects = data.projects.map { .init(id: $0.id, title: $0.name, detail: "\($0.openCount) open · \($0.startedCount) started") }
+        projects = data.projects.map { .init(id: $0.id, title: $0.name, detail: String(localized: "\($0.openCount) open · \($0.startedCount) started")) }
         epics = data.epics.map {
-            .init(id: $0.id, title: $0.name, detail: "\($0.ref) · \($0.progress.completed) of \($0.progress.total) done")
+            .init(id: $0.id, title: $0.name, detail: String(localized: "\($0.ref) · \($0.progress.completed) of \($0.progress.total) done"))
         }
         needsDecision = data.needsDecision.map { .init(id: $0.id, title: $0.title, detail: $0.ref) }
         blocked = data.blocked.map { .init(id: $0.id, title: $0.title, detail: $0.ref) }
         activeWorkLogs = data.activeWorkLogs.map { .init(id: $0.id, title: $0.agentKind, detail: $0.host) }
-        unroutedWorkLogs = data.unroutedWorkLogs.map { .init(id: $0.id, title: $0.title ?? "Untitled WorkLog", detail: $0.agentKind) }
+        unroutedWorkLogs = data.unroutedWorkLogs.map { .init(id: $0.id, title: $0.title ?? String(localized: "Untitled WorkLog"), detail: $0.agentKind) }
     }
 }
 

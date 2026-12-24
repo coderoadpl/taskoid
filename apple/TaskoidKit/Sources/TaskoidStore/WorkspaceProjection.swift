@@ -4,6 +4,9 @@ import GRDB
 package struct WorkspaceProjection: Sendable {
     package let projects: [ProjectRecord]
     package let statuses: [StatusRecord]
+    package let sections: [SectionRecord]
+    package let labels: [LabelRecord]
+    package let epics: [EpicRecord]
     package let tasks: [TaskRecord]
     package let comments: [CommentRecord]
     package let outbox: [OutboxRecord]
@@ -20,6 +23,9 @@ extension GRDBTaskoidStore {
             return try WorkspaceProjection(
                 projects: revoked ? [] : ProjectRecord.order(Column("name"), Column("id")).fetchAll(db),
                 statuses: revoked ? [] : StatusRecord.order(Column("rank"), Column("id")).fetchAll(db),
+                sections: revoked ? [] : SectionRecord.order(Column("rank"), Column("id")).fetchAll(db),
+                labels: revoked ? [] : LabelRecord.order(Column("name"), Column("id")).fetchAll(db),
+                epics: revoked ? [] : EpicRecord.order(Column("rank"), Column("id")).fetchAll(db),
                 tasks: revoked ? [] : transaction.tasks(),
                 comments: revoked ? [] : CommentRecord.order(Column("createdAt"), Column("id")).fetchAll(db),
                 outbox: OutboxRecord.order(Column("id")).fetchAll(db),

@@ -5,11 +5,7 @@ struct TaskDetailView: View {
     let model: MacTasksModel
     let review: WorkspacePending?
     @State private(set) var baseline: WorkspaceTask
-    @State private var title: String
-    @State private(set) var description: String
-    @State private var statusID: String?
-    @State private var priority: Int
-    @State private var due: TaskDueDraft
+    @State private(set) var draft: TaskDetailDraft
     @State private var comment = ""
     @FocusState private var editingTitle: Bool
 
@@ -18,15 +14,12 @@ struct TaskDetailView: View {
         self.review = review
         let baseline = review == nil ? model.task(task.id) ?? task : task
         _baseline = State(initialValue: baseline)
-        var draft = baseline
-        review?.proposedEdit?.apply(to: &draft, statuses: model.statuses(for: task.projectID))
-        _title = State(initialValue: draft.title)
-        _description = State(initialValue: draft.description)
-        _statusID = State(initialValue: draft.statusID)
-        _priority = State(initialValue: draft.priority)
-        _due = State(initialValue: TaskDueDraft(draft.due, workspaceZone: model.timezone))
+        var proposed = baseline
+        review?.proposedEdit?.apply(to: &proposed, statuses: model.contents?.statuses ?? [])
+        _draft = State(initialValue: TaskDetailDraft(proposed, workspaceZone: model.timezone))
     }
 
+    var description: String { draft.description }
     private var current: WorkspaceTask? { model.serverTask(baseline.id) }
     private var pending: Bool { model.task(baseline.id)?.pending ?? true }
     private var serverChanged: Bool { current?.etag != baseline.etag }
@@ -40,7 +33,7 @@ struct TaskDetailView: View {
                     Text(review == nil ? "Task details" : "Review server version").font(.title2.bold())
                 }
                 Spacer()
-                Button("Done") { close() }.keyboardShortcut(.cancelAction)
+                Button("Done") { close() }.keyboardShortcut(.cancelAction).accessibilityIdentifier("task-close")
             }.padding(16)
             Divider()
             Form {
@@ -49,26 +42,32 @@ struct TaskDetailView: View {
                 if review == nil || review?.kind == .updateTask {
                     fields
                 }
-                if review == nil { comments }
+                if review == nil {
+                    TaskSubtasksSection(model: model, task: model.task(baseline.id) ?? baseline, canLeave: !hasChanges && comment.isEmpty)
+                    comments
+                }
                 WorkLogTimeline(model: model, taskID: baseline.id)
             }
             .formStyle(.grouped)
+            .accessibilityIdentifier("task-form")
             Divider()
             HStack {
                 if let error = model.actionError { Text(error).font(.callout).foregroundStyle(.red) }
                 Spacer()
                 if let current, review == nil || review?.kind != .updateTask {
                     Button(current.isClosed ? "Reopen" : "Complete") { toggle(current) }
-                        .disabled(pending || waitingForServer || model.writing || !toggleMatches(current))
+                        .disabled(pending || waitingForServer || model.writing || !toggleMatches(current) || !canToggle(current))
                 }
                 if review == nil || review?.kind == .updateTask {
                     Button(review != nil || serverChanged ? "Apply my edit" : "Save edits") { save() }
                         .keyboardShortcut(.defaultAction)
+                        .accessibilityIdentifier("task-save")
                         .disabled(pending || waitingForServer || model.writing || !hasChanges || !validFields)
                 }
             }.padding(16)
         }
         .workspaceSheetSize(width: 620, height: 630)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("task-detail-sheet")
         .workspaceFocusOnAppear { editingTitle = review == nil }
         .onChange(of: pending) {
@@ -77,29 +76,114 @@ struct TaskDetailView: View {
     }
 
     private var fields: some View {
-        Section(review == nil ? "Fields" : "Your edit") {
-            TextField("Title", text: $title)
-                .focused($editingTitle)
-                .accessibilityIdentifier("task-title")
-            if baseline.isDescriptionHidden {
-                LabeledContent("Description", value: Self.hiddenDescription)
-            } else {
-                WorkspaceMultilineField(title: "Description", text: $description)
-                    .accessibilityIdentifier("task-description")
-            }
-            Picker("Status", selection: $statusID) {
-                let statuses = model.statuses(for: baseline.projectID)
-                if statuses.allSatisfy({ $0.id != statusID }) {
-                    Text("Current status").tag(statusID)
+        Group {
+            Section(review == nil ? "Fields" : "Your edit") {
+                TextField("Title", text: $draft.title)
+                    .focused($editingTitle)
+                    .accessibilityIdentifier("task-title")
+                if baseline.isDescriptionHidden {
+                    LabeledContent("Description", value: Self.hiddenText)
+                } else {
+                    WorkspaceMultilineField(title: String(localized: "Description"), text: $draft.description)
+                        .accessibilityIdentifier("task-description")
                 }
-                ForEach(statuses) { Text($0.name).tag(Optional($0.id)) }
+                statusPicker
+                Picker("Priority", selection: $draft.priority) {
+                    ForEach(1...4, id: \.self) { Text(verbatim: "P\($0)").tag($0) }
+                }
+                TaskDueFields(draft: $draft.due)
+                TaskDueFields(field: .deadline, draft: $draft.deadline)
+                blockedFields
             }
-            Picker("Priority", selection: $priority) {
-                ForEach(1...4, id: \.self) { Text("P\($0)").tag($0) }
-            }
-            TaskDueFields(draft: $due)
+            organization
         }
         .disabled(pending || waitingForServer)
+    }
+
+    private var statusPicker: some View {
+        Picker("Status", selection: $draft.statusID) {
+            let statuses = model.statuses(for: draft.projectID)
+            if statuses.allSatisfy({ $0.id != draft.statusID }) {
+                Text(draft.statusID == nil ? "Choose a status" : "Current status").tag(draft.statusID)
+            }
+            ForEach(statuses) { Text($0.name).tag(Optional($0.id)) }
+        }
+        .accessibilityIdentifier("task-status")
+    }
+
+    @ViewBuilder private var blockedFields: some View {
+        Toggle("Blocked", isOn: $draft.blocked)
+            .accessibilityIdentifier("task-blocked")
+        if draft.blocked {
+            if baseline.isBlockedReasonHidden {
+                LabeledContent("Blocked reason", value: Self.hiddenText)
+            } else {
+                WorkspaceMultilineField(title: String(localized: "Blocked reason"), text: $draft.blockedReason)
+                    .accessibilityIdentifier("task-blocked-reason")
+                if !WorkspaceTaskEdit.isValidBlockedReason(draft.blockedReason) {
+                    Text("Use at most \(WorkspaceTaskEdit.blockedReasonLimit) characters.").font(.caption).foregroundStyle(.red)
+                }
+            }
+        }
+    }
+
+    private var organization: some View {
+        Section("Organization") {
+            Picker("Project", selection: projectSelection) {
+                ForEach(model.movableProjects(including: draft.projectID), id: \.id) { Text($0.name).tag($0.id) }
+            }
+            .accessibilityIdentifier("task-project")
+            if baseline.parentID != nil, draft.projectID != baseline.projectID {
+                Text("Moving this subtask to another project detaches it from its parent task.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            let sections = model.sections(for: draft.projectID, including: draft.sectionID)
+            if !sections.isEmpty || draft.sectionID != nil {
+                Picker("Section", selection: $draft.sectionID) {
+                    Text("No section").tag(String?.none)
+                    ForEach(sections) { Text($0.name).tag(Optional($0.id)) }
+                }
+                .accessibilityIdentifier("task-section")
+            }
+            epicField
+            labelsField
+        }
+    }
+
+    @ViewBuilder private var epicField: some View {
+        if baseline.parentID == nil {
+            Picker("Epic", selection: $draft.epicID) {
+                Text("No epic").tag(String?.none)
+                ForEach(model.assignableEpics(including: draft.epicID)) { Text($0.name).tag(Optional($0.id)) }
+            }
+            .accessibilityIdentifier("task-epic")
+        } else {
+            LabeledContent("Epic") {
+                VStack(alignment: .trailing) {
+                    Text(epicSummary(baseline))
+                    Text("Set on the parent task").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var labelsField: some View {
+        LabeledContent("Labels") {
+            Menu {
+                ForEach(model.contents?.labels ?? []) { label in
+                    Toggle(label.name, isOn: Binding(get: { draft.labelIDs.contains(label.id) }, set: { _ in draft.toggle(label: label.id) }))
+                }
+            } label: {
+                Text(labelSummary(draft.labelIDs))
+            }
+            .workspaceMenuKeepsOpen()
+            .disabled(model.contents?.labels.isEmpty != false)
+            .accessibilityIdentifier("task-labels")
+        }
+    }
+
+    private var projectSelection: Binding<String> {
+        Binding(get: { draft.projectID }, set: { draft.select(project: $0, movedFrom: baseline, statuses: model.contents?.statuses ?? []) })
     }
 
     private var comments: some View {
@@ -139,32 +223,74 @@ struct TaskDetailView: View {
                 .foregroundStyle(.secondary)
             LabeledContent("Title", value: current.title)
             LabeledContent("Description", value: descriptionSummary(current))
-            LabeledContent("Status", value: current.statusID.flatMap { model.statusByID[$0]?.name } ?? current.category.capitalized)
+            LabeledContent("Status", value: current.statusID.flatMap { model.statusByID[$0]?.name } ?? current.categoryTitle)
             LabeledContent("Priority", value: "P\(current.priority)")
-            LabeledContent("Due", value: current.due?.display ?? "None")
+            LabeledContent("Due", value: current.due?.display ?? Self.none)
+            differingFields(from: current)
             if waitingForServer {
                 Button("Refresh server version") { Task { await model.synchronize() } }.disabled(model.syncing)
             }
         }
     }
 
-    private static let hiddenDescription = "Hidden because this project is sensitive"
+    @ViewBuilder private func differingFields(from current: WorkspaceTask) -> some View {
+        let difference = draft.edit(from: current, statuses: model.contents?.statuses ?? [])
+        if difference.deadline != .unchanged {
+            LabeledContent("Deadline", value: current.deadline?.display ?? Self.none)
+        }
+        if difference.blocked != nil || difference.blockedReason != .unchanged {
+            LabeledContent("Blocked", value: blockedSummary(current))
+        }
+        if difference.projectID != nil {
+            LabeledContent("Project", value: model.projectName(current.projectID))
+        }
+        if draft.sectionID != current.sectionID {
+            LabeledContent("Section", value: sectionSummary(current))
+        }
+        if difference.epicID != .unchanged {
+            LabeledContent("Epic", value: epicSummary(current))
+        }
+        if Set(draft.labelIDs) != Set(current.labelIDs) {
+            LabeledContent("Labels", value: labelSummary(current.labelIDs))
+        }
+    }
+
+    private static var hiddenText: String { String(localized: "Hidden because this project is sensitive") }
+    private static var none: String { String(localized: "None") }
 
     private func descriptionSummary(_ task: WorkspaceTask) -> String {
-        if task.isDescriptionHidden { return Self.hiddenDescription }
-        return task.description.isEmpty ? "None" : task.description
+        if task.isDescriptionHidden { return Self.hiddenText }
+        return task.description.isEmpty ? Self.none : task.description
     }
 
-    private var hasChanges: Bool {
-        title != baseline.title || description != baseline.description || statusID != baseline.statusID ||
-        priority != baseline.priority || due.due != baseline.due
+    private func blockedSummary(_ task: WorkspaceTask) -> String {
+        guard task.blocked else { return String(localized: "No") }
+        return task.isBlockedReasonHidden ? Self.hiddenText : task.blockedReason ?? String(localized: "Yes")
     }
+
+    private func sectionSummary(_ task: WorkspaceTask) -> String {
+        model.sections(for: task.projectID, including: task.sectionID).first { $0.id == task.sectionID }?.name ?? String(localized: "No section")
+    }
+
+    private func epicSummary(_ task: WorkspaceTask) -> String {
+        model.assignableEpics(including: task.epicID).first { $0.id == task.epicID }?.name ?? String(localized: "No epic")
+    }
+
+    private func labelSummary(_ ids: [String]) -> String {
+        let names = model.labelNames(ids)
+        return names.isEmpty ? String(localized: "No labels") : names.formatted(.list(type: .and, width: .narrow))
+    }
+
+    private var edit: WorkspaceTaskEdit { draft.edit(from: baseline, statuses: model.contents?.statuses ?? []) }
+    private var hasChanges: Bool { !edit.isEmpty }
 
     private var validFields: Bool {
-        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && title.utf16.count <= 500 &&
-        WorkspaceTaskEdit.isValidDescription(description) &&
-        (statusID == baseline.statusID || model.statuses(for: baseline.projectID).contains { $0.id == statusID })
+        guard let current, let contents = model.contents else { return false }
+        return draft.isValid(from: baseline, applyingTo: current, statuses: contents.statuses, sections: contents.sections,
+                             canComplete: !model.hasOpenSubtasks(baseline.id))
     }
+
+    private func canToggle(_ task: WorkspaceTask) -> Bool { task.isClosed || !model.hasOpenSubtasks(task.id) }
 
     private func toggleMatches(_ task: WorkspaceTask) -> Bool {
         review == nil || review?.kind == (task.isClosed ? .reopenTask : .completeTask)
@@ -172,22 +298,14 @@ struct TaskDetailView: View {
 
     private func resetFields(to task: WorkspaceTask) {
         baseline = task
-        title = task.title
-        description = task.description
-        statusID = task.statusID
-        priority = task.priority
-        due = TaskDueDraft(task.due, workspaceZone: model.timezone)
+        draft = TaskDetailDraft(task, workspaceZone: model.timezone)
     }
 
     private func save() {
         guard let current, !waitingForServer else { return }
-        let edit = WorkspaceTaskEdit(title: title == baseline.title ? nil : title,
-                                     description: description == baseline.description ? nil : description,
-                                     statusID: statusID == baseline.statusID ? nil : statusID,
-                                     priority: priority == baseline.priority ? nil : priority,
-                                     due: due.due == baseline.due ? .unchanged : .change(due.due))
+        let change = edit
         Task {
-            if await model.saveTaskEdit(current, change: edit, replacing: review) { close() }
+            if await model.saveTaskEdit(current, change: change, replacing: review) { close() }
         }
     }
 

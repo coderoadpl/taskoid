@@ -12,23 +12,23 @@ public enum TaskoidWidgetKind: String, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .today: "Today"
-        case .needsDecision: "Needs decision"
-        case .nextTask: "Next task"
-        case .agents: "Agents working"
-        case .project: "Project"
-        case .epics: "Epiki w toku"
+        case .today: String(localized: "Today")
+        case .needsDecision: String(localized: "Needs decision")
+        case .nextTask: String(localized: "Next task")
+        case .agents: String(localized: "Agents working")
+        case .project: String(localized: "Project")
+        case .epics: String(localized: "Epics in progress")
         }
     }
 
     public var description: String {
         switch self {
-        case .today: "Overdue tasks and tasks due today."
-        case .needsDecision: "Tasks waiting for a decision."
-        case .nextTask: "The next open task."
-        case .agents: "Active agent work logs."
-        case .project: "Open tasks in a project you choose."
-        case .epics: "Do pięciu aktywnych epik."
+        case .today: String(localized: "Overdue tasks and tasks due today.")
+        case .needsDecision: String(localized: "Tasks waiting for a decision.")
+        case .nextTask: String(localized: "The next open task.")
+        case .agents: String(localized: "Active agent work logs.")
+        case .project: String(localized: "Open tasks in a project you choose.")
+        case .epics: String(localized: "Up to five active epics.")
         }
     }
 
@@ -61,12 +61,12 @@ public enum TaskoidWidgetKind: String, CaseIterable, Sendable {
 
     var emptyMessage: String {
         switch self {
-        case .today: "No tasks due"
-        case .needsDecision: "No decisions pending"
-        case .nextTask: "No next task"
-        case .agents: "No agents working"
-        case .project: "No project tasks"
-        case .epics: "Brak aktywnych epik"
+        case .today: String(localized: "No tasks due")
+        case .needsDecision: String(localized: "No decisions pending")
+        case .nextTask: String(localized: "No next task")
+        case .agents: String(localized: "No agents working")
+        case .project: String(localized: "No project tasks")
+        case .epics: String(localized: "No active epics")
         }
     }
 

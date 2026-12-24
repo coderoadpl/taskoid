@@ -62,7 +62,7 @@ public struct WorkspaceTaskScreen: View {
                 }.pickerStyle(.segmented).frame(maxWidth: 240)
                 Spacer()
                 Picker("Filter", selection: $model.filter) {
-                    ForEach(ProjectList.Filter.allCases) { Text($0.rawValue).tag($0) }
+                    ForEach(ProjectList.Filter.allCases) { Text($0.title).tag($0) }
                 }.pickerStyle(.menu)
             }
             .padding(12)
@@ -80,12 +80,12 @@ public struct WorkspaceTaskScreen: View {
     private var taskList: some View {
         Group {
             if model.taskGroups.isEmpty {
-                empty("No tasks", icon: model.destination.icon)
+                empty(String(localized: "No tasks"), icon: model.destination.icon)
             } else {
                 WorkspaceTaskListRows(model: model)
             }
         }
-        .accessibilityIdentifier("\(model.destination.title.lowercased())-tasks")
+        .accessibilityIdentifier("\(model.destination.identifier)-tasks")
     }
 
     private func empty(_ label: String, icon: String) -> some View {
@@ -128,7 +128,7 @@ struct WorkspaceTaskRow: View {
 
     @ViewBuilder private var badges: some View {
         Text(task.ref).monospaced()
-        Text(status ?? task.category.capitalized)
+        Text(status ?? task.categoryTitle)
         Label("P\(task.priority)", systemImage: "flag")
         if let due = task.due { Label(due.display, systemImage: "calendar") }
         if task.blocked {
@@ -236,6 +236,10 @@ public struct WorkspaceProjectIndex: View {
         }
         .accessibilityIdentifier("projects-screen")
     }
+}
+
+extension WorkspaceTask {
+    var categoryTitle: String { StateLabel.category(category) }
 }
 
 extension WorkspaceDue {

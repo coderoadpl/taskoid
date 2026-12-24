@@ -5,7 +5,13 @@ public enum PortfolioZoom: String, CaseIterable, Identifiable, Sendable {
     case week, month, quarter
 
     public var id: Self { self }
-    public var title: String { rawValue.capitalized }
+    public var title: String {
+        switch self {
+        case .week: String(localized: "Week")
+        case .month: String(localized: "Month")
+        case .quarter: String(localized: "Quarter")
+        }
+    }
 
     var cacheSlot: PortfolioCacheSlot {
         switch self {

@@ -1,5 +1,6 @@
 name: Taskoid
 options:
+  developmentLanguage: en
   createIntermediateGroups: true
   groupSortPosition: top
   transitivelyLinkDependencies: false
@@ -16,6 +17,8 @@ targets:
     info:
       path: build/TaskoidMac-Info.plist
       properties:
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, pl]
         TaskoidAppGroup: $(TASKOID_WIDGET_APP_GROUP)
         CFBundleURLTypes:
           - CFBundleTypeRole: Editor
@@ -28,6 +31,7 @@ targets:
     sources:
       - Apps/TaskoidMac
       - Apps/SharedIntents
+      - Apps/Localization
     dependencies:
       - package: TaskoidKit
         product: TaskoidFeatures
@@ -52,9 +56,12 @@ targets:
     platform: macOS
     sources:
       - Apps/TaskoidWidgets
+      - Apps/Localization
     info:
       path: build/TaskoidWidgets-Info.plist
       properties:
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, pl]
         TaskoidAppGroup: $(TASKOID_WIDGET_APP_GROUP)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
@@ -76,6 +83,7 @@ targets:
     platform: macOS
     sources:
       - AppTests/TaskoidMacTests
+      - AppTests/Localization
     dependencies:
       - target: TaskoidMac
     settings:
@@ -100,6 +108,8 @@ targets:
     info:
       path: build/TaskoidIOS-Info.plist
       properties:
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, pl]
         TaskoidAppGroup: $(TASKOID_SHARE_APP_GROUP)
         BGTaskSchedulerPermittedIdentifiers: [pl.coderoad.taskoid.refresh]
         UIBackgroundModes: [fetch]
@@ -114,6 +124,7 @@ targets:
     sources:
       - Apps/TaskoidIOS
       - Apps/SharedIntents
+      - Apps/Localization
     dependencies:
       - package: TaskoidKit
         product: TaskoidFeatures
@@ -140,9 +151,12 @@ targets:
     platform: iOS
     sources:
       - Apps/TaskoidWidgets
+      - Apps/Localization
     info:
       path: build/TaskoidIOSWidgets-Info.plist
       properties:
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, pl]
         TaskoidAppGroup: $(TASKOID_SHARE_APP_GROUP)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
@@ -161,9 +175,12 @@ targets:
     platform: iOS
     sources:
       - Apps/TaskoidShare
+      - Apps/Localization
     info:
       path: build/TaskoidShare-Info.plist
       properties:
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, pl]
         TaskoidAppGroup: $(TASKOID_SHARE_APP_GROUP)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
@@ -189,6 +206,7 @@ targets:
     platform: iOS
     sources:
       - AppTests/TaskoidIOSTests
+      - AppTests/Localization
     dependencies:
       - target: TaskoidIOS
     settings:
@@ -213,6 +231,8 @@ schemes:
       targets:
         TaskoidMac: all
     test:
+      language: en
+      region: US
       environmentVariables:
         TASKOID_MAC_TEST_HOST: '1'
       targets:
@@ -227,6 +247,8 @@ schemes:
       targets:
         TaskoidMac: all
     test:
+      language: en
+      region: US
       targets:
         - name: TaskoidMacUITests
           parallelizable: false
@@ -235,6 +257,8 @@ schemes:
       targets:
         TaskoidIOS: all
     test:
+      language: en
+      region: US
       environmentVariables:
         TASKOID_IOS_TEST_HOST: '1'
       targets:

@@ -195,7 +195,7 @@ private struct CompactPortfolioRow: View {
             Text("No estimate")
         }
         if bar.source.blocked {
-            Label("Blocked", systemImage: "exclamationmark.circle").labelStyle(.titleAndIcon)
+            Label(StateLabel.blockedEpic, systemImage: "exclamationmark.circle").labelStyle(.titleAndIcon)
         }
         if bar.dashedEnd { Text("Derived end") }
     }

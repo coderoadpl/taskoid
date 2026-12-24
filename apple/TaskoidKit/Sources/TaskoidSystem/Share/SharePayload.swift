@@ -12,9 +12,9 @@ public enum SharePayloadExtractor {
 
         public var errorDescription: String? {
             switch self {
-            case .empty: "There is no text or web link to share."
-            case .unsupportedURL: "Share an HTTP or HTTPS web link without embedded credentials."
-            case .tooLong: "This share is too long. Share up to 2,000 characters, including the full link."
+            case .empty: String(localized: "There is no text or web link to share.")
+            case .unsupportedURL: String(localized: "Share an HTTP or HTTPS web link without embedded credentials.")
+            case .tooLong: String(localized: "This share is too long. Share up to 2,000 characters, including the full link.")
             }
         }
     }

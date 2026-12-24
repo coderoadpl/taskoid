@@ -2,10 +2,10 @@ import SwiftUI
 
 public struct WorkspaceConnectPlaceholder: View {
     let workspace: MacWorkspaceModel
-    let prompt: String
+    let prompt: LocalizedStringResource
     let connect: () -> Void
 
-    public init(workspace: MacWorkspaceModel, prompt: String, connect: @escaping () -> Void) {
+    public init(workspace: MacWorkspaceModel, prompt: LocalizedStringResource, connect: @escaping () -> Void) {
         self.workspace = workspace
         self.prompt = prompt
         self.connect = connect
@@ -19,7 +19,7 @@ public struct WorkspaceConnectPlaceholder: View {
             ContentUnavailableView {
                 Label("Connect to Taskoid", systemImage: "point.3.connected.trianglepath.dotted")
             } description: {
-                Text(workspace.startupError ?? prompt)
+                Text(workspace.startupError ?? String(localized: prompt))
             } actions: {
                 if workspace.canRetryStartup {
                     Button("Try again", action: workspace.retryStartup)

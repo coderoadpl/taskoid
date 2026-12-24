@@ -115,9 +115,9 @@ final class MacQuickAddShortcut: NSObject, NSApplicationDelegate {
             binding = candidate
             error = nil
         } catch ShortcutError.persistence {
-            error = "The shortcut could not be saved."
+            error = String(localized: "The shortcut could not be saved.")
         } catch {
-            self.error = "\(candidate.displayName) is unavailable. Try a different shortcut."
+            self.error = String(localized: "\(candidate.displayName) is unavailable. Try a different shortcut.")
         }
     }
 

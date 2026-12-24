@@ -117,14 +117,14 @@ package struct PortfolioData: Codable, Sendable {
                     percent: $0.percent.map(Double.init), blocked: $0.blocked, ticks: $0.ticks.map(\.at))
             }
             if let row = project.unplanned {
-                bars.append(.init(epicID: nil, ref: nil, name: "Unplanned", start: row.span.start, end: row.span.end,
+                bars.append(.init(epicID: nil, ref: nil, name: String(localized: "Unplanned"), start: row.span.start, end: row.span.end,
                                   endSource: row.span.endSource, percent: row.percent.map(Double.init), blocked: row.blocked,
                                   ticks: row.ticks.map(\.at)))
             }
             return Group(id: project.id, key: project.key, name: project.name, bars: bars)
         }
         if !payload.unassignedEpics.isEmpty {
-            groups.append(.init(id: "unassigned", key: nil, name: "No home project", bars: payload.unassignedEpics.map {
+            groups.append(.init(id: "unassigned", key: nil, name: String(localized: "No home project"), bars: payload.unassignedEpics.map {
                 Bar(epicID: $0.id, ref: $0.ref, name: $0.name, start: $0.span.start, end: $0.span.end, endSource: $0.span.endSource,
                     percent: $0.percent.map(Double.init), blocked: $0.blocked, ticks: $0.ticks.map(\.at))
             }))
@@ -199,7 +199,7 @@ package struct EpicWorkLog: Identifiable, Sendable {
         case .case3(let open): .copy(open.text, label: open.label)
         case .case4: nil
         }
-        self.init(id: log.id, title: log.title ?? "Untitled WorkLog", host: log.host, agentKind: log.agentKind, state: log.state,
+        self.init(id: log.id, title: log.title ?? String(localized: "Untitled WorkLog"), host: log.host, agentKind: log.agentKind, state: log.state,
                   timestamp: log.lastActivityAt, action: action)
     }
 }
