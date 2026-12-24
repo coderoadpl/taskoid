@@ -115,7 +115,7 @@ describe('pnpm run smoke:remote in attest mode', () => {
     const { stdout } = await promisify(execFile)(process.execPath, ['--import', 'tsx', 'scripts/smoke-remote.ts'], {
       env: { ...process.env, BASE_URL: origin, SMOKE_MODE: 'attest', EXPECTED_SHA: '', EXPECTED_VERSION: '' },
     });
-    expect(stdout).toContain('smoke:remote attest: PASS (8 checks)');
+    expect(stdout).toContain('smoke:remote attest: PASS (9 checks)');
     expect(await signInBuckets()).toEqual([]);
   }, 60_000);
 });
