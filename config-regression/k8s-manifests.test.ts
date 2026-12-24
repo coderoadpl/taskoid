@@ -472,12 +472,11 @@ const provisionedOutsideFlux = (): Set<string> => {
 };
 
 const WEB_CONFIG_KEYS = [
-  'APP_BASE_DOMAIN', 'APP_BASE_URL', 'DB_DRIVER', 'DOMAIN_PROVISIONER', 'OAUTH_SERVER', 'PORT', 'ROLE', 'SECURE_COOKIES',
+  'APP_BASE_DOMAIN', 'APP_BASE_URL', 'AUTH_TRUSTED_PROXIES', 'DB_DRIVER', 'DOMAIN_PROVISIONER', 'OAUTH_SERVER', 'PORT', 'ROLE', 'SECURE_COOKIES',
   'SESSION_COOKIE_SCOPE', 'SIGN_IN_POLICY', 'TASKOID_AUTH_MODE', 'TENANT_CREATION', 'TOGETHER_OIDC_CLIENT_ID', 'TOGETHER_OIDC_ISSUER',
   'TOGETHER_OIDC_OWNER_SUBJECT', 'TOGETHER_OIDC_OWNER_USER_ID', 'TOGETHER_OIDC_OWNER_WORKSPACE_ID', 'TOGETHER_OIDC_REQUIRED_CLAIMS',
   'TOKEN_ENV', 'TOKEN_MAX_DAYS',
 ];
-const PENDING_WEB_CONFIG_KEYS = new Set(['AUTH_TRUSTED_PROXIES']);
 const exampleParams = parseParams(readFileSync(join(k8sRoot, 'overlays/prod-1/params.example.env'), 'utf8')).params;
 const renderProd1 = (overlay: string): { status: number; stdout: string; stderr: string } => {
   const result = render(join(k8sRoot, 'overlays/prod-1', overlay));
@@ -709,7 +708,7 @@ describe('ops/k8s manifests', () => {
     const dataOf = (raw: unknown): Record<string, string> => z.looseObject({ data: z.record(z.string(), z.string()) }).parse(raw).data;
     const patch = dataOf(parseYaml(readFileSync(join(overlay(CUTOVER_OVERLAY), 'oauth-server.yaml'), 'utf8'))[0]);
     expect(patch).toEqual({ TASKOID_AUTH_MODE: 'better-auth', SIGN_IN_POLICY: 'together-only', OAUTH_SERVER: 'on' });
-    const outsideSchema = (data: Record<string, string>): string[] => Object.keys(data).filter((key) => !WEB_CONFIG_KEYS.includes(key) && !PENDING_WEB_CONFIG_KEYS.has(key));
+    const outsideSchema = (data: Record<string, string>): string[] => Object.keys(data).filter((key) => !WEB_CONFIG_KEYS.includes(key));
     const webConfig = partManifests('app').find(({ object }) => object.kind === 'ConfigMap' && object.metadata.name === 'taskoid-web-config');
     expect(outsideSchema(dataOf(webConfig?.raw))).toEqual([]);
     expect(Object.values(dataOf(webConfig?.raw))).not.toContain('tailscale-single-owner');

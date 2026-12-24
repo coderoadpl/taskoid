@@ -13,6 +13,7 @@ import {
   type ServerEnvParsed,
 } from '#core/config.js';
 import { taggedAgentsSchema } from '#core/tagged-agent.js';
+import { trustedProxyProblem } from './auth-network.js';
 
 export { DEV_ONLY_SECRET };
 
@@ -138,6 +139,9 @@ const isProductionEnv = (data: ServerEnvParsed): boolean =>
 const envSchema = serverEnvSchema.superRefine((data, ctx) => {
   refineUpstreamSignIn(data, ctx);
   refineOAuthServer(data, ctx);
+  for (const message of data.AUTH_TRUSTED_PROXIES.flatMap((entry) => trustedProxyProblem(entry) ?? [])) {
+    ctx.addIssue({ code: 'custom', path: ['AUTH_TRUSTED_PROXIES'], message });
+  }
   if (data.TOKEN_PEPPERS !== undefined && parseTokenPeppers(data.TOKEN_PEPPERS) === null) {
     ctx.addIssue({ code: 'custom', path: ['TOKEN_PEPPERS'], message: 'TOKEN_PEPPERS must be unique comma-separated <version>:<secret of 32+ characters> entries' });
   }

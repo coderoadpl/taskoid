@@ -86,6 +86,15 @@ describe('the client address the rate limiter buckets on', () => {
   it('keeps the hop a platform edge wrote, discarding the prefix the client supplied', () => {
     expect(forwarded('9.9.9.9, 203.0.113.5')).toBe('203.0.113.5');
   });
+
+  it.each(['203.0.113.5', '198.51.100.1, 203.0.113.5', '198.51.100.1, 203.0.113.5, 10.42.0.9', '203.0.113.5, ::ffff:10.42.7.1, 10.42.0.9'])(
+    'agrees with the OAuth limiter on the client behind a trusted pod subnet for %s', (chain) => {
+      const podSubnet = ['10.42.0.0/16'];
+      const headers = trustedAuthHeaders(new Headers({ 'x-forwarded-for': chain }), '::ffff:10.42.0.7', trustedProxyMatcher(podSubnet));
+      expect(getIp(headers, { advanced: { ipAddress: authIpAddressSettings(true, podSubnet) } })).toBe('203.0.113.5');
+      expect(clientAddress(headers, trustedProxyMatcher(podSubnet))).toBe('203.0.113.5');
+    },
+  );
 });
 
 describe('the client address the OAuth limiter buckets on', () => {
@@ -99,5 +108,6 @@ describe('the client address the OAuth limiter buckets on', () => {
   it('keeps the rightmost hop when no proxy is trusted and reports an empty chain as unknown', () => {
     expect(clientAddress(chain('198.51.100.1, 203.0.113.5'), () => false)).toBe('203.0.113.5');
     expect(clientAddress(new Headers(), isDefaultProxy)).toBe('unknown');
+    expect(clientAddress(chain('10.0.0.9, 10.0.0.17'), trustedProxyMatcher(['10.0.0.0/24']))).toBe('unknown');
   });
 });

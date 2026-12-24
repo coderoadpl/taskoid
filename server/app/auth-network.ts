@@ -24,6 +24,16 @@ export const trustedProxyMatcher = (entries: readonly string[]): TrustedProxyMat
   };
 };
 
+const ipv4MappedRange = trustedProxyMatcher(['::ffff:0:0/96']);
+
+export const trustedProxyProblem = (entry: string): string | undefined => {
+  const [address = '', prefix] = entry.split('/');
+  if (prefix === undefined) return undefined;
+  if (Number(prefix) === 0) return `${entry} would trust every address`;
+  const reachesMappedIpv4 = isIP(address) === 6 && (ipv4MappedRange(address) || trustedProxyMatcher([entry])('::ffff:0:0'));
+  return reachesMappedIpv4 ? `${entry} covers IPv4-mapped addresses; write the subnet in IPv4 form` : undefined;
+};
+
 export const trustedAuthHeaders = (
   source: Headers,
   remoteAddress: string | undefined,
