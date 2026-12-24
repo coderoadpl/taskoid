@@ -6,8 +6,8 @@ a secret value: only Secret names and key names.
 
 **Status: not deployed.** Nothing in this directory has been applied to any
 cluster. The rehearsal on the disposable cluster (§11) and the owner decisions
-(§13) come before the first promotion, and the prerequisites in §14 are not all
-on `main` yet.
+(§13) come before the first promotion, and so do the prerequisites that §14
+lists as missing.
 
 ## 1. Ground rules
 
@@ -213,7 +213,7 @@ sign-in never needs a wider rule; `config-regression/k8s-manifests.test.ts`
 pins the egress of every workload to DNS, the database and public HTTPS.
 `<POD_CIDR>` in `AUTH_TRUSTED_PROXIES` is safe only together with `web-ingress`:
 no pod other than the ingress controller can reach the app, so no other pod can
-forge a forwarded address (the server does not read the key yet, §14).
+forge a forwarded address.
 
 ## 7. Backup, off-site copy and restore verification
 
@@ -403,8 +403,7 @@ convergent, sends the passwords to `psql` on stdin and prints none of them.
    a throwaway bucket are added by hand.
 2. Apply `overlays/test-1/stack` (database, migrate Job, app behind a path
    ingress without TLS) and `overlays/test-1/drill` with example parameters.
-   The mock issuer workload joins the overlay once the mock issuer script is on
-   `main`.
+   The mock issuer workload is not in the overlay yet (§14).
 3. Run the sign-in end to end through the path ingress, then the negative cases
    through the mock issuer's fault switches.
 4. Run a backup, the restore verification and the migrate Job twice in parallel
@@ -448,9 +447,9 @@ Three read-only commands frame the cutover; none of them changes the cluster:
 - `pnpm run k8s:verify-cutover -- --base-url https://<TASKOID_HOST> [--expect-sha <commit>]`
   checks health and the promoted SHA, `/api/config` reporting together-only,
   the authorization server and protected-resource metadata, a `401` with
-  `resource_metadata` from `/mcp`, a `401` from `/api/v1` (its challenge, when
-  present, must name the same metadata), a `401` for requests carrying spoofed
-  Tailscale and proxy headers, and a `404` from password sign-in.
+  `resource_metadata` from `/mcp`, a `401` from `GET /api/v1/me` (its challenge,
+  when present, must name the same metadata), a `401` for requests carrying
+  spoofed Tailscale and proxy headers, and a `404` from password sign-in.
 - `pnpm run k8s:rollback-drill -- [--probe https://<TASKOID_HOST>]` renders
   both stages, proves they differ only in the web replica count,
   `OAUTH_SERVER` and the stage annotation, prints the rollback commands and,
@@ -460,7 +459,19 @@ Three read-only commands frame the cutover; none of them changes the cluster:
   header and not JSON. A DNS, TLS, connection or timeout error, a redirect,
   `200`, `401`, `403`, `404` or an app error fails it.
 
-Preconditions: the prerequisites of §14 are on `main`, the `test-1` rehearsal is
+`SMOKE_MODE=attest BASE_URL=https://<TASKOID_HOST> pnpm run smoke:remote` is the
+routine check after any later promotion of the web app. The default mode of
+`smoke:remote` signs in with a password, which a together-only instance refuses.
+The attest mode reads no credentials and never calls a sign-in route: it checks
+health, `/api/config` reporting together-only, and a `401` from
+`GET /api/v1/me` and `POST /mcp`, with and without spoofed identity headers.
+Liveness and readiness must report the same commit and version, and both are
+compared with `EXPECTED_SHA` and `EXPECTED_VERSION` when set, so a rollout that
+still answers from an old pod fails when either probe reaches that pod. Unlike
+`k8s:verify-cutover` it also passes with `OAUTH_SERVER` off. Health does not
+report the image digest; the attestation (§9) ties the digest to the commit.
+
+Preconditions: nothing in §14 is missing any more, the `test-1` rehearsal is
 recorded, and the identity provider's issuer is live.
 
 | # | Who | Step |
@@ -527,29 +538,31 @@ Recommendation first; none of these is decided by merging this directory.
    is to delete it and its Role and apply the rendered drill directory by hand
    after each promotion.
 
-## 14. Prerequisites not yet on `main`
+## 14. Prerequisites: what is on `main` and what remains
 
-The manifests describe the target state. Until these land, the rendered output
-must not be promoted:
+On `main`:
 
-- the owner link step `pnpm run db:link-owner`, built into the image as
-  `server/adapters/db/link-owner.js`, which the cutover migrate Job runs
-  after the migrations;
-- the together-only sign-in, the OAuth server and their settings
-  (`SIGN_IN_POLICY`, `SESSION_COOKIE_SCOPE`, `TOGETHER_OIDC_*`,
-  `TOKEN_PEPPERS`, `OAUTH_SERVER`) from ADR-0022; the key names in
-  `base/app/web-config.yaml`, `create-secrets.sh` and the cutover kit follow
-  that server's settings schema, and `config-regression` keeps them inside it;
-- `AUTH_TRUSTED_PROXIES`: the server does not read this key yet and trusts one
-  proxy address fixed in code, so the ConfigMap value is inert and the sign-in
-  rate limit counts every request as coming from Traefik until it does;
-- `TASKOID_TAILSCALE_ALLOW_KUBERNETES_LOOPBACK`;
-- the release-image workflow in `.github/workflows/`: it is staged as
-  `.github/workflows-staged/release-image.yml` and runs only after the owner
-  moves it into place;
-- an attest-only mode of `pnpm run smoke:remote` for an instance without
-  password login;
-- the mock issuer for the `test-1` overlay.
+- `pnpm run db:link-owner`, built into the image as
+  `server/adapters/db/link-owner.js`, which the cutover migrate Job runs after
+  the migrations;
+- the together-only sign-in and the OAuth 2.1 server (`OAUTH_SERVER`, `off` by
+  default, `on` only in `app-cutover`) with their settings from ADR-0022;
+  `config-regression` keeps the key names of `base/app/web-config.yaml`,
+  `create-secrets.sh` and the cutover kit inside the server's settings schema;
+- `AUTH_TRUSTED_PROXIES`: IP addresses and CIDR subnets, checked at boot. A
+  malformed or empty list, a `/0` prefix and an IPv6 subnet that covers
+  IPv4-mapped addresses stop the server; write an IPv4 pod subnet in IPv4 form;
+- `TASKOID_TAILSCALE_ALLOW_KUBERNETES_LOOPBACK`: lifts only the refusal to boot
+  `tailscale-single-owner` inside a pod. The loopback bind, the pinned host and
+  the Tailscale identity check of every request stay as they are;
+- the attest-only mode of `pnpm run smoke:remote` (§12).
+
+Still missing. The first item blocks a promotion, the second the rehearsal:
+
+- **Owner:** move `.github/workflows-staged/release-image.yml` to
+  `.github/workflows/`. Until then no release image is published;
+- the mock issuer workload in `overlays/test-1/stack`. The issuer itself is
+  `scripts/mock-oidc-issuer.ts`; it has no manifest yet.
 
 ## 15. Where this differs from the blueprint
 

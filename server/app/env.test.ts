@@ -171,6 +171,18 @@ describe('Tailscale configuration', () => {
     expect(parseEnv({ ...tailscaleEnv, KUBERNETES_SERVICE_HOST: '' }).success).toBe(true);
   });
 
+  it('changes nothing but the pod refusal on the opt-in', () => {
+    const settings = (vars: NodeJS.ProcessEnv) => {
+      const env = parseEnv(vars);
+      if (!env.success) throw env.error;
+      return readTailscaleSettings({ ...env.data, APP_BASE_URL: tailscaleEnv.APP_BASE_URL });
+    };
+    const optIn = { KUBERNETES_SERVICE_HOST: '10.96.0.1', TASKOID_TAILSCALE_ALLOW_KUBERNETES_LOOPBACK: 'true' };
+    expect(settings({ ...tailscaleEnv, ...optIn })).toEqual(settings(tailscaleEnv));
+    expect(settings({ ...localDev(), ...optIn })).toBeNull();
+    expect(parseEnv({ ...tailscaleEnv, ...optIn, TASKOID_TAILSCALE_OWNER_LOGIN: undefined }).success).toBe(false);
+  });
+
   it('leaves Better Auth mode unaffected inside Kubernetes', () => {
     expect(parseEnv({ ...localDev(), KUBERNETES_SERVICE_HOST: '10.96.0.1' }).success).toBe(true);
   });
@@ -317,6 +329,18 @@ describe('production env hardening (B2)', () => {
     expect(parseEnv({ ...localDev(), AUTH_TRUSTED_PROXIES: '10.0.0.0/24,proxy.example.test' }).success).toBe(false);
     const result = parseEnv({ ...localDev(), AUTH_TRUSTED_PROXIES: '10.0.0.0/24' });
     expect(result.success && result.data.AUTH_TRUSTED_PROXIES).toEqual(['10.0.0.0/24']);
+  });
+
+  it.each(['0.0.0.0/0', '::/0', '::/8', '::ffff:10.0.0.0/8', '::ffff:10.0.0.0/104', '::ffff:a00:0/104', '10.0.0.0/24,::/0'])(
+    'refuses the AUTH_TRUSTED_PROXIES subnet %s, which trusts more than it reads', (value) => {
+      const result = parseEnv({ ...localDev(), AUTH_TRUSTED_PROXIES: value });
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error.flatten().fieldErrors.AUTH_TRUSTED_PROXIES).toHaveLength(1);
+    },
+  );
+
+  it.each(['10.0.0.0/8', 'fd00::/8', '::1/128', '::ffff:10.0.0.7', '10.42.0.0/16,fd00:42::/56'])('accepts the AUTH_TRUSTED_PROXIES value %s', (value) => {
+    expect(parseEnv({ ...localDev(), AUTH_TRUSTED_PROXIES: value }).success).toBe(true);
   });
 
   describe('DB_DRIVER on Vercel', () => {

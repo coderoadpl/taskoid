@@ -1,11 +1,23 @@
 import { rmSync } from 'node:fs';
 
+import { failed, formatChecks } from './prod1-checks.js';
+import { runAttest, smokeMode } from './smoke-attest.js';
 import { driveCli, SmokeFailure } from './smoke-cli.js';
 
 const baseUrl = process.env['BASE_URL'];
 if (!baseUrl) {
   console.error('smoke:remote: FAIL\nBASE_URL is required (the deployment URL, e.g. https://app.vercel.app)');
   process.exit(2);
+}
+const mode = smokeMode(process.env);
+if (mode.kind === 'error') {
+  console.error(`smoke:remote: FAIL\n${mode.message}`);
+  process.exit(2);
+}
+if (mode.kind === 'attest') {
+  const checks = await runAttest(baseUrl, mode.expected, (input, init) => fetch(input, init));
+  console.log(formatChecks('smoke:remote attest', checks));
+  process.exit(failed(checks) ? 1 : 0);
 }
 // `||`, not `??`: CI passes these through from repository secrets, and an unset
 // secret arrives as an empty string rather than an absent variable.

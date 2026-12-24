@@ -152,6 +152,7 @@ describe('verify-cutover', () => {
       ['target', 'ok'],
       ['health.live', 'ok'],
       ['health.ready', 'ok'],
+      ['health.release', 'ok'],
       ['config.sign-in', 'ok'],
       ['oauth.authorization-server', 'ok'],
       ['oauth.protected-resource', 'ok'],
@@ -215,8 +216,8 @@ describe('verify-cutover', () => {
 
   it('refuses PKCE plain and a release other than the expected one', async () => {
     const checks = await verifyAgainst(await startMock({ pkce: ['S256', 'plain'] }), 'f'.repeat(40));
-    expect(failing(checks)).toEqual(['health.ready', 'oauth.authorization-server']);
-    expect(find(checks, 'health.ready').detail).toBe(`the server runs ${SHA}, expected ${'f'.repeat(40)}`);
+    expect(failing(checks)).toEqual(['health.live', 'health.ready', 'oauth.authorization-server']);
+    for (const name of ['health.live', 'health.ready']) expect(find(checks, name).detail).toBe(`the server runs ${SHA}, expected ${'f'.repeat(40)}`);
     expect(find(checks, 'oauth.authorization-server').detail).toBe('PKCE plain is offered');
   });
 

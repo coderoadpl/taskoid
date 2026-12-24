@@ -236,7 +236,7 @@ describe('prod1 cutover CLI', () => {
       probePassword: async () => Promise.resolve({ kind: 'error', message: 'connect ECONNREFUSED' }),
     });
     expect(result.code).toBe(1);
-    expect(result.stdout).toContain('verify: FAIL (11 of 12 checks failed)');
+    expect(result.stdout).toContain('verify: FAIL (12 of 13 checks failed)');
   });
 
   it('hashes a backup artifact and reads its sidecar', async () => {
