@@ -113,6 +113,7 @@ package struct HTTPSyncTransport: SyncTransport {
     private let workspaceSlug: String
     private let client: TaskoidClient
     private let snapshotClient: TaskoidClient
+    private let snapshotTotal: TimeInterval
 
     package init(
         scope: StoreIdentity,
@@ -141,6 +142,7 @@ package struct HTTPSyncTransport: SyncTransport {
         }
         self.client = client(requestLimits)
         snapshotClient = client(snapshotLimits)
+        snapshotTotal = snapshotLimits.total
     }
 
     package static func origin(_ value: String) throws -> URL {
@@ -197,7 +199,9 @@ package struct HTTPSyncTransport: SyncTransport {
     }
 
     package func snapshot() async throws -> SyncSnapshot {
-        try await request { try await snapshotClient.syncSnapshot().data }
+        try await request {
+            try await Self.withDeadline(snapshotTotal) { [snapshotClient] in try await snapshotClient.syncSnapshot().data }
+        }
     }
 
     package func overview() async throws -> SyncOverview {
@@ -282,6 +286,30 @@ package struct HTTPSyncTransport: SyncTransport {
 
     private func request<Value>(_ operation: () async throws -> Value) async throws -> Value {
         try await Self.normalized(operation)
+    }
+
+    private static func withDeadline<Value: Sendable>(
+        _ total: TimeInterval, _ operation: @escaping @Sendable () async throws -> Value
+    ) async throws -> Value {
+        let (results, result) = AsyncThrowingStream.makeStream(of: Value.self)
+        let work = Task {
+            do {
+                result.yield(try await operation())
+                result.finish()
+            } catch {
+                result.finish(throwing: error)
+            }
+        }
+        let timer = Task {
+            try await Task.sleep(for: .seconds(total), clock: .continuous)
+            result.finish(throwing: URLError(.timedOut))
+        }
+        defer {
+            work.cancel()
+            timer.cancel()
+        }
+        for try await value in results { return value }
+        throw CancellationError()
     }
 
     static func normalized<Value>(_ operation: () async throws -> Value) async throws -> Value {
