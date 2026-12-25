@@ -370,8 +370,17 @@ public final class MacTasksModel {
             if !poll { needsSync = true }
             return syncTask
         }
+        var expired = false
+        let end = syncActivity.begin { [weak self] in
+            expired = true
+            self?.syncTask?.cancel()
+        }
+        guard !expired else {
+            if !poll { needsSync = true }
+            end()
+            return nil
+        }
         syncing = true
-        let end = syncActivity.begin { [weak self] in self?.syncTask?.cancel() }
         let task = Task {
             defer { end() }
             await runSync(poll: poll)

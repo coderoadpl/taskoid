@@ -1,6 +1,7 @@
 import Foundation
-import TaskoidFeatures
+@testable import TaskoidFeatures
 import Testing
+import UIKit
 @testable import Taskoid
 @testable import TaskoidSystem
 
@@ -84,6 +85,36 @@ struct IOSRootViewTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let workspace = MacWorkspaceModel(defaults: defaults)
         #expect(try await !workspace.refreshIfConnected())
+    }
+
+    @Test func refusedBackgroundTimeExpiresTheSyncAtOnceAndReleasesTheStore() {
+        var released: [UIBackgroundTaskIdentifier] = []
+        let activity = IOSStoreActivity(backgroundTime: .init(begin: { _ in .invalid }, end: { released.append($0) }))
+        var expirations = 0
+        let end = activity.syncActivity.begin { expirations += 1 }
+        #expect(expirations == 1)
+        #expect(activity.refreshCount == 0)
+        end()
+        #expect(activity.refreshCount == 0)
+        #expect(released.isEmpty)
+    }
+
+    @Test func grantedBackgroundTimeHoldsTheStoreUntilTheSyncEndsOrExpires() {
+        let granted = UIBackgroundTaskIdentifier(rawValue: 7)
+        var released: [UIBackgroundTaskIdentifier] = []
+        var expire: SyncActivity.End?
+        let activity = IOSStoreActivity(backgroundTime: .init(begin: { expire = $0; return granted }, end: { released.append($0) }))
+        var expirations = 0
+        let finish = activity.syncActivity.begin { expirations += 1 }
+        #expect(activity.refreshCount == 1 && expirations == 0)
+        finish()
+        #expect(activity.refreshCount == 0 && released == [granted])
+        let finishExpired = activity.syncActivity.begin { expirations += 1 }
+        expire?()
+        #expect(expirations == 1 && activity.refreshCount == 0)
+        finishExpired()
+        #expect(activity.refreshCount == 0)
+        #expect(released == [granted, granted])
     }
 
     @Test func quickCaptureIntentRoutesDirectlyToTheAppDraft() async throws {

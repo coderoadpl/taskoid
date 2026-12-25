@@ -59,6 +59,30 @@ struct SyncLifecycleTests {
         #expect(activity.begun == 2 && activity.ended == 2)
     }
 
+    @Test @MainActor func refusedBackgroundTimeStartsNoSyncAndKeepsNeedsSyncForTheNextRun() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        try await fixture.repository.synchronize(poll: false)
+        let activity = ActivityLog()
+        let model = MacTasksModel(repository: fixture.repository, timezone: "Europe/Warsaw", syncActivity: activity.syncActivity)
+        await model.reload()
+        let task = try #require(model.task("a"))
+        #expect(await model.mutate(sync: false) { try await fixture.repository.toggle(task) })
+        let verifications = await fixture.transport.verifications
+
+        activity.refusesNext = true
+        await model.synchronize()
+        #expect(await fixture.transport.verifications == verifications)
+        #expect(await fixture.transport.attempts.isEmpty)
+        #expect(model.needsSync && !model.syncing)
+        #expect(activity.begun == 1 && activity.ended == 1)
+
+        await model.synchronize(poll: true)
+        #expect(await fixture.transport.attempts.count == 1)
+        #expect(!model.needsSync)
+        #expect(activity.begun == 2 && activity.ended == 2)
+    }
+
     @Test @MainActor func cancellingTheCallerDoesNotCancelTheSync() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }
@@ -104,12 +128,17 @@ struct SyncLifecycleTests {
 private final class ActivityLog {
     private(set) var begun = 0
     private(set) var ended = 0
+    var refusesNext = false
     private var expiration: SyncActivity.End?
 
     var syncActivity: SyncActivity {
         SyncActivity { [self] expired in
             begun += 1
             expiration = expired
+            if refusesNext {
+                refusesNext = false
+                expired()
+            }
             var open = true
             return { [self] in
                 guard open else { return }
