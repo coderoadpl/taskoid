@@ -19,7 +19,10 @@ targets:
       properties:
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, pl]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         TaskoidAppGroup: $(TASKOID_WIDGET_APP_GROUP)
+        ITSAppUsesNonExemptEncryption: false
         CFBundleURLTypes:
           - CFBundleTypeRole: Editor
             CFBundleURLName: $(TASKOID_BUNDLE_ID)
@@ -62,6 +65,8 @@ targets:
       properties:
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, pl]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         TaskoidAppGroup: $(TASKOID_WIDGET_APP_GROUP)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
@@ -110,9 +115,12 @@ targets:
       properties:
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, pl]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         TaskoidAppGroup: $(TASKOID_SHARE_APP_GROUP)
         BGTaskSchedulerPermittedIdentifiers: [pl.coderoad.taskoid.refresh]
         UIBackgroundModes: [fetch]
+        ITSAppUsesNonExemptEncryption: false
         CFBundleURLTypes:
           - CFBundleTypeRole: Editor
             CFBundleURLName: $(TASKOID_BUNDLE_ID)
@@ -157,6 +165,8 @@ targets:
       properties:
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, pl]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         TaskoidAppGroup: $(TASKOID_SHARE_APP_GROUP)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
@@ -181,6 +191,8 @@ targets:
       properties:
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, pl]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         TaskoidAppGroup: $(TASKOID_SHARE_APP_GROUP)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services

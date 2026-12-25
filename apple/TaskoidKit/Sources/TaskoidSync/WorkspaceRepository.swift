@@ -337,8 +337,8 @@ package struct WorkspaceContents: Sendable {
         }
     }
 
-    private static func unsentTasks(in outbox: [OutboxRecord], projects: [ProjectRecord],
-                                    serverTaskIDs: Set<String>) -> [WorkspaceUnsentTask] {
+    static func unsentTasks(in outbox: [OutboxRecord], projects: [ProjectRecord],
+                            serverTaskIDs: Set<String>) -> [WorkspaceUnsentTask] {
         let open = projects.filter { $0.archivedAt == nil }
         let openIDs = Set(open.map(\.id))
         let inboxID = open.first(where: \.isInbox)?.id

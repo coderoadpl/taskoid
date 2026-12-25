@@ -34,26 +34,9 @@ extension MacTasksModel {
         (contents?.unsentTasks ?? []).filter { $0.parentID == id }
     }
 
-    func descendants(of id: String) -> [WorkspaceTask] {
-        let children = Dictionary(grouping: (contents?.tasks ?? []).filter { $0.parentID != nil }) { $0.parentID }
-        var visited: Set<String> = [id]
-        var found: [WorkspaceTask] = []
-        var queue = [id]
-        while let parent = queue.popLast() {
-            for child in children[parent] ?? [] where visited.insert(child.id).inserted {
-                found.append(child)
-                queue.append(child.id)
-            }
-        }
-        return found
-    }
+    func descendants(of id: String) -> [WorkspaceTask] { (contents?.tasks ?? []).descendants(of: id) }
 
-    func hasOpenSubtasks(_ id: String) -> Bool {
-        let descendants = descendants(of: id)
-        let branch = Set(descendants.map(\.id)).union([id])
-        return descendants.contains { !$0.isClosed } ||
-            contents?.unsentTasks.contains { $0.delivery == .pending && $0.parentID.map(branch.contains) == true } == true
-    }
+    func hasOpenSubtasks(_ id: String) -> Bool { contents?.hasOpenSubtasks(of: id) == true }
 
     func canAddSubtask(to id: String) -> Bool {
         guard contents?.accessRevoked == false, let task = task(id), task.projectID == serverTask(id)?.projectID,
