@@ -83,6 +83,43 @@ struct SyncLifecycleTests {
         #expect(activity.begun == 2 && activity.ended == 2)
     }
 
+    @Test @MainActor func connectionStatusShowsWaitingToSyncAfterARefusalUntilTheNextSync() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        try await fixture.repository.synchronize(poll: false)
+        let suite = "taskoid-sync-status-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let activity = ActivityLog()
+        let workspace = MacWorkspaceModel(defaults: defaults, syncActivity: activity.syncActivity)
+        let identity = fixture.store.identity
+        let connection = WorkspaceConnection(origin: try #require(URL(string: identity.origin)), principalID: identity.principalId,
+                                             workspaceID: identity.workspaceId, slug: "acme", name: "Fixture", timezone: "Europe/Warsaw",
+                                             weekStart: 1)
+        let portfolio = try PortfolioRepository(store: fixture.store, transport: fixture.transport)
+        workspace.install(connection, prepared: (portfolio, fixture.repository, nil), now: { WorkspaceFixture.now })
+        let navigation = IOSWorkspaceNavigation(workspace: workspace)
+        let model = try #require(workspace.tasks)
+        await model.synchronize(waitForCurrent: true)
+        #expect(navigation.connectionStatus == "Up to date")
+
+        activity.refusesNext = true
+        await navigation.syncNow()
+        #expect(model.pendings.isEmpty)
+        #expect(navigation.connectionStatus == "Waiting to sync.")
+        await navigation.syncNow()
+        #expect(navigation.connectionStatus == "Up to date")
+
+        let task = try #require(model.task("a"))
+        #expect(await model.mutate(sync: false) { try await fixture.repository.toggle(task) })
+        activity.refusesNext = true
+        await model.synchronize(poll: true)
+        #expect(!model.needsSync)
+        #expect(navigation.connectionStatus == "Waiting to sync.")
+        await navigation.syncNow()
+        #expect(navigation.connectionStatus == "Up to date")
+    }
+
     @Test @MainActor func cancellingTheCallerDoesNotCancelTheSync() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }

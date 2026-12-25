@@ -133,6 +133,7 @@ public final class IOSWorkspaceNavigation {
         if tasks.syncing { return String(localized: "Syncing…") }
         if tasks.contents?.accessRevoked == true { return String(localized: "Workspace access lost") }
         if let message = tasks.connectionMessage { return message }
+        if tasks.needsSync || tasks.pendings.contains(where: \.isRetryable) { return String(localized: "Waiting to sync.") }
         return tasks.contents == nil ? String(localized: "Workspace pinned") : String(localized: "Up to date")
     }
 
