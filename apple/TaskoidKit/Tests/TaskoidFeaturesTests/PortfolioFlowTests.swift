@@ -162,7 +162,7 @@ struct PortfolioFlowTests {
         let effects = scheduler.syncEffects(chaining: .init(widgetsChanged: { reloads.withLock { $0 += 1 } }))
         let transport = StubPortfolioTransport(scope: identity, projectName: "Confidential project")
         let portfolioRepository = try PortfolioRepository(store: store, transport: transport)
-        let workspace = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: false, assemble: { _ in
+        let workspace = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: false, assemble: { _, _ in
             try (portfolioRepository, WorkspaceRepository(store: store, transport: fixture.transport, timezone: "UTC",
                                                          clock: .init { WorkspaceFixture.now }, activeStore: activeStore, effects: effects), scheduler)
         })

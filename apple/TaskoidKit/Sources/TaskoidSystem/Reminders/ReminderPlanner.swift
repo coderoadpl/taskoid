@@ -20,6 +20,10 @@ package struct ReminderNamespace: Sendable {
     package let reminderPrefix: String
     package let snoozePrefix: String
 
+    package static let allPrefixes = ["taskoid.reminder.", "taskoid.snooze."]
+
+    package var prefixes: [String] { [reminderPrefix, snoozePrefix] }
+
     package init(storeKey: StoreKey) {
         self.storeKey = storeKey
         reminderPrefix = "taskoid.reminder.\(storeKey.rawValue)."

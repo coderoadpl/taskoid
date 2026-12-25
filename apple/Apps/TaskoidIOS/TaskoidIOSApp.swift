@@ -230,10 +230,10 @@ private struct IOSConnectionSettings: View {
                 LabeledContent("Workspace", value: workspace.workspaceName ?? String(localized: "Not selected"))
                 if let slug = workspace.workspaceSlug { LabeledContent("Workspace slug", value: slug) }
                 Button(workspace.portfolio == nil ? "Connect to workspace" : "Switch workspace", action: navigation.connect)
-                    .disabled(workspace.signOutInProgress || workspace.signOutError != nil)
+                    .disabled(workspace.signOutInProgress)
                 if workspace.portfolio != nil {
                     Button("Sync now") { Task { await navigation.syncNow() } }
-                        .disabled(navigation.syncInProgress || workspace.signOutInProgress || workspace.signOutError != nil)
+                        .disabled(navigation.syncInProgress || workspace.signOutInProgress)
                 }
             }
             SignOutSection(workspace: workspace, signOut: navigation.signOut)

@@ -91,7 +91,7 @@ struct WorkspaceStartupTests {
 
         let signOut = Task { await workspace.disconnect() }
         open.yield()
-        #expect(await signOut.value)
+        #expect(await signOut.value == .signedOut)
         #expect(workspace.startup == .idle && workspace.requiresOnboarding)
         #expect(workspace.tasks == nil && defaults.data(forKey: MacWorkspaceModel.key) == nil)
     }
@@ -107,7 +107,7 @@ struct WorkspaceStartupTests {
         let connection = WorkspaceConnection(origin: try #require(URL(string: identity.origin)), principalID: identity.principalId,
                                              workspaceID: identity.workspaceId, slug: "acme", name: "Fixture", timezone: "UTC", weekStart: 1)
         defaults.set(try JSONEncoder().encode(connection), forKey: MacWorkspaceModel.key)
-        return MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: false, assemble: { _ in
+        return MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: false, assemble: { _, _ in
             try await opening()
             return (try PortfolioRepository(store: fixture.store, transport: fixture.transport), fixture.repository, nil)
         })

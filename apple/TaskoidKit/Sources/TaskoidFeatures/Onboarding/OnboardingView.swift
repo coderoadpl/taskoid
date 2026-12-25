@@ -7,6 +7,8 @@ public struct OnboardingView: View {
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @Environment(\.openURL) private var openURL
     @State private var verifyID: UUID?
+    @State private var confirmingSwitch = false
+    @State private var switchWarning: String?
 
     public init(workspace: MacWorkspaceModel) {
         self.workspace = workspace
@@ -60,14 +62,14 @@ public struct OnboardingView: View {
                 if case .signInAvailable = model.phase {
                     Button("Sign in with Taskoid", action: signIn).keyboardShortcut(.defaultAction)
                 } else if case .verified = model.phase {
-                    Button("Use this workspace") {
-                        Task {
-                            await workspace.pinWorkspace()
-                            if case .verified = model.phase { dismiss() }
+                    Button("Use this workspace", action: confirmWorkspace)
+                        .disabled(!workspace.canLeaveWorkspace)
+                        .keyboardShortcut(.defaultAction)
+                        .confirmationDialog("Switch to another workspace?", isPresented: $confirmingSwitch, titleVisibility: .visible) {
+                            Button("Switch workspace", role: .destructive) { Task { await pin() } }
+                        } message: {
+                            if let switchWarning { Text(verbatim: switchWarning) }
                         }
-                    }
-                    .disabled(workspace.pinInProgress)
-                    .keyboardShortcut(.defaultAction)
                 } else {
                     Button("Check connection", action: check)
                         .disabled(model.phase == .checking || model.origin.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -85,6 +87,19 @@ public struct OnboardingView: View {
         .task(id: verifyID) {
             if verifyID != nil { await model.verify() }
         }
+    }
+
+    private func confirmWorkspace() {
+        Task {
+            guard let prompt = await workspace.switchPrompt() else { return }
+            switchWarning = prompt.warning
+            if prompt.warning == nil { await pin() } else { confirmingSwitch = true }
+        }
+    }
+
+    private func pin() async {
+        await workspace.pinWorkspace()
+        if case .verified = workspace.onboarding.phase { dismiss() }
     }
 
     private func signIn() {

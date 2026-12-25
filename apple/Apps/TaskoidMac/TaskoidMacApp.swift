@@ -74,6 +74,9 @@ struct MacRootView: View {
         .overlay(alignment: .topTrailing) {
             if !modalPresented { DeepLinkNoticeView(router: workspace.deepLinkRouter) }
         }
+        .onChange(of: onboardingPresented) { _, presented in
+            if !presented { workspace.endOnboarding() }
+        }
         .onOpenURL { url in _ = receiveURL(url) }
         .task(id: workspace.deepLinkRouter.notice?.id) {
             if let notice = workspace.deepLinkRouter.notice {
@@ -167,8 +170,8 @@ private struct MacConnectionSettings: View {
                     workspace.prepareOnboarding()
                     workspace.connectionSettingsPresented = true
                 }
-                .disabled(workspace.signOutInProgress || workspace.signOutError != nil)
-                if let message = workspace.signOutError ?? workspace.startupError {
+                .disabled(workspace.signOutInProgress)
+                if let message = workspace.startupError {
                     Label(message, systemImage: "exclamationmark.circle").foregroundStyle(.orange)
                 }
             }

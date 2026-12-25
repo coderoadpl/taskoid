@@ -475,6 +475,17 @@
         }
       }
     },
+    "Changes Taskoid cannot send on its own: %lld. They stay on this device. To review them, connect to this workspace again and open Unsynced." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zmiany, których Taskoid nie wyśle sam: %lld. Zostaną na tym urządzeniu. Aby je przejrzeć, połącz się ponownie z tą przestrzenią roboczą i otwórz widok „Niezsynchronizowane”."
+          }
+        }
+      }
+    },
     "Check connection" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2378,6 +2389,28 @@
         }
       }
     },
+    "Offline data from %@ is still on this device, because Taskoid could not open it. Until it is removed, it stays hidden and unsent changes are kept." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dane offline z przestrzeni „%@” są nadal na tym urządzeniu, bo Taskoid nie mógł ich otworzyć. Do czasu usunięcia pozostają ukryte, a niewysłane zmiany są zachowane."
+          }
+        }
+      }
+    },
+    "Offline data from %@ is still on this device, because a newer version of Taskoid saved it. Update Taskoid to remove it. Until then it stays hidden and unsent changes are kept." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dane offline z przestrzeni „%@” są nadal na tym urządzeniu, bo zapisała je nowsza wersja Taskoid. Aby je usunąć, zaktualizuj Taskoid. Do tego czasu pozostają ukryte, a niewysłane zmiany są zachowane."
+          }
+        }
+      }
+    },
     "Offline · Saved" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3774,6 +3807,17 @@
         }
       }
     },
+    "Switch to another workspace?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przejść do innej przestrzeni roboczej?"
+          }
+        }
+      }
+    },
     "Switch workspace" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3914,24 +3958,24 @@
         }
       }
     },
-    "Taskoid could not check for unsent changes. Any it finds later are sent only after you connect to this workspace again." : {
+    "Taskoid could not check for unsent changes. If there are any, they stay on this device. Connect to this workspace again to send or review them." : {
       "extractionState" : "manual",
       "localizations" : {
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Taskoid nie mógł sprawdzić, czy są niewysłane zmiany. Jeśli je później znajdzie, wyśle je dopiero po ponownym połączeniu z tą przestrzenią roboczą."
+            "value" : "Taskoid nie mógł sprawdzić, czy są niewysłane zmiany. Jeśli są, zostaną na tym urządzeniu. Aby je wysłać lub przejrzeć, połącz się ponownie z tą przestrzenią roboczą."
           }
         }
       }
     },
-    "Taskoid could not clear its offline data. Try signing out again." : {
+    "Taskoid could not clear the offline data of the connected workspace, so it did not switch. Try again, or sign out first." : {
       "extractionState" : "manual",
       "localizations" : {
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nie udało się usunąć danych offline. Spróbuj wylogować się ponownie."
+            "value" : "Taskoid nie mógł usunąć danych offline połączonej przestrzeni roboczej, więc jej nie zmienił. Spróbuj ponownie albo najpierw się wyloguj."
           }
         }
       }
@@ -3987,6 +4031,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nie udało się odczytać tych danych z serwera. Spróbuj ponownie."
+          }
+        }
+      }
+    },
+    "Taskoid could not read which workspace was connected, so its offline data may still be on this device. Reminders and widgets are cleared. To remove the data, connect to that workspace again and sign out." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Taskoid nie mógł odczytać, która przestrzeń robocza była połączona, więc jej dane offline mogą być nadal na tym urządzeniu. Przypomnienia i widżety są wyczyszczone. Aby usunąć dane, połącz się ponownie z tą przestrzenią i wyloguj się."
           }
         }
       }

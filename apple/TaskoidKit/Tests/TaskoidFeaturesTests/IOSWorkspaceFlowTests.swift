@@ -342,7 +342,7 @@ struct IOSWorkspaceFlowTests {
                                              slug: "acme", name: "Fixture", timezone: "Europe/Warsaw", weekStart: 1)
         let name = "taskoid-ios-flow-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: name))
-        let workspace = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: monitorQuickAdd, assemble: { _ in
+        let workspace = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: monitorQuickAdd, assemble: { _, _ in
             try (PortfolioRepository(store: fixture.store, transport: fixture.transport), repository ?? fixture.repository, scheduler)
         })
         try await workspace.install(connection, persist: false, now: { WorkspaceFixture.now })
