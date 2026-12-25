@@ -2,6 +2,14 @@
 
 Repo bootstrapped 2026-11-10 from the PRD topic (claude-tmp/taskoid-prd). Service integrity class: SIL-0 while there is no hosted production (private repo coderoadpl/taskoid until the owner opens it); the hosted plan becomes a separate SIL-3 system per PRD §13.6.
 
+## Apple — chwilowe błędy Pęku kluczy (2026-12-25)
+
+- `fix/apple-keychain-transient-errors` z `05355fe`: nieutrwalony grant po rotacji jest ponawiany przy użyciu tokenu i przed następną rotacją, bez timera i bez odrzucania żądania z powodu zapisu. Odczyt po chwilowej awarii wraca przez ten sam authorizer; `credentialsUnavailable` nie oznacza zakończenia logowania, nie czyści cache i nie blokuje kolejki. Komunikat ma tłumaczenie PL.
+- Zapis żywych poświadczeń sprawdza istniejący grant pod blokadą wymiany; obce ID i brak wpisu nie pozwalają odtworzyć starego grantu. `discard()` kończy także żywe poświadczenia, bez usuwania ani odwoływania ich wpisu. Wylogowanie przy nieczytelnym Pęku kluczy nadal próbuje usunąć wpis.
+- Testy najpierw na niezmienionym rodzicu: 15 testów, 9 czerwonych, 26 zgłoszonych problemów. Po zmianie `apple/scripts/gate.sh spm` zielone (545 testów, 2 testy live pominięte), 20 nowych testów w 20 kolejnych zielonych przebiegach. TaskoidMac unsigned: 558 zaliczonych, 2 pominięte; TaskoidIOS unsigned na izolowanym symulatorze: 563 zaliczone, 2 pominięte. Wszystkie 486 kluczy kompilatora macOS i 456 iOS ma tłumaczenia PL. Wyniki odczytano z obu plików xcresult; nie uruchamiano ponownie czerwonego gate'u bez zmiany kodu. [PR #174](https://github.com/coderoadpl/taskoid/pull/174) pozostaje otwarty; `check`/`smoke`/`e2e`/`docker-smoke` uruchamia CI.
+- Ograniczenia: zakończenie procesu przed odzyskaniem możliwości zapisu nadal może pozostawić zużyty refresh token na dysku. Bez weryfikacji podpisanego Pęku kluczy, fizycznego urządzenia i serwera live; bez migracji macOS do Data Protection Keychain. Niezależny przegląd innej rodziny modeli prowadzi wątek nadrzędny; PR pozostaje otwarty do przekazania.
+- Decyzje podjęte za Ciebie: osobny lokalny stan ponawialny zamiast błędu serwera lub zakończonego logowania (`cofnij credentialsUnavailable`); sprawdzenie ID i obecności grantu przy zapisie pod istniejącą blokadą (`cofnij strażnika ID zapisu`); zakończenie żywych poświadczeń przez `discard()` bez zmiany wpisu w Pęku kluczy (`cofnij zakończenie live przez discard`).
+
 ## M2.5 — backend pod aplikację natywną
 
 - 2026-12-03, US-094, [`feat/m25-portfolio-api` / PR #41](https://github.com/coderoadpl/taskoid/pull/41): odczyt portfela, kontrakt i OpenAPI. Po optymalizacji odczytu zielone lokalnie: `check` (3 156 testów), integracja PostgreSQL (295) i `smoke`; fixture 30 projektów po 20 epik i 2 000 znaczników mieści się w 1 s. Na Macu do próby odtworzenia potrzebny jest klient PostgreSQL 16. US-029 i US-083 nie są częścią tego PR-a.

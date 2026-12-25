@@ -46,13 +46,22 @@ package final class ConnectionCredentials: OAuthTokenStore {
     }
 
     package func save(_ grant: OAuthGrant) throws {
+        try save(grant, requiringExisting: false)
+    }
+
+    package func updateExisting(_ grant: OAuthGrant) throws {
+        try save(grant, requiringExisting: true)
+    }
+
+    private func save(_ grant: OAuthGrant, requiringExisting: Bool) throws {
         try state.withLock { state in
             switch state {
-            case .staged:
+            case .staged(let saved):
+                if requiringExisting, saved == nil { throw OAuthFailure.signInRequired }
                 var stamped = grant
                 stamped.id = grantID
                 state = .staged(stamped)
-            case .live: try keychain.save(grant)
+            case .live: try keychain.updateExisting(grant)
             case .ended: throw OAuthFailure.signInRequired
             }
         }
@@ -70,14 +79,27 @@ package final class ConnectionCredentials: OAuthTokenStore {
 
     package func authorizer(for connection: WorkspaceConnection) -> (any TaskoidBearerAuthorizer)? {
         guard connection.authorization == .oauth else { return nil }
-        return session.withLock { session in
-            if let session { return session }
+        return ConnectionAuthorizer(credentials: self, connection: connection)
+    }
+
+    fileprivate func restoredSession(for connection: WorkspaceConnection) throws -> OAuthSession {
+        let issuer = try HTTPSyncTransport.origin(connection.origin.absoluteString)
+        return try session.withLock { session in
+            guard state.withLock({ if case .ended = $0 { false } else { true } }) else { throw OAuthFailure.signInRequired }
+            if let session {
+                guard session.issuer == issuer, session.grantID == connection.grantID else { throw OAuthFailure.signInRequired }
+                return session
+            }
+            let restored: OAuthSession?
             do {
-                session = try OAuthSession.restore(origin: connection.origin, grantID: connection.grantID, store: self, http: http)
+                restored = try OAuthSession.restore(origin: issuer, grantID: connection.grantID, store: self, http: http)
             } catch {
                 Self.logger.error("OAuth grant could not be read from the Keychain")
+                throw SyncError.credentialsUnavailable
             }
-            return session ?? MissingOAuthGrant()
+            guard let restored else { throw OAuthFailure.signInRequired }
+            session = restored
+            return restored
         }
     }
 
@@ -110,8 +132,8 @@ package final class ConnectionCredentials: OAuthTokenStore {
 
     package func discard() async {
         let staged = state.withLock { state -> OAuthGrant? in
+            defer { state = .ended }
             guard case .staged(let staged) = state else { return nil }
-            state = .ended
             return staged
         }
         session.withLock { $0 = nil }
@@ -124,5 +146,18 @@ package final class ConnectionCredentials: OAuthTokenStore {
         } catch {
             Self.logger.notice("OAuth revocation did not reach the server")
         }
+    }
+}
+
+private struct ConnectionAuthorizer: TaskoidBearerAuthorizer {
+    let credentials: ConnectionCredentials
+    let connection: WorkspaceConnection
+
+    func accessToken() async throws -> String {
+        try await credentials.restoredSession(for: connection).accessToken()
+    }
+
+    func refreshAccessToken(rejected: String) async throws -> String {
+        try await credentials.restoredSession(for: connection).refreshAccessToken(rejected: rejected)
     }
 }
