@@ -1033,6 +1033,6 @@ describe('ops/k8s manifests', () => {
     }
     const readback = readFileSync(join(k8sRoot, 'scripts/readback.sh'), 'utf8');
     expect(readback).not.toMatch(/\b(apply|create|delete|patch|replace|scale|edit|annotate|label|rollout|cordon|drain)\b/);
-    for (const script of ['create-secrets.sh', 'promote.sh', 'readback.sh', 'restore.sh', 'bootstrap-roles.sh']) expect(existsSync(join(k8sRoot, 'scripts', script)), script).toBe(true);
+    for (const script of ['create-secrets.sh', 'promote.sh', 'readback.sh', 'restore.sh', 'bootstrap-roles.sh', 'first-account.sh']) expect(existsSync(join(k8sRoot, 'scripts', script)), script).toBe(true);
   });
 });

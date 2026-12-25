@@ -407,6 +407,73 @@ describe('bootstrap-roles.sh', () => {
   });
 });
 
+describe('first-account.sh', () => {
+  const script = k8sScript('first-account.sh');
+  const IMAGE = `ghcr.io/coderoadpl/taskoid@${DIGEST}`;
+  const ARGS = ['--context', 'example', '--email', 'owner@taskoid.example', '--name', 'Owner Example'];
+
+  beforeEach(() => {
+    stub('kubectl', [
+      'case " $* " in',
+      '  *".status.succeeded"*) printf \'%s\' "${STUB_MIGRATED-1}" ;;',
+      `  *"containers[0].image"*) printf '%s' "\${STUB_IMAGE-${IMAGE}}" ;;`,
+      '  *".status.conditions"*) printf \'%s\' "${STUB_OUTCOME-Complete}" ;;',
+      '  *" create "*) cat >>"$STUB_STDIN"; exit "${STUB_CREATE_STATUS:-0}" ;;',
+      '  *" logs "*) printf \'First account output\\n\' ;;',
+      'esac',
+    ].join('\n'));
+  });
+
+  it('runs the script on the migrated image, prints its output and removes the Job', () => {
+    const result = run(script, ARGS);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe('First account output\n');
+    const manifest = readFileSync(box.stdin, 'utf8');
+    expect(manifest).toContain(`image: "${IMAGE}"`);
+    expect(manifest).toContain('server/adapters/db/first-account.js');
+    expect(manifest).toContain('value: "owner@taskoid.example"');
+    expect(manifest).toContain('value: "Owner Example"');
+    expect(calls().at(-1)).toBe('kubectl --context example --namespace taskoid delete job taskoid-first-account');
+    expect(calls().some((line) => line.includes('get secret'))).toBe(false);
+  });
+
+  it('fails with the reason and removes the Job when the account is refused', () => {
+    const result = run(script, ARGS, { STUB_OUTCOME: 'FailureTarget Failed' });
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('First account output');
+    expect(result.stderr).toContain('no account was created');
+    expect(calls().at(-1)).toContain('delete job taskoid-first-account');
+  });
+
+  it.each([
+    ['the migrations have not run', { STUB_MIGRATED: '' }, ARGS, 'has not succeeded'],
+    ['the image is not pinned', { STUB_IMAGE: 'ghcr.io/coderoadpl/taskoid:latest' }, ARGS, 'pinned by digest'],
+    ['the name would break the manifest', {}, [...ARGS, '--name', 'Owner "Example'], 'not accepted'],
+    ['Kubernetes would expand the name', {}, [...ARGS, '--name', '$(id)'], 'not accepted'],
+  ])('creates nothing when %s', (_name, extra, args, message) => {
+    const result = run(script, args, extra);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(message);
+    expect(calls().some((line) => line.includes(' create '))).toBe(false);
+  });
+
+  it('stops when an earlier Job is still there', () => {
+    const result = run(script, ARGS, { STUB_CREATE_STATUS: '1' });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('if an earlier run left it behind');
+    expect(calls().some((line) => line.includes(' delete '))).toBe(false);
+  });
+
+  it('requires a context, an email and a name', () => {
+    expect(run(script, ['--context', 'example', '--name', 'Owner']).status).toBe(2);
+    expect(calls()).toEqual([]);
+  });
+});
+
 describe('restore.sh', () => {
   const dump = `/dumps/${ARTIFACT}`;
   let script: string;

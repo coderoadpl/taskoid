@@ -1,0 +1,128 @@
+#!/bin/sh
+set -eu
+umask 077
+
+usage() {
+  cat >&2 <<'USAGE'
+Usage: first-account.sh --context <kube context> --email <email> --name <display name> [--namespace <namespace>]
+
+Creates the owner account and its workspace in an empty database, with the
+image of the taskoid-migrate Job. Prints the identifiers the tailnet listener
+needs and no secret. A second run with the same email changes nothing; a
+database that already holds another account or workspace is refused.
+USAGE
+  exit 2
+}
+
+die() {
+  printf 'first-account: %s\n' "$*" >&2
+  exit 1
+}
+
+in_namespace() {
+  kubectl --context "$context" --namespace "$namespace" "$@"
+}
+
+context=''
+namespace='taskoid'
+email=''
+name=''
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --context) [ $# -ge 2 ] || usage; context="$2"; shift 2 ;;
+    --namespace) [ $# -ge 2 ] || usage; namespace="$2"; shift 2 ;;
+    --email) [ $# -ge 2 ] || usage; email="$2"; shift 2 ;;
+    --name) [ $# -ge 2 ] || usage; name="$2"; shift 2 ;;
+    *) usage ;;
+  esac
+done
+[ -n "$context" ] && [ -n "$email" ] && [ -n "$name" ] || usage
+case "$email$name" in
+  *[\"\\$]* | *[[:cntrl:]]*) die 'quotes, backslashes, dollar signs and control characters are not accepted in --email or --name' ;;
+esac
+command -v kubectl >/dev/null 2>&1 || die 'kubectl is missing'
+
+job='taskoid-first-account'
+migrated="$(in_namespace get job taskoid-migrate --output 'jsonpath={.status.succeeded}')"
+[ "$migrated" = 1 ] || die "the Job ${namespace}/taskoid-migrate has not succeeded; reconcile it first"
+image="$(in_namespace get job taskoid-migrate --output 'jsonpath={.spec.template.spec.containers[0].image}')"
+case "$image" in
+  *@sha256:*) ;;
+  *) die "the Job ${namespace}/taskoid-migrate does not run an image pinned by digest" ;;
+esac
+
+in_namespace create --filename - >/dev/null <<EOF_JOB || die "cannot create the Job ${namespace}/${job}; if an earlier run left it behind, read its logs and delete it"
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${job}
+  labels:
+    app.kubernetes.io/name: taskoid
+    app.kubernetes.io/component: first-account
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: taskoid
+        app.kubernetes.io/component: first-account
+        taskoid/db-client: "true"
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      imagePullSecrets:
+        - name: taskoid-registry
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: first-account
+          image: "${image}"
+          command:
+            - node
+            - server/adapters/db/first-account.js
+          env:
+            - name: FIRST_ACCOUNT_EMAIL
+              value: "${email}"
+            - name: FIRST_ACCOUNT_NAME
+              value: "${name}"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: taskoid-migrate-env
+                  key: DATABASE_URL
+          resources:
+            requests: { cpu: 50m, memory: 128Mi, ephemeral-storage: 64Mi }
+            limits: { cpu: 500m, memory: 384Mi, ephemeral-storage: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+EOF_JOB
+
+outcome=''
+attempt=0
+while [ "$attempt" -lt 160 ]; do
+  outcome="$(in_namespace get job "$job" --output 'jsonpath={.status.conditions[?(@.status=="True")].type}')"
+  case " $outcome " in
+    *' Complete '* | *' Failed '*) break ;;
+  esac
+  attempt=$((attempt + 1))
+  sleep 2
+done
+in_namespace logs "job/${job}" || true
+case " $outcome " in
+  *' Complete '*) in_namespace delete job "$job" >/dev/null ;;
+  *' Failed '*)
+    in_namespace delete job "$job" >/dev/null
+    die 'no account was created; the reason is above'
+    ;;
+  *) die "the Job ${namespace}/${job} did not finish in time; it is left in place" ;;
+esac
