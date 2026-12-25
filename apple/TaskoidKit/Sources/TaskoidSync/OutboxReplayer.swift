@@ -47,9 +47,9 @@ struct OutboxReplayer: Sendable {
         for candidate in Self.due(candidates, now: try clock.now()) {
             try Task.checkCancellation()
             guard let id = candidate.id else { throw SyncError.superseded }
-            guard let leaseClaim = try await outbox.claim(id: id, lease: lease, now: clock.now(), accessEpoch: accessEpoch,
+            guard let leaseClaim = try await outbox.claim(id: id, lease: lease, now: clock.now(), receiptBinding: binding,
                                                          checkOpen: access.checkOpen) else {
-                guard try await access.store.meta()[.accessEpoch] == accessEpoch else { throw SyncError.superseded }
+                guard try await access.store.meta()[.receiptBinding] == binding else { throw SyncError.superseded }
                 return receipts
             }
             let claim = ClaimedEntry(id: id, token: leaseClaim, outbox: outbox)

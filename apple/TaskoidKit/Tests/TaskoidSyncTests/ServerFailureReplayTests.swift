@@ -209,6 +209,35 @@ import Testing
         #expect(try await outbox.replayCandidates().map(\.clientMutationId) == rows.dropFirst().map(\.clientMutationId))
     }
 
+    @Test(arguments: [nil, SyncError.problem(.internalError)])
+    func aPullByAnotherEngineDuringASendKeepsTheOutcomeOfThatSend(failure: SyncError?) async throws {
+        let fixture = try SyncFixture()
+        defer { fixture.clean() }
+        try await fixture.engine.sync()
+        let first = try await fixture.engine.enqueue(SyncFixture.create(title: "First"))
+        let second = try await fixture.engine.enqueue(SyncFixture.create(title: "Second"))
+        let other = FakeSyncTransport(scope: fixture.store.identity, snapshot: try SyncFixture.snapshot(seq: "9"),
+                                      receiptBinding: fixture.transport.receiptBinding)
+        let otherEngine = try SyncEngine(store: fixture.store, transport: other, clock: fixture.clock.clock)
+        await fixture.transport.setWriteError(failure)
+        await fixture.transport.onSend { try await otherEngine.sync() }
+
+        await #expect(throws: SyncError.superseded) { try await fixture.engine.sync() }
+
+        #expect(await other.sent.isEmpty)
+        #expect(try await fixture.store.meta()[.cursorSeq] == "9")
+        let sent = await fixture.transport.sent.map(\.key)
+        let rows = try await fixture.store.outbox.entries()
+        if failure == nil {
+            #expect(sent == [first.clientMutationId, second.clientMutationId])
+            #expect(rows.allSatisfy { $0.state == .acknowledged })
+        } else {
+            #expect(sent == [first.clientMutationId])
+            #expect(rows.map(\.state) == [.queued, .queued])
+            #expect(rows.map(\.serverFailures) == [1, 0])
+        }
+    }
+
     @Test func aNewSessionDuringTheReplayStillStopsTheOldOne() async throws {
         let fixture = try SyncFixture()
         defer { fixture.clean() }
@@ -216,7 +245,12 @@ import Testing
         try await fixture.engine.enqueue(SyncFixture.create(title: "First"))
         try await fixture.engine.enqueue(SyncFixture.create(title: "Second"))
         let store = fixture.store
-        await fixture.transport.onSend { try await store.write { try $0.setMeta(.accessEpoch, "another-session") } }
+        await fixture.transport.onSend {
+            try await store.write {
+                try $0.setMeta(.accessEpoch, "another-session")
+                try $0.setMeta(.receiptBinding, "another-binding")
+            }
+        }
 
         await #expect(throws: SyncError.superseded) { try await fixture.engine.sync() }
 

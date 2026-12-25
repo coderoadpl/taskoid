@@ -59,18 +59,32 @@ import Testing
     }
 
     @Test(arguments: ["recent_auth_required", "proposal_required"])
-    func aTaskoidPolicyRefusalOfAWriteIsNotRetried(code: String) async throws {
-        DenyingProtocol.answer(403, Self.problem(status: 403, code: code))
+    func aTaskoidPolicyRefusalBlocksTheEditInsteadOfRetryingIt(code: String) async throws {
+        let refusal = try await Self.refusal(code: code)
+        let fixture = try SyncFixture()
+        defer { fixture.clean() }
+        try await fixture.engine.sync()
+        try await fixture.engine.enqueue(SyncFixture.create())
+        await fixture.transport.setWriteError(refusal)
+
+        try await fixture.engine.sync()
+        fixture.clock.advance(1_800)
+        try await fixture.engine.sync()
+
+        #expect(await fixture.transport.sent.count == 1)
+        #expect(try await fixture.store.outbox.entries().map(\.blockReason) == ["rejected:\(code)"])
+        #expect(try await fixture.store.meta()[.accessRevoked] == nil)
+    }
+
+    private static func refusal(code: String) async throws -> SyncError {
+        DenyingProtocol.answer(403, problem(status: 403, code: code))
         let session = DenyingProtocol.session()
         defer { session.invalidateAndCancel() }
         let transport = try HTTPSyncTransport(scope: SyncFixture.identity, workspaceSlug: "acme", sessionID: UUID(), host: "test",
                                               session: session)
-        await #expect {
+        return try #require(await #expect(throws: SyncError.self) {
             try await transport.send(SyncFixture.create(), idempotencyKey: UUID().uuidString)
-        } throws: { error in
-            guard case .problem(let problem) = error as? SyncError else { return false }
-            return problem.code == code
-        }
+        })
     }
 
     private static func sync(_ store: GRDBTaskoidStore, answering status: Int, body: String) async throws {
