@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Synchronization
 import TaskoidAPI
 import Testing
 @testable import TaskoidSync
@@ -53,33 +54,95 @@ import Testing
         #expect(await authorizer.refreshes == 1)
     }
 
-    @Test func snapshotStopsAtItsTotalLimitWhileATokenRefreshHangs() async throws {
-        let server = try await SlowServer.start(body: Self.snapshotBody(), chunks: 1, pause: .zero, rejection: .init(token: "stale", delay: .zero))
-        defer { server.stop() }
-        let refresh = Task<Void, Never> { try? await Task.sleep(for: .seconds(60)) }
-        defer { refresh.cancel() }
-        let authorizer = RefreshingAuthorizer(waitingFor: refresh)
-        let transport = try Self.transport(server, request: .request, snapshot: .init(idle: 10, total: 2), authorizer: authorizer)
-        let clock = ContinuousClock()
-        let started = clock.now
-        await #expect(throws: SyncError.network) { try await transport.snapshot() }
-        #expect(clock.now - started < .seconds(30))
-        #expect(await authorizer.refreshes == 1)
-        #expect(!refresh.isCancelled)
+    @Test func aResultThatArrivesAfterTheLimitIsDiscarded() async throws {
+        let error = await #expect(throws: URLError.self) {
+            try await HTTPSyncTransport.withDeadline(0.05) {
+                try? await Task.sleep(for: .seconds(20))
+                return "late"
+            }
+        }
+        #expect(error?.code == .timedOut)
     }
 
-    @Test func cancelledSnapshotStaysACancellation() async throws {
-        let server = try await SlowServer.start(body: Self.snapshotBody(), chunks: 1, pause: .zero, rejection: .init(token: "stale", delay: .zero))
-        defer { server.stop() }
-        let refresh = Task<Void, Never> { try? await Task.sleep(for: .seconds(60)) }
-        defer { refresh.cancel() }
-        let authorizer = RefreshingAuthorizer(waitingFor: refresh)
-        let transport = try Self.transport(server, request: .request, snapshot: .init(idle: 10, total: 60), authorizer: authorizer)
-        let caller = Task { try await transport.snapshot() }
-        while await authorizer.refreshes == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    @Test func limitDuringATokenRotationReturnsOnlyAfterTheRotatedGrantIsSaved() async throws {
+        let rotation = try await HeldRotation.start(body: Self.snapshotBody())
+        defer { rotation.stop() }
+        let transport = try Self.transport(rotation.api, request: .request, snapshot: .init(idle: 10, total: 2), authorizer: rotation)
+        let returned = Signal()
+        let caller = Task {
+            defer { returned.fire() }
+            await #expect(throws: SyncError.network) { try await transport.snapshot() }
+            return rotation.store.stored
+        }
+        try await rotation.cancelled.wait()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!returned.isFired)
+        rotation.release.fire()
+        #expect(await caller.value == OAuthFixture.grant(100))
+        #expect(rotation.sentRefreshTokens == [OAuthFixture.token("tkrt", 1)])
+    }
+
+    @Test func cancellationDuringATokenRotationReturnsOnlyAfterTheRotatedGrantIsSaved() async throws {
+        let rotation = try await HeldRotation.start(body: Self.snapshotBody())
+        defer { rotation.stop() }
+        let transport = try Self.transport(rotation.api, request: .request, snapshot: .init(idle: 10, total: 60), authorizer: rotation)
+        let returned = Signal()
+        let caller = Task {
+            defer { returned.fire() }
+            await #expect(throws: CancellationError.self) { try await transport.snapshot() }
+            return rotation.store.stored
+        }
+        try await rotation.started.wait()
         caller.cancel()
-        await #expect(throws: CancellationError.self) { try await caller.value }
-        #expect(!refresh.isCancelled)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!returned.isFired)
+        rotation.release.fire()
+        #expect(await caller.value == OAuthFixture.grant(100))
+        #expect(rotation.sentRefreshTokens == [OAuthFixture.token("tkrt", 1)])
+    }
+
+    @Test func signingInAsAnotherAccountAfterACancelledSnapshotKeepsTheNewGrant() async throws {
+        let rotation = try await HeldRotation.start(body: Self.snapshotBody())
+        defer { rotation.stop() }
+        let transport = try Self.transport(rotation.api, request: .request, snapshot: .init(idle: 10, total: 60), authorizer: rotation)
+        let sync = Task { try await transport.snapshot() }
+        try await rotation.started.wait()
+        let accountSwitch = Task {
+            sync.cancel()
+            _ = await sync.result
+            await OAuthSession.signOut(origin: OAuthFixture.issuer, store: rotation.store, http: rotation.http)
+            try rotation.store.save(OAuthFixture.grant(2))
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        rotation.release.fire()
+        try await accountSwitch.value
+        try await rotation.settle()
+
+        #expect(rotation.store.stored == OAuthFixture.grant(2))
+        #expect(rotation.revokedTokens == [OAuthFixture.token("tkrt", 100)])
+        #expect(rotation.sentRefreshTokens == [OAuthFixture.token("tkrt", 1)])
+    }
+
+    @Test func reopeningTheIssuerAfterACancelledSnapshotNeverRepeatsARefreshToken() async throws {
+        let rotation = try await HeldRotation.start(body: Self.snapshotBody())
+        defer { rotation.stop() }
+        let transport = try Self.transport(rotation.api, request: .request, snapshot: .init(idle: 10, total: 60), authorizer: rotation)
+        let sync = Task { try await transport.snapshot() }
+        try await rotation.started.wait()
+        let reopening = Task {
+            sync.cancel()
+            _ = await sync.result
+            let session = try #require(try OAuthSession.restore(origin: OAuthFixture.issuer, store: rotation.store, http: rotation.http,
+                                                                now: { OAuthFixture.now }))
+            _ = try await session.refreshAccessToken(rejected: session.accessToken())
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        rotation.release.fire()
+        try await reopening.value
+        try await rotation.settle()
+
+        #expect(rotation.sentRefreshTokens == [OAuthFixture.token("tkrt", 1), OAuthFixture.token("tkrt", 100)])
+        #expect(rotation.store.stored == OAuthFixture.grant(101))
     }
 
     private static func snapshotBody() throws -> Data {
@@ -87,7 +150,7 @@ import Testing
     }
 
     private static func transport(_ server: SlowServer, request: TransferLimits, snapshot: TransferLimits,
-                                  authorizer: RefreshingAuthorizer? = nil) throws -> HTTPSyncTransport {
+                                  authorizer: (any TaskoidBearerAuthorizer)? = nil) throws -> HTTPSyncTransport {
         let identity = SyncFixture.identity
         return try HTTPSyncTransport(
             scope: .init(origin: server.origin, principalId: identity.principalId, workspaceId: identity.workspaceId),
@@ -99,17 +162,79 @@ import Testing
 
 private actor RefreshingAuthorizer: TaskoidBearerAuthorizer {
     private(set) var refreshes = 0
-    private let refresh: Task<Void, Never>?
-
-    init(waitingFor refresh: Task<Void, Never>? = nil) { self.refresh = refresh }
 
     func accessToken() -> String { "stale" }
 
-    func refreshAccessToken(rejected: String) async -> String {
+    func refreshAccessToken(rejected: String) -> String {
         refreshes += 1
-        await refresh?.value
         return "fresh"
     }
+}
+
+private final class Signal: Sendable {
+    private let fired = Mutex(false)
+
+    var isFired: Bool { fired.withLock { $0 } }
+
+    func fire() { fired.withLock { $0 = true } }
+
+    func wait() async throws {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while !isFired {
+            try #require(ContinuousClock.now < deadline, "The expected step did not happen within 20 seconds")
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+}
+
+private struct HeldRotation: TaskoidBearerAuthorizer {
+    let api: SlowServer
+    let store = MemoryTokenStore(OAuthFixture.grant(1))
+    let http: OAuthHTTP
+    let started: Signal
+    let cancelled = Signal()
+    let release: Signal
+    private let server: FakeOAuthServer
+    private let session: OAuthSession
+
+    static func start(body: Data) async throws -> Self {
+        let rejection = SlowServer.Rejection(token: OAuthFixture.token("tkat", 1), delay: .zero)
+        return Self(api: try await SlowServer.start(body: body, chunks: 1, pause: .zero, rejection: rejection))
+    }
+
+    private init(api: SlowServer) {
+        let server = FakeOAuthServer { request, index in
+            request.url == OAuthFixture.endpoints.revocation ? (200, "") : (200, OAuthFixture.tokenBody(100 + index))
+        }
+        let (started, release) = (Signal(), Signal())
+        http = OAuthHTTP { request in
+            let reply = try await server.http.send(request)
+            if request.url == OAuthFixture.endpoints.token {
+                started.fire()
+                try await release.wait()
+            }
+            return reply
+        }
+        session = OAuthSession(grant: OAuthFixture.grant(1), store: store, http: http, now: { OAuthFixture.now })
+        (self.api, self.server, self.started, self.release) = (api, server, started, release)
+    }
+
+    var sentRefreshTokens: [String?] { server.requests(to: OAuthFixture.endpoints.token).map { OAuthFixture.form($0)["refresh_token"] } }
+    var revokedTokens: [String?] { server.requests(to: OAuthFixture.endpoints.revocation).map { OAuthFixture.form($0)["token"] } }
+
+    func accessToken() async throws -> String { try await session.accessToken() }
+
+    func refreshAccessToken(rejected: String) async throws -> String {
+        try await withTaskCancellationHandler {
+            try await session.refreshAccessToken(rejected: rejected)
+        } onCancel: {
+            cancelled.fire()
+        }
+    }
+
+    func settle() async throws { _ = try await session.refreshAccessToken(rejected: OAuthFixture.token("tkat", 1)) }
+
+    func stop() { api.stop() }
 }
 
 private struct SlowServer {

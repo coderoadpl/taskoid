@@ -288,28 +288,19 @@ package struct HTTPSyncTransport: SyncTransport {
         try await Self.normalized(operation)
     }
 
-    private static func withDeadline<Value: Sendable>(
+    static func withDeadline<Value: Sendable>(
         _ total: TimeInterval, _ operation: @escaping @Sendable () async throws -> Value
     ) async throws -> Value {
-        let (results, result) = AsyncThrowingStream.makeStream(of: Value.self)
-        let work = Task {
-            do {
-                result.yield(try await operation())
-                result.finish()
-            } catch {
-                result.finish(throwing: error)
+        try await withThrowingTaskGroup(of: Value.self) { group in
+            defer { group.cancelAll() }
+            group.addTask(operation: operation)
+            group.addTask {
+                try await Task.sleep(for: .seconds(total), clock: .continuous)
+                throw URLError(.timedOut)
             }
+            guard let value = try await group.next() else { throw CancellationError() }
+            return value
         }
-        let timer = Task {
-            try await Task.sleep(for: .seconds(total), clock: .continuous)
-            result.finish(throwing: URLError(.timedOut))
-        }
-        defer {
-            work.cancel()
-            timer.cancel()
-        }
-        for try await value in results { return value }
-        throw CancellationError()
     }
 
     static func normalized<Value>(_ operation: () async throws -> Value) async throws -> Value {
