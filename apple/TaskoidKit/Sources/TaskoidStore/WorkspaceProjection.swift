@@ -27,13 +27,13 @@ extension StoreTransaction {
         let revoked = try meta(.accessRevoked) != nil
         return try WorkspaceProjection(
             projects: revoked ? [] : ProjectRecord.order(Column("name"), Column("id")).fetchAll(db),
-            statuses: revoked ? [] : StatusRecord.order(Column("rank"), Column("id")).fetchAll(db),
+            statuses: revoked ? [] : statuses(),
             sections: revoked ? [] : SectionRecord.order(Column("rank"), Column("id")).fetchAll(db),
             labels: revoked ? [] : LabelRecord.order(Column("name"), Column("id")).fetchAll(db),
             epics: revoked ? [] : EpicRecord.order(Column("rank"), Column("id")).fetchAll(db),
             tasks: revoked ? [] : tasks(),
             comments: revoked ? [] : CommentRecord.order(Column("createdAt"), Column("id")).fetchAll(db),
-            outbox: OutboxRecord.order(Column("id")).fetchAll(db),
+            outbox: outbox(),
             actorID: meta(.actorId), accessEpoch: meta(.accessEpoch), accessRevoked: revoked,
             hasSnapshot: meta(.cursorSeq) != nil
         )

@@ -83,6 +83,14 @@ package struct StoreTransaction {
         try ProjectRecord.fetchAll(db)
     }
 
+    package func statuses() throws -> [StatusRecord] {
+        try StatusRecord.order(Column("rank"), Column("id")).fetchAll(db)
+    }
+
+    package func outbox() throws -> [OutboxRecord] {
+        try OutboxRecord.order(Column("id")).fetchAll(db)
+    }
+
     package func replayCandidates() throws -> [OutboxRecord] {
         try OutboxRecord.fetchAll(db, sql: "SELECT * FROM outbox WHERE state IN ('queued', 'attempted') ORDER BY createdAt, id")
     }

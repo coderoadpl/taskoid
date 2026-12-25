@@ -1,8 +1,8 @@
 import Foundation
 import Synchronization
 import TaskoidStore
-import TaskoidSync
 import Testing
+@testable import TaskoidSync
 @testable import TaskoidSystem
 
 private struct IntentStoreFixture: Sendable {
@@ -68,6 +68,18 @@ private struct IntentStoreFixture: Sendable {
 
     static func projectRecord(_ id: String, name: String, body: String) -> ProjectRecord {
         .init(id: id, parentId: nil, name: name, isInbox: false, archivedAt: nil, updatedAt: nil, json: Data(body.utf8))
+    }
+
+    func addSubtask(_ index: Int, of parent: Int, category: String) async throws {
+        let base = Self.task(index, project: Self.project)
+        let body = #"{"ref":"PRJ-2","version":3,"priority":2,"blocked":false}"#
+        try await store.write { transaction in
+            let projects = try transaction.projects()
+            let subtask = TaskRecord(id: base.id, projectId: base.projectId, parentId: Self.id(parent), rank: base.rank, statusCategory: category, title: base.title,
+                                     description: base.description, dueDate: nil, json: Data(body.utf8))
+            try transaction.replaceProjection(.init(projects: projects, tasks: transaction.tasks() + [subtask]), cursorSeq: "2", snapshotAt: "fixture",
+                                              clearWidgets: false)
+        }
     }
 
     func completion(_ index: Int, key: StoreKey = Self.identity.key) -> CompleteTaskIntent {
@@ -168,6 +180,57 @@ private struct IntentStoreFixture: Sendable {
             try await fixture.completion(0).complete(in: fixture.access) { _ in Issue.record("Duplicate write reloaded widgets") }
         }
         #expect(try await fixture.store.outbox.entries() == [row])
+    }
+
+    @Test func openSubtaskRefusesCompletionAndExplainsItInTheWidgetForAMinute() async throws {
+        let fixture = try IntentStoreFixture()
+        defer { fixture.close() }
+        try await fixture.populate(1)
+        try await fixture.addSubtask(1, of: 0, category: "started")
+        let before = try await fixture.store.widgetSnapshot(.nextTask).rows
+        let now = Date(timeIntervalSince1970: 1_767_312_000)
+        let message = try #require(TaskIntentFailure.openSubtasks.errorDescription)
+        #expect(String(localized: TaskIntentFailure.openSubtasks.localizedStringResource) == message)
+
+        let reloads = Mutex<[TaskoidWidgetKind]>([])
+        await #expect(throws: TaskIntentFailure.openSubtasks) {
+            try await fixture.completion(0).complete(in: fixture.access, now: now) { kind in reloads.withLock { $0.append(kind) } }
+        }
+        #expect(reloads.withLock { $0 } == TaskoidWidgetKind.taskCompletionKinds.filter(\.supportsCompletion))
+        #expect(try await fixture.store.outbox.entries().isEmpty)
+        #expect(try await fixture.store.widgetSnapshot(.nextTask).rows == before)
+
+        let source = WidgetTimelineSource(store: fixture.access)
+        let timeline = TaskoidWidgetProvider(kind: .nextTask, source: source, now: { now }).timeline()
+        #expect(timeline.entries.map(\.date) == [now, now.addingTimeInterval(60)])
+        #expect(timeline.entries.map { entry in entry.rows.first.flatMap(entry.refusalMessage) } == [message, nil])
+        let today = TaskoidWidgetProvider(kind: .today, source: source, now: { now }).timeline()
+        #expect(today.entries.map(\.date) == today.entries.map(\.date).sorted())
+        #expect(today.entries.last?.rows.allSatisfy { today.entries.last?.refusalMessage(for: $0) == nil } == true)
+    }
+
+    @Test func closedOrLocallyCompletedSubtasksAllowCompletion() async throws {
+        let fixture = try IntentStoreFixture()
+        defer { fixture.close() }
+        try await fixture.populate(1)
+        try await fixture.addSubtask(1, of: 0, category: "completed")
+        try await fixture.addSubtask(2, of: 1, category: "started")
+        await #expect(throws: TaskIntentFailure.openSubtasks) { try await fixture.completion(0).complete(in: fixture.access) { _ in } }
+        try await fixture.completion(2).complete(in: fixture.access) { _ in }
+        #expect(WidgetCompletionRefusal.read(in: fixture.folder) == nil)
+        try await fixture.completion(0).complete(in: fixture.access) { _ in }
+        #expect(try await fixture.store.outbox.entries().map(\.kind) == [.completeTask, .completeTask])
+    }
+
+    @Test func unsentSubtaskRefusesCompletion() async throws {
+        let fixture = try IntentStoreFixture()
+        defer { fixture.close() }
+        try await fixture.populate(1)
+        let subtask = try SyncCommand.createTask(.init(title: "Offline subtask", parentId: IntentStoreFixture.id(0)))
+            .entry(createdAt: .now, mutationID: UUID())
+        try await fixture.store.write { _ = try $0.enqueue(subtask) }
+        await #expect(throws: TaskIntentFailure.openSubtasks) { try await fixture.completion(0).complete(in: fixture.access) { _ in } }
+        #expect(try await fixture.store.outbox.entries().map(\.kind) == [.createTask])
     }
 
     @Test func acknowledgedCompletionRejectsDuplicateAndIsExcludedFromQueries() async throws {

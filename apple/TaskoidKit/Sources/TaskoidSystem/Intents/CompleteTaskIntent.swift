@@ -23,15 +23,23 @@ public struct CompleteTaskIntent: AppIntent {
         return .result()
     }
 
-    func complete(in store: ActiveExtensionStore?, reload: @escaping @Sendable (TaskoidWidgetKind) -> Void) async throws {
+    func complete(in store: ActiveExtensionStore?, now: Date = .now, reload: @escaping @Sendable (TaskoidWidgetKind) -> Void) async throws {
         guard let store else { throw TaskIntentFailure.unavailable }
         guard let id = ScopedEntityID(task.id), DeepLink.task(id.resource).url != nil else { throw TaskIntentFailure.invalidTask }
         try await Task.detached(priority: .userInitiated) {
-            let history = WidgetReloadHistory(directory: store.location.storesDirectory)
+            let directory = store.location.storesDirectory
+            let history = WidgetReloadHistory(directory: directory)
             try await history.withLock {
                 let kinds = TaskoidWidgetKind.taskCompletionKinds
                 try history.invalidate(kinds)
-                _ = try ExtensionTaskCommands.complete(id: id.resource, storeKey: id.key, in: store)
+                do {
+                    _ = try ExtensionTaskCommands.complete(id: id.resource, storeKey: id.key, in: store, now: now)
+                } catch ExtensionTaskCommands.Refusal.openSubtasks {
+                    try? WidgetCompletionRefusal(task: id, at: now).save(in: directory)
+                    for kind in kinds where kind.supportsCompletion { reload(kind) }
+                    throw TaskIntentFailure.openSubtasks
+                }
+                WidgetCompletionRefusal.clear(in: directory)
                 for kind in kinds { reload(kind) }
             }
         }.value

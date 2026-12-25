@@ -70,7 +70,11 @@ struct WidgetRowsView: View {
             Label(entry.kind.title, systemImage: entry.kind.symbol).font(.caption.weight(.semibold))
             if let row = entry.rows.first {
                 HStack(spacing: 4) {
-                    Text(verbatim: row.title).lineLimit(1).privacySensitive()
+                    if let message = entry.refusalMessage(for: row) {
+                        refusalLabel(message, for: row)
+                    } else {
+                        Text(verbatim: row.title).lineLimit(1).privacySensitive()
+                    }
                     Spacer(minLength: 0)
                     completionButton(for: row)
                 }
@@ -84,7 +88,12 @@ struct WidgetRowsView: View {
     private var circular: some View {
         ZStack {
             AccessoryWidgetBackground()
-            if let row = entry.rows.first, entry.completion(for: row) != nil {
+            if let row = entry.rows.first, let message = entry.refusalMessage(for: row) {
+                Image(systemName: "exclamationmark.circle")
+                    .font(.title2)
+                    .accessibilityLabel(Text(verbatim: "\(row.title). \(message)"))
+                    .privacySensitive()
+            } else if let row = entry.rows.first, entry.completion(for: row) != nil {
                 completionButton(for: row)
                     .font(.title2)
             } else {
@@ -96,7 +105,7 @@ struct WidgetRowsView: View {
     #endif
 
     @ViewBuilder private func completionButton(for row: TaskoidWidgetEntry.Row) -> some View {
-        if let intent = entry.completion(for: row) {
+        if entry.refusalMessage(for: row) == nil, let intent = entry.completion(for: row) {
             Button(intent: intent) {
                 Image(systemName: "checkmark.circle")
                     .frame(minWidth: 24, minHeight: 20)
@@ -107,7 +116,25 @@ struct WidgetRowsView: View {
         }
     }
 
-    private func rowLabel(_ row: TaskoidWidgetEntry.Row) -> some View {
+    private func refusalLabel(_ message: String, for row: TaskoidWidgetEntry.Row) -> some View {
+        Label { Text(verbatim: message) } icon: { Image(systemName: "exclamationmark.circle") }
+            .font(.caption)
+            .minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: "\(row.title). \(message)"))
+            .privacySensitive()
+    }
+
+    @ViewBuilder private func rowLabel(_ row: TaskoidWidgetEntry.Row) -> some View {
+        if let message = entry.refusalMessage(for: row) {
+            refusalLabel(message, for: row)
+        } else {
+            titleLabel(row)
+        }
+    }
+
+    private func titleLabel(_ row: TaskoidWidgetEntry.Row) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(verbatim: row.title).font(.subheadline.weight(.medium)).lineLimit(1)
             if family != .systemSmall, let subtitle = row.subtitle {
