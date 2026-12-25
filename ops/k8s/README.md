@@ -4,10 +4,10 @@ The manifests, operator scripts and runbook for running Taskoid on the owner's
 k3s cluster. Every value in angle brackets is a placeholder. Nothing here holds
 a secret value: only Secret names and key names.
 
-**Status: not deployed.** Nothing in this directory has been applied to any
-cluster. The rehearsal on the disposable cluster (§11) and the owner decisions
-(§13) come before the first promotion, and so do the prerequisites that §14
-lists as missing.
+**Status: not deployed to `prod-1`.** The `data`, `migrate` and `app` parts, a
+backup and a restore into a recreated namespace were rehearsed on the disposable
+cluster on 2026-12-25 (§11). The owner decisions (§13), the cluster requirements
+and the missing prerequisites of §14 come before the first promotion.
 
 ## 1. Ground rules
 
@@ -75,7 +75,7 @@ ops/k8s/
     stage-3-gitops.yaml             owner applies, Kustomizations suspended
   scripts/
     create-secrets.sh  bootstrap-roles.sh  database-roles.sql
-    promote.sh  readback.sh  restore.sh
+    first-account.sh  promote.sh  readback.sh  restore.sh  rollback-cutover.sh
 ```
 
 The two generated ConfigMaps take `backup.sh`, `restore.sh` and
@@ -95,7 +95,7 @@ outside this repository ([`params.example.env`](overlays/prod-1/params.example.e
 lists the keys with example values; none of them is a secret). `promote.sh`
 sets `<APP_DIGEST>`, `<RELEASE_SHA>` and `<CONFIG_REVISION>` itself.
 `<PRODUCTION_REPO_SSH_URL>` appears only in `stage-3-gitops.yaml`, which the
-owner edits before applying, and `<REHEARSAL_PATH>` only in the `test-1` overlay.
+owner fills in a copy outside this checkout (§12, step 6), and `<REHEARSAL_PATH>` only in the `test-1` overlay.
 
 `overlays/prod-1/app` and `overlays/prod-1/app-cutover` are the two auth stages
 of the app part, `overlays/prod-1/migrate` and `overlays/prod-1/migrate-cutover`
@@ -178,7 +178,10 @@ StatefulSet or either PVC, and both PVCs carry `kustomize.toolkit.fluxcd.io/prun
 - **`taskoid-tailnet`** (optional): the zero-login listener of
   [`docs/tailscale-single-owner.md`](../../docs/tailscale-single-owner.md) with
   a userspace `tailscaled` sidecar. `promote.sh --with-tailnet` renders it into
-  the `app` directory; without the flag the next promotion removes it.
+  the `app` directory. Every promotion renders the whole directory and Flux
+  prunes what is missing, so while the listener is in use **every**
+  `promote.sh` run needs the flag, in both stages and in a rollback. Without it
+  the listener and the agents' access are removed.
 
 Every pod runs non-root with the `RuntimeDefault` seccomp profile, no service
 account token and no service links; every container drops all capabilities,
@@ -252,8 +255,9 @@ the job. One pod, in order:
    with `RESTORE_MODE=direct` and `RESTORE_CONFIRM` equal to the scratch database
    name. It refuses an unencrypted dump and a checksum mismatch, then runs
    [`table-counts.sql`](../backup/table-counts.sql) and fails on a missing or
-   empty core table (`tenants`, `user`, `members`, `projects`, `tasks`,
-   `audit_events`), on a dump older than 2 hours, or on a newest audit row more
+   empty core table (`tenants`, `user`, `tenant_admins`, `projects`, `tasks`,
+   `audit_events`), on a missing `members` table (it may be empty: a single
+   owner has no members), on a dump older than 2 hours, or on a newest audit row more
    than the RPO window (1 hour) older than the dump.
 4. `app-check` (main, the **current production app digest**): boots the app
    against the scratch database and requires `/api/health/ready` to answer 200,
@@ -310,8 +314,11 @@ TASKOID_OP_VAULT=<vault> ops/k8s/scripts/create-secrets.sh --context <context>
 `--list` prints the contract and reads nothing. Each value lives at
 `op://<vault>/<prefix>.<namespace>.<secret>/<key>` with the prefix `prod-1`
 unless `TASKOID_OP_ITEM_PREFIX` says otherwise. `--only <namespace>/<secret>`
-re-applies one Secret after a rotation, and `TASKOID_APP_ENV_OPTIONAL_KEYS=SENTRY_DSN`
-adds the one optional key of `taskoid-app-env`; any other name is refused.
+re-applies one Secret after a rotation. It rewrites every managed key of that
+Secret, not only the rotated one. `TASKOID_APP_ENV_OPTIONAL_KEYS=SENTRY_DSN`
+adds the one optional key of `taskoid-app-env`; any other name is refused. Both
+variables, and `TASKOID_OP_ITEM_PREFIX` if you use it, hold for one command
+only: repeat them on every run, or the optional key is dropped.
 `TOKEN_PEPPERS` is required because `OAUTH_SERVER=on` refuses to boot without
 it, and the migrate Job reads the client secret from `taskoid-app-env` through a
 single key reference, so a rotation touches one Secret.
@@ -354,7 +361,18 @@ convergent, sends the passwords to `psql` on stdin and prints none of them.
    ```
 2. The agent posts a release candidate: commit SHA, image digest, links to the
    green checks, and the migration list since the last promotion.
-3. The owner runs `promote.sh` inside a clone of the production repository:
+3. The owner runs `promote.sh` inside a clone of the production repository. The
+   clone must be on `main`, level with `origin` and clean: the script replaces
+   the directories `clusters/prod-1/taskoid/{data,migrate,app,drill}` as a whole,
+   so an uncommitted change in them is lost. Run exactly one of the two commands.
+
+   With the tailnet listener:
+
+   ```bash
+   <taskoid checkout>/ops/k8s/scripts/promote.sh --digest sha256:<digest> --sha <commit> --params <params file> --auth-stage cutover --with-tailnet
+   ```
+
+   Without a tailnet listener (Flux deletes one that runs, §6):
 
    ```bash
    <taskoid checkout>/ops/k8s/scripts/promote.sh --digest sha256:<digest> --sha <commit> --params <params file> --auth-stage cutover
@@ -362,7 +380,15 @@ convergent, sends the passwords to `psql` on stdin and prints none of them.
 
    It renders the `prod-1` overlay with that digest for the app, the migrate Job
    and the drill, refuses an unset placeholder or a rendered Secret, makes one
-   signed commit and pushes it. `--no-push` stops before the push.
+   signed commit and pushes it. It always prints the full production commit id.
+   `--no-push` stops before the push. A failed push is reported as not confirmed,
+   because the remote may have accepted the commit before the connection broke:
+   read `main` of the production repository and the live state before you assume
+   that the app is stopped. After a network error run the same command again: it
+   pushes the commit only if `main` does not have it yet and its signature
+   verifies in the clone. When the push is rejected or the script refuses the
+   clone (another branch, other local commits, behind `origin`), make a fresh
+   clone of `main` and run the command there. The script never force-pushes.
    `--auth-stage` is required and names the app and migrate overlays:
    `baseline` renders `app` (web stopped, `OAUTH_SERVER` off) and `migrate`
    (migrations only), `cutover` renders `app-cutover` (web running,
@@ -376,9 +402,9 @@ convergent, sends the passwords to `psql` on stdin and prints none of them.
 5. Verification without cluster access: `/api/health` shows the promoted SHA,
    `/api/health/ready` answers 200.
 6. Rollback of a bad release: `promote.sh` with the previous digest and SHA and
-   the same `--auth-stage`. Migrations are expand-only within a release, so the
-   previous image runs on the newer schema. Rolling back the sign-in cutover
-   itself is §12.
+   the same `--auth-stage` and `--with-tailnet` choice. Migrations are
+   expand-only within a release, so the previous image runs on the newer schema.
+   Rolling back the sign-in cutover itself is §12.
 
 ## 10. Observability and alerts
 
@@ -395,11 +421,35 @@ convergent, sends the passwords to `psql` on stdin and prints none of them.
 
 ## 11. Rehearsal on `test-1` (agent, before any owner step)
 
-**Not run yet.** On 2026-12-24 only the web Deployment of `overlays/test-1/stack`,
-its Services, Ingresses, policies and the mock issuer ran on `test-1`, with a
-public Node image in place of the unpublished release image and a stand-in for
-the app process. The product's OIDC adapter, run inside the `app` container,
-completed the code flow against the issuer. The namespace is removed.
+**Run in part on 2026-12-25** with commit `9a0e427`, on k3s v1.37.2+k3s1, under
+Pod Security `restricted`. The `data`, `migrate` and `app` overlays of `prod-1`
+were rendered and applied by hand with synthetic data. The image was built from
+that commit and served by a stand-in registry, because no release image is
+published yet. `9a0e427` does not contain `first-account.sh`: its two rows below
+used the same image with the compiled first-account files of `a415030` added,
+and the script as of `a415030`. Later changes to the script are covered by its
+tests only. The namespaces are removed.
+
+| Proved | Result |
+| --- | --- |
+| Empty namespace to an answering app, 36 migrations | 77 s |
+| Backup Job: encrypted dump and checksum | 17 s |
+| Namespace destroyed and recreated, dump restored, migrations run, app answers | 95 s after the old namespace was gone; `restore.sh` alone 26 s (limit 30 minutes) |
+| Source and restored copy compared | equal row counts in all 42 tables; one task with its comments and the audit list byte-identical; sign-in with the old password and a new write work |
+| Two migrate Jobs in parallel | both succeed |
+| `first-account.sh` on an empty database | account and workspace created; a second run changes nothing; another email, and a database with other accounts, are refused |
+| `tailscale-single-owner` with the printed ids, inside the pod, with a simulated Serve header | the owner reads and writes, a registered agent writes, another login gets `401`, password sign-up answers `404` |
+
+Not proved, and waiting for the published release image: its attestation and the
+pull through `taskoid-registry`. Not proved for other reasons: Flux reconciling
+these manifests (§14), the off-site upload and `taskoid-restore-verify` (no
+throwaway bucket), the real `tailscaled` sidecar, and sign-in in a browser.
+
+On 2026-12-24 the web Deployment of `overlays/test-1/stack` ran with the mock
+issuer and a stand-in for the app process. The product's OIDC adapter, run inside
+the `app` container, completed the code flow against the issuer.
+
+The full procedure:
 
 1. `overlays/test-1/generate-throwaway-secrets.sh` creates random throwaway
    Secrets in `taskoid-rehearsal` and `taskoid-rehearsal-drill` (it refuses any
@@ -502,45 +552,119 @@ still answers from an old pod fails when either probe reaches that pod. Unlike
 report the image digest; the attestation (§9) ties the digest to the commit.
 
 Preconditions: nothing in §14 is missing any more, the `test-1` rehearsal is
-recorded, and the identity provider's issuer is live.
+recorded, and the identity provider's issuer is live. An instance that starts
+empty and serves the tailnet only does not need the issuer; it follows
+"Empty start" below.
+
+**Where the commands run.** `<context>` is the kube context of the production
+cluster; pass it to every `kubectl` and `flux` command, because the current
+context may point elsewhere. `promote.sh` and `rollback-cutover.sh` run inside a
+clean clone of the production repository, called by the path
+`<taskoid checkout>/ops/k8s/scripts/…`. Every other command runs in the root of
+the Taskoid checkout. "Resume X" below means
+`flux --context <context> resume kustomization X -n taskoid-gitops`. When a
+command fails, stop there: do not run the next one.
 
 | # | Who | Step |
 | --- | --- | --- |
 | 1 | **Owner** | Confirm the decisions of §13 |
-| 2 | **Owner** | DNS record for `<TASKOID_HOST>`; apply `bootstrap/prod-1/stage-1-namespaces.yaml` (namespaces from the cluster template) |
+| 2 | **Owner** | DNS record for `<TASKOID_HOST>`; `kubectl --context <context> apply -f ops/k8s/bootstrap/prod-1/stage-1-namespaces.yaml` (namespaces from the cluster template) |
 | 3 | **Owner** | At the identity provider, register the sign-in client with the single return address `https://<TASKOID_HOST>/api/auth/together/callback` (PKCE S256, `client_secret_basic`) and activate it. The secret goes straight into the password manager |
 | 4 | **Owner** | Fill the parameters file: `TOGETHER_ISSUER_URL`, `TOGETHER_CLIENT_ID`, `OWNER_USER_ID` (today's `TASKOID_TAILSCALE_OWNER_USER_ID`), `OWNER_WORKSPACE_ID`, and `OWNER_SUBJECT` when the identity provider shows it. Otherwise keep the example value until step 11; only the baseline accepts it |
-| 5 | **Owner** | Run `create-secrets.sh` from the password manager seat; it asks for `TOGETHER_OIDC_CLIENT_SECRET` and `TOKEN_PEPPERS` among the keys of §8 |
-| 6 | **Owner** | Fill `<PRODUCTION_REPO_SSH_URL>`, apply `stage-2-rbac-network.yaml` and `stage-3-gitops.yaml` (GitOps objects, suspended) |
+| 5 | **Owner** | Run `TASKOID_OP_VAULT=<vault> ops/k8s/scripts/create-secrets.sh --context <context>` from the password manager seat; it asks for `TOGETHER_OIDC_CLIENT_SECRET` and `TOKEN_PEPPERS` among the keys of §8 |
+| 6 | **Owner** | Copy `ops/k8s/bootstrap/prod-1/stage-3-gitops.yaml` to a file outside the Taskoid checkout and fill `<PRODUCTION_REPO_SSH_URL>` in the copy: `promote.sh` refuses a checkout with an edited file. Then `kubectl --context <context> apply -f ops/k8s/bootstrap/prod-1/stage-2-rbac-network.yaml` and `kubectl --context <context> apply -f <filled copy>` (GitOps objects, suspended) |
 | 7 | Agent | Post the release candidate: commit SHA, image digest, green checks, migration list |
-| 8 | **Owner** | `promote.sh --digest … --sha … --params … --auth-stage baseline`; resume `taskoid-data`; run `bootstrap-roles.sh` once the database pod is ready |
+| 8 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage baseline`; resume `taskoid-data`; run `ops/k8s/scripts/bootstrap-roles.sh --context <context>` once the database pod is ready |
 | 9 | **Owner** | Freeze writes: stop the current listener. Take a final encrypted backup with `ops/backup/backup.sh` and keep it with its `.sha256` |
-| 10 | **Owner** | Restore that backup with `scripts/restore.sh --database taskoid` (`RESTORE_CONFIRM=taskoid`), compare `table-counts.sql` with the source, run `bootstrap-roles.sh --grants-only` |
-| 11 | **Owner** | Enrolment, only when `OWNER_SUBJECT` is still a placeholder: resume `taskoid-migrate` and `taskoid-app` (baseline, migrations only, nothing linked), then `flux suspend kustomization taskoid-app -n taskoid-gitops` and `kubectl -n taskoid scale deployment taskoid-web --replicas=1`. Sign in once and copy the subject from the denial page. Scale `taskoid-web` back to `0`, resume `taskoid-app`, and set the copied value as `OWNER_SUBJECT` |
+| 10 | **Owner** | Restore that backup with `PASSPHRASE_FILE=<file> RESTORE_CONFIRM=taskoid ops/k8s/scripts/restore.sh --context <context> --dump <file.dump.gpg> --database taskoid`, compare `table-counts.sql` with the source, run `ops/k8s/scripts/bootstrap-roles.sh --context <context> --grants-only` |
+| 11 | **Owner** | Enrolment, only when `OWNER_SUBJECT` is still a placeholder: resume `taskoid-migrate` and `taskoid-app` (baseline, migrations only, nothing linked). When `ops/k8s/scripts/readback.sh --context <context>` shows `taskoid-app` ready at the commit that `promote.sh` printed, run `flux --context <context> suspend kustomization taskoid-app -n taskoid-gitops` and `kubectl --context <context> -n taskoid scale deployment taskoid-web --replicas=1`. Sign in once and copy the subject from the denial page. Run `kubectl --context <context> -n taskoid scale deployment taskoid-web --replicas=0`, resume `taskoid-app`, and set the copied value as `OWNER_SUBJECT` |
 | 12 | **Owner** | `pnpm run k8s:preflight-cutover -- --params <file> --backup <step-9 dump> --context <context>`; continue only on `PASS` |
-| 13 | **Owner** | `promote.sh --digest … --sha … --params … --auth-stage cutover`; resume `taskoid-migrate`, `taskoid-app` and `taskoid-drill` in that order. The migrate Job runs the migrations, then `db:link-owner` with the real subject |
+| 13 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage cutover`, with `--with-tailnet` when the tailnet listener already runs; resume `taskoid-migrate`, `taskoid-app` and `taskoid-drill` in that order. The migrate Job runs the migrations, then `db:link-owner` with the real subject |
 | 14 | Agent | `pnpm run k8s:verify-cutover -- --base-url https://<TASKOID_HOST> --expect-sha <commit>`; post the output |
 | 15 | **Owner** | Sign in; confirm the workspace, projects and audit history are the same as before; confirm a second account is denied |
-| 16 | **Owner** | Trigger the backup job and the restore verification once and record the restore time (limit 30 minutes). Calendar: client secret rotation at day 75, `TOKEN_PEPPERS` rotation, quarterly timed restore. Optional: `create-secrets.sh --with-tailnet`, `promote.sh --with-tailnet`; agents switch their origin to the new tailnet name and an agent write shows up live in the web app |
+| 16 | **Owner** | Trigger the backup job (commands under T5) and, after its upload, the restore verification (`kubectl --context <context> -n taskoid-drill create job --from=cronjob/taskoid-restore-verify <unique job name>`) once and record the restore time (limit 30 minutes). Calendar: client secret rotation at day 75, `TOKEN_PEPPERS` rotation, quarterly timed restore. Optional: `TASKOID_OP_VAULT=<vault> ops/k8s/scripts/create-secrets.sh --context <context> --with-tailnet`, then `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage cutover --with-tailnet`; agents switch their origin to the new tailnet name and an agent write shows up live in the web app |
+
+**Empty start, tailnet only (no data to move, no Together yet).** It replaces
+steps 3, 4 and 9 to 15. The public web app stays at zero replicas throughout.
+
+| # | Who | Step |
+| --- | --- | --- |
+| E1 | **Owner**, agent | Steps 1, 2, 5 and 6, and the agent's step 7: E3 and E5 need its digest and commit. `TOGETHER_OIDC_CLIENT_SECRET` must exist even now: the migrate Job references the key. Use a random value until the client is registered. The secrets command is `TASKOID_OP_VAULT=<vault> ops/k8s/scripts/create-secrets.sh --context <context> --with-tailnet` |
+| E2 | **Owner** | Fill the parameters file. `TAILNET_HOST` is a `.ts.net` name and `TAILSCALE_TAGGED_AGENTS` holds at least one entry, otherwise the app refuses to start. Keep the example `TOGETHER_ISSUER_URL`, `TOGETHER_CLIENT_ID`, `OWNER_SUBJECT`, `OWNER_USER_ID` and `OWNER_WORKSPACE_ID`: `promote.sh` refuses an empty or missing value |
+| E3 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage baseline`, without `--with-tailnet`. Resume `taskoid-data`, run `ops/k8s/scripts/bootstrap-roles.sh --context <context>` once the database pod is ready, then resume `taskoid-migrate` |
+| E4 | **Owner** | `ops/k8s/scripts/first-account.sh --context <context> --email <email> --name <name>`. It creates one account with its workspace in the image of the finished migrate Job and prints the values for `OWNER_USER_ID` (as `TASKOID_TAILSCALE_OWNER_USER_ID`) and `OWNER_WORKSPACE_ID` (as `TASKOID_TAILSCALE_WORKSPACE_ID`). The account has no password, so there is no secret to store. A second run with the same email prints the same ids; any other existing account stops it |
+| E5 | **Owner** | Put the two ids into the parameters file, run `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage baseline --with-tailnet`, resume `taskoid-app`. Keep `--with-tailnet` in every later promotion |
+| E6 | **Owner** | Register each agent with the SQL in [`docs/tailscale-single-owner.md`](../../docs/tailscale-single-owner.md); `first-account.sh` prints the `tenant_id` it needs |
+| E7 | **Owner** | Once the first task exists, resume `taskoid-drill` and do step 16 without its optional part. The restore verification fails on purpose while `tasks` is empty or when the newest change is more than an hour older than the dump |
+
+**Together joins later.** Data and listener stay in place, so there is no freeze
+and no restore. `db:link-owner` links the same account, so its workspace and
+history stay.
+
+| # | Who | Step |
+| --- | --- | --- |
+| T1 | **Owner** | Step 3. Put the real `TOGETHER_ISSUER_URL` and `TOGETHER_CLIENT_ID` into the parameters file; keep the two ids from E5 |
+| T2 | **Owner** | Replace the random `TOGETHER_OIDC_CLIENT_SECRET` in the password manager with the real one, then `TASKOID_OP_VAULT=<vault> ops/k8s/scripts/create-secrets.sh --context <context> --only taskoid/taskoid-app-env`. It rewrites every managed key of that Secret, so add `TASKOID_APP_ENV_OPTIONAL_KEYS=SENTRY_DSN` in front if the instance uses `SENTRY_DSN` |
+| T3 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage baseline --with-tailnet`. The new parameters roll the pods, which then read the new secret |
+| T4 | **Owner** | Wait until `ops/k8s/scripts/readback.sh --context <context>` shows `taskoid-app` with `READY` `True` and `REVISION` `main@sha1:<commit>`, where `<commit>` is the one `promote.sh` printed in T3. Suspending earlier would keep the old client settings. Then step 11 from its `flux … suspend` command, to read the real `OWNER_SUBJECT`: `taskoid-migrate` and `taskoid-app` are already resumed |
+| T5 | **Owner** | Take a fresh backup with the commands below the table. When the last one reports `condition met`, the upload is finished; download the new dump and its `.sha256` from the off-site bucket and run step 12 with it. The preflight refuses a dump older than 90 minutes |
+| T6 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage cutover --with-tailnet`. Without the flag Flux deletes the tailnet listener. The Kustomizations are already resumed |
+| T7 | Agent, **owner** | Steps 14 and 15 |
+
+The backup of T5 and step 16. The Job name is unique, so an earlier Job is never
+mistaken for this one. The Job completes only after the off-site upload; if a
+command fails or the last one times out, read the Job's log and do not continue:
+
+```bash
+backup_job="backup-manual-$(date -u +%Y%m%d%H%M%S)" &&
+kubectl --context <context> -n taskoid create job --from=cronjob/taskoid-postgres-backup "$backup_job" &&
+kubectl --context <context> -n taskoid wait --for=condition=complete --timeout=46m "job/$backup_job"
+```
 
 **Instant rollback, at any step after 13.** Seconds, nothing to render:
 
 ```bash
-flux suspend kustomization taskoid-app -n taskoid-gitops
-kubectl -n taskoid scale deployment taskoid-web --replicas=0
+flux --context <context> suspend kustomization taskoid-app -n taskoid-gitops &&
+kubectl --context <context> -n taskoid scale deployment taskoid-web --replicas=0
 ```
 
-Then make it durable from a clone of the production repository and prove it:
+If the first command fails, the second does not run and the public app may still
+serve: fix the access and run both again. Suspending does not cancel a
+reconciliation that is already in progress, so check the replicas again after it
+settles before you treat writes as frozen.
+
+Then make it durable and prove it, inside a clean clone of `main` of the
+production repository. Run no other promotion while a rollback is running. Run
+exactly one of the two commands. With the tailnet listener, which keeps serving
+agents:
 
 ```bash
-<taskoid checkout>/ops/k8s/scripts/promote.sh --digest sha256:<digest> --sha <commit> --params <params file> --auth-stage baseline
-flux resume kustomization taskoid-app -n taskoid-gitops
-pnpm run k8s:rollback-drill -- --probe https://<TASKOID_HOST>
+<taskoid checkout>/ops/k8s/scripts/rollback-cutover.sh --context <context> --digest sha256:<digest> --sha <commit> --params <params file> --with-tailnet
 ```
 
-The tailnet listener keeps serving agents; the data, the actors and the audit
-history stay where they are. Before step 15 the old listener restarts on the
-kept backup with no loss. After writes on the cluster, take a dump there and
+Without a tailnet listener (Flux deletes one that runs):
+
+```bash
+<taskoid checkout>/ops/k8s/scripts/rollback-cutover.sh --context <context> --digest sha256:<digest> --sha <commit> --params <params file>
+```
+
+The script scales `taskoid-web` to zero, promotes the baseline and keeps
+`taskoid-app` suspended until `taskoid-data` and `taskoid-migrate` are ready at
+the pushed commit, which Flux applies only after it has verified the signature.
+It then resumes `taskoid-app`, waits for that commit and zero web replicas, and
+probes `https://<TASKOID_HOST>` from outside. On the first failure, a moved `main`
+included, it suspends the app and scales web to zero again, then prints the state
+that it has just read:
+
+- suspended with zero replicas, after a network error, a timeout or a failed
+  probe: run the same command again;
+- suspended with zero replicas, after a rejected push, a refused clone or a moved
+  `main`: make a fresh clone of `main` and run the command there;
+- unverified: run the instant rollback again first, then the same command.
+
+Never resume `taskoid-app` by hand here: Flux would restore the public app. The
+data, the actors and the audit history stay where they are. Before step 15 the
+old listener restarts on the kept backup with no loss. After writes on the cluster, take a dump there and
 restore it on the old host first. A bad release rolls back through the
 previous digest (§9). There is no step without a way back while the step-9
 backup is retained.
@@ -570,7 +694,42 @@ Recommendation first; none of these is decided by merging this directory.
 
 ## 14. Prerequisites: what is on `main` and what remains
 
-On `main`:
+### Cluster requirements
+
+These manifests install none of the components below. The owner checks that the
+cluster has them before `stage-3-gitops.yaml`.
+
+| Component | Needed for | Tested version |
+| --- | --- | --- |
+| Kubernetes 1.29 or newer | native sidecar in the drill | k3s v1.37.2+k3s1, with these manifests |
+| Flux: `source-controller` and `kustomize-controller`, API `source.toolkit.fluxcd.io/v1` and `kustomize.toolkit.fluxcd.io/v1` | the `GitRepository` and the four `Kustomization` objects in `taskoid-gitops` | v2.10.0: installs on k3s v1.37.2+k3s1 and accepts `stage-3-gitops.yaml`. **Reconciling these manifests is not tested.** Its `flux check --pre` requires Kubernetes 1.35 or newer |
+| cert-manager with a ready `ClusterIssuer` named in `CLUSTER_ISSUER` | `taskoid-web-tls` for the public Ingress; not used by the tailnet listener | v1.21.3: a Let's Encrypt `ClusterIssuer` with HTTP-01 through Traefik issued the certificate of a public Taskoid staging host |
+| Traefik as the ingress controller | the public Ingress | the one bundled with k3s v1.37.2+k3s1 |
+
+```bash
+flux --context <context> check --components=source-controller,kustomize-controller &&
+kubectl --context <context> get clusterissuer <CLUSTER_ISSUER> -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
+```
+
+The first command must pass and the second must print `True`. The Flux controllers
+and the test's git server did not fit next to other workloads on a 4 GiB node, so
+check the free memory of the cluster before installing Flux.
+
+### P1: registration is open by default
+
+A server without explicit settings runs `SIGN_IN_POLICY=open` and
+`TENANT_CREATION=open`. That suits self-hosting on a private network. On a public
+host it lets anyone create an account and a workspace, use the instance's storage
+and make it send sign-up mail to addresses they choose. It does not open other
+tenants' data.
+
+Every host reachable from the internet must therefore set
+`SIGN_IN_POLICY=together-only` and `TENANT_CREATION=closed`. Both `prod-1` app
+overlays already do. After every promotion of the web app confirm it from outside
+with the attest-only smoke (§12), which fails on any other sign-in policy, and
+never replace `taskoid-web-config` with a hand-written one.
+
+### On `main`
 
 - `pnpm run db:link-owner`, built into the image as
   `server/adapters/db/link-owner.js`, which the cutover migrate Job runs after
@@ -589,8 +748,14 @@ On `main`:
 - the mock issuer workload in `overlays/test-1/stack` (§11). `config-regression`
   keeps it out of `base`, `overlays/prod-1` and `bootstrap`.
 
-Still missing. The first item blocks a promotion and a full rehearsal, the second
-the browser sign-in of the rehearsal:
+- `pnpm run db:first-account`, built into the image as
+  `server/adapters/db/first-account.js`, and `scripts/first-account.sh`, which
+  runs it in the cluster (§12, "Empty start").
+
+### Still missing
+
+The first item blocks a promotion and a full rehearsal, the second the browser
+sign-in of the rehearsal:
 
 - **Owner:** move `.github/workflows-staged/release-image.yml` to
   `.github/workflows/`. Until then no release image is published;
@@ -626,12 +791,16 @@ the browser sign-in of the rehearsal:
 
 ## 16. Assumptions to verify in the rehearsal
 
-- The app image runs with a read-only root filesystem and a `/tmp` `emptyDir`.
+Confirmed on 2026-12-25 (§11): the app image runs with a read-only root filesystem
+and a `/tmp` `emptyDir`; health routes answer on the pod address without tenant
+resolution; the app runs on a role without DDL; the cluster runs Kubernetes 1.29
+or newer.
+
+Still open:
+
 - The bundled Traefik answers `503` for the public host while `taskoid-web` has
   no endpoints (the chart's `allowEmptyServices` default), which the rollback
   drill's probe expects.
-- Health routes answer on the pod address without tenant resolution.
-- The app runs on a role without DDL.
 - The reconciler's named-resource Roles are enough for `wait: true` (a read-only
   `list`/`watch` may have to be added).
 - `tailscaled` in userspace mode satisfies Pod Security `restricted` and serves
@@ -645,5 +814,4 @@ the browser sign-in of the rehearsal:
 - The cluster issuer's HTTP-01 solver uses a `ClusterIP` Service and pods
   labelled `acme.cert-manager.io/http01-solver: "true"` on port 8089.
 - The cluster is single-stack IPv4 (the egress blocks are IPv4 only).
-- The cluster runs Kubernetes 1.29 or newer (the drill uses a native sidecar).
 - The web app does not work under a path prefix today (`test-1` only, §14).
