@@ -480,7 +480,7 @@ describe('promote.sh', () => {
         '    exit 0 ;;',
         '  *" get deployment taskoid-web "*)',
         '    if [ -s "$STUB_STDIN.web" ]; then cat "$STUB_STDIN.web"; elif [ -e "$STUB_STDIN.resumed" ]; then printf \'%s\' "${STUB_WEB_RESUMED-0 }"; else printf \'%s\' "${STUB_WEB-0 }"; fi',
-        '    exit 0 ;;',
+        '    exit "${STUB_WEB_STATUS:-0}" ;;',
         '  *" scale "*) [ -n "${STUB_WEB_STAYS:-}" ] || rm -f "$STUB_STDIN.web"; exit "${STUB_SCALE_STATUS:-0}" ;;',
         'esac',
         KUBECTL_STUB,
@@ -569,6 +569,7 @@ describe('promote.sh', () => {
       ['the scale is refused', { STUB_SCALE_STATUS: '1' }],
       ['web pods keep running', { STUB_WEB: '0 1' }],
       ['the web replica count cannot be read', { STUB_WEB: '' }],
+      ['kubectl prints zero replicas but fails', { STUB_WEB: '0 0', STUB_WEB_STATUS: '1' }],
     ])('promotes nothing when %s', (_name, extra) => {
       stub('sleep', 'exit 0');
       const result = rollback([], extra);

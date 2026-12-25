@@ -68,7 +68,8 @@ applied() {
 }
 
 web_is_stopped() {
-  case "$(kubectl --context "$context" --namespace taskoid get deployment taskoid-web --output 'jsonpath={.spec.replicas} {.status.replicas}')" in
+  replicas="$(kubectl --context "$context" --namespace taskoid get deployment taskoid-web --output 'jsonpath={.spec.replicas} {.status.replicas}')" || return 1
+  case "$replicas" in
     '0 ' | '0 0') ;;
     *) return 1 ;;
   esac
