@@ -43,6 +43,7 @@ for tool in flux git kubectl pnpm; do
   command -v "$tool" >/dev/null 2>&1 || die "${tool} is missing"
 done
 [ -r "$params" ] || die "cannot read the parameter file ${params}"
+LC_ALL=C tr -d '\000' <"$params" | cmp -s - "$params" || die 'the parameter file contains a NUL byte'
 host="$(sed -n 's/^TASKOID_HOST=//p' "$params")"
 [ -n "$host" ] || die 'the parameter file has no TASKOID_HOST'
 

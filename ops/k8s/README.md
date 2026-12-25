@@ -660,9 +660,10 @@ with a dependency that is "not ready" or "not up to date".
 
 **When `taskoid-migrate` fails**, Flux does not run the failed Job again, and
 `promote.sh` with the same input answers `nothing to commit or push`. Read the
-log and remove the cause. Before deleting anything, confirm that the Job has
-`Failed=True`, its active count is empty or zero, and no migration pod is
-Pending, Running or Terminating:
+log and remove the cause. Before deleting anything, confirm that the Job query
+prints `True active=` or `True active=0` (the `Failed` condition is true and the
+active count is empty or zero), and no migration pod is Pending, Running or
+Terminating:
 
 ```bash
 kubectl --context <context> -n taskoid logs job/taskoid-migrate

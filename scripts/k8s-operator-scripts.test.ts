@@ -452,11 +452,44 @@ describe('promote.sh', () => {
       expect(git(remote, 'rev-list', '--all')).toBe('');
     });
 
-    it('promotes one canonical IPv4 address as a /32', () => {
+    it.each([
+      ['inside the address', 'TASKOID_HOST=taskoid.example.test\nKUBE_API_ADDRESS=192.0.2.1\u00002\n', '192.0.2.1\u00002'],
+      ['in another key', 'TASKOID_HOST=taskoid.\u0000example.test\nKUBE_API_ADDRESS=192.0.2.11\n', 'taskoid.\u0000example.test'],
+      ['on the last line without a newline', 'TASKOID_HOST=taskoid.example.test\nKUBE_API_ADDRESS=192.0.2.1\u00002', '192.0.2.1\u00002'],
+    ])('refuses a NUL byte %s before rendering, committing or pushing', (_name, parameterFile, value) => {
+      writeFileSync(params, parameterFile);
+      stub('git', `exec "${which('git')}" "$@"`);
+      const result = promoteWith(standard(), {}, target, shell);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('the parameter file contains a NUL byte');
+      expect(`${result.stdout}${result.stderr}`).not.toContain(value);
+      expect(`${result.stdout}${result.stderr}`).not.toContain(value.replaceAll('\u0000', ''));
+      expect(calls()).toEqual([]);
+      expect(existsSync(join(target, 'clusters'))).toBe(false);
+      expect(readdirSync(box.root).filter((name) => name.startsWith('taskoid-promote.'))).toEqual([]);
+      expect(git(target, 'rev-list', '--all')).toBe('');
+      expect(git(remote, 'rev-list', '--all')).toBe('');
+    });
+
+    it('refuses the example KUBE_API_ADDRESS before rendering, committing or pushing', () => {
       writeFileSync(params, 'TASKOID_HOST=taskoid.example.test\nKUBE_API_ADDRESS=192.0.2.10\n');
+      stub('git', `exec "${which('git')}" "$@"`);
+      const result = promoteWith(standard(), {}, target, shell);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('KUBE_API_ADDRESS still holds the params.example.env value');
+      expect(result.stderr).toContain('ops/k8s/README.md §6');
+      expect(`${result.stdout}${result.stderr}`).not.toContain('192.0.2.10');
+      expect(calls()).toEqual([]);
+      expect(existsSync(join(target, 'clusters'))).toBe(false);
+      expect(git(target, 'rev-list', '--all')).toBe('');
+      expect(git(remote, 'rev-list', '--all')).toBe('');
+    });
+
+    it.each(['\n', ''])('promotes one canonical IPv4 address as a /32 with final newline %j', (newline) => {
+      writeFileSync(params, `TASKOID_HOST=taskoid.example.test\nKUBE_API_ADDRESS=192.0.2.11${newline}`);
       const result = promoteWith(standard(), { STUB_RENDER_EXTRA: '  kube-api: <KUBE_API_ADDRESS>/32\n' }, target, shell);
       expect(result.status, result.stderr).toBe(0);
-      expect(rendered('app')).toContain('kube-api: 192.0.2.10/32\n');
+      expect(rendered('app')).toContain('kube-api: 192.0.2.11/32\n');
       expect(remoteMain()).toBe(git(target, 'rev-parse', 'HEAD'));
       expect(result.stdout).toContain('pushed');
     });
@@ -524,6 +557,19 @@ describe('promote.sh', () => {
       stub('flux', 'case " $* " in *" resume "*) : >"$STUB_STDIN.resumed"; exit "${STUB_RESUME_STATUS:-0}" ;; *) [ ! -e "$STUB_STDIN.resumed" ] || [ -z "${STUB_LATE_SUSPEND_FAILS:-}" ] || exit 1; rm -f "$STUB_STDIN.resumed" ;; esac');
       stub('pnpm', '[ "${STUB_MOVE_AFTER:-}" != probe ] || move-main\nexit "${STUB_PROBE_STATUS:-0}"');
       stub('move-main', 'git -C "$STUB_REMOTE" update-ref refs/heads/main "$(git -C "$STUB_REMOTE" commit-tree -m other "refs/heads/main^{tree}")"');
+    });
+
+    it('refuses a NUL parameter file before any cluster command', () => {
+      writeFileSync(params, 'TASKOID_HOST=taskoid.\u0000example.test\n');
+      const result = rollback();
+      expect(calls()).toEqual([]);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('rollback-cutover: the parameter file contains a NUL byte');
+      expect(`${result.stdout}${result.stderr}`).not.toContain('taskoid.\u0000example.test');
+      expect(`${result.stdout}${result.stderr}`).not.toContain('taskoid.example.test');
+      expect(existsSync(join(target, 'clusters'))).toBe(false);
+      expect(git(target, 'rev-list', '--all')).toBe('');
+      expect(git(remote, 'rev-list', '--all')).toBe('');
     });
 
     it('resumes the app only after Flux applied the pushed baseline, then probes', () => {
