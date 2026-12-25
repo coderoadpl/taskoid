@@ -325,10 +325,10 @@ struct SignOutFlowTests {
         async let second = workspace.signOutPrompt()
         #expect(await [first, second].compactMap(\.self).count == 1)
 
-        async let asked = workspace.signOutPrompt()
-        async let signedOut = workspace.disconnect()
-        let answers = await (asked, signedOut)
-        #expect(answers.1 == .signedOut)
+        let asked = Task { await workspace.signOutPrompt() }
+        while workspace.canLeaveWorkspace { await Task.yield() }
+        #expect(await workspace.disconnect() == .signedOut)
+        #expect(await asked.value == nil)
         #expect(await workspace.signOutPrompt() == nil)
     }
 
