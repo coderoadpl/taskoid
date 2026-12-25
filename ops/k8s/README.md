@@ -165,8 +165,14 @@ StatefulSet or either PVC, and both PVCs carry `kustomize.toolkit.fluxcd.io/prun
 every object: on `local-path` the volume `taskoid-backups` stays `Pending` until
 the first backup Job uses it. The other three wait for everything they apply.
 
-Applying `stage-3-gitops.yaml` again sets `suspend: true` on all four, also on
-those already resumed. Resume them again in the order of the table.
+Applying `stage-3-gitops.yaml` again sets `suspend: true` on all four. Before
+applying, record which are suspended; afterwards resume only those that were
+running, in table order. Never resume `taskoid-app` while a rollback is unfinished
+([§12](#12-cutover-owner-only-steps-are-marked)). Read the state with:
+
+```sh
+kubectl --context <context> -n taskoid-gitops get kustomizations.kustomize.toolkit.fluxcd.io -o custom-columns=NAME:.metadata.name,SUSPENDED:.spec.suspend
+```
 
 ## 6. Workloads
 
@@ -330,8 +336,10 @@ only: repeat them on every run, or the optional key is dropped.
 `TOKEN_PEPPERS` is required because `OAUTH_SERVER=on` refuses to boot without
 it, and the migrate Job reads the client secret from `taskoid-app-env` through a
 single key reference, so a rotation touches one Secret. `TOKEN_PEPPERS` is a
-comma-separated list of `<version>:<secret>` entries with unique versions and
-secrets of at least 32 characters; the server does not start with any other form.
+comma-separated list of `<version>:<secret>` entries: unique decimal versions
+1–9999 without leading zeros, and secrets of 32–512 printable ASCII characters
+without spaces or commas. The highest version is current; the server refuses an
+invalid list.
 
 **Option B, SOPS with age:** ciphertext lives in the production repository and
 each Kustomization gains `decryption: { provider: sops, secretRef: { name: sops-age } }`.

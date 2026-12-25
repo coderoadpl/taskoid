@@ -64,7 +64,8 @@ wait_until() {
 }
 
 applied() {
-  [ "$(kustomization "$1" '{.status.lastAppliedRevision} {.status.conditions[?(@.type=="Ready")].status}')" = "main@sha1:${commit} True" ]
+  revision="$(kustomization "$1" '{.status.lastAppliedRevision} {.status.conditions[?(@.type=="Ready")].status}')" || return 1
+  [ "$revision" = "main@sha1:${commit} True" ]
 }
 
 web_is_stopped() {

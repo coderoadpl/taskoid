@@ -760,6 +760,11 @@ describe('ops/k8s manifests', () => {
     const missing: string[] = [];
     for (const [namespace, parts] of [['taskoid', ['data', 'migrate', 'app', 'tailnet']], ['taskoid-drill', ['drill']]] as const) {
       const rules = roleFor(namespace);
+      const healthRules = rules.filter((rule) => rule.resources.some((resource) => ['pods', 'replicasets'].includes(resource)));
+      expect(healthRules, namespace).toStrictEqual(namespace === 'taskoid' ? [
+        { apiGroups: ['apps'], resources: ['replicasets'], verbs: ['list'] },
+        { apiGroups: [''], resources: ['pods'], verbs: ['list'] },
+      ] : []);
       for (const { object } of parts.flatMap(partManifests)) {
         const target = RESOURCE_BY_KIND[object.kind];
         const id = `${namespace} ${object.kind}/${object.metadata.name}`;
@@ -769,20 +774,20 @@ describe('ops/k8s manifests', () => {
         }
         const [group, resource] = target;
         const matching = rules.filter((rule) => rule.apiGroups.includes(group) && rule.resources.includes(resource));
-        if (!matching.some((rule) => rule.resourceNames === undefined && rule.verbs.includes('create'))) missing.push(`${id}: no create rule`);
+        if (!matching.some((rule) => (rule.resourceNames?.length ?? 0) === 0 && rule.verbs.includes('create'))) missing.push(`${id}: no create rule`);
         if (!matching.some((rule) => rule.resourceNames?.includes(object.metadata.name) === true && ['get', 'update', 'patch'].every((verb) => rule.verbs.includes(verb)))) missing.push(`${id}: not named in the Role`);
       }
       for (const rule of rules) {
         expect([...rule.apiGroups, ...rule.resources, ...rule.verbs], namespace).not.toContain('*');
         expect(rule.resources.filter((resource) => ['secrets', 'serviceaccounts', 'roles', 'rolebindings', 'pods/exec'].includes(resource)), namespace).toEqual([]);
-        const readForHealth = rule.resources.some((resource) => ['pods', 'replicasets'].includes(resource));
-        if (rule.resourceNames === undefined) expect(rule.verbs, namespace).toEqual([readForHealth ? 'list' : 'create']);
+        if (!healthRules.includes(rule)) {
+          if (namespace === 'taskoid') expect(rule.verbs, namespace).not.toContain('list');
+          if ((rule.resourceNames?.length ?? 0) === 0) expect(rule.verbs, namespace).toEqual(['create']);
+        }
         if (rule.resources.some((resource) => ['statefulsets', 'persistentvolumeclaims'].includes(resource))) expect(rule.verbs, namespace).not.toContain('delete');
       }
     }
     expect(missing).toEqual([]);
-    const listed = roleFor('taskoid').filter((rule) => rule.verbs.includes('list')).flatMap((rule) => rule.resources);
-    expect(listed.sort(), 'Flux reads the pods and ReplicaSets of a workload to judge its health').toEqual(['pods', 'replicasets']);
     const bindings = stage2.filter(({ object }) => object.kind === 'RoleBinding' && object.metadata.name === 'taskoid-reconciler');
     expect(bindings.map(({ object }) => object.metadata.namespace).sort()).toEqual(['taskoid', 'taskoid-drill']);
     expect(stage2.filter(({ object }) => object.kind.startsWith('Cluster'))).toEqual([]);

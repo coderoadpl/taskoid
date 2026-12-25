@@ -477,7 +477,7 @@ describe('promote.sh', () => {
         '      printf \'main@sha1:%s %s\' "$(git -C "$STUB_REMOTE" rev-parse refs/heads/main)" "${STUB_READY:-True}"',
         '      [ "$name" != "${STUB_MOVE_AFTER:-}" ] || move-main',
         '    fi',
-        '    exit 0 ;;',
+        '    exit "${STUB_APPLIED_STATUS:-0}" ;;',
         '  *" get deployment taskoid-web "*)',
         '    if [ -s "$STUB_STDIN.web" ]; then cat "$STUB_STDIN.web"; elif [ -e "$STUB_STDIN.resumed" ]; then printf \'%s\' "${STUB_WEB_RESUMED-0 }"; else printf \'%s\' "${STUB_WEB-0 }"; fi',
         '    exit "${STUB_WEB_STATUS:-0}" ;;',
@@ -547,6 +547,7 @@ describe('promote.sh', () => {
       ['Flux never applies the commit to taskoid-data', { STUB_STUCK: 'taskoid-data' }, 'taskoid-data is not ready at'],
       ['Flux never applies the commit to taskoid-migrate', { STUB_STUCK: 'taskoid-migrate' }, 'taskoid-migrate is not ready at'],
       ['the commit is applied but not ready', { STUB_READY: 'False' }, 'taskoid-data is not ready at'],
+      ['kubectl prints the ready revision but fails', { STUB_APPLIED_STATUS: '1' }, 'taskoid-data is not ready at'],
     ])('never resumes the app when %s', (_name, extra, message) => {
       stub('sleep', 'exit 0');
       const result = rollback([], extra);
