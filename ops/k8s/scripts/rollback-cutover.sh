@@ -42,9 +42,14 @@ done
 for tool in flux git kubectl pnpm; do
   command -v "$tool" >/dev/null 2>&1 || die "${tool} is missing"
 done
-case "$params" in -*) params="./${params}" ;; esac
+case "$params" in
+  -*) params="./${params}" ;;
+  /dev/stdin | /dev/fd/* | /proc/*) die "cannot read the parameter file ${params}; it must be a regular file" ;;
+esac
 [ -f "$params" ] && [ -r "$params" ] || die "cannot read the parameter file ${params}; it must be a regular file"
-{ LC_ALL=C tr -d '\000' <"$params" || printf 'x'; } | cmp -s - "$params" || die 'the parameter file contains a NUL byte or cannot be checked'
+params_text="$(LC_ALL=C tr -d '\000' <"$params" && printf 'x')" &&
+  printf '%s' "${params_text%x}" | cmp -s - "$params" ||
+  die 'the parameter file contains a NUL byte or cannot be checked'
 host="$(sed -n 's/^TASKOID_HOST=//p' "$params")"
 [ -n "$host" ] || die 'the parameter file has no TASKOID_HOST'
 
