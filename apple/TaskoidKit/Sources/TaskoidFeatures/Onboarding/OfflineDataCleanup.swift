@@ -9,9 +9,11 @@ struct OfflineDataPurgeFailure: Error {
 
 struct CleanupPending: Error {}
 
+struct StoreMismatch: Error {}
+
 struct PendingCleanup: Codable, Equatable {
     enum Cause: String, Codable {
-        case newerSchema, unavailable
+        case signOutStarted, newerSchema, unavailable
 
         init(_ error: any Error) {
             self = error as? StoreError == .schemaTooNew ? .newerSchema : .unavailable
@@ -23,8 +25,14 @@ struct PendingCleanup: Codable, Equatable {
     let connection: WorkspaceConnection
     var cause: Cause
 
-    var notice: String {
+    func covers(_ other: WorkspaceConnection) -> Bool {
+        connection.identity == other.identity && connection.storeInstallID == other.storeInstallID
+    }
+
+    var notice: String? {
         switch cause {
+        case .signOutStarted:
+            nil
         case .newerSchema:
             String(localized: "Offline data from \(connection.name) is still on this device, because a newer version of Taskoid saved it. Update Taskoid to remove it. Until then it stays hidden and unsent changes are kept.")
         case .unavailable:

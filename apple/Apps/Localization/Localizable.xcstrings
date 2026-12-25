@@ -4002,6 +4002,17 @@
         }
       }
     },
+    "Taskoid could not open the offline data this workspace uses on this device. Try again. If that does not help, sign out and connect again. Unsent changes stay on this device." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie udało się otworzyć danych offline, których ta przestrzeń robocza używa na tym urządzeniu. Spróbuj ponownie. Jeśli to nie pomoże, wyloguj się i połącz ponownie. Niewysłane zmiany zostają na tym urządzeniu."
+          }
+        }
+      }
+    },
     "Taskoid could not perform this action." : {
       "extractionState" : "manual",
       "localizations" : {

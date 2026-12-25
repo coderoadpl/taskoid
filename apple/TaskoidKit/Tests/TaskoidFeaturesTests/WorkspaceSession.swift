@@ -5,6 +5,7 @@ import TaskoidStore
 import TaskoidSync
 @testable import TaskoidSystem
 import Testing
+import UserNotifications
 @testable import TaskoidFeatures
 
 @MainActor
@@ -13,6 +14,7 @@ final class WorkspaceSession {
     let center = InMemoryNotificationCenterClient(status: .authorized)
     let grants = GrantStore()
     let server: GrantServer
+    let steps = SignOutSteps()
     private(set) var workspace: MacWorkspaceModel
     let suite: String
     private let authorization: WorkspaceAuthorization?
@@ -80,6 +82,7 @@ final class WorkspaceSession {
         workspace = makeWorkspace(onboarding, signOutCredentials: { [unowned self] connection in
             let saved = Self.savedIdentity(suite, key)
             signOuts.withLock { $0.append(SignOut(origin: connection.origin, saved: saved)) }
+            await steps.reach()
             await OAuthSession.signOut(origin: connection.origin, grantID: connection.grantID, store: grants, http: server.http)
         })
     }
@@ -100,7 +103,10 @@ final class WorkspaceSession {
         return MacWorkspaceModel(
             defaults: defaults, onboarding: onboarding, monitorQuickAdd: false, signOutCredentials: signOutCredentials,
             liveCredentials: { .live(keychain: grants, http: server.http) },
-            traces: WorkspaceTraces(center: center, activeStore: activeStore, widgetsInvalidated: { [unowned self] in reloads.increment() }),
+            traces: WorkspaceTraces(center: SteppedCenter(base: center, steps: steps), activeStore: activeStore, widgetsInvalidated: { [unowned self] in
+                reloads.increment()
+                await steps.reach()
+            }),
             assemble: { [unowned self] connection, credentials in
                 if let prepared = try await assembling?(connection, credentials) { return prepared }
                 return try open(connection, credentials)
@@ -121,9 +127,10 @@ final class WorkspaceSession {
                                                  clock: .init { WorkspaceFixture.now }, activeStore: activeStore,
                                                  effects: SyncEffects(widgetsInvalidated: { [unowned self] in
                                                      await purgeHook.withLock { $0.take() }?()
+                                                     await steps.reach()
                                                  }))
         return try (PortfolioRepository(store: store, transport: transport), repository,
-                    ReminderScheduler(store: store, center: center, now: { WorkspaceFixture.now }))
+                    ReminderScheduler(store: store, center: SteppedCenter(base: center, steps: steps), now: { WorkspaceFixture.now }))
     }
 
     func start(_ fixture: WorkspaceFixture) async throws {
@@ -134,6 +141,11 @@ final class WorkspaceSession {
     func onNextPurge(_ hook: @escaping @Sendable () async -> Void) { purgeHook.withLock { $0 = hook } }
 
     func sync() async throws { await (try #require(workspace.tasks)).synchronize(waitForCurrent: true) }
+
+    func visibleTasks() async -> [String] {
+        await workspace.tasks?.reload()
+        return workspace.tasks?.contents?.tasks.map(\.id) ?? []
+    }
 
     func closeLiveStore() throws { try #require(stores.last).close() }
 
@@ -277,6 +289,41 @@ final class GrantServer: Sendable {
             self.log.withLock { $0.append((token, saved)) }
             return (Data("{}".utf8), try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)))
         }
+    }
+}
+
+final class SignOutSteps: Sendable {
+    let latch = Latch()
+    private let state = Mutex<(reached: Int, stop: Int)?>(nil)
+
+    var reached: Int { state.withLock { $0?.reached ?? 0 } }
+
+    func count(stoppingAt stop: Int = .max) { state.withLock { $0 = (0, stop) } }
+
+    func reach() async {
+        let stops = state.withLock { state in
+            state?.reached += 1
+            return state.map { $0.reached == $0.stop } ?? false
+        }
+        if stops { await latch.wait() }
+    }
+}
+
+private struct SteppedCenter: NotificationCenterClient {
+    let base: InMemoryNotificationCenterClient
+    let steps: SignOutSteps
+
+    func authorizationStatus() async -> UNAuthorizationStatus { await base.authorizationStatus() }
+    func requestAuthorization() async throws -> Bool { await base.requestAuthorization() }
+    func pendingNotificationRequests() async -> [PendingNotification] { await base.pendingNotificationRequests() }
+    func add(_ reminder: ScheduledReminder) async throws { try await base.add(reminder) }
+    func removePendingNotificationRequests(withIdentifiers identifiers: [String]) async {
+        await base.removePendingNotificationRequests(withIdentifiers: identifiers)
+        await steps.reach()
+    }
+    func removeDeliveredReminders(withPrefixes prefixes: [String]) async {
+        await base.removeDeliveredReminders(withPrefixes: prefixes)
+        await steps.reach()
     }
 }
 

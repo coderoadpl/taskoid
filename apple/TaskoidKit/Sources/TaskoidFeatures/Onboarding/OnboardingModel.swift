@@ -319,14 +319,14 @@ public final class MacWorkspaceModel {
     public var canLeaveWorkspace: Bool { !signOutInProgress && !pinInProgress && !checkingUnsentChanges }
 
     public var offlineDataNotice: String? {
-        var notices = pendingCleanup.map(\.notice)
+        var notices = pendingCleanup.compactMap(\.notice)
         if unreadableConnectionLeftData {
             notices.append(String(localized: "Taskoid could not read which workspace was connected, so its offline data may still be on this device. Reminders and widgets are cleared. To remove the data, connect to that workspace again and sign out. If you signed in to it with Taskoid, also revoke the old sign-in under Connected apps in Taskoid settings on the web."))
         }
         return notices.isEmpty ? nil : notices.joined(separator: "\n\n")
     }
 
-    public var canFinishCleanup: Bool { !pendingCleanup.isEmpty }
+    public var canFinishCleanup: Bool { pendingCleanup.contains { $0.notice != nil } }
 
     public struct LeavePrompt: Equatable, Sendable {
         public let warning: String?
@@ -385,13 +385,17 @@ public final class MacWorkspaceModel {
         let id = UUID()
         restoreID = id
         let credentials = currentCredentials()
+        let cleanup = cleanupTask
         startupTask = Task { [weak self] in
+            await cleanup?.value
             guard let self else { return }
             defer { startupTask = nil }
             do {
                 let prepared = try await makeWorkspace(stored, credentials)
                 guard id == restoreID, connection == nil else { return }
-                install(try saveStore(of: prepared, for: stored), prepared: prepared, now: { .now }, restoring: true)
+                let admitted = try admit(prepared, for: stored)
+                if admitted != stored { defaults.set(try JSONEncoder().encode(admitted), forKey: Self.key) }
+                install(admitted, prepared: prepared, now: { .now }, restoring: true)
                 if syncRequestedDuringStartup { tasks?.pollNow() }
             } catch {
                 guard id == restoreID else { return }
@@ -407,12 +411,13 @@ public final class MacWorkspaceModel {
         return current
     }
 
-    private func saveStore(of prepared: Prepared, for connection: WorkspaceConnection) throws -> WorkspaceConnection {
-        guard connection.storeInstallID == nil, let installID = prepared.1?.installID else { return connection }
-        var bound = connection
-        bound.storeInstallID = installID
-        defaults.set(try JSONEncoder().encode(bound), forKey: Self.key)
-        return bound
+    private func admit(_ prepared: Prepared, for connection: WorkspaceConnection) throws -> WorkspaceConnection {
+        let installID = prepared.1?.installID
+        guard connection.mayUseStore(installID) else { throw StoreMismatch() }
+        var admitted = connection
+        admitted.storeInstallID = installID ?? connection.storeInstallID
+        guard !pendingCleanup.contains(where: { $0.connection.mayShareStore(with: admitted) }) else { throw CleanupPending() }
+        return admitted
     }
 
     public var workspaceName: String? { connection?.name }
@@ -525,30 +530,27 @@ public final class MacWorkspaceModel {
 
         let ended = connection ?? storedConnection
         let unreadable = ended == nil && startupError != nil
+        if let ended { setPendingCleanup(pendingCleanup.filter { !$0.covers(ended) } + [.init(connection: ended, cause: .signOutStarted)]) }
         dismissLinkedCapture()
         onboarding.resetVerification()
         await stopSession()
-        var dataLeft = unreadable
+        var leftBehind: PendingCleanup.Cause?
         if let ended {
-            do {
-                try await purgeLocalData(of: ended)
-            } catch {
-                dataLeft = true
-                setPendingCleanup(pendingCleanup.filter { !$0.connection.mayShareStore(with: ended) } + [.init(connection: ended, cause: error.cause)])
-            }
+            do throws(OfflineDataPurgeFailure) { try await purgeLocalData(of: ended) } catch { leftBehind = error.cause }
         }
         await tasks?.reminders?.purgeCachedContent()
         await traces.clear()
         credentials?.end()
         credentials = nil
         defaults.removeObject(forKey: Self.key)
+        if let ended { settleCleanup(of: ended, leftBehind: leftBehind) }
         unreadableConnectionLeftData = unreadable
         closeSession()
         startup = .idle
         storedConnection = nil
         onboarding.origin = ""
         if let ended, ended.authorization == .oauth { await signOutCredentials(ended) }
-        return dataLeft ? .dataLeftOnDevice : .signedOut
+        return unreadable || leftBehind != nil ? .dataLeftOnDevice : .signedOut
     }
 
     private func stopSession() async {
@@ -571,7 +573,7 @@ public final class MacWorkspaceModel {
         if connection != nil {
             do {
                 try await tasks?.repository.purgeForSignOut()
-                if ended.mayUseStore(tasks?.repository.installID) { return }
+                return
             } catch {}
         }
         try await reopenAndPurge(ended)
@@ -597,6 +599,13 @@ public final class MacWorkspaceModel {
         }
     }
 
+    private func settleCleanup(of ended: WorkspaceConnection, leftBehind cause: PendingCleanup.Cause?) {
+        setPendingCleanup(pendingCleanup.compactMap { entry in
+            guard entry.covers(ended) else { return entry }
+            return cause.map { PendingCleanup(connection: entry.connection, cause: $0) }
+        })
+    }
+
     @discardableResult
     public func finishPendingCleanup() -> Task<Void, Never>? {
         if let cleanupTask { return cleanupTask }
@@ -606,16 +615,15 @@ public final class MacWorkspaceModel {
     @discardableResult
     private func startCleanup(finishing interruptedSignOut: WorkspaceConnection?) -> Task<Void, Never>? {
         guard !pendingCleanup.isEmpty else { return nil }
+        let startup = startupTask
         let task = Task {
+            await startup?.value
             defer { cleanupTask = nil }
             if let interruptedSignOut { await finishSignOut(of: interruptedSignOut) }
-            for pending in pendingCleanup where pending.connection.identity != (connection ?? storedConnection)?.identity {
+            for pending in pendingCleanup where pending.connection.identity != connection?.identity {
                 var cause: PendingCleanup.Cause?
                 do throws(OfflineDataPurgeFailure) { try await reopenAndPurge(pending.connection) } catch { cause = error.cause }
-                setPendingCleanup(pendingCleanup.compactMap { entry in
-                    guard entry.connection == pending.connection else { return entry }
-                    return cause.map { PendingCleanup(connection: entry.connection, cause: $0) }
-                })
+                settleCleanup(of: pending.connection, leftBehind: cause)
             }
         }
         cleanupTask = task
@@ -656,10 +664,10 @@ public final class MacWorkspaceModel {
             var pinned = verified
             pinned.grantID = staged?.grantID
             let next = staged ?? liveCredentials()
-            let prepared = try await open(pinned, credentials: next)
             let ended = connection ?? storedConnection
-            pinned.storeInstallID = prepared.1?.installID
-            if let ended, ended.identity == pinned.identity, let known = ended.storeInstallID { pinned.storeInstallID = known }
+            if let ended, ended.identity == pinned.identity { pinned.storeInstallID = ended.storeInstallID }
+            let prepared: Prepared
+            (pinned, prepared) = try await open(pinned, credentials: next)
             let encoded = try JSONEncoder().encode(pinned)
             try beginCommit()
 
@@ -683,13 +691,13 @@ public final class MacWorkspaceModel {
         }
     }
 
-    private func open(_ pinned: WorkspaceConnection, credentials: ConnectionCredentials) async throws -> Prepared {
+    private func open(_ pinned: WorkspaceConnection,
+                      credentials: ConnectionCredentials) async throws -> (WorkspaceConnection, Prepared) {
         do {
             let prepared = try await makeWorkspace(pinned, credentials)
-            var opened = pinned
-            opened.storeInstallID = prepared.1?.installID
-            guard !pendingCleanup.contains(where: { $0.connection.mayShareStore(with: opened) }) else { throw CleanupPending() }
-            return prepared
+            return try (admit(prepared, for: pinned), prepared)
+        } catch let error as StoreMismatch {
+            throw error
         } catch {
             throw pendingCleanup.contains { $0.connection.identity == pinned.identity } ? CleanupPending() : error
         }
@@ -714,7 +722,7 @@ public final class MacWorkspaceModel {
     private func resume(_ ended: WorkspaceConnection) async {
         do {
             let prepared = try await makeWorkspace(ended, currentCredentials())
-            install(ended, prepared: prepared, now: { .now }, restoring: true)
+            install(try admit(prepared, for: ended), prepared: prepared, now: { .now }, restoring: true)
         } catch {
             closeSession()
             storedConnection = ended
@@ -727,8 +735,9 @@ public final class MacWorkspaceModel {
         guard connection == nil else { throw SyncError.busy }
         let prepared = try await makeWorkspace(pinned, currentCredentials())
         guard connection == nil else { throw SyncError.busy }
-        if persist { defaults.set(try JSONEncoder().encode(pinned), forKey: Self.key) }
-        install(pinned, prepared: prepared, now: now)
+        let admitted = try admit(prepared, for: pinned)
+        if persist { defaults.set(try JSONEncoder().encode(admitted), forKey: Self.key) }
+        install(admitted, prepared: prepared, now: now)
     }
 
     func install(_ pinned: WorkspaceConnection, prepared: Prepared, now: @escaping @Sendable () -> Date, restoring: Bool = false) {
@@ -811,6 +820,9 @@ enum ConnectionFeedback {
         }
         if error is CleanupPending {
             return String(localized: "Taskoid did not connect, because old offline data from this workspace is still on this device and could not be removed. Try again. If a newer version of Taskoid saved the data, update Taskoid first.")
+        }
+        if error is StoreMismatch {
+            return String(localized: "Taskoid could not open the offline data this workspace uses on this device. Try again. If that does not help, sign out and connect again. Unsent changes stay on this device.")
         }
         if let failure = error as? OAuthFailure { return message(for: failure) }
         guard let error = error as? SyncError else { return String(localized: "Taskoid could not open or update its local data.") }

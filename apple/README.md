@@ -85,11 +85,18 @@ projection, sync cursor, and cached reads. When the local store or the saved
 connection cannot be read, sign-out still works, but the offline data stays on the
 device until the store can be opened. The app says so and keeps that data out of
 the app, widgets, and reminders. If the store was the problem, the app remembers
-the workspace and finishes the cleanup once the store opens again. The cleanup is
-tied to the store that held the data: if a different store opens, for example
-because the App Group container is unavailable, the cleanup keeps waiting. If the
-app is stopped during sign-out, the next launch finishes the sign-out instead of
-restoring the workspace.
+the workspace and finishes the cleanup once the store opens again.
+
+Offline data is tied to the store that holds it. The app can open a different store,
+for example when the App Group container is unavailable, so two rules apply:
+
+- A saved workspace starts only on the store it was saved for. On any other store
+  the app shows an error. Try again later, or sign out and connect again to use the
+  store that is open now.
+- Sign-out records the store before it clears anything, and drops the record only
+  when the store is cleared and the saved connection is gone. A store with a record
+  is never opened as a workspace. If the app is stopped at any point in between, the
+  next launch finishes the sign-out instead of restoring the workspace.
 
 Switching to another workspace clears the previous one the same way, with one
 difference: if the previous store cannot be cleared, the switch stops and the

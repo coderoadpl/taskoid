@@ -226,10 +226,237 @@ struct WorkspaceTransitionTests {
         session.relaunch()
         await session.workspace.waitUntilStarted()
 
-        #expect(session.workspace.startup == .ready)
+        #expect(session.workspace.startupError == Self.otherStore)
         #expect(try session.savedConnection()?.storeInstallID == fixture.store.installID)
         #expect(await session.workspace.disconnect() == .dataLeftOnDevice)
         #expect(session.workspace.canFinishCleanup)
+    }
+
+    @Test func aStoreWaitingForCleanupNeverComesBackAfterReconnectingOnAnotherStore() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        let session = try WorkspaceSession([fixture])
+        defer { session.cleanup() }
+        try await session.pin(fixture)
+        try await session.sync()
+        #expect(await session.visibleTasks().count == 6)
+        try await Self.queueCapture(in: fixture)
+        try session.closeLiveStore()
+        session.folders[fixture.store.identity] = fixture.folder.appending(component: "fallback")
+        #expect(await session.workspace.disconnect() == .dataLeftOnDevice)
+        try await session.pin(fixture)
+        try await session.sync()
+        let reconnected = try #require(try session.savedConnection())
+        #expect(reconnected.storeInstallID != fixture.store.installID)
+
+        session.folders = [:]
+        session.relaunch()
+        await session.workspace.waitUntilStarted()
+        #expect(await session.visibleTasks().isEmpty)
+        await session.workspace.finishPendingCleanup()?.value
+
+        #expect(await session.visibleTasks().isEmpty)
+        #expect(session.workspace.startupError != nil && session.workspace.canSignOut)
+        #expect(try session.savedConnection() == reconnected)
+        #expect(session.defaults.data(forKey: PendingCleanup.key) == nil)
+        #expect(try await fixture.store.meta()[.cursorSeq] == nil)
+        #expect(try await fixture.store.workspaceProjection().tasks.isEmpty)
+        #expect(try await fixture.store.outbox.entries().map(\.state) == [.queued])
+
+        session.workspace.retryStartup()
+        await session.workspace.waitUntilStarted()
+        #expect(session.workspace.tasks == nil)
+        #expect(await session.workspace.disconnect() == .dataLeftOnDevice)
+        try await session.pin(fixture)
+        #expect(await session.visibleTasks().isEmpty)
+        #expect(try session.savedConnection()?.storeInstallID == fixture.store.installID)
+        #expect(try await fixture.store.outbox.entries().map(\.state) == [.queued])
+        try await session.sync()
+        #expect(await !session.visibleTasks().isEmpty)
+    }
+
+    @Test(arguments: [true, false])
+    func aSessionNeverMovesToAStoreItWasNotSavedFor(byConnectingAgain: Bool) async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        let session = try WorkspaceSession([fixture])
+        defer { session.cleanup() }
+        try await session.pin(fixture)
+        try await session.sync()
+        let saved = try #require(try session.savedConnection())
+        let fallback = fixture.folder.appending(component: "fallback")
+        session.folders[fixture.store.identity] = fallback
+
+        if byConnectingAgain {
+            try await session.pin(fixture)
+            #expect(session.workspace.onboarding.phase == .failed(Self.otherStore))
+            #expect(session.workspace.tasks?.repository.installID == fixture.store.installID)
+        } else {
+            session.relaunch()
+            await session.workspace.waitUntilStarted()
+            #expect(await session.visibleTasks().isEmpty)
+            #expect(session.workspace.startupError != nil && session.workspace.canSignOut)
+        }
+        await session.workspace.tasks?.synchronize(waitForCurrent: true)
+        #expect(try session.savedConnection() == saved)
+
+        session.folders = [:]
+        session.relaunch()
+        await session.workspace.waitUntilStarted()
+        #expect(await session.visibleTasks().count == 6)
+        #expect(await session.workspace.disconnect() == .signedOut)
+        #expect(session.defaults.data(forKey: PendingCleanup.key) == nil)
+
+        session.folders[fixture.store.identity] = fallback
+        try await session.pin(fixture)
+        #expect(session.workspace.startup == .ready)
+        #expect(await session.visibleTasks().isEmpty)
+    }
+
+    @Test func aStoppedSwitchNeverResumesOnAnotherStore() async throws {
+        let (first, second) = try (WorkspaceFixture(), WorkspaceFixture(workspaceID: "second"))
+        defer { first.cleanup(); second.cleanup() }
+        let session = try WorkspaceSession([first, second])
+        defer { session.cleanup() }
+        try await session.pin(first)
+        try await session.sync()
+        let saved = try session.savedConnection()
+        try session.closeLiveStore()
+        session.folders[first.store.identity] = first.folder.appending(component: "fallback")
+
+        try await session.pin(second)
+
+        #expect(session.workspace.tasks == nil && session.workspace.canRetryStartup)
+        #expect(try session.savedConnection() == saved)
+        #expect(session.defaults.data(forKey: PendingCleanup.key) == nil)
+        session.folders = [:]
+        session.workspace.retryStartup()
+        await session.workspace.waitUntilStarted()
+        #expect(await session.visibleTasks().count == 6)
+    }
+
+    @Test func cleanupLeavesTheLiveSessionOfTheSameWorkspaceAlone() async throws {
+        let (fixture, session) = try await Self.reconnectedOnAnotherStore()
+        defer { fixture.cleanup(); session.cleanup() }
+        try await session.leaveReminderAndWidgets(of: fixture)
+        session.folders = [:]
+
+        await session.workspace.finishPendingCleanup()?.value
+
+        #expect(await session.visibleTasks().count == 6)
+        #expect(await session.reminders().count == 3)
+        #expect(session.activeStore.current == fixture.store.identity.key)
+        #expect(session.workspace.canFinishCleanup)
+    }
+
+    @Test func connectingAgainWhileAnotherStoreWaitsForCleanupExplainsHowToGoOn() async throws {
+        let (fixture, session) = try await Self.reconnectedOnAnotherStore()
+        defer { fixture.cleanup(); session.cleanup() }
+        let saved = try session.savedConnection()
+        session.folders = [:]
+
+        try await session.pin(fixture)
+        #expect(session.workspace.onboarding.phase == .failed(Self.otherStore))
+        #expect(try session.savedConnection() == saved)
+
+        #expect(await session.workspace.disconnect() == .signedOut)
+        #expect(session.workspace.canFinishCleanup)
+        try await session.pin(fixture)
+        #expect(session.workspace.startup == .ready)
+        #expect(session.defaults.data(forKey: PendingCleanup.key) == nil)
+        #expect(await session.visibleTasks().isEmpty)
+    }
+
+    @Test func startupAndCleanupNeverOpenTheSameWorkspaceTogether() async throws {
+        let (fixture, session) = try await Self.reconnectedOnAnotherStore()
+        defer { fixture.cleanup(); session.cleanup() }
+        session.folders = [:]
+        let (starting, cleaning) = (Latch(), Latch())
+        var opened = 0
+        session.assembling = { _, _ in
+            opened += 1
+            if opened == 1 { await starting.wait() }
+            if opened == 2 { await cleaning.wait() }
+            return nil
+        }
+
+        session.relaunch()
+        try await eventually { starting.isAwaited }
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(opened == 1)
+        starting.open()
+        try await eventually { cleaning.isAwaited }
+        #expect(session.workspace.canRetryStartup)
+        session.workspace.retryStartup()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(opened == 2)
+        cleaning.open()
+        await session.workspace.waitUntilStarted()
+
+        #expect(opened == 3)
+        #expect(session.workspace.startupError == Self.otherStore)
+        #expect(session.defaults.data(forKey: PendingCleanup.key) == nil)
+    }
+
+    @Test(arguments: 0...5)
+    func aSignOutStoppedAtAnyStepIsFinishedByTheNextLaunch(step: Int) async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        let session = try WorkspaceSession([fixture], authorization: .oauth)
+        defer { session.cleanup() }
+        try await session.leaveReminderAndWidgets(of: fixture)
+        try session.restore(fixture)
+        await session.workspace.waitUntilStarted()
+        #expect(await session.visibleTasks().count == 6)
+        let stopped = session.workspace
+        if step == 0 {
+            await fixture.transport.onNextSnapshot { await session.steps.latch.wait() }
+            Task { await stopped.tasks?.synchronize(waitForCurrent: true) }
+            try await eventually { session.steps.latch.isAwaited }
+        } else {
+            session.steps.count(stoppingAt: step)
+        }
+        try await Self.queueCapture(in: fixture)
+
+        let signOut = Task { await stopped.disconnect() }
+        try await eventually { session.steps.latch.isAwaited && stopped.tasks?.contents == nil }
+        #expect(try session.savedConnection() != nil)
+        #expect(stopped.offlineDataNotice == nil && !stopped.canFinishCleanup)
+        session.relaunch()
+        await session.workspace.waitUntilStarted()
+
+        #expect(await session.visibleTasks().isEmpty)
+        #expect(session.workspace.requiresOnboarding)
+        await session.workspace.finishPendingCleanup()?.value
+        #expect(try session.savedConnection() == nil)
+        #expect(session.defaults.data(forKey: PendingCleanup.key) == nil)
+        #expect(session.workspace.offlineDataNotice == nil)
+        #expect(session.signedOut.map(\.absoluteString) == [fixture.store.identity.origin])
+        #expect(try await fixture.store.meta()[.cursorSeq] == nil)
+        #expect(try await fixture.store.workspaceProjection().tasks.isEmpty)
+        #expect(try await fixture.store.outbox.entries().map(\.state) == [.queued])
+        #expect(await session.reminders().isEmpty)
+        #expect(session.activeStore.current == nil)
+
+        session.steps.latch.open()
+        _ = await signOut.value
+    }
+
+    @Test func aSignOutHasFiveStepsBeforeTheConnectionIsGone() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        let session = try WorkspaceSession([fixture], authorization: .oauth)
+        defer { session.cleanup() }
+        try await session.leaveReminderAndWidgets(of: fixture)
+        try session.restore(fixture)
+        await session.workspace.waitUntilStarted()
+        session.steps.count()
+
+        #expect(await session.workspace.disconnect() == .signedOut)
+
+        #expect(session.steps.reached == 6)
+        #expect(session.savedAtSignOut == [nil])
+        #expect(session.defaults.data(forKey: PendingCleanup.key) == nil)
     }
 
     @Test(arguments: [true, false])
@@ -351,7 +578,21 @@ struct WorkspaceTransitionTests {
     }
 
     private static let unknownEdits = "Taskoid could not check for unsent changes. If there are any, they stay on this device. Connect to this workspace again to send or review them."
+    private static let otherStore = "Taskoid could not open the offline data this workspace uses on this device. Try again. If that does not help, sign out and connect again. Unsent changes stay on this device."
     private static let unreadableNotice = "Taskoid could not read which workspace was connected"
+
+    private static func reconnectedOnAnotherStore() async throws -> (WorkspaceFixture, WorkspaceSession) {
+        let fixture = try WorkspaceFixture()
+        let session = try WorkspaceSession([fixture])
+        try await session.pin(fixture)
+        try await session.sync()
+        try session.closeLiveStore()
+        session.folders[fixture.store.identity] = fixture.folder.appending(component: "fallback")
+        #expect(await session.workspace.disconnect() == .dataLeftOnDevice)
+        try await session.pin(fixture)
+        try await session.sync()
+        return (fixture, session)
+    }
 
     private static func live(_ connection: WorkspaceConnection, _ credentials: ConnectionCredentials, in session: WorkspaceSession,
                              of fixture: WorkspaceFixture, widgetsInvalidated: @escaping @Sendable () async -> Void = {},
