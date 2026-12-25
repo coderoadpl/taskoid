@@ -486,11 +486,12 @@ const renderProd1 = (overlay: string): { status: number; stdout: string; stderr:
   return { status: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
 };
 
+const KUBE_API_CIDR = '<KUBE_API_ADDRESS>/32';
 const egressOf = (pod: Pod, policies: readonly z.infer<typeof networkPolicySchema>['spec'][]): string[] => {
   const labels = pod.template.metadata.labels;
   const selected = policies.filter((policy) => Object.entries(policy.podSelector.matchLabels).every(([key, value]) => labels[key] === value));
   return [...new Set(selected.flatMap((policy) => (policy.egress ?? []).flatMap((rule) =>
-    rule.to.flatMap((peer) => rule.ports.map((port) => `${peer.ipBlock === undefined ? 'cluster' : 'public'} ${port.protocol}/${port.port}`)))))].sort();
+    rule.to.flatMap((peer) => rule.ports.map((port) => `${peer.ipBlock === undefined ? 'cluster' : peer.ipBlock.cidr === KUBE_API_CIDR ? 'kube-api' : 'public'} ${port.protocol}/${port.port}`)))))].sort();
 };
 
 describe('ops/k8s manifests', () => {
@@ -668,6 +669,7 @@ describe('ops/k8s manifests', () => {
           expect(rule.ports.length, label).toBeGreaterThan(0);
           for (const peer of rule.to) {
             if (peer.ipBlock === undefined) continue;
+            if (policy.name === 'tailnet-egress' && peer.ipBlock.cidr === KUBE_API_CIDR) continue;
             expect(peer.ipBlock.cidr, label).toBe('0.0.0.0/0');
             expect(peer.ipBlock.except, label).toEqual(expect.arrayContaining(PRIVATE));
           }
@@ -684,7 +686,7 @@ describe('ops/k8s manifests', () => {
     }
   });
 
-  it('opens egress per workload only to DNS, the database and public HTTPS', () => {
+  it('opens egress per workload only to DNS, the database, public HTTPS and, for tailscaled, the API server that keeps its state', () => {
     const matrix: Record<string, string[]> = {};
     for (const parts of [['data', 'migrate', 'app', 'tailnet'], ['drill']] as const) {
       const manifests = parts.flatMap(partManifests);
@@ -695,7 +697,7 @@ describe('ops/k8s manifests', () => {
     expect(matrix).toEqual({
       'CronJob/taskoid-postgres-backup': [...dns, 'cluster TCP/5432', 'public TCP/443'].sort(),
       'CronJob/taskoid-restore-verify': [...dns, 'public TCP/443'].sort(),
-      'Deployment/taskoid-tailnet': [...dns, 'cluster TCP/5432', 'public TCP/443', 'public UDP/3478', 'public UDP/41641'].sort(),
+      'Deployment/taskoid-tailnet': [...dns, 'cluster TCP/5432', 'kube-api TCP/6443', 'public TCP/443', 'public UDP/3478', 'public UDP/41641'].sort(),
       'Deployment/taskoid-web': [...dns, 'cluster TCP/5432', 'public TCP/443'].sort(),
       'Job/taskoid-migrate': [...dns, 'cluster TCP/5432'].sort(),
       'StatefulSet/taskoid-postgres': dns,
@@ -1049,7 +1051,7 @@ describe('ops/k8s manifests', () => {
     expect(placeholders(yamlFiles.filter((file) => file.startsWith(join(k8sRoot, 'bootstrap'))))).toEqual(['PRODUCTION_REPO_SSH_URL']);
     expect(placeholders(yamlFiles.filter((file) => file.startsWith(join(k8sRoot, 'overlays/test-1'))))).toEqual(['APP_DIGEST', 'REHEARSAL_PATH', 'TASKOID_HOST']);
     const example = readFileSync(join(k8sRoot, 'overlays/prod-1/params.example.env'), 'utf8');
-    expect(example.match(/[a-z0-9-]+\.[a-z0-9.-]+/g)?.filter((host) => !/(^|\.)example\.test$|\.example-tailnet\.ts\.net$|^10\.42\.0\.0$/.test(host))).toEqual([]);
+    expect(example.match(/[a-z0-9-]+\.[a-z0-9.-]+/g)?.filter((host) => !/(^|\.)example\.test$|\.example-tailnet\.ts\.net$|^10\.42\.0\.0$|^192\.0\.2\.10$/.test(host))).toEqual([]);
     for (const [name, annotation] of [['Deployment/taskoid-web', 'taskoid/config-revision'], ['Job/taskoid-migrate', 'taskoid/release-sha'], ['CronJob/taskoid-restore-verify', 'taskoid/release-sha']] as const) {
       expect(podsOf(sourceManifests).find((pod) => pod.owner === name)?.template.metadata.annotations[annotation], name).toMatch(/^<[A-Z_]+>$/);
     }
