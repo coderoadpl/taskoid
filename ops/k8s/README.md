@@ -240,8 +240,11 @@ translation. `KUBE_API_ADDRESS` in the parameters file is the output of:
 kubectl --context <context> -n default get endpointslices -l kubernetes.io/service-name=kubernetes -o jsonpath='{.items[*].endpoints[*].addresses[*]}:{.items[*].ports[*].port}{"\n"}'
 ```
 
-It must print one address and port 6443, the k3s default; put the address alone
-into the parameter. A wrong address leaves the tailnet pod without its state.
+It must print one IPv4 address and port 6443, the k3s default; put the address
+alone into the parameter. `promote.sh` and `k8s:preflight-cutover` require four
+decimal octets from 0 to 255 without leading zeros, no port or CIDR suffix, and
+refuse `0.0.0.0`. The preflight also refuses the untouched example value. A wrong
+address leaves the tailnet pod without its state.
 `<POD_CIDR>` in `AUTH_TRUSTED_PROXIES` is safe only together with `web-ingress`:
 no pod other than the ingress controller can reach the app, so no other pod can
 forge a forwarded address.
@@ -657,22 +660,34 @@ with a dependency that is "not ready" or "not up to date".
 
 **When `taskoid-migrate` fails**, Flux does not run the failed Job again, and
 `promote.sh` with the same input answers `nothing to commit or push`. Read the
-log, remove the cause, then delete the Job; Flux creates it again:
+log and remove the cause. Before deleting anything, confirm that the Job has
+`Failed=True`, its active count is empty or zero, and no migration pod is
+Pending, Running or Terminating:
 
 ```bash
 kubectl --context <context> -n taskoid logs job/taskoid-migrate
+kubectl --context <context> -n taskoid get job taskoid-migrate -o jsonpath='{.status.conditions[?(@.type=="Failed")].status}{" active="}{.status.active}{"\n"}'
+kubectl --context <context> -n taskoid get pods -l batch.kubernetes.io/job-name=taskoid-migrate
+```
+
+Only after those checks, delete the failed Job; Flux creates it again:
+
+```bash
 kubectl --context <context> -n taskoid delete job taskoid-migrate
 ```
 
 `rollback-cutover.sh` with unchanged input waits at `taskoid-migrate` for the
-same reason. Delete the Job from a second terminal and the script goes on.
+same reason. While it is still waiting, make the same checks and delete the
+failed Job from a second terminal. Its wait is limited as described below;
+if it has already ended, run `ops/k8s/scripts/readback.sh --context <context>`
+and then the same rollback command again, not a manual resume of `taskoid-app`.
 
 | # | Who | Step |
 | --- | --- | --- |
 | 1 | **Owner** | Confirm the decisions of §13 |
 | 2 | **Owner** | DNS record for `<TASKOID_HOST>`; `kubectl --context <context> apply -f ops/k8s/bootstrap/prod-1/stage-1-namespaces.yaml` (namespaces from the cluster template) |
 | 3 | **Owner** | At the identity provider, register the sign-in client with the single return address `https://<TASKOID_HOST>/api/auth/together/callback` (PKCE S256, `client_secret_basic`) and activate it. The secret goes straight into the password manager |
-| 4 | **Owner** | Fill the parameters file: `TOGETHER_ISSUER_URL`, `TOGETHER_CLIENT_ID`, `OWNER_USER_ID` (today's `TASKOID_TAILSCALE_OWNER_USER_ID`), `OWNER_WORKSPACE_ID`, and `OWNER_SUBJECT` when the identity provider shows it. Otherwise keep the example value until step 11; only the baseline accepts it |
+| 4 | **Owner** | Fill the parameters file: `KUBE_API_ADDRESS` from the command in §6, `TOGETHER_ISSUER_URL`, `TOGETHER_CLIENT_ID`, `OWNER_USER_ID` (today's `TASKOID_TAILSCALE_OWNER_USER_ID`), `OWNER_WORKSPACE_ID`, and `OWNER_SUBJECT` when the identity provider shows it. Otherwise keep the example subject until step 11; only the baseline accepts it |
 | 5 | **Owner** | Run `TASKOID_OP_VAULT=<vault> ops/k8s/scripts/create-secrets.sh --context <context>` from the password manager seat; it asks for `TOGETHER_OIDC_CLIENT_SECRET` and `TOKEN_PEPPERS` among the keys of §8 |
 | 6 | **Owner** | Copy `ops/k8s/bootstrap/prod-1/stage-3-gitops.yaml` to a file outside the Taskoid checkout and fill `<PRODUCTION_REPO_SSH_URL>` in the copy: `promote.sh` refuses a checkout with an edited file. Then `kubectl --context <context> apply -f ops/k8s/bootstrap/prod-1/stage-2-rbac-network.yaml` and `kubectl --context <context> apply -f <filled copy>` (GitOps objects, suspended) |
 | 7 | Agent | Post the release candidate: commit SHA, image digest, green checks, migration list |
@@ -736,7 +751,10 @@ reconciliation that is already in progress, so check the replicas again after it
 settles before you treat writes as frozen.
 
 Then make it durable and prove it, inside a clean clone of `main` of the
-production repository. Run no other promotion while a rollback is running. Run
+production repository. Before invoking `rollback-cutover.sh`, add
+`KUBE_API_ADDRESS` from the command in §6 to any older parameters file that lacks
+it. Otherwise `promote.sh` refuses the file after the rollback script has already
+stopped the public app. Run no other promotion while a rollback is running. Run
 exactly one of the two commands. With the tailnet listener, which keeps serving
 agents:
 
@@ -754,8 +772,11 @@ The script scales `taskoid-web` to zero, promotes the baseline and keeps
 `taskoid-app` suspended until `taskoid-data` and `taskoid-migrate` are ready at
 the pushed commit, which Flux applies only after it has verified the signature.
 It then resumes `taskoid-app`, waits for that commit and zero web replicas, and
-probes `https://<TASKOID_HOST>` from outside. On the first failure, a moved `main`
-included, it suspends the app and scales web to zero again, then prints the state
+probes `https://<TASKOID_HOST>` from outside. Each readiness or replica wait is
+limited to 120 checks with 5 seconds between checks (about 10 minutes per wait,
+plus command time, not a limit for the whole script). On the first failure, a
+moved `main` included, it suspends the app and scales web to zero again; that
+cleanup waits at most 24 checks with the same interval. It then prints the state
 that it has just read:
 
 - suspended with zero replicas, after a network error, a timeout or a failed
@@ -826,10 +847,10 @@ included, peaked at about 1.9 GiB with almost no user traffic.
 containerd blocks signals between processes of one container, and PostgreSQL
 never becomes ready: `pg_ctl: could not send stop signal: Permission denied`.
 `7.0.0-43-generic` denied the same signals on another cluster. The rehearsal
-passed on `7.0.0-28-generic`. A
-node that installs updates by itself can start with a newer kernel after any
-restart, so keep the tested kernel pinned until a newer one is proved. Read the
-kernel in use, then prove it with a checkpoint:
+passed on `7.0.0-28-generic`. A node that installs updates by itself can start
+with a newer kernel after any restart, so keep the tested kernel pinned until a
+newer one is proved. Read the kernel in use; the checkpoint command below can
+verify PostgreSQL only once `taskoid-postgres-0` is running:
 
 ```bash
 kubectl --context <context> get nodes -o custom-columns=NAME:.metadata.name,KERNEL:.status.nodeInfo.kernelVersion &&

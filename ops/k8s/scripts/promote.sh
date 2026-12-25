@@ -103,6 +103,12 @@ while IFS= read -r line || [ -n "$line" ]; do
   case "$value" in
     '' | *[!A-Za-z0-9._:/@=,+-]*) die "the value of ${key} is empty or holds a character outside A-Za-z0-9._:/@=,+-" ;;
   esac
+  if [ "$key" = KUBE_API_ADDRESS ]; then
+    ipv4_octet='(0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])'
+    if [ "$value" = 0.0.0.0 ] || ! printf '%s\n' "$value" | grep -qxE "${ipv4_octet}(\.${ipv4_octet}){3}"; then
+      die 'KUBE_API_ADDRESS must be one canonical IPv4 address other than 0.0.0.0, without a port or CIDR suffix (ops/k8s/README.md §6)'
+    fi
+  fi
   [ "$key" != OWNER_SUBJECT ] || owner_subject="$value"
   printf 's|<%s>|%s|g\n' "$key" "$value" >>"$substitutions"
 done <"$params"

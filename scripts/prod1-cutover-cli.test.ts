@@ -152,6 +152,7 @@ const OWNER_PARAMS = [
   'OWNER_SUBJECT=together:owner-42',
   'OWNER_USER_ID=usr_owner42',
   'OWNER_WORKSPACE_ID=wsp_01kc000000e008000000000099',
+  'KUBE_API_ADDRESS=192.0.2.11',
 ].join('\n');
 
 const MUTATING_VERBS = /\b(apply|create|delete|edit|patch|replace|scale|annotate|label|rollout|exec|cp|drain|cordon|suspend|resume)\b/;

@@ -77,8 +77,8 @@ interface Outcome {
   stderr: string;
 }
 
-const run = (script: string, args: string[], extra: Record<string, string> = {}, cwd = box.root): Outcome => {
-  const result = spawnSync('sh', [script, ...args], { encoding: 'utf8', env: env(extra), cwd, timeout: 20_000 });
+const run = (script: string, args: string[], extra: Record<string, string> = {}, cwd = box.root, shell = 'sh'): Outcome => {
+  const result = spawnSync(shell, [script, ...args], { encoding: 'utf8', env: env(extra), cwd, timeout: 20_000 });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 };
 
@@ -122,8 +122,8 @@ describe('promote.sh', () => {
     if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
     return result.stdout.trim();
   };
-  const promoteWith = (args: string[], extra: Record<string, string> = {}, cwd = target): Outcome =>
-    run(promote, args, { ...gitEnv(), ...extra }, cwd);
+  const promoteWith = (args: string[], extra: Record<string, string> = {}, cwd = target, shell = 'sh'): Outcome =>
+    run(promote, args, { ...gitEnv(), ...extra }, cwd, shell);
   const required = (): string[] => ['--digest', DIGEST, '--sha', RELEASE_SHA, '--params', params];
   const standard = (): string[] => [...required(), '--auth-stage', 'baseline'];
   const rejectPushes = (before = ''): void => {
@@ -424,6 +424,42 @@ describe('promote.sh', () => {
     expect(result.stderr).toContain(message);
     expect(existsSync(join(target, 'clusters'))).toBe(false);
     expect(readdirSync(box.root).filter((name) => name.startsWith('taskoid-promote.'))).toEqual([]);
+  });
+
+  describe.each(['sh', ...(which('dash') === '' ? [] : ['dash'])])('KUBE_API_ADDRESS under %s', (shell) => {
+    it.each([
+      '2001:db8::',
+      '192.0.2.0/24',
+      '0.0.0.0/0',
+      '0.0.0.0',
+      '192.0.2.10,192.0.2.11',
+      'api.example.test',
+      '192.0.2.10:6443',
+      '999.0.0.1',
+      '192.0.2',
+      '192.0.2.10.1',
+      '192.0.02.10',
+    ])('refuses %s before rendering, committing or pushing', (address) => {
+      writeFileSync(params, `TASKOID_HOST=taskoid.example.test\nKUBE_API_ADDRESS=${address}\n`);
+      stub('git', `exec "${which('git')}" "$@"`);
+      const result = promoteWith(standard(), {}, target, shell);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('KUBE_API_ADDRESS must be one canonical IPv4 address other than 0.0.0.0');
+      expect(result.stderr).toContain('ops/k8s/README.md §6');
+      expect(calls()).toEqual([]);
+      expect(existsSync(join(target, 'clusters'))).toBe(false);
+      expect(git(target, 'rev-list', '--all')).toBe('');
+      expect(git(remote, 'rev-list', '--all')).toBe('');
+    });
+
+    it('promotes one canonical IPv4 address as a /32', () => {
+      writeFileSync(params, 'TASKOID_HOST=taskoid.example.test\nKUBE_API_ADDRESS=192.0.2.10\n');
+      const result = promoteWith(standard(), { STUB_RENDER_EXTRA: '  kube-api: <KUBE_API_ADDRESS>/32\n' }, target, shell);
+      expect(result.status, result.stderr).toBe(0);
+      expect(rendered('app')).toContain('kube-api: 192.0.2.10/32\n');
+      expect(remoteMain()).toBe(git(target, 'rev-parse', 'HEAD'));
+      expect(result.stdout).toContain('pushed');
+    });
   });
 
   it('refuses to run inside the Taskoid checkout or outside any repository', () => {

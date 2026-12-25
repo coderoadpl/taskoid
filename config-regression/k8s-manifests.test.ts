@@ -144,7 +144,7 @@ const peerSchema = z.looseObject({
   podSelector: z.unknown().optional(),
   namespaceSelector: z.unknown().optional(),
 });
-const policyPorts = z.array(z.object({ protocol: z.string(), port: z.number() })).default([]);
+const policyPorts = z.array(z.strictObject({ protocol: z.string(), port: z.number() })).default([]);
 const networkPolicySchema = z.looseObject({
   spec: z.looseObject({
     podSelector: z.looseObject({ matchLabels: labelsSchema }),
@@ -689,6 +689,14 @@ describe('ops/k8s manifests', () => {
         if (reachesDatabase) expect(labels['taskoid/db-client'], pod.owner).toBe('true');
       }
     }
+  });
+
+  it.each(['ingress', 'egress'])('rejects a NetworkPolicy that widens an %s port with endPort', (direction) => {
+    const rule = { ports: [{ protocol: 'TCP', port: 6443, endPort: 65535 }] };
+    const widened = { spec: { podSelector: { matchLabels: {} }, policyTypes: ['Ingress', 'Egress'], [direction]: [rule] } };
+    const parsed = networkPolicySchema.safeParse(widened);
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) expect(parsed.error.issues).toContainEqual(expect.objectContaining({ code: 'unrecognized_keys', keys: ['endPort'], path: ['spec', direction, 0, 'ports', 0] }));
   });
 
   it('opens egress per workload only to DNS, the database, public HTTPS and, for tailscaled, the API server that keeps its state', () => {
