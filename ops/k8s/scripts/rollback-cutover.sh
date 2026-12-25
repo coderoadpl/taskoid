@@ -42,11 +42,13 @@ done
 for tool in flux git kubectl pnpm; do
   command -v "$tool" >/dev/null 2>&1 || die "${tool} is missing"
 done
-case "$params" in
-  -*) params="./${params}" ;;
-  /dev/stdin | /dev/fd/* | /proc/*) die "cannot read the parameter file ${params}; it must be a regular file" ;;
-esac
+case "$params" in -*) params="./${params}" ;; esac
 [ -f "$params" ] && [ -r "$params" ] || die "cannot read the parameter file ${params}; it must be a regular file"
+params_copy="$(mktemp "${TMPDIR:-/tmp}/taskoid-rollback.XXXXXX")"
+trap 'rm -f -- "$params_copy"' EXIT
+trap 'exit 1' HUP INT TERM
+cat <"$params" >"$params_copy" || die "cannot read the parameter file ${params}"
+params="$params_copy"
 params_text="$(LC_ALL=C tr -d '\000' <"$params" && printf 'x')" &&
   printf '%s' "${params_text%x}" | cmp -s - "$params" ||
   die 'the parameter file contains a NUL byte or cannot be checked'
@@ -93,6 +95,7 @@ on_exit() {
   status=$?
   trap - EXIT HUP INT TERM
   set +e
+  rm -f -- "$params_copy"
   [ "$status" -ne 0 ] || exit 0
   printf 'rollback-cutover: failed, stopping the public app again; its state is unverified until that succeeds\n' >&2
   attempts=24

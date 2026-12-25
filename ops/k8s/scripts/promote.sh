@@ -69,21 +69,21 @@ case "$release_sha" in
   *[!0-9a-f]* | '') die '--sha must be a full 40-character commit id' ;;
 esac
 [ "${#release_sha}" -eq 40 ] || die '--sha must be a full 40-character commit id'
-case "$params" in
-  -*) params="./${params}" ;;
-  /dev/stdin | /dev/fd/* | /proc/*) die "cannot read the parameter file ${params}; it must be a regular file" ;;
-esac
+case "$params" in -*) params="./${params}" ;; esac
 [ -f "$params" ] && [ -r "$params" ] || die "cannot read the parameter file ${params}; it must be a regular file"
-params_text="$(LC_ALL=C tr -d '\000' <"$params" && printf 'x')" &&
-  printf '%s' "${params_text%x}" | cmp -s - "$params" ||
-  die 'the parameter file contains a NUL byte or cannot be checked'
 
 substitutions="$(mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
 rendered_raw="$(mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
 staging="$(mktemp -d "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
 pending_copy="$(mktemp -d "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
-trap 'rm -rf -- "$substitutions" "$rendered_raw" "$staging" "$pending_copy"' EXIT
+params_copy="$(mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
+trap 'rm -rf -- "$substitutions" "$rendered_raw" "$staging" "$pending_copy" "$params_copy"' EXIT
 trap 'exit 1' HUP INT TERM
+cat <"$params" >"$params_copy" || die "cannot read the parameter file ${params}"
+params="$params_copy"
+params_text="$(LC_ALL=C tr -d '\000' <"$params" && printf 'x')" &&
+  printf '%s' "${params_text%x}" | cmp -s - "$params" ||
+  die 'the parameter file contains a NUL byte or cannot be checked'
 
 placeholder_subject() {
   printf '%s\n' "$1" | tr 'A-Z' 'a-z' | tr -cs 'a-z0-9\n' '\n' |

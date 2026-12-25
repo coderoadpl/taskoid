@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setImmediate as letVitestReport } from 'node:timers/promises';
 
@@ -514,24 +514,65 @@ describe('promote.sh', () => {
       expect(git(remote, 'rev-list', '--all')).toBe('');
     });
 
-    it('refuses /dev/stdin redirected from a regular NUL file before rendering, committing or pushing', () => {
-      writeFileSync(params, 'TASKOID_HOST=taskoid.\u0000example.test\n');
+    it.each(['/dev/stdin', '/dev/./stdin', '//dev/fd/0', 'stdin-link'])('refuses a single NUL byte through %s before rendering, committing or pushing', (name) => {
+      writeFileSync(params, '\u0000');
       const input = openSync(params, 'r');
-      params = '/dev/stdin';
+      const tmp = join(box.root, 'tmp');
+      mkdirSync(tmp);
+      if (name === 'stdin-link') {
+        params = join(target, name);
+        symlinkSync('/dev/stdin', params);
+      } else params = name;
       stub('git', `exec "${which('git')}" "$@"`);
       try {
         const result = spawnSync(shell, [promote, ...standard()], {
-          encoding: 'utf8', env: env(gitEnv()), cwd: target, timeout: 20_000, stdio: [input, 'pipe', 'pipe'],
+          encoding: 'utf8', env: env({ ...gitEnv(), TMPDIR: tmp }), cwd: target, timeout: 20_000, stdio: [input, 'pipe', 'pipe'],
         });
         expect(result.status).toBe(1);
-        expect(result.stderr).toContain('promote: cannot read the parameter file /dev/stdin; it must be a regular file');
+        expect(result.stderr).toContain('promote: the parameter file contains a NUL byte or cannot be checked');
         expect(calls()).toEqual([]);
         expect(existsSync(join(target, 'clusters'))).toBe(false);
+        expect(readdirSync(tmp)).toEqual([]);
         expect(git(target, 'rev-list', '--all')).toBe('');
         expect(git(remote, 'rev-list', '--all')).toBe('');
       } finally {
         closeSync(input);
       }
+    });
+
+    it.each(['path', '/dev/stdin'])('promotes a clean regular parameter file through %s without leaving a private copy', (name) => {
+      const input = openSync(params, 'r');
+      const tmp = join(box.root, 'tmp');
+      mkdirSync(tmp);
+      if (name === '/dev/stdin') params = name;
+      try {
+        const result = spawnSync(shell, [promote, ...standard()], {
+          encoding: 'utf8', env: env({ ...gitEnv(), TMPDIR: tmp }), cwd: target, timeout: 20_000, stdio: [input, 'pipe', 'pipe'],
+        });
+        expect(result.status, result.stderr).toBe(0);
+        expect(rendered('app')).toContain('host: taskoid.example.test\n');
+        expect(kustomized()).toEqual(['data', 'migrate', 'app', 'drill']);
+        expect(remoteMain()).toBe(git(target, 'rev-parse', 'HEAD'));
+        expect(result.stdout).toContain('pushed');
+        expect(readdirSync(tmp)).toEqual([]);
+      } finally {
+        closeSync(input);
+      }
+    });
+
+    it('refuses partial cat output before rendering, committing or pushing', () => {
+      const tmp = join(box.root, 'tmp');
+      mkdirSync(tmp);
+      stub('git', `exec "${which('git')}" "$@"`);
+      stub('cat', '/bin/dd bs=1 count=12 2>/dev/null\nexit 9');
+      const result = promoteWith(standard(), { TMPDIR: tmp }, target, shell);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`promote: cannot read the parameter file ${params}`);
+      expect(calls()).toEqual(['cat ']);
+      expect(existsSync(join(target, 'clusters'))).toBe(false);
+      expect(readdirSync(tmp)).toEqual([]);
+      expect(git(target, 'rev-list', '--all')).toBe('');
+      expect(git(remote, 'rev-list', '--all')).toBe('');
     });
 
     it('refuses the example KUBE_API_ADDRESS before rendering, committing or pushing', () => {
@@ -679,24 +720,84 @@ describe('promote.sh', () => {
       expect(git(remote, 'rev-list', '--all')).toBe('');
     });
 
-    it('refuses /dev/stdin redirected from a regular NUL file before any cluster command', () => {
-      writeFileSync(params, 'TASKOID_HOST=taskoid.\u0000example.test\n');
+    it.each(['/dev/stdin', '/dev/./stdin', '//dev/fd/0', 'stdin-link'])('refuses a single NUL byte through %s before any cluster command', (name) => {
+      writeFileSync(params, '\u0000');
       const input = openSync(params, 'r');
-      params = '/dev/stdin';
+      const tmp = join(box.root, 'tmp');
+      mkdirSync(tmp);
+      if (name === 'stdin-link') {
+        params = join(target, name);
+        symlinkSync('/dev/stdin', params);
+      } else params = name;
       stub('git', `exec "${which('git')}" "$@"`);
       try {
         const result = spawnSync('sh', [join(source, 'ops/k8s/scripts/rollback-cutover.sh'), '--context', 'example', ...required()], {
-          encoding: 'utf8', env: env(gitEnv()), cwd: target, timeout: 20_000, stdio: [input, 'pipe', 'pipe'],
+          encoding: 'utf8', env: env({ ...gitEnv(), TMPDIR: tmp }), cwd: target, timeout: 20_000, stdio: [input, 'pipe', 'pipe'],
         });
         expect(result.status).toBe(1);
-        expect(result.stderr).toContain('rollback-cutover: cannot read the parameter file /dev/stdin; it must be a regular file');
+        expect(result.stderr).toContain('rollback-cutover: the parameter file contains a NUL byte or cannot be checked');
         expect(calls()).toEqual([]);
         expect(existsSync(join(target, 'clusters'))).toBe(false);
+        expect(readdirSync(tmp)).toEqual([]);
         expect(git(target, 'rev-list', '--all')).toBe('');
         expect(git(remote, 'rev-list', '--all')).toBe('');
       } finally {
         closeSync(input);
       }
+    });
+
+    it.each(['path', '/dev/stdin'])('reads a clean regular parameter file through %s before checking suspension', (name) => {
+      const input = openSync(params, 'r');
+      const tmp = join(box.root, 'tmp');
+      mkdirSync(tmp);
+      if (name === '/dev/stdin') params = name;
+      try {
+        const result = spawnSync('sh', [join(source, 'ops/k8s/scripts/rollback-cutover.sh'), '--context', 'example', ...required()], {
+          encoding: 'utf8', env: env({ ...gitEnv(), TMPDIR: tmp, STUB_SUSPENDED: 'false' }), cwd: target, timeout: 20_000, stdio: [input, 'pipe', 'pipe'],
+        });
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('the Kustomization taskoid-app is not suspended; run the instant rollback first');
+        expect(calls().filter((line) => line.startsWith('kubectl'))).toEqual([
+          'kubectl --context example --namespace taskoid-gitops get kustomizations.kustomize.toolkit.fluxcd.io taskoid-app --output jsonpath={.spec.suspend}',
+        ]);
+        expect(sequence()).toEqual([]);
+        expect(existsSync(join(target, 'clusters'))).toBe(false);
+        expect(readdirSync(tmp)).toEqual([]);
+      } finally {
+        closeSync(input);
+      }
+    });
+
+    it('refuses partial cat output before any cluster command', () => {
+      const tmp = join(box.root, 'tmp');
+      mkdirSync(tmp);
+      stub('git', `exec "${which('git')}" "$@"`);
+      stub('cat', '/bin/dd bs=1 count=12 2>/dev/null\nexit 9');
+      const result = rollback([], { TMPDIR: tmp });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`rollback-cutover: cannot read the parameter file ${params}`);
+      expect(calls()).toEqual(['cat ']);
+      expect(existsSync(join(target, 'clusters'))).toBe(false);
+      expect(readdirSync(tmp)).toEqual([]);
+      expect(git(target, 'rev-list', '--all')).toBe('');
+      expect(git(remote, 'rev-list', '--all')).toBe('');
+    });
+
+    it.each([
+      ['success', {}, 0],
+      ['failure past the suspension check', { STUB_PROBE_STATUS: '1' }, 1],
+    ] as const)('leaves no private parameter copy after %s', (_name, extra, status) => {
+      const tmp = join(box.root, 'tmp');
+      mkdirSync(tmp);
+      const result = rollback([], { ...extra, TMPDIR: tmp });
+      expect(result.status, result.stderr).toBe(status);
+      if (status === 0) expect(result.stdout).toContain('rollback-cutover: done');
+      else {
+        expect(result.stderr).toContain('the outside probe failed');
+        expect(result.stderr).toContain(STOPPED);
+        expect(sequence().slice(-3)).toEqual(STOP);
+      }
+      expect(readdirSync(tmp)).toEqual([]);
     });
 
     it('resumes the app only after Flux applied the pushed baseline, then probes', () => {

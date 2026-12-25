@@ -33,6 +33,14 @@ Repo bootstrapped 2026-11-10 from the PRD topic (claude-tmp/taskoid-prd). Servic
 - Bez zmian YAML, kontaktu z klastrem, wdrożeń ani sekretów; bez pełnego `check`, `smoke`, `e2e` i `docker-smoke`. Końcowy diff sprawdzony komentarz po komentarzu: brak nowych komentarzy w kodzie. Dwa niezależne przeglądy bezpieczeństwa nowego head prowadzi wątek nadrzędny; ta runda nie scala ani nie obserwuje PR.
 - Decyzja podjęta za Ciebie: te same przypadki promocji parametryzowane dla `sh` i dostępnego `dash`, bez osobnej kopii testów (`cofnij parametryzację powłok walidacji`).
 
+### Piąta runda — prywatna kopia parametrów (2026-12-26)
+
+- `fix/taskoid-180-r5` z dokładnego `279423bf9ae8a6bfd29d5920bfcb97b130e0a89c`: oba skrypty jednorazowo kopiują źródło, sprawdzają NUL i czytają wyłącznie kopię. Usunięta lista nazw urządzeń; rollback sprząta kopię również po przejęciu pułapki EXIT przez `on_exit`. Bez zmian manifestów, workflowów, runbooka ani kontaktu z klastrem.
+- mac-mini-m6, Node 24.24.0, pnpm 10.34.5: operator 210/211 (jedyny błąd: istniejące `/tmp` kontra `/private/tmp` w sekwencji sondy); preflight 60/60, cutover CLI 8/8, rollback drill 20/20, manifesty 28/28. Łącznie 326/327. `knip`, `typecheck`, `lint`, `doc-lint`, `sh -n` i `dash -n` obu skryptów zielone. Brak `nvm` na hoście; dostępne Node i pnpm zgodne z przypięciem, instalacja frozen-lockfile udana.
+- Trzy mutacje odrzucone pięcioma błędami asercji: stary `promote.sh` — 2 błędy (`sh` i `dash`), stary rollback — 1 błąd, usunięte sprzątanie `on_exit` — 2 błędy (sukces i awaria po sprawdzeniu zawieszenia). Po przywróceniu skryptów 23/23 przypadki regresji zielone. Sprawdzono diff komentarz po komentarzu: zero nowych komentarzy.
+- Pełne `check`, `smoke`, `e2e`, `docker-smoke` i stan klastra niezweryfikowane lokalnie. Bez ponawiania czerwonego zestawu do zielonego; dwa niezależne przeglądy i scalenie należą do wątku nadrzędnego.
+- Decyzja podjęta za Ciebie: pozostawić późniejszą, identyczną pułapkę sygnałów rollbacku, aby ograniczyć diff (`cofnij pozostawienie podwójnej pułapki sygnałów`).
+
 ## PR #177 — trzecia i czwarta runda poprawek (2026-12-25)
 
 - [PR #177](https://github.com/coderoadpl/taskoid/pull/177), baza trzeciej rundy `9c197b87`, czwartej `b18d0ea5`: test porównuje przez `toStrictEqual` surowe, pełne `rules` wszystkich trzech Role oraz pełne `roleRef` i `subjects` trzech RoleBinding w stage 2, według rodzaju, przestrzeni nazw i nazwy. Zamknięty wykaz dokumentów każdego z trzech etapów sprawdza `apiVersion`, rodzaj, przestrzeń nazw i nazwę, odrzuca duplikaty oraz `items`; kolejność dokumentów nie ma znaczenia. Pozostaje pętla wymagająca reguły tworzenia i nazwanej obsługi każdego obiektu czterech części Flux. Manifesty pozostają bajtowo identyczne; bez kontaktu z klastrem.
