@@ -47,13 +47,22 @@ export interface OAuthCodeRecord extends OAuthSecretRecord {
   codeChallenge: string;
 }
 
+export interface OAuthUnusedSuccessor {
+  accessId: string;
+  refreshId: string;
+  scopes: readonly OAuthScope[];
+}
+
 export interface OAuthRefreshRecord extends OAuthSecretRecord {
   scopes: readonly OAuthScope[];
+  usedAt: Date | null;
+  unusedSuccessor: OAuthUnusedSuccessor | null;
 }
 
 export interface OAuthAccessPrincipal extends OAuthSecretRecord {
   scopes: readonly OAuthScope[];
   revokedAt: Date | null;
+  firstUsedAt: Date | null;
   actor: Actor;
   user: { id: string; email: string; name: string; emailVerified: boolean };
 }
@@ -92,10 +101,16 @@ interface NewOAuthGrant {
   code: NewOAuthSecret & { redirectUri: string; codeChallenge: string };
 }
 
+type NewOAuthToken = NewOAuthSecret & { scopes: readonly OAuthScope[] };
+
 interface OAuthTokenPair {
   grantId: string;
-  access: NewOAuthSecret & { scopes: readonly OAuthScope[] };
-  refresh: (NewOAuthSecret & { scopes: readonly OAuthScope[] }) | null;
+  access: NewOAuthToken;
+  refresh: NewOAuthToken | null;
+}
+
+export interface OAuthSuccessorPair extends OAuthTokenPair {
+  refresh: NewOAuthToken;
 }
 
 export type OAuthDevicePoll =
@@ -111,7 +126,10 @@ export interface OAuthRepository {
   consumeCode(id: string, now: Date): Promise<boolean>;
   findRefreshToken(selector: string): Promise<OAuthRefreshRecord | null>;
   useRefreshToken(id: string, now: Date): Promise<boolean>;
+  rotateRefreshToken(id: string, successor: OAuthSuccessorPair, now: Date): Promise<boolean>;
+  replaceUnusedSuccessor(id: string, unused: OAuthUnusedSuccessor, successor: OAuthSuccessorPair, now: Date): Promise<boolean>;
   findAccessPrincipal(selector: string): Promise<OAuthAccessPrincipal | null>;
+  useAccessToken(id: string, now: Date): Promise<boolean>;
   issueTokens(pair: OAuthTokenPair): Promise<boolean>;
   revokeGrant(grantId: string, now: Date, reason: string): Promise<void>;
   revokeAccessToken(id: string, now: Date): Promise<void>;

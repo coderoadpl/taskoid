@@ -22,7 +22,8 @@ const auth = createAuth(
 
 export const emptyOAuthRepository: OAuthRepository = {
   findClient: async () => null, createGrant: async () => {}, findCode: async () => null, consumeCode: async () => false,
-  findRefreshToken: async () => null, useRefreshToken: async () => false, findAccessPrincipal: async () => null,
+  findRefreshToken: async () => null, useRefreshToken: async () => false, rotateRefreshToken: async () => false,
+  replaceUnusedSuccessor: async () => false, findAccessPrincipal: async () => null, useAccessToken: async () => false,
   issueTokens: async () => false, revokeGrant: async () => {}, revokeAccessToken: async () => {},
   createDeviceCode: async () => false, findDeviceCode: async () => null, findPendingDeviceCode: async () => null,
   pollDeviceCode: async () => ({ status: 'pending' }), approveDeviceCode: async () => false, denyDeviceCode: async () => false,

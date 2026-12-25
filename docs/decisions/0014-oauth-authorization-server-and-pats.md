@@ -1,6 +1,6 @@
 # ADR-0014: Better Auth for humans, oidc-provider as the OAuth server, Taskoid PATs (D14)
 
-Status: Accepted 2026-11-18, M0
+Status: Accepted 2026-11-18, M0; item 3 amended 2026-12-25 (refresh retry grace)
 
 Amends: the foundation rule that one auth provider (Better Auth) behind
 `AuthPort` supplies identity only, and its non-goal "No central identity
@@ -39,7 +39,8 @@ recent re-authentication (FR-125).
 2. `AuthPort` resolves one principal per request (human session, PAT or OAuth
    access token) and never falls back from one kind to another.
 3. OAuth access tokens are opaque, live 10 minutes and are checked against their
-   grant on every request; refresh tokens rotate on every use; grants end after
+   grant on every request; refresh tokens rotate on every use, with a bounded
+   [retry grace](#refresh-retry-grace) for a lost reply; grants end after
    30 days idle or 180 days absolute.
 4. ADR-0002's separation holds: the providers supply identity and tokens;
    workspaces, actors, grants' project lists and every relationship live in
@@ -48,6 +49,44 @@ recent re-authentication (FR-125).
    this instance; there is still no federation and no cross-instance SSO.
    Superseded in part by [ADR-0022](0022-together-oidc-upstream-sign-in.md) for
    a single pinned upstream issuer.
+
+## Refresh retry grace
+
+A client whose refresh reply is lost holds only the used token. Its honest retry
+looked like a replay and revoked the grant, which signed the person out.
+
+A used refresh token is accepted again only while all of this holds:
+
+- fewer than 180 seconds have passed since its first use
+  (`OAUTH_REFRESH_RETRY_GRACE_SECONDS`); retries do not extend that time;
+- neither the refresh token nor the access token of its successor pair has been
+  used;
+- the grant is live, and the client, resource and scope checks pass. The scope
+  ceiling is the scope of the lost pair, so a retry cannot widen it.
+
+The retry gets a new pair and the unused one stops working in the same SQL
+statement. Partial unique indexes on `rotated_from_id` allow one live successor
+per refresh token. Any other second use revokes the grant (`refresh_reuse`), and
+so does a replaced refresh token.
+
+**Length.** The Apple client gives a request 30 seconds and backs off for up to
+120 seconds, so the retry can come 150 seconds after the rotation; 30 seconds
+are margin. The CLI gives a request 10 seconds and retries on its next command.
+A client suspended for longer still has to sign in again.
+
+**Standards.** [RFC 9700 §4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2)
+and the OAuth 2.1 draft (§4.3.1, §4.3.3) invalidate the previous refresh token on
+rotation and revoke on reuse; neither describes a grace. The draft names the lost
+reply as a known failure of rotation and points to sender-constrained tokens. The
+grace is a deliberate, bounded relaxation. DPoP is the stronger long-term answer.
+
+**What it costs.** Someone who holds a stolen used token can, inside the grace and
+before the client uses its pair, get a pair instead of revoking the grant. That
+pair replaces the client's pair, so the client's next refresh revokes the grant.
+
+**No foreign key.** `rotated_from_id` has none: tokens of a grant are deleted with
+the grant, an id of a purged row matches nothing, and a key would need another
+full index to keep the purge fast.
 
 ## Consequences
 

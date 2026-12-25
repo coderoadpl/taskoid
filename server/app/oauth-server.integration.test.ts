@@ -2,10 +2,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { emailAuthRequest } from '#adapters/auth/testing.js';
 import * as schema from '#adapters/db/schema.js';
+import { OAUTH_REFRESH_RETRY_GRACE_SECONDS } from '#core/usecases/oauth-server.js';
 import { buildApp } from './app.js';
 import { createDeps } from './composition.js';
 import { parseEnv } from './env.js';
@@ -107,6 +108,42 @@ const tokens = async (overrides: Record<string, string | null> = {}) => {
 };
 
 const oauthError = async (response: Response) => errorSchema.parse(await response.json()).error;
+
+const rotate = async (refreshToken: string, overrides: Record<string, string> = {}) => {
+  const response = await refresh(refreshToken, overrides);
+  expect(response.status).toBe(200);
+  return tokenSchema.parse(await response.json());
+};
+
+const selectorOf = (raw: string): string => required(raw.split('_')[1], 'selector');
+
+const liveSuccessors = async (refreshToken: string) => {
+  const result = await pool.query(`SELECT
+      (SELECT count(*)::int FROM oauth_access_tokens a WHERE a.rotated_from_id = p.id AND a.revoked_at IS NULL) AS access,
+      (SELECT count(*)::int FROM oauth_refresh_tokens r WHERE r.rotated_from_id = p.id AND r.used_at IS NULL) AS refresh
+    FROM oauth_refresh_tokens p WHERE p.selector = $1`, [selectorOf(refreshToken)]);
+  return z.object({ access: z.number(), refresh: z.number() }).parse(result.rows[0]);
+};
+
+const whileLocked = async (statement: string, selector: string, contender: () => Response | Promise<Response>): Promise<Response> => {
+  const holder = await pool.connect();
+  try {
+    await holder.query('BEGIN');
+    await holder.query(statement, [selector]);
+    const pending = Promise.resolve(contender());
+    await vi.waitFor(async () => {
+      const waiting = await admin.query("SELECT 1 FROM pg_stat_activity WHERE datname = $1 AND wait_event_type = 'Lock'", [database]);
+      expect(waiting.rowCount).toBe(1);
+    }, { timeout: 5_000, interval: 20 });
+    await holder.query('COMMIT');
+    return await pending;
+  } catch (error) {
+    await holder.query('ROLLBACK');
+    throw error;
+  } finally {
+    holder.release();
+  }
+};
 
 const projects = (accessToken: string) =>
   request('/api/v1/projects', { headers: { authorization: `Bearer ${accessToken}`, 'x-tenant': required(alice, 'alice').slug } });
@@ -295,21 +332,112 @@ describe('OAuth token endpoint', () => {
 
   it('rotates refresh tokens and revokes the family on reuse (SEC-43)', async () => {
     const issued = await tokens();
-    const rotated = await refresh(issued.refresh_token);
-    expect(rotated.status).toBe(200);
-    const next = tokenSchema.parse(await rotated.json());
+    const next = await rotate(issued.refresh_token);
     expect(next.refresh_token).not.toBe(issued.refresh_token);
+    const latest = await rotate(next.refresh_token);
+    expect(await oauthError(await refresh(issued.refresh_token))).toBe('invalid_grant');
+    expect(await grantOf(issued.access_token)).toMatchObject({ revoked_reason: 'refresh_reuse' });
+    expect((await projects(latest.access_token)).status).toBe(401);
+    expect(await oauthError(await refresh(latest.refresh_token))).toBe('invalid_grant');
+  });
+
+  it('gives a client whose reply was lost a working pair and drops the lost one (SEC-43)', async () => {
+    const issued = await tokens();
+    const lost = await rotate(issued.refresh_token);
+    const retried = await rotate(issued.refresh_token);
+    expect(await liveSuccessors(issued.refresh_token)).toEqual({ access: 1, refresh: 1 });
+    expect((await projects(lost.access_token)).status).toBe(401);
+    expect((await projects(retried.access_token)).status).toBe(200);
+    expect((await projects((await rotate(retried.refresh_token)).access_token)).status).toBe(200);
+    expect((await grantOf(issued.access_token)).revoked_at).toBeNull();
+  });
+
+  it('revokes the family when a retry follows the first use of the successor access token (SEC-43)', async () => {
+    const issued = await tokens();
+    const next = await rotate(issued.refresh_token);
+    expect((await projects(next.access_token)).status).toBe(200);
     expect(await oauthError(await refresh(issued.refresh_token))).toBe('invalid_grant');
     expect(await grantOf(issued.access_token)).toMatchObject({ revoked_reason: 'refresh_reuse' });
     expect((await projects(next.access_token)).status).toBe(401);
-    expect(await oauthError(await refresh(next.refresh_token))).toBe('invalid_grant');
   });
 
-  it('lets exactly one of two parallel refreshes win (SEC-43)', async () => {
+  it('revokes the family when a replaced successor comes back (SEC-43)', async () => {
     const issued = await tokens();
-    const results = await Promise.all([refresh(issued.refresh_token), refresh(issued.refresh_token)]);
-    expect(results.map((response) => response.status).sort()).toEqual([200, 400]);
+    const replaced = await rotate(issued.refresh_token);
+    const retried = await rotate(issued.refresh_token);
+    expect(await oauthError(await refresh(replaced.refresh_token))).toBe('invalid_grant');
+    expect((await projects(retried.access_token)).status).toBe(401);
+  });
+
+  it('revokes the family when the retry comes after the grace (SEC-43)', async () => {
+    const issued = await tokens();
+    const next = await rotate(issued.refresh_token);
+    await pool.query('UPDATE oauth_refresh_tokens SET used_at = used_at - make_interval(secs => $2) WHERE selector = $1',
+      [selectorOf(issued.refresh_token), OAUTH_REFRESH_RETRY_GRACE_SECONDS]);
+    expect(await oauthError(await refresh(issued.refresh_token))).toBe('invalid_grant');
+    expect(await grantOf(issued.access_token)).toMatchObject({ revoked_reason: 'refresh_reuse' });
+    expect((await projects(next.access_token)).status).toBe(401);
+  });
+
+  it('gives no grace to a pair that the previous server version rotated', async () => {
+    const issued = await tokens();
+    const next = await rotate(issued.refresh_token);
+    for (const [table, value] of [['oauth_access_tokens', next.access_token], ['oauth_refresh_tokens', next.refresh_token]] as const) {
+      await pool.query(`UPDATE ${table} SET rotated_from_id = NULL WHERE selector = $1`, [selectorOf(value)]);
+    }
+    expect(await oauthError(await refresh(issued.refresh_token))).toBe('invalid_grant');
     expect((await grantOf(issued.access_token)).revoked_at).not.toBeNull();
+  });
+
+  it('leaves one valid successor after parallel refreshes and parallel retries (SEC-43)', async () => {
+    const issued = await tokens();
+    for (const parallel of [2, 2, 4]) {
+      const responses = await Promise.all(Array.from({ length: parallel }, () => refresh(issued.refresh_token)));
+      expect(responses.map((response) => response.status)).toEqual(Array.from({ length: parallel }, () => 200));
+      expect(await liveSuccessors(issued.refresh_token)).toEqual({ access: 1, refresh: 1 });
+    }
+    const pairs = await Promise.all([rotate(issued.refresh_token), rotate(issued.refresh_token)]);
+    const statuses = await Promise.all(pairs.map(async (pair) => (await projects(pair.access_token)).status));
+    expect(statuses.sort()).toEqual([200, 401]);
+    expect((await grantOf(issued.access_token)).revoked_at).toBeNull();
+  });
+
+  it.each([
+    ['access token', 'UPDATE oauth_access_tokens SET first_used_at = now() WHERE selector = $1', 'access_token'],
+    ['refresh token', 'UPDATE oauth_refresh_tokens SET used_at = now() WHERE selector = $1', 'refresh_token'],
+  ] as const)('lets a first use of the successor %s win over a waiting retry (SEC-43)', async (_what, use, kind) => {
+    const issued = await tokens();
+    const next = await rotate(issued.refresh_token);
+    const retry = await whileLocked(use, selectorOf(next[kind]), () => refresh(issued.refresh_token));
+    expect(await oauthError(retry)).toBe('invalid_grant');
+    expect(await grantOf(issued.access_token)).toMatchObject({ revoked_reason: 'refresh_reuse' });
+  });
+
+  it('refuses a successor access token whose first use waited for a retry (SEC-43)', async () => {
+    const issued = await tokens();
+    const next = await rotate(issued.refresh_token);
+    const used = await whileLocked('UPDATE oauth_access_tokens SET revoked_at = now() WHERE selector = $1', selectorOf(next.access_token),
+      () => projects(next.access_token));
+    expect(used.status).toBe(401);
+  });
+
+  it('refuses a second live successor in the database', async () => {
+    const issued = await tokens();
+    const replaced = await rotate(issued.refresh_token);
+    await rotate(issued.refresh_token);
+    await expect(pool.query('UPDATE oauth_refresh_tokens SET used_at = NULL WHERE selector = $1', [selectorOf(replaced.refresh_token)]))
+      .rejects.toMatchObject({ constraint: 'oauth_refresh_tokens_live_successor_uidx' });
+    await expect(pool.query('UPDATE oauth_access_tokens SET revoked_at = NULL WHERE selector = $1', [selectorOf(replaced.access_token)]))
+      .rejects.toMatchObject({ constraint: 'oauth_access_tokens_live_successor_uidx' });
+  });
+
+  it('keeps a retry within the scope of the lost successor', async () => {
+    const issued = await tokens();
+    await rotate(issued.refresh_token, { scope: 'tasks:read' });
+    const retried = await rotate(issued.refresh_token);
+    expect(retried.scope).toBe('tasks:read');
+    expect(await oauthError(await refresh(issued.refresh_token, { scope: 'tasks:read projects:read' }))).toBe('invalid_grant');
+    expect((await projects(retried.access_token)).status).toBe(401);
   });
 
   it('narrows the scope on refresh and refuses escalation', async () => {

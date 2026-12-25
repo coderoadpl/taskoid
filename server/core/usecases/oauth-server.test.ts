@@ -5,7 +5,7 @@ import {
   OAUTH_TEST_ISSUER, OAUTH_TEST_TENANT, OAUTH_TEST_USER, createOAuthFixture, fakeOAuthCrypto, oauthTestActor, oauthTestClient,
 } from '../testing/oauth.js';
 import {
-  approveDeviceAuthorization, approveOAuthAuthorization, authenticateOAuthAccessToken, deniedAuthorizationLocation, denyDeviceAuthorization,
+  OAUTH_REFRESH_RETRY_GRACE_SECONDS, approveDeviceAuthorization, approveOAuthAuthorization, authenticateOAuthAccessToken, deniedAuthorizationLocation, denyDeviceAuthorization,
   exchangeOAuthToken, findLiveOAuthAccessToken, findPendingDeviceAuthorization, oauthAuthorizationServerMetadata, oauthProtectedResourceMetadata,
   redirectUriAllowed, revokeOAuthToken, startDeviceAuthorization, validateAuthorizationRequest, type AuthorizationRequest,
 } from './oauth-server.js';
@@ -54,6 +54,21 @@ const exchanged = async (overrides: Record<string, string | null> = {}) => {
 
 const refreshParams = (refreshToken: string | undefined, overrides: Record<string, string> = {}): [string, string][] =>
   Object.entries({ grant_type: 'refresh_token', client_id: 'taskoid-cli', refresh_token: refreshToken ?? '', ...overrides });
+
+type Exchanged = Pick<Awaited<ReturnType<typeof exchanged>>, 'deps' | 'grants'>;
+
+const refreshed = async ({ deps }: Exchanged, refreshToken: string | undefined, overrides: Record<string, string> = {}) => {
+  const result = await exchangeOAuthToken(refreshParams(refreshToken, overrides), null, deps);
+  if (!result.ok) throw new Error(result.error.error);
+  return result.value;
+};
+
+const refreshError = async ({ deps }: Exchanged, refreshToken: string | undefined, overrides: Record<string, string> = {}) => {
+  const result = await exchangeOAuthToken(refreshParams(refreshToken, overrides), null, deps);
+  return result.ok ? null : result.error.error;
+};
+
+const revokedAt = ({ grants }: Exchanged) => [...grants.values()][0]?.revokedAt;
 
 describe('validateAuthorizationRequest', () => {
   const validate = async (overrides: Record<string, string | null>, extra: [string, string][] = []) => {
@@ -263,25 +278,103 @@ describe('exchangeOAuthToken: refresh_token', () => {
     expect(rotated.ok && rotated.value.refresh_token).not.toBe(result.tokens.refresh_token);
   });
 
-  it('revokes the family when a used refresh token comes back (SEC-43)', async () => {
+  it('revokes the family when a refresh token comes back after its successor was refreshed (SEC-43)', async () => {
     const result = await exchanged();
-    const rotated = await exchangeOAuthToken(refreshParams(result.tokens.refresh_token), null, result.deps);
-    if (!rotated.ok) throw new Error('rotation failed');
-    const reuse = await exchangeOAuthToken(refreshParams(result.tokens.refresh_token), null, result.deps);
-    expect(!reuse.ok && reuse.error.error).toBe('invalid_grant');
-    const next = await exchangeOAuthToken(refreshParams(rotated.value.refresh_token), null, result.deps);
-    expect(next.ok).toBe(false);
-    expect(await authenticateOAuthAccessToken(rotated.value.access_token, result.deps)).toBeNull();
+    const rotated = await refreshed(result, result.tokens.refresh_token);
+    const next = await refreshed(result, rotated.refresh_token);
+    expect(await refreshError(result, result.tokens.refresh_token)).toBe('invalid_grant');
+    expect(await refreshError(result, next.refresh_token)).toBe('invalid_grant');
+    expect(await authenticateOAuthAccessToken(next.access_token, result.deps)).toBeNull();
+    expect(revokedAt(result)).not.toBeNull();
   });
 
-  it('lets only one of two parallel refreshes win and revokes the family', async () => {
+  it('replaces an unused successor when the reply was lost (SEC-43)', async () => {
     const result = await exchanged();
-    const [first, second] = await Promise.all([
-      exchangeOAuthToken(refreshParams(result.tokens.refresh_token), null, result.deps),
-      exchangeOAuthToken(refreshParams(result.tokens.refresh_token), null, result.deps),
-    ]);
-    expect([first.ok, second.ok].filter(Boolean)).toHaveLength(1);
-    expect([...result.grants.values()][0]?.revokedAt).not.toBeNull();
+    const lost = await refreshed(result, result.tokens.refresh_token);
+    const retried = await refreshed(result, result.tokens.refresh_token);
+    expect(retried.scope).toBe('tasks:read tasks:update');
+    expect(await authenticateOAuthAccessToken(lost.access_token, result.deps)).toBeNull();
+    expect(await authenticateOAuthAccessToken(retried.access_token, result.deps)).not.toBeNull();
+    expect((await refreshed(result, retried.refresh_token)).refresh_token).toBeDefined();
+    expect(revokedAt(result)).toBeNull();
+  });
+
+  it('revokes the family when a retry follows the first use of the successor access token (SEC-43)', async () => {
+    const result = await exchanged();
+    const rotated = await refreshed(result, result.tokens.refresh_token);
+    expect(await authenticateOAuthAccessToken(rotated.access_token, result.deps)).not.toBeNull();
+    expect(await refreshError(result, result.tokens.refresh_token)).toBe('invalid_grant');
+    expect(revokedAt(result)).not.toBeNull();
+  });
+
+  it('revokes the family when a replaced successor refresh token comes back (SEC-43)', async () => {
+    const result = await exchanged();
+    const replaced = await refreshed(result, result.tokens.refresh_token);
+    const retried = await refreshed(result, result.tokens.refresh_token);
+    expect(await refreshError(result, replaced.refresh_token)).toBe('invalid_grant');
+    expect(await authenticateOAuthAccessToken(retried.access_token, result.deps)).toBeNull();
+  });
+
+  it('counts the grace from the rotation and never extends it (SEC-43)', async () => {
+    const result = await exchanged();
+    const rotation = Date.parse('2026-12-19T10:00:00.000Z');
+    await refreshed(result, result.tokens.refresh_token);
+    result.setNow(new Date(rotation + OAUTH_REFRESH_RETRY_GRACE_SECONDS * 1000 - 1).toISOString());
+    await refreshed(result, result.tokens.refresh_token);
+    result.setNow(new Date(rotation + OAUTH_REFRESH_RETRY_GRACE_SECONDS * 1000).toISOString());
+    expect(await refreshError(result, result.tokens.refresh_token)).toBe('invalid_grant');
+    expect(revokedAt(result)).not.toBeNull();
+  });
+
+  it('keeps one valid pair after two parallel refreshes', async () => {
+    const result = await exchanged();
+    const pairs = await Promise.all([refreshed(result, result.tokens.refresh_token), refreshed(result, result.tokens.refresh_token)]);
+    const accepted = await Promise.all(pairs.map((pair) => authenticateOAuthAccessToken(pair.access_token, result.deps)));
+    expect(accepted.filter((user) => user !== null)).toHaveLength(1);
+  });
+
+  it.each([
+    ['a wider scope', { scope: 'tasks:read tasks:update' }],
+    ['another resource', { resource: `${OAUTH_TEST_ISSUER}/mcp` }],
+  ])('revokes the family when a retry asks for %s', async (_what, overrides) => {
+    const result = await exchanged();
+    const narrowed = await refreshed(result, result.tokens.refresh_token, { scope: 'tasks:read' });
+    expect(await refreshError(result, result.tokens.refresh_token, overrides)).toBe('invalid_grant');
+    expect(await authenticateOAuthAccessToken(narrowed.access_token, result.deps)).toBeNull();
+  });
+
+  it('keeps the narrowed scope when a retry names none', async () => {
+    const result = await exchanged();
+    await refreshed(result, result.tokens.refresh_token, { scope: 'tasks:read' });
+    expect((await refreshed(result, result.tokens.refresh_token)).scope).toBe('tasks:read');
+  });
+
+  it('ignores a retry from another client', async () => {
+    const result = await exchanged();
+    const rotated = await refreshed(result, result.tokens.refresh_token);
+    expect(await refreshError(result, result.tokens.refresh_token, { client_id: 'other-app' })).toBe('invalid_grant');
+    expect(await authenticateOAuthAccessToken(rotated.access_token, result.deps)).not.toBeNull();
+  });
+
+  it('refuses a retry for a grant revoked meanwhile', async () => {
+    const result = await exchanged();
+    const rotated = await refreshed(result, result.tokens.refresh_token);
+    await revokeOAuthToken([['client_id', 'taskoid-cli'], ['token', rotated.refresh_token ?? '']], null, result.deps);
+    expect(await refreshError(result, result.tokens.refresh_token)).toBe('invalid_grant');
+  });
+
+  it('revokes the family when it keeps losing the race for the successor', async () => {
+    const result = await exchanged();
+    await refreshed(result, result.tokens.refresh_token);
+    const contended = { ...result, deps: { ...result.deps, oauth: { ...result.deps.oauth, replaceUnusedSuccessor: () => Promise.resolve(false) } } };
+    expect(await refreshError(contended, result.tokens.refresh_token)).toBe('invalid_grant');
+    expect(revokedAt(result)).not.toBeNull();
+  });
+
+  it('refuses an access token replaced between its lookup and its first use', async () => {
+    const result = await exchanged();
+    const deps = { ...result.deps, oauth: { ...result.deps.oauth, useAccessToken: () => Promise.resolve(false) } };
+    expect(await authenticateOAuthAccessToken(result.tokens.access_token, deps)).toBeNull();
   });
 
   it('allows narrowing and refuses escalation', async () => {
