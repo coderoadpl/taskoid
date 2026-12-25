@@ -48,6 +48,10 @@ struct WorkspaceTraces: Sendable {
     let activeStore: ActiveStoreKey?
     let widgetsInvalidated: (@Sendable () async -> Void)?
 
+    func hide(_ workspace: WorkspaceConnection) {
+        if activeStore?.current == workspace.identity.key { activeStore?.clear() }
+    }
+
     func clear() async {
         activeStore?.clear()
         await center?.removeReminders(withPrefixes: ReminderNamespace.allPrefixes)

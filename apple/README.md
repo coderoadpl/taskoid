@@ -88,7 +88,7 @@ the app, widgets, and reminders. If the store was the problem, the app remembers
 the workspace and finishes the cleanup once the store opens again.
 
 Offline data is tied to the store that holds it. The app can open a different store,
-for example when the App Group container is unavailable, so two rules apply:
+for example when the App Group container is unavailable, so these rules apply:
 
 - A saved workspace starts only on the store it was saved for. On any other store
   the app shows an error. Try again later, or sign out and connect again to use the
@@ -97,6 +97,11 @@ for example when the App Group container is unavailable, so two rules apply:
   when the store is cleared and the saved connection is gone. A store with a record
   is never opened as a workspace. If the app is stopped at any point in between, the
   next launch finishes the sign-out instead of restoring the workspace.
+- Widgets, App Intents and the share extension lose access to the workspace just
+  before the record is written, so they stay out of it even if the app is stopped
+  there. A widget that is already on screen changes when iOS or macOS reloads it.
+- While a sign-out runs, no other cleanup starts. One that is requested in the
+  meantime, for example when the app becomes active, runs right after the sign-out.
 
 Switching to another workspace clears the previous one the same way, with one
 difference: if the previous store cannot be cleared, the switch stops and the

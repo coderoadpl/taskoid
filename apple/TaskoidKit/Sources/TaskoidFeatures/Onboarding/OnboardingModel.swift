@@ -219,6 +219,7 @@ public final class MacWorkspaceModel {
     @ObservationIgnored private var startupTask: Task<Void, Never>?
     @ObservationIgnored private var restoreID = UUID()
     @ObservationIgnored private var cleanupTask: Task<Void, Never>?
+    @ObservationIgnored private var cleanupRequestedDuringSignOut = false
     @ObservationIgnored private var storedConnection: WorkspaceConnection?
     @ObservationIgnored private var credentials: ConnectionCredentials?
     @ObservationIgnored private var syncRequestedDuringStartup = false
@@ -523,14 +524,21 @@ public final class MacWorkspaceModel {
         guard !signOutInProgress, !pinInProgress else { return .notStarted }
         signOutInProgress = true
         backgroundRefreshInvalidated()
-        defer { signOutInProgress = false }
+        defer {
+            signOutInProgress = false
+            if cleanupRequestedDuringSignOut { finishPendingCleanup() }
+        }
         restoreID = UUID()
         await waitUntilStarted()
         await cleanupTask?.value
 
         let ended = connection ?? storedConnection
         let unreadable = ended == nil && startupError != nil
-        if let ended { setPendingCleanup(pendingCleanup.filter { !$0.covers(ended) } + [.init(connection: ended, cause: .signOutStarted)]) }
+        if let ended {
+            tasks?.repository.deselectWidgets()
+            traces.hide(ended)
+            setPendingCleanup(pendingCleanup.filter { !$0.covers(ended) } + [.init(connection: ended, cause: .signOutStarted)])
+        }
         dismissLinkedCapture()
         onboarding.resetVerification()
         await stopSession()
@@ -609,12 +617,15 @@ public final class MacWorkspaceModel {
     @discardableResult
     public func finishPendingCleanup() -> Task<Void, Never>? {
         if let cleanupTask { return cleanupTask }
+        cleanupRequestedDuringSignOut = signOutInProgress
+        guard !signOutInProgress else { return nil }
         return startCleanup(finishing: nil)
     }
 
     @discardableResult
     private func startCleanup(finishing interruptedSignOut: WorkspaceConnection?) -> Task<Void, Never>? {
         guard !pendingCleanup.isEmpty else { return nil }
+        if let interruptedSignOut { traces.hide(interruptedSignOut) }
         let startup = startupTask
         let task = Task {
             await startup?.value

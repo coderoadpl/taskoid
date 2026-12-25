@@ -490,6 +490,155 @@ struct WorkspaceTransitionTests {
         #expect(try await fixture.store.outbox.entries().map(\.state) == [.queued])
     }
 
+    @Test(arguments: 1...4, [true, false])
+    func nothingFinishesASignOutThatIsStillRunning(step: Int, byActivation: Bool) async throws {
+        let (fixture, other) = try (WorkspaceFixture(), WorkspaceFixture(workspaceID: "second"))
+        defer { fixture.cleanup(); other.cleanup() }
+        let session = try WorkspaceSession([fixture, other])
+        defer { session.cleanup() }
+        try await session.pin(fixture)
+        try await session.sync()
+        try await Self.queueCapture(in: fixture)
+        session.assembling = { _, _ in throw OpenFailure() }
+        session.relaunch()
+        await session.workspace.waitUntilStarted()
+        #expect(session.workspace.canRetryStartup)
+        session.assembling = nil
+        session.steps.count(stoppingAt: step)
+        let stopped = session.workspace
+        let signOut = Task { await stopped.disconnect() }
+        try await eventually { session.steps.latch.isAwaited }
+
+        if byActivation {
+            stopped.synchronizeNow()
+            try? await Task.sleep(for: .milliseconds(100))
+        } else {
+            await stopped.finishPendingCleanup()?.value
+        }
+        try await session.verify(other)
+        #expect(await !stopped.pinWorkspace())
+
+        #expect(try Self.savedCleanups(in: session).map(\.cause) == [.signOutStarted])
+        session.relaunch()
+        await session.workspace.waitUntilStarted()
+        #expect(session.workspace.requiresOnboarding)
+        #expect(await session.visibleTasks().isEmpty)
+        await session.workspace.finishPendingCleanup()?.value
+        #expect(try session.savedConnection() == nil)
+        #expect(try Self.savedCleanups(in: session).isEmpty)
+        #expect(try await fixture.store.meta()[.cursorSeq] == nil)
+        #expect(try await fixture.store.outbox.entries().map(\.state) == [.queued])
+
+        session.steps.latch.open()
+        _ = await signOut.value
+    }
+
+    @Test func aCleanupRequestedDuringSignOutRunsRightAfterIt() async throws {
+        let (first, second) = try (WorkspaceFixture(), WorkspaceFixture(workspaceID: "second"))
+        defer { first.cleanup(); second.cleanup() }
+        let session = try WorkspaceSession([first, second])
+        defer { session.cleanup() }
+        try await first.repository.synchronize(poll: false)
+        try await session.start(second)
+        let waiting = PendingCleanup(connection: try session.connection(for: first), cause: .unavailable)
+        session.defaults.set(try JSONEncoder().encode([waiting]), forKey: PendingCleanup.key)
+        var opens = false
+        session.assembling = { connection, _ in
+            if connection.identity == first.store.identity && !opens { throw OpenFailure() }
+            return nil
+        }
+        session.relaunch()
+        await session.workspace.finishPendingCleanup()?.value
+        #expect(session.workspace.canFinishCleanup)
+        session.steps.count(stoppingAt: 1)
+        let signOut = Task { await session.workspace.disconnect() }
+        try await eventually { session.steps.latch.isAwaited }
+
+        opens = true
+        session.workspace.synchronizeNow()
+        session.steps.latch.open()
+
+        #expect(await signOut.value == .signedOut)
+        try await eventually { !session.workspace.canFinishCleanup }
+        #expect(try Self.savedCleanups(in: session).isEmpty)
+        #expect(try await first.store.meta()[.cursorSeq] == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func extensionsLoseAWorkspaceAsSoonAsItsSignOutIsRecorded(storeOpens: Bool) async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        let session = try WorkspaceSession([fixture])
+        defer { session.cleanup() }
+        if !storeOpens { session.assembling = { _, _ in throw OpenFailure() } }
+        let task = "tsk_" + String(repeating: "0", count: 26)
+        try await fixture.transport.setSnapshot(WorkspaceFixture.snapshot(rewriting: [#""id":"a""#: #""id":"\#(task)""#]))
+        try await fixture.repository.synchronize(poll: false)
+        session.activeStore.activate(fixture.store.identity.key)
+        try session.restore(fixture)
+        await session.workspace.waitUntilStarted()
+        #expect((session.workspace.tasks != nil) == storeOpens)
+        let extensions = try ExtensionProbe(fixture: fixture, activeStore: session.activeStore)
+        #expect(extensions.read() == .init(widget: true, intents: true, share: true))
+
+        let clearing = Latch()
+        if storeOpens {
+            await fixture.transport.onNextSnapshot { await clearing.wait() }
+            Task { [tasks = session.workspace.tasks] in await tasks?.synchronize(waitForCurrent: true) }
+            try await eventually { clearing.isAwaited }
+        } else {
+            session.assembling = { _, _ in await clearing.wait(); return nil }
+        }
+        let stopped = session.workspace
+        let signOut = Task { await stopped.disconnect() }
+        try await eventually { (try? Self.savedCleanups(in: session))?.map(\.cause) == [.signOutStarted] && clearing.isAwaited }
+        #expect(try await fixture.store.meta()[.cursorSeq] != nil)
+        #expect(extensions.read() == .nothing)
+
+        session.relaunch()
+        #expect(extensions.read() == .nothing)
+        #expect(session.workspace.requiresOnboarding)
+        #expect(try Self.savedCleanups(in: session).map(\.cause) == [.signOutStarted])
+
+        clearing.open()
+        _ = await signOut.value
+        await session.workspace.finishPendingCleanup()?.value
+        #expect(extensions.read() == .nothing)
+        #expect(try Self.savedCleanups(in: session).isEmpty)
+    }
+
+    @Test func aLaunchHidesAWorkspaceWhoseSignOutIsStillRecorded() async throws {
+        let (fixture, other) = try (WorkspaceFixture(), WorkspaceFixture(workspaceID: "second"))
+        defer { fixture.cleanup(); other.cleanup() }
+        let session = try WorkspaceSession([fixture, other])
+        defer { session.cleanup() }
+        let record = PendingCleanup(connection: try session.connection(for: fixture), cause: .signOutStarted)
+        for shown in [fixture, other] {
+            session.defaults.set(try JSONEncoder().encode([record]), forKey: PendingCleanup.key)
+            session.activeStore.activate(shown.store.identity.key)
+            try session.restore(fixture)
+            #expect(session.activeStore.current == (shown.store.identity == fixture.store.identity ? nil : shown.store.identity.key))
+            await session.workspace.finishPendingCleanup()?.value
+        }
+    }
+
+    @Test func aStartingSignOutLeavesThePointerOfAnotherWorkspaceAlone() async throws {
+        let (fixture, other) = try (WorkspaceFixture(), WorkspaceFixture(workspaceID: "second"))
+        defer { fixture.cleanup(); other.cleanup() }
+        let session = try WorkspaceSession([fixture, other])
+        defer { session.cleanup() }
+        try await session.start(fixture)
+        session.activeStore.activate(other.store.identity.key)
+        session.steps.count(stoppingAt: 1)
+
+        let signOut = Task { await session.workspace.disconnect() }
+        try await eventually { session.steps.latch.isAwaited }
+
+        #expect(session.activeStore.current == other.store.identity.key)
+        session.steps.latch.open()
+        #expect(await signOut.value == .signedOut)
+    }
+
     @Test(arguments: [true, false])
     func cancellingWhileTheNewWorkspaceOpensKeepsTheOldOne(editingTheAddress: Bool) async throws {
         let (first, second) = try (WorkspaceFixture(), WorkspaceFixture(workspaceID: "second"))
@@ -625,6 +774,10 @@ struct WorkspaceTransitionTests {
         var object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? [String: Any])
         for key in keys { object[key] = nil }
         return try JSONSerialization.data(withJSONObject: object)
+    }
+
+    private static func savedCleanups(in session: WorkspaceSession) throws -> [PendingCleanup] {
+        try session.defaults.data(forKey: PendingCleanup.key).map { try JSONDecoder().decode([PendingCleanup].self, from: $0) } ?? []
     }
 
     private static func queueCapture(in fixture: WorkspaceFixture) async throws {
