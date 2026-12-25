@@ -893,8 +893,10 @@ describe('ops/k8s manifests', () => {
     const createdTables = new Set(readdirSync(join(repoRoot, 'server/drizzle')).filter((name) => name.endsWith('.sql'))
       .flatMap((name) => [...readFileSync(join(repoRoot, 'server/drizzle', name), 'utf8').matchAll(/CREATE TABLE(?: IF NOT EXISTS)? "([a-z_]+)"/g)].map((match) => match[1])));
     const coreTables = (envOf(restore)['DRILL_CORE_TABLES'] ?? '').split(' ');
-    expect(coreTables).toEqual(['tenants', 'user', 'members', 'projects', 'tasks', 'audit_events']);
-    expect(coreTables.filter((table) => !createdTables.has(table))).toEqual([]);
+    expect(coreTables).toEqual(['tenants', 'user', 'tenant_admins', 'projects', 'tasks', 'audit_events']);
+    const presentTables = (envOf(restore)['DRILL_PRESENT_TABLES'] ?? '').split(' ');
+    expect(presentTables).toEqual(['members']);
+    expect([...coreTables, ...presentTables].filter((table) => !createdTables.has(table))).toEqual([]);
 
     const files = readKustomization(join(k8sRoot, 'base/drill')).configMapGenerator.flatMap((generator) => generator.files);
     expect(files).toEqual(expect.arrayContaining(['restore.sh=../../../backup/restore.sh', 'table-counts.sql=../../../backup/table-counts.sql']));
@@ -1024,7 +1026,7 @@ describe('ops/k8s manifests', () => {
   });
 
   it('ships shell scripts that parse, stop on errors and keep secrets off the command line', () => {
-    expect(shellFiles).toHaveLength(11);
+    expect(shellFiles).toHaveLength(13);
     for (const file of shellFiles) {
       const source = readFileSync(file, 'utf8');
       expect(spawnSync('sh', ['-n', file], { encoding: 'utf8' }).status, rel(file)).toBe(0);
@@ -1033,6 +1035,6 @@ describe('ops/k8s manifests', () => {
     }
     const readback = readFileSync(join(k8sRoot, 'scripts/readback.sh'), 'utf8');
     expect(readback).not.toMatch(/\b(apply|create|delete|patch|replace|scale|edit|annotate|label|rollout|cordon|drain)\b/);
-    for (const script of ['create-secrets.sh', 'promote.sh', 'readback.sh', 'restore.sh', 'bootstrap-roles.sh']) expect(existsSync(join(k8sRoot, 'scripts', script)), script).toBe(true);
+    for (const script of ['create-secrets.sh', 'promote.sh', 'readback.sh', 'restore.sh', 'bootstrap-roles.sh', 'first-account.sh', 'rollback-cutover.sh']) expect(existsSync(join(k8sRoot, 'scripts', script)), script).toBe(true);
   });
 });

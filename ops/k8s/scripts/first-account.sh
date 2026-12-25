@@ -1,0 +1,145 @@
+#!/bin/sh
+set -eu
+umask 077
+
+usage() {
+  cat >&2 <<'USAGE'
+Usage: first-account.sh --context <kube context> --email <email> --name <display name> [--namespace <namespace>]
+
+Creates the owner account and its workspace in an empty database, with the
+image of the taskoid-migrate Job. Prints the identifiers the tailnet listener
+needs and no secret. A second run with the same email changes nothing and
+prints the same identifiers. A database with any other account, or with a
+workspace but no account, is refused.
+USAGE
+  exit 2
+}
+
+die() {
+  printf 'first-account: %s\n' "$*" >&2
+  exit 1
+}
+
+in_namespace() {
+  kubectl --context "$context" --namespace "$namespace" "$@"
+}
+
+log_is_complete() {
+  case " $outcome " in
+    *' Failed '*) [ -n "$log" ] ;;
+    *)
+      printf '%s\n' "$log" | grep -q '^TASKOID_TAILSCALE_OWNER_USER_ID=.' &&
+        printf '%s\n' "$log" | grep -q '^TASKOID_TAILSCALE_WORKSPACE_ID=.'
+      ;;
+  esac
+}
+
+context=''
+namespace='taskoid'
+email=''
+name=''
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --context) [ $# -ge 2 ] || usage; context="$2"; shift 2 ;;
+    --namespace) [ $# -ge 2 ] || usage; namespace="$2"; shift 2 ;;
+    --email) [ $# -ge 2 ] || usage; email="$2"; shift 2 ;;
+    --name) [ $# -ge 2 ] || usage; name="$2"; shift 2 ;;
+    *) usage ;;
+  esac
+done
+[ -n "$context" ] && [ -n "$namespace" ] && [ -n "$email" ] && [ -n "$name" ] || usage
+case "$email$name" in
+  *[\"\\$]* | *[[:cntrl:]]*) die 'quotes, backslashes, dollar signs and control characters are not accepted in --email or --name' ;;
+esac
+command -v kubectl >/dev/null 2>&1 || die 'kubectl is missing'
+
+job='taskoid-first-account'
+migration="$(in_namespace get job taskoid-migrate --output 'jsonpath={.status.succeeded} {.spec.template.spec.containers[0].image}')"
+[ "${migration%% *}" = 1 ] || die "the Job ${namespace}/taskoid-migrate has not succeeded; reconcile it first"
+image="${migration#* }"
+case "$image" in
+  *@sha256:*) ;;
+  *) die "the Job ${namespace}/taskoid-migrate does not run an image pinned by digest" ;;
+esac
+
+in_namespace create --filename - >/dev/null <<EOF_JOB || die "cannot create the Job ${namespace}/${job}; if an earlier run left it behind, read its logs and delete it"
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${job}
+  labels:
+    app.kubernetes.io/name: taskoid
+    app.kubernetes.io/component: first-account
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: taskoid
+        app.kubernetes.io/component: first-account
+        taskoid/db-client: "true"
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      imagePullSecrets:
+        - name: taskoid-registry
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: first-account
+          image: "${image}"
+          command:
+            - node
+            - server/adapters/db/first-account.js
+          env:
+            - name: FIRST_ACCOUNT_EMAIL
+              value: "${email}"
+            - name: FIRST_ACCOUNT_NAME
+              value: "${name}"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: taskoid-migrate-env
+                  key: DATABASE_URL
+          resources:
+            requests: { cpu: 50m, memory: 128Mi, ephemeral-storage: 64Mi }
+            limits: { cpu: 500m, memory: 384Mi, ephemeral-storage: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+EOF_JOB
+
+outcome=''
+attempt=0
+while [ "$attempt" -lt 160 ]; do
+  outcome="$(in_namespace get job "$job" --output 'jsonpath={.status.conditions[?(@.status=="True")].type}')" || outcome=''
+  case " $outcome " in
+    *' Complete '* | *' Failed '*) break ;;
+  esac
+  attempt=$((attempt + 1))
+  sleep 2
+done
+case " $outcome " in
+  *' Complete '* | *' Failed '*) ;;
+  *)
+    in_namespace logs "job/${job}" || true
+    die "the Job ${namespace}/${job} did not finish in time or its state could not be read; it is left in place"
+    ;;
+esac
+log="$(in_namespace logs "job/${job}")" || log=''
+[ -z "$log" ] || printf '%s\n' "$log"
+log_is_complete ||
+  die "the Job ${namespace}/${job} ended (${outcome}) but its log could not be read, is empty or lacks the ids; it is left in place for an hour. Read the log, or delete the Job and run this again with the same email"
+in_namespace delete job "$job" >/dev/null
+case " $outcome " in
+  *' Failed '*) die 'the Job failed; its log is above. Unless the log says "refused", run this again with the same email: it never creates a second account' ;;
+esac

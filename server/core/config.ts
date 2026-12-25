@@ -282,6 +282,13 @@ export const seedEnvSchema = z.object({
   BETTER_AUTH_SECRET: z.string().default(DEV_ONLY_SECRET),
 });
 
+export const firstAccountEnvSchema = z.object({
+  DATABASE_URL: databaseUrlField,
+  DB_DRIVER: z.literal('node-postgres').default('node-postgres'),
+  FIRST_ACCOUNT_EMAIL: z.string().trim().toLowerCase().pipe(z.email().max(320)),
+  FIRST_ACCOUNT_NAME: z.string().trim().min(1).max(120),
+});
+
 export const linkOwnerEnvSchema = serverEnvSchema
   .pick({
     DATABASE_URL: true,
