@@ -236,11 +236,14 @@ final class GrantStore: OAuthTokenStore {
     subscript(_ issuer: URL) -> OAuthGrant? { grants.withLock { $0[issuer] } }
 
     func load(issuer: URL) throws -> OAuthGrant? { self[issuer] }
-    func save(_ grant: OAuthGrant) throws { grants.withLock { $0[grant.endpoints.issuer] = grant } }
-    func updateExisting(_ grant: OAuthGrant) throws {
+    @discardableResult
+    func save(_ grant: OAuthGrant) throws -> OAuthGrant? { grants.withLock { $0.updateValue(grant, forKey: grant.endpoints.issuer) } }
+    @discardableResult
+    func updateExisting(_ grant: OAuthGrant) throws -> OAuthGrant? {
         try grants.withLock { grants in
             guard let saved = grants[grant.endpoints.issuer], saved.id == grant.id else { throw OAuthFailure.signInRequired }
             grants[grant.endpoints.issuer] = grant
+            return saved
         }
     }
     func delete(issuer: URL) throws { grants.withLock { _ = $0.removeValue(forKey: issuer) } }

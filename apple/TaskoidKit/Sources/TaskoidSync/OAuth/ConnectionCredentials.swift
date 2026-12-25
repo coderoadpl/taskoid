@@ -45,15 +45,17 @@ package final class ConnectionCredentials: OAuthTokenStore {
         }
     }
 
-    package func save(_ grant: OAuthGrant) throws {
+    @discardableResult
+    package func save(_ grant: OAuthGrant) throws -> OAuthGrant? {
         try save(grant, requiringExisting: false)
     }
 
-    package func updateExisting(_ grant: OAuthGrant) throws {
+    @discardableResult
+    package func updateExisting(_ grant: OAuthGrant) throws -> OAuthGrant? {
         try save(grant, requiringExisting: true)
     }
 
-    private func save(_ grant: OAuthGrant, requiringExisting: Bool) throws {
+    private func save(_ grant: OAuthGrant, requiringExisting: Bool) throws -> OAuthGrant? {
         try state.withLock { state in
             switch state {
             case .staged(let saved):
@@ -61,7 +63,8 @@ package final class ConnectionCredentials: OAuthTokenStore {
                 var stamped = grant
                 stamped.id = grantID
                 state = .staged(stamped)
-            case .live: try keychain.updateExisting(grant)
+                return saved
+            case .live: return try keychain.updateExisting(grant)
             case .ended: throw OAuthFailure.signInRequired
             }
         }
@@ -118,8 +121,7 @@ package final class ConnectionCredentials: OAuthTokenStore {
         try state.withLock { state in
             guard case .staged(let staged) = state else { return nil }
             guard let staged else { throw OAuthFailure.signInRequired }
-            let replaced = try keychain.load(issuer: staged.endpoints.issuer)
-            try keychain.save(staged)
+            let replaced = try keychain.save(staged)
             state = .live
             return replaced
         }

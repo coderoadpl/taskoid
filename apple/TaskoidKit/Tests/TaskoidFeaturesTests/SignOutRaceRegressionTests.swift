@@ -152,7 +152,7 @@ private struct SignOutRaceFixture {
     }
 }
 
-private final class SignOutRecordingDefaults: UserDefaults, @unchecked Sendable {
+private final class SignOutRecordingDefaults: UserDefaults {
     private let hook = Mutex<(@Sendable (Data) async throws -> Void)?>(nil)
 
     func onSignOutRecord(_ callback: @escaping @Sendable (Data) async throws -> Void) {
@@ -168,6 +168,6 @@ private final class SignOutRecordingDefaults: UserDefaults, @unchecked Sendable 
             do { try await callback(data) }
             catch { Issue.record(error) }
         }
-        finished.wait()
+        #expect(finished.wait(timeout: .now() + 5) == .success, "The sign-out callback did not finish while the main actor was blocked")
     }
 }

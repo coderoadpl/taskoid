@@ -2,6 +2,14 @@
 
 Repo bootstrapped 2026-11-10 from the PRD topic (claude-tmp/taskoid-prd). Service integrity class: SIL-0 while there is no hosted production (private repo coderoadpl/taskoid until the owner opens it); the hosted plan becomes a separate SIL-3 system per PRD §13.6.
 
+## Apple — atomowy commit grantu, #175 (2026-12-25)
+
+- `fix/apple-commit-staged-one-step` z `07aa9d5`: istniejący `save` zwraca poprzedni grant dopiero po udanym odczycie i zapisie pod jedną blokadą. `commitStaged` nie wykonuje już osobnego odczytu. Brak wpisu i błędy odczytu/zapisu zachowują dotychczasowe skutki; nieudany commit nie kończy wychodzących poświadczeń i można go ponowić.
+- Nowe testy odtwarzają podwójne zwrócenie starego grantu na kodzie bazowym i sprawdzają dokładny zestaw odwołań po dwóch niezależnych commitach. Test `delete` wymaga `waiting, acquired, delete, released`. Dwa sygnały awaryjne usuwają zawieszenie testu po usunięciu blokad; callback wylogowania ma limit 5 s i nie deklaruje już niedostępnego `Sendable`.
+- mac-mini-m6, Swift 6.4.2, maksymalnie 4 zadania kompilacji: pełny pakiet Swift zielony (561 zgłoszonych testów, 2 live pominięte); oba zmienione zestawy zielone w 10 kolejnych przebiegach `--no-parallel` i 10 `--parallel`; ścisły build z błędami za ostrzeżenia i kontrolą importów oraz `swift_lint` z `gate.sh` zielone. Siedem mutacji odrzuconych zwykłym błędem testu: brak blokady delete, brak wszystkich wrapperów, brak blokady save, rozdzielone blokady live save, brak porównania ID, dwuetapowy commit, callback wymagający głównego aktora. Dwie pierwsze kończą testy w 5–6 ms; ostatnia w 20,16 s dla czterech przypadków.
+- Bez weryfikacji podpisanego Pęku kluczy, iOS i serwera live; lokalnie bez Node `check`/`smoke`/`e2e`/`docker-smoke`. PR do niezależnego przeglądu i scalenia przez wątek nadrzędny. Brak nowych komentarzy w kodzie; końcowy diff sprawdzony.
+- Decyzja podjęta za Ciebie: rozszerzyć wynik istniejących metod zapisu zamiast dodawać nową abstrakcję (`cofnij wynik poprzedniego grantu z save`).
+
 ## Apple — chwilowe błędy Pęku kluczy (2026-12-25)
 
 - `fix/apple-keychain-transient-errors` z `05355fe`: nieutrwalony grant po rotacji jest ponawiany przy użyciu tokenu i przed następną rotacją, bez timera i bez odrzucania żądania z powodu zapisu. Odczyt po chwilowej awarii wraca przez ten sam authorizer; `credentialsUnavailable` nie oznacza zakończenia logowania, nie czyści cache i nie blokuje kolejki. Komunikat ma tłumaczenie PL.

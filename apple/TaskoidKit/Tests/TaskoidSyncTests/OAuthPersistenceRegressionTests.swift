@@ -33,7 +33,7 @@ struct OAuthPersistenceRegressionTests {
         backend.pauseNextRead()
         let saved = DispatchSemaphore(value: 0)
         DispatchQueue.global().async {
-            defer { saved.signal() }
+            defer { saved.signal(); backend.readPaused.signal() }
             do { try first.save(OAuthFixture.grant(2)) }
             catch { Issue.record(error) }
         }
@@ -41,7 +41,7 @@ struct OAuthPersistenceRegressionTests {
         observeNextWait.withLock { $0 = true }
         let changed = DispatchSemaphore(value: 0)
         DispatchQueue.global().async {
-            defer { changed.signal() }
+            defer { changed.signal(); waiting.signal() }
             do {
                 switch change {
                 case .signOut: try second.delete(issuer: OAuthFixture.issuer)
@@ -100,8 +100,110 @@ struct OAuthPersistenceRegressionTests {
         try store.save(replacement)
 
         let writes = existing ? ["update"] : ["update", "add"]
-        #expect(steps.withLock { $0 } == ["waiting", "acquired"] + writes + ["released"])
+        #expect(steps.withLock { $0 } == ["waiting", "acquired", "copy"] + writes + ["released"])
         #expect(try store.load(issuer: OAuthFixture.issuer) == replacement)
+    }
+
+    @Test(arguments: [false, true])
+    func aStagedCommitReadsAndReplacesWithinOneStoreAccess(existing: Bool) throws {
+        let steps = Mutex<[String]>([])
+        let previous = existing ? OAuthFixture.grant(1) : nil
+        let backend = PausingKeychain(previous, observe: { step in steps.withLock { $0.append(step) } })
+        let store = KeychainOAuthTokenStore(backend: backend.backend, observeAccess: { event in
+            steps.withLock { $0.append(String(describing: event)) }
+        })
+        let next = ConnectionCredentials.staged(keychain: store)
+        try next.save(OAuthFixture.grant(9))
+
+        #expect(try next.commit() == previous)
+
+        let writes = existing ? ["update"] : ["update", "add"]
+        #expect(steps.withLock { $0 } == ["waiting", "acquired", "copy"] + writes + ["released"])
+        #expect(try store.load(issuer: OAuthFixture.issuer)?.id == next.grantID)
+    }
+
+    @Test func independentCommitsReturnExactlyTheGrantsTheyReplace() async throws {
+        let backend = PausingKeychain(OAuthFixture.grant(1))
+        let independent = ConnectionCredentials.staged(keychain: KeychainOAuthTokenStore(backend: backend.backend))
+        try independent.save(OAuthFixture.grant(3))
+        let interleave = Mutex(true)
+        let independentlyReplaced = Mutex<OAuthGrant?>(nil)
+        let store = KeychainOAuthTokenStore(backend: backend.backend, observeAccess: { event in
+            guard event == .released else { return }
+            let armed = interleave.withLock { armed in
+                defer { armed = false }
+                return armed
+            }
+            guard armed else { return }
+            do {
+                let replaced = try independent.commit()
+                independentlyReplaced.withLock { $0 = replaced }
+            } catch { Issue.record(error) }
+        })
+        let server = FakeOAuthServer { _, _ in (200, "{}") }
+        let next = ConnectionCredentials.staged(keychain: store, http: server.http)
+        try next.save(OAuthFixture.grant(2))
+
+        let replaced = try #require(try next.commit())
+        await next.revoke(replaced)
+        await next.revoke(try #require(independentlyReplaced.withLock { $0 }))
+
+        #expect(try store.load(issuer: OAuthFixture.issuer)?.id == independent.grantID)
+        #expect(Set(server.requests.map { OAuthFixture.form($0)["token"] }) ==
+                Set([OAuthFixture.token("tkrt", 1), OAuthFixture.token("tkrt", 2)]))
+    }
+
+    enum CommitFailure: CaseIterable { case read, update, add }
+
+    @Test(arguments: CommitFailure.allCases)
+    func aFailedCommitKeepsBothGrantsAndCanRetry(_ failure: CommitFailure) async throws {
+        let previous = failure == .add ? nil : OAuthFixture.grant(1)
+        let backend = PausingKeychain(previous)
+        let base = backend.backend
+        let failing = Mutex(true)
+        let store = KeychainOAuthTokenStore(backend: KeychainBackend(
+            copy: { query in
+                failure == .read && failing.withLock({ $0 }) ? (errSecInteractionNotAllowed, nil) : base.copy(query)
+            },
+            add: { query in
+                failure == .add && failing.withLock({ $0 }) ? errSecInteractionNotAllowed : base.add(query)
+            },
+            update: { query, attributes in
+                failure == .update && failing.withLock({ $0 }) ? errSecInteractionNotAllowed : base.update(query, attributes)
+            },
+            delete: base.delete
+        ))
+        let server = FakeOAuthServer { _, _ in (200, "{}") }
+        let outgoing = ConnectionCredentials.live(keychain: store)
+        let next = ConnectionCredentials.staged(keychain: store, http: server.http)
+        try next.save(OAuthFixture.grant(9))
+
+        #expect(throws: OAuthFailure.keychain(errSecInteractionNotAllowed)) { _ = try next.commit(replacing: outgoing) }
+        #expect(server.requests.isEmpty)
+        #expect(try KeychainOAuthTokenStore(backend: base).load(issuer: OAuthFixture.issuer) == previous)
+        #expect(try next.load(issuer: OAuthFixture.issuer)?.id == next.grantID)
+
+        failing.withLock { $0 = false }
+        #expect(try outgoing.load(issuer: OAuthFixture.issuer) == previous)
+        let replaced = try next.commit(replacing: outgoing)
+        #expect(replaced == previous)
+        if let replaced { await next.revoke(replaced) }
+        #expect(server.requests.map { OAuthFixture.form($0)["token"] } == previous.map { [$0.refreshToken] } ?? [])
+        #expect(try store.load(issuer: OAuthFixture.issuer)?.id == next.grantID)
+    }
+
+    @Test(arguments: [false, true])
+    func aDeleteRunsWithinOneStoreAccess(existing: Bool) throws {
+        let steps = Mutex<[String]>([])
+        let backend = PausingKeychain(existing ? OAuthFixture.grant(1) : nil, observe: { step in steps.withLock { $0.append(step) } })
+        let store = KeychainOAuthTokenStore(backend: backend.backend, observeAccess: { event in
+            steps.withLock { $0.append(String(describing: event)) }
+        })
+
+        try store.delete(issuer: OAuthFixture.issuer)
+
+        #expect(steps.withLock { $0 } == ["waiting", "acquired", "delete", "released"])
+        #expect(try store.load(issuer: OAuthFixture.issuer) == nil)
     }
 
     @Test func aLiveSaveRefusesAMissingItemButANewSignInStillAdds() throws {
@@ -208,8 +310,10 @@ private final class SharedTokenStore: OAuthTokenStore {
 
     init(_ store: KeychainOAuthTokenStore) { self.store = store }
     func load(issuer: URL) throws -> OAuthGrant? { try store.load(issuer: issuer) }
-    func save(_ grant: OAuthGrant) throws { try store.save(grant) }
-    func updateExisting(_ grant: OAuthGrant) throws { try store.updateExisting(grant) }
+    @discardableResult
+    func save(_ grant: OAuthGrant) throws -> OAuthGrant? { try store.save(grant) }
+    @discardableResult
+    func updateExisting(_ grant: OAuthGrant) throws -> OAuthGrant? { try store.updateExisting(grant) }
     func delete(issuer: URL) throws { try store.delete(issuer: issuer) }
 }
 
