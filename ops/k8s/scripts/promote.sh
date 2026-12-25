@@ -164,15 +164,15 @@ chmod -R u=rwX,go=rX "$destination"
 git -C "$target_root" add --all -- clusters/prod-1/taskoid
 if git -C "$target_root" diff --cached --quiet -- clusters/prod-1/taskoid; then
   printf 'promote: clusters/prod-1/taskoid already matches %s, nothing to commit\n' "$digest"
-  exit 0
-fi
-git -C "$target_root" commit --quiet --gpg-sign \
-  --message "Promote taskoid ${release_sha}" \
-  --message "Image digest: ${digest}
+else
+  git -C "$target_root" commit --quiet --gpg-sign \
+    --message "Promote taskoid ${release_sha}" \
+    --message "Image digest: ${digest}
 Config revision: ${config_revision}
 Auth stage: ${auth_stage}
 Manifests from: ${source_commit}" -- clusters/prod-1/taskoid
-printf 'promote: committed %s (config revision %s, auth stage %s)\n' "$(git -C "$target_root" rev-parse HEAD)" "$config_revision" "$auth_stage"
+  printf 'promote: committed %s (config revision %s, auth stage %s)\n' "$(git -C "$target_root" rev-parse HEAD)" "$config_revision" "$auth_stage"
+fi
 if [ -n "$push" ]; then
   git -C "$target_root" push --quiet origin HEAD
   printf 'promote: pushed, Flux picks the commit up after it verifies the signature\n'

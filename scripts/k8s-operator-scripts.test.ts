@@ -180,6 +180,19 @@ describe('promote.sh', () => {
     expect(git(target, 'rev-parse', 'HEAD')).toBe(head);
   });
 
+  it('pushes a commit that an earlier failed push left local', () => {
+    git(target, 'remote', 'set-url', 'origin', join(box.root, 'unreachable.git'));
+    const failed = promoteWith(standard());
+    expect(failed.status).not.toBe(0);
+    const head = git(target, 'rev-parse', 'HEAD');
+
+    git(target, 'remote', 'set-url', 'origin', remote);
+    const retried = promoteWith(standard());
+    expect(retried.status, retried.stderr).toBe(0);
+    expect(retried.stdout).toContain('nothing to commit');
+    expect(git(remote, 'rev-parse', 'refs/heads/main')).toBe(head);
+  });
+
   it('adds the tailnet manifests on request and keeps the commit local with --no-push', () => {
     const result = promoteWith([...standard(), '--with-tailnet', '--no-push']);
     expect(result.status, result.stderr).toBe(0);
@@ -297,6 +310,123 @@ describe('promote.sh', () => {
     expect(result.stderr).toContain('uncommitted changes under ops/k8s or ops/backup');
     expect(existsSync(join(target, 'clusters'))).toBe(false);
   });
+
+  describe('rollback-cutover.sh', () => {
+    const rollback = (args: string[] = [], extra: Record<string, string> = {}): Outcome =>
+      run(join(source, 'ops/k8s/scripts/rollback-cutover.sh'), ['--context', 'example', ...required(), ...args], { ...gitEnv(), STUB_REMOTE: remote, ...extra }, target);
+    const sequence = (): string[] => calls().flatMap((line) => {
+      const name = /get kustomizations\S+ (\S+) .*lastAppliedRevision/.exec(line)?.[1];
+      if (name !== undefined) return [`read ${name}`];
+      if (line.includes('get deployment taskoid-web')) return ['read taskoid-web'];
+      return /^(flux|pnpm) /.test(line) ? [line] : [];
+    });
+    const RESUME = 'flux --context example resume kustomization taskoid-app --namespace taskoid-gitops';
+
+    beforeEach(() => {
+      stub('kubectl', [
+        'for arg in "$@"; do case "$arg" in taskoid-*) name="$arg" ;; esac; done',
+        'case " $* " in',
+        '  *".spec.suspend"*) printf \'%s\' "${STUB_SUSPENDED-true}"; exit 0 ;;',
+        '  *".status.lastAppliedRevision"*)',
+        '    if [ "$name" = "${STUB_STUCK:-}" ] || [ ! -e "$STUB_STDIN.$name" ]; then',
+        '      : >"$STUB_STDIN.$name"',
+        '      printf \'main@sha1:0000 True\'',
+        '    else',
+        '      printf \'main@sha1:%s %s\' "$(git -C "$STUB_REMOTE" rev-parse refs/heads/main)" "${STUB_READY:-True}"',
+        '    fi',
+        '    exit 0 ;;',
+        '  *" get deployment taskoid-web "*) printf \'%s\' "${STUB_WEB-0 }"; exit 0 ;;',
+        'esac',
+        KUBECTL_STUB,
+      ].join('\n'));
+      stub('flux', 'exit "${STUB_FLUX_STATUS:-0}"');
+      stub('pnpm', '');
+    });
+
+    it('resumes the app only after Flux applied the pushed baseline, then probes', () => {
+      const result = rollback(['--with-tailnet']);
+      expect(result.status, result.stderr).toBe(0);
+      expect(kustomized()).toEqual(['data', 'migrate', 'app', 'drill', 'tailnet']);
+      expect(git(target, 'log', '-1', '--format=%B')).toContain('Auth stage: baseline');
+      expect(git(remote, 'rev-parse', 'refs/heads/main')).toBe(git(target, 'rev-parse', 'HEAD'));
+      expect(sequence()).toEqual([
+        'read taskoid-data',
+        'read taskoid-data',
+        'read taskoid-migrate',
+        'read taskoid-migrate',
+        RESUME,
+        'read taskoid-app',
+        'read taskoid-app',
+        'read taskoid-web',
+        `pnpm --dir ${source} run k8s:rollback-drill -- --probe https://taskoid.example.test`,
+      ]);
+    });
+
+    it('renders no tailnet listener without the flag', () => {
+      expect(rollback().status).toBe(0);
+      expect(kustomized()).toEqual(['data', 'migrate', 'app', 'drill']);
+    });
+
+    it('keeps the app suspended after a failed push and finishes on a retry', () => {
+      git(target, 'remote', 'set-url', 'origin', join(box.root, 'unreachable.git'));
+      const failed = rollback();
+      expect(failed.status).not.toBe(0);
+      expect(failed.stderr).toContain('taskoid-app is still suspended');
+      expect(sequence()).toEqual([]);
+      const head = git(target, 'rev-parse', 'HEAD');
+
+      git(target, 'remote', 'set-url', 'origin', remote);
+      const retried = rollback();
+      expect(retried.status, retried.stderr).toBe(0);
+      expect(git(remote, 'rev-parse', 'refs/heads/main')).toBe(head);
+      expect(sequence()).toContain(RESUME);
+    });
+
+    it.each([
+      ['Flux never applies the commit to taskoid-data', { STUB_STUCK: 'taskoid-data' }, 'taskoid-data is not ready at'],
+      ['Flux never applies the commit to taskoid-migrate', { STUB_STUCK: 'taskoid-migrate' }, 'taskoid-migrate is not ready at'],
+      ['the commit is applied but not ready', { STUB_READY: 'False' }, 'taskoid-data is not ready at'],
+    ])('never resumes the app when %s', (_name, extra, message) => {
+      stub('sleep', 'exit 0');
+      const result = rollback([], extra);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(message);
+      expect(result.stderr).toContain('taskoid-app is still suspended');
+      expect(sequence()).not.toContain(RESUME);
+    }, 30_000);
+
+    it('never resumes the app when the commit went to another branch', () => {
+      git(target, 'checkout', '--quiet', '-b', 'side');
+      const result = rollback();
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('main of the production repository is not at');
+      expect(sequence()).toEqual([]);
+    });
+
+    it.each([
+      ['the resume fails', { STUB_FLUX_STATUS: '1' }, 'taskoid-app is resumed at'],
+      ['web replicas remain', { STUB_WEB: '0 1' }, 'taskoid-web still has replicas'],
+      ['the web replica count cannot be read', { STUB_WEB: '' }, 'taskoid-web still has replicas'],
+    ])('does not probe when %s', (_name, extra, message) => {
+      stub('sleep', 'exit 0');
+      const result = rollback([], extra);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(message);
+      expect(sequence().some((line) => line.startsWith('pnpm'))).toBe(false);
+    }, 30_000);
+
+    it('promotes nothing while the app is not suspended', () => {
+      const result = rollback([], { STUB_SUSPENDED: 'false' });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('run the instant rollback first');
+      expect(existsSync(join(target, 'clusters'))).toBe(false);
+    });
+
+    it('refuses an unknown argument before touching anything', () => {
+      expect(rollback(['[--with-tailnet]']).status).toBe(2);
+      expect(calls()).toEqual([]);
+    });
+  });
 });
 
 describe('create-secrets.sh', () => {
@@ -410,18 +540,18 @@ describe('bootstrap-roles.sh', () => {
 describe('first-account.sh', () => {
   const script = k8sScript('first-account.sh');
   const IMAGE = `ghcr.io/coderoadpl/taskoid@${DIGEST}`;
+  const ACCOUNT_LOG = 'First account created\nTASKOID_TAILSCALE_OWNER_USER_ID=user-1\nTASKOID_TAILSCALE_WORKSPACE_ID=wsp_1\n';
   const ARGS = ['--context', 'example', '--email', 'owner@taskoid.example', '--name', 'Owner Example'];
 
   beforeEach(() => {
     stub('kubectl', [
       'case " $* " in',
-      '  *".status.succeeded"*) printf \'%s\' "${STUB_MIGRATED-1}" ;;',
-      `  *"containers[0].image"*) printf '%s' "\${STUB_IMAGE-${IMAGE}}" ;;`,
+      `  *" get job taskoid-migrate "*) printf '%s %s' "\${STUB_MIGRATED-1}" "\${STUB_IMAGE-${IMAGE}}" ;;`,
       '  *".status.conditions"*)',
       '    if [ -n "${STUB_GET_FAILS_ONCE:-}" ] && [ ! -e "$STUB_STDIN.failed" ]; then : >"$STUB_STDIN.failed"; exit 1; fi',
       '    printf \'%s\' "${STUB_OUTCOME-Complete}" ;;',
       '  *" create "*) cat >>"$STUB_STDIN"; exit "${STUB_CREATE_STATUS:-0}" ;;',
-      '  *" logs "*) [ -z "${STUB_LOGS_FAIL:-}" ] || exit 1; printf \'First account output\\n\' ;;',
+      `  *" logs "*) [ -z "\${STUB_LOGS_FAIL:-}" ] || exit 1; printf '%s' "\${STUB_ACCOUNT_LOG-${ACCOUNT_LOG}}" ;;`,
       'esac',
     ].join('\n'));
   });
@@ -430,7 +560,8 @@ describe('first-account.sh', () => {
     const result = run(script, ARGS);
 
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toBe('First account output\n');
+    expect(result.stdout).toBe(ACCOUNT_LOG);
+    expect(calls().filter((line) => line.includes('get job taskoid-migrate'))).toHaveLength(1);
     const manifest = readFileSync(box.stdin, 'utf8');
     expect(manifest).toContain(`image: "${IMAGE}"`);
     expect(manifest).toContain('server/adapters/db/first-account.js');
@@ -441,10 +572,10 @@ describe('first-account.sh', () => {
   });
 
   it('fails with the reason and removes the Job when the account is refused', () => {
-    const result = run(script, ARGS, { STUB_OUTCOME: 'FailureTarget Failed' });
+    const result = run(script, ARGS, { STUB_OUTCOME: 'FailureTarget Failed', STUB_ACCOUNT_LOG: 'First account refused: conflict' });
 
     expect(result.status).toBe(1);
-    expect(result.stdout).toContain('First account output');
+    expect(result.stdout).toBe('First account refused: conflict\n');
     expect(result.stderr).toContain('run this again with the same email');
     expect(calls().at(-1)).toContain('delete job taskoid-first-account');
   });
@@ -481,6 +612,10 @@ describe('first-account.sh', () => {
   it.each([
     ['its log cannot be read', { STUB_LOGS_FAIL: '1' }, 'its log could not be read'],
     ['a failed run leaves no readable log', { STUB_LOGS_FAIL: '1', STUB_OUTCOME: 'Failed' }, 'its log could not be read'],
+    ['its log is empty', { STUB_ACCOUNT_LOG: '' }, 'is empty or lacks the ids'],
+    ['a failed run leaves an empty log', { STUB_ACCOUNT_LOG: '', STUB_OUTCOME: 'Failed' }, 'is empty or lacks the ids'],
+    ['its log lacks the workspace id', { STUB_ACCOUNT_LOG: 'TASKOID_TAILSCALE_OWNER_USER_ID=user-1\n' }, 'is empty or lacks the ids'],
+    ['its log lacks the user id', { STUB_ACCOUNT_LOG: 'TASKOID_TAILSCALE_WORKSPACE_ID=wsp_1\n' }, 'is empty or lacks the ids'],
     ['it does not finish in time', { STUB_OUTCOME: '' }, 'did not finish in time'],
   ])('leaves the Job in place when %s', (_name, extra, message) => {
     stub('sleep', 'exit 0');
@@ -648,11 +783,12 @@ describe('restore drill steps', () => {
     stub('psql', 'case "$*" in *table-counts.sql) printf \'%s\\n\' "$STUB_COUNTS" ;; *freshness.sql) printf \'%s\\n\' "$STUB_VERDICT" ;; esac');
   });
 
-  const COUNTS = 'public.tasks 3\npublic.audit_events 29\npublic.labels 0';
+  const COUNTS = 'public.tasks 3\npublic.audit_events 29\npublic.labels 0\npublic.members 0';
   const verifyEnv = (extra: Record<string, string> = {}): Record<string, string> => ({
     DRILL_RESTORE_DIR: restoreDir,
     RESTORE_DATABASE: 'taskoid_drill',
     DRILL_CORE_TABLES: 'tasks audit_events',
+    DRILL_PRESENT_TABLES: 'members',
     STUB_COUNTS: COUNTS,
     STUB_VERDICT: 'dump-fresh audit-fresh',
     ...extra,
@@ -677,7 +813,7 @@ describe('restore drill steps', () => {
     expect(existsSync(join(restoreDir, 'artifact'))).toBe(false);
   });
 
-  it('passes a restored dump with populated core tables and fresh data', () => {
+  it('passes a restored dump with populated core tables, no members and fresh data', () => {
     writeFileSync(join(restoreDir, 'artifact'), `${ARTIFACT}\n`);
     const result = run(join(scripts, 'verify-restore.sh'), [], verifyEnv({ DRILL_AUDIT_WINDOW_SECONDS: '900' }));
     expect(result.status, result.stderr).toBe(0);
@@ -688,7 +824,8 @@ describe('restore drill steps', () => {
   });
 
   it.each([
-    ['a missing core table', { DRILL_CORE_TABLES: 'tasks members' }, 'the core table members is missing'],
+    ['a missing core table', { DRILL_CORE_TABLES: 'tasks projects' }, 'the table projects is missing'],
+    ['a missing members table', { STUB_COUNTS: COUNTS.replace('\npublic.members 0', '') }, 'the table members is missing'],
     ['an empty core table', { DRILL_CORE_TABLES: 'tasks labels' }, 'the core table labels is empty'],
     ['a stale off-site dump', { STUB_VERDICT: 'dump-stale audit-fresh' }, 'is older than 7200s'],
     ['audit rows that stop long before the dump', { STUB_VERDICT: 'dump-fresh audit-stale' }, 'more than 3600s older than the dump'],

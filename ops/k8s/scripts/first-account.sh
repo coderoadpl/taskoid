@@ -24,6 +24,16 @@ in_namespace() {
   kubectl --context "$context" --namespace "$namespace" "$@"
 }
 
+log_is_complete() {
+  case " $outcome " in
+    *' Failed '*) [ -n "$log" ] ;;
+    *)
+      printf '%s\n' "$log" | grep -q '^TASKOID_TAILSCALE_OWNER_USER_ID=.' &&
+        printf '%s\n' "$log" | grep -q '^TASKOID_TAILSCALE_WORKSPACE_ID=.'
+      ;;
+  esac
+}
+
 context=''
 namespace='taskoid'
 email=''
@@ -44,9 +54,9 @@ esac
 command -v kubectl >/dev/null 2>&1 || die 'kubectl is missing'
 
 job='taskoid-first-account'
-migrated="$(in_namespace get job taskoid-migrate --output 'jsonpath={.status.succeeded}')"
-[ "$migrated" = 1 ] || die "the Job ${namespace}/taskoid-migrate has not succeeded; reconcile it first"
-image="$(in_namespace get job taskoid-migrate --output 'jsonpath={.spec.template.spec.containers[0].image}')"
+migration="$(in_namespace get job taskoid-migrate --output 'jsonpath={.status.succeeded} {.spec.template.spec.containers[0].image}')"
+[ "${migration%% *}" = 1 ] || die "the Job ${namespace}/taskoid-migrate has not succeeded; reconcile it first"
+image="${migration#* }"
 case "$image" in
   *@sha256:*) ;;
   *) die "the Job ${namespace}/taskoid-migrate does not run an image pinned by digest" ;;
@@ -125,8 +135,10 @@ case " $outcome " in
     die "the Job ${namespace}/${job} did not finish in time or its state could not be read; it is left in place"
     ;;
 esac
-in_namespace logs "job/${job}" ||
-  die "the Job ${namespace}/${job} ended (${outcome}) but its log could not be read; it is left in place for an hour. Read the log, or delete the Job and run this again with the same email"
+log="$(in_namespace logs "job/${job}")" || log=''
+[ -z "$log" ] || printf '%s\n' "$log"
+log_is_complete ||
+  die "the Job ${namespace}/${job} ended (${outcome}) but its log could not be read, is empty or lacks the ids; it is left in place for an hour. Read the log, or delete the Job and run this again with the same email"
 in_namespace delete job "$job" >/dev/null
 case " $outcome " in
   *' Failed '*) die 'the Job failed; its log is above. Unless the log says "refused", run this again with the same email: it never creates a second account' ;;

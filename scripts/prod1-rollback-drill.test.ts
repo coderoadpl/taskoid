@@ -1,4 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
+import { join } from 'node:path';
 
 import { API_PATHS } from '@taskoid/contract';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -199,9 +201,15 @@ describe('rollback-drill', () => {
   });
 
   it('prints the instant and durable rollback without running either', () => {
-    expect(ROLLBACK_STEPS).toContain('flux suspend kustomization taskoid-app -n taskoid-gitops');
-    expect(ROLLBACK_STEPS).toContain('kubectl -n taskoid scale deployment taskoid-web --replicas=0');
-    expect(ROLLBACK_STEPS).toContain('--auth-stage baseline');
-    expect(ROLLBACK_STEPS).toContain('flux resume kustomization taskoid-app -n taskoid-gitops');
+    const commands = ROLLBACK_STEPS.split('\n').map((line) => line.trim()).filter((line) => /^(flux|kubectl|<)/.test(line));
+    const durable = '<taskoid checkout>/ops/k8s/scripts/rollback-cutover.sh --context <context> --digest sha256:<digest> --sha <commit> --params <params file>';
+    expect(commands).toEqual([
+      'flux --context <context> suspend kustomization taskoid-app -n taskoid-gitops',
+      'kubectl --context <context> -n taskoid scale deployment taskoid-web --replicas=0',
+      `${durable} --with-tailnet`,
+      durable,
+    ]);
+    const runbook = readFileSync(join(import.meta.dirname, '../ops/k8s/README.md'), 'utf8').split('\n');
+    expect(commands.filter((command) => !runbook.includes(command))).toEqual([]);
   });
 });
