@@ -22,14 +22,17 @@ export interface RollbackDeps {
   readonly fetch: Fetch;
 }
 
+const DURABLE_ROLLBACK = '<taskoid checkout>/ops/k8s/scripts/rollback-cutover.sh --context <context> --digest sha256:<digest> --sha <commit> --params <params file>';
+
 export const ROLLBACK_STEPS = [
   'Instant rollback (owner, seconds, nothing to render):',
-  '  flux suspend kustomization taskoid-app -n taskoid-gitops',
-  `  kubectl -n taskoid scale deployment ${WEB_DEPLOYMENT} --replicas=0`,
-  'Durable rollback (owner, from a clone of the production repository):',
-  '  <taskoid checkout>/ops/k8s/scripts/promote.sh --digest sha256:<digest> --sha <commit> --params <params file> --auth-stage baseline',
-  '  flux resume kustomization taskoid-app -n taskoid-gitops',
-  'Then: pnpm run k8s:rollback-drill -- --probe https://<TASKOID_HOST>',
+  '  flux --context <context> suspend kustomization taskoid-app -n taskoid-gitops &&',
+  `  kubectl --context <context> -n taskoid scale deployment ${WEB_DEPLOYMENT} --replicas=0`,
+  'Durable rollback (owner, in a clean clone of the production repository). Run exactly one:',
+  '  with the tailnet listener:',
+  `    ${DURABLE_ROLLBACK} --with-tailnet`,
+  '  without a tailnet listener (Flux deletes one that runs):',
+  `    ${DURABLE_ROLLBACK}`,
 ].join('\n');
 
 const keyOf = (manifest: Manifest): string => `${manifest.kind}/${manifest.name}`;

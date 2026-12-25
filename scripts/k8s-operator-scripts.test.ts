@@ -2,6 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setImmediate as letVitestReport } from 'node:timers/promises';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -56,8 +57,9 @@ beforeEach(() => {
   stub('sleep', `exec "${realSleep}" 0.05`);
 });
 
-afterEach(() => {
+afterEach(async () => {
   rmSync(box.root, { recursive: true, force: true });
+  await letVitestReport();
 });
 
 const env = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
@@ -124,11 +126,26 @@ describe('promote.sh', () => {
     run(promote, args, { ...gitEnv(), ...extra }, cwd);
   const required = (): string[] => ['--digest', DIGEST, '--sha', RELEASE_SHA, '--params', params];
   const standard = (): string[] => [...required(), '--auth-stage', 'baseline'];
+  const rejectPushes = (before = ''): void => {
+    const hook = join(remote, 'hooks/pre-receive');
+    mkdirSync(join(remote, 'hooks'), { recursive: true });
+    writeFileSync(hook, `#!/bin/sh\n${before}\nexit 1\n`);
+    chmodSync(hook, 0o755);
+  };
+  const acceptPushes = (): void => rmSync(join(remote, 'hooks/pre-receive'));
+  const remoteMain = (): string => git(remote, 'rev-parse', 'refs/heads/main');
+  const commitFile = (path: string): string => {
+    mkdirSync(join(target, path, '..'), { recursive: true });
+    writeFileSync(join(target, path), 'kind: ConfigMap\n');
+    git(target, 'add', '--', path);
+    git(target, 'commit', '--quiet', '--no-gpg-sign', '--message', `add ${path}`);
+    return git(target, 'rev-parse', 'HEAD');
+  };
   const kustomized = (): (string | undefined)[] => calls().filter((line) => line.startsWith('kubectl kustomize')).map((line) => line.split('/').at(-1));
   const rendered = (part: string, file = 'manifests.yaml'): string => readFileSync(join(target, 'clusters/prod-1/taskoid', part, file), 'utf8');
 
   beforeEach(() => {
-    stub('signer', 'cat >/dev/null\nprintf \'[GNUPG:] SIG_CREATED D 1 8 00 0 TESTKEY\\n\' >&2\nprintf \'%s\\n\' \'-----BEGIN PGP SIGNATURE-----\' \'\' \'c3R1Yg==\' \'-----END PGP SIGNATURE-----\'');
+    stub('signer', 'cat >/dev/null\ncase " $* " in *" --verify "*) printf \'\\n[GNUPG:] GOODSIG TESTKEY Promoter\\n\'; exit "${STUB_VERIFY_STATUS:-0}" ;; esac\nprintf \'[GNUPG:] SIG_CREATED D 1 8 00 0 TESTKEY\\n\' >&2\nprintf \'%s\\n\' \'-----BEGIN PGP SIGNATURE-----\' \'\' \'c3R1Yg==\' \'-----END PGP SIGNATURE-----\'');
     source = join(box.root, 'source');
     target = join(box.root, 'target');
     remote = join(box.root, 'remote.git');
@@ -174,10 +191,138 @@ describe('promote.sh', () => {
     expect(kustomized()).toEqual(['data', 'migrate', 'app', 'drill']);
     expect(readdirSync(box.root).filter((name) => name.startsWith('taskoid-promote.'))).toEqual([]);
 
+    expect(result.stdout).toContain(`pushed ${head}`);
+
+    rejectPushes();
     const again = promoteWith(standard());
     expect(again.status, again.stderr).toBe(0);
-    expect(again.stdout).toContain('nothing to commit');
+    expect(again.stdout).toContain(`commit ${head} already holds ${DIGEST}, nothing to commit or push`);
     expect(git(target, 'rev-parse', 'HEAD')).toBe(head);
+  });
+
+  it.each([['an empty repository', false], ['a repository with a history', true]])('pushes the pending promotion that a failed push left local, into %s', (_name, history) => {
+    if (history) {
+      commitFile('clusters/prod-1/other/app.yaml');
+      git(target, 'push', '--quiet', 'origin', 'main');
+    }
+    rejectPushes();
+    const failed = promoteWith(standard());
+    expect(failed.status).toBe(1);
+    const head = git(target, 'rev-parse', 'HEAD');
+    expect(failed.stderr).toContain(`the push of ${head} is not confirmed`);
+
+    acceptPushes();
+    const retried = promoteWith(standard());
+    expect(retried.status, retried.stderr).toBe(0);
+    expect(retried.stdout).toContain(`pushed ${head}`);
+    expect(git(target, 'rev-parse', 'HEAD')).toBe(head);
+    expect(remoteMain()).toBe(head);
+  });
+
+  it('does not call an accepted push unpushed when the connection breaks after it', () => {
+    const receivePack = join(box.bin, 'receive-pack');
+    writeFileSync(receivePack, '#!/bin/sh\ngit-receive-pack "$@"\nexit 1\n');
+    chmodSync(receivePack, 0o755);
+    git(target, 'config', 'remote.origin.receivepack', receivePack);
+    const broken = promoteWith(standard());
+    const head = git(target, 'rev-parse', 'HEAD');
+    expect(broken.status).toBe(1);
+    expect(remoteMain()).toBe(head);
+    expect(broken.stderr).toContain(`the push of ${head} is not confirmed; the remote may have accepted it`);
+    expect(broken.stderr).not.toContain('is not pushed');
+
+    const again = promoteWith(standard());
+    expect(again.status, again.stderr).toBe(0);
+    expect(again.stdout).toContain(`commit ${head} already holds ${DIGEST}, nothing to commit or push`);
+  });
+
+  it('pushes the commit it checked, even when HEAD moves during the check', () => {
+    expect(promoteWith([...standard(), '--no-push']).status).toBe(0);
+    const head = git(target, 'rev-parse', 'HEAD');
+    stub('signer', 'cat >/dev/null\ngit update-ref HEAD "$(git commit-tree -m other -p HEAD "HEAD^{tree}")"\nprintf \'\\n[GNUPG:] GOODSIG TESTKEY Promoter\\n\'');
+    const result = promoteWith(standard());
+    expect(result.status, result.stderr).toBe(0);
+    expect(git(target, 'rev-parse', 'HEAD')).not.toBe(head);
+    expect(remoteMain()).toBe(head);
+  });
+
+  describe('with a published promotion', () => {
+    let published: string;
+
+    beforeEach(() => {
+      expect(promoteWith(standard()).status).toBe(0);
+      published = remoteMain();
+    });
+
+    const refuse = (args: string[], message: string, extra: Record<string, string> = {}): void => {
+      const head = git(target, 'rev-parse', 'HEAD');
+      const result = promoteWith(args, extra);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(message);
+      expect(result.stderr).toContain('use a fresh clone of main');
+      expect(git(target, 'rev-parse', 'HEAD')).toBe(head);
+      expect(git(target, 'status', '--porcelain')).toBe('');
+      expect(remoteMain()).toBe(published);
+    };
+    const NOT_LEVEL = 'neither level with origin nor exactly one pending promotion ahead';
+
+    it('refuses to publish an unrelated commit that is ahead', () => {
+      commitFile('clusters/prod-1/other/app.yaml');
+      refuse(standard(), NOT_LEVEL);
+    });
+
+    it.each([['unsigned', '--no-gpg-sign'], ['signed', '--gpg-sign']])('refuses an unrelated empty commit that is %s', (_name, sign) => {
+      git(target, 'commit', '--quiet', sign, '--allow-empty', '--message', 'unrelated');
+      refuse(standard(), NOT_LEVEL);
+    });
+
+    it('refuses a pending promotion whose signature is missing or does not verify', () => {
+      expect(promoteWith([...standard(), '--with-tailnet', '--no-push']).status).toBe(0);
+      const message = 'cannot be verified here';
+      refuse([...standard(), '--with-tailnet'], message, { STUB_VERIFY_STATUS: '1' });
+      git(target, 'commit', '--quiet', '--amend', '--no-edit', '--no-gpg-sign');
+      refuse([...standard(), '--with-tailnet'], message);
+    });
+
+    it('refuses a commit in its own directory that is not this promotion', () => {
+      commitFile('clusters/prod-1/taskoid/extra/app.yaml');
+      refuse(standard(), 'is not this promotion');
+    });
+
+    it('refuses a pending promotion with other settings', () => {
+      expect(promoteWith([...standard(), '--with-tailnet', '--no-push']).status).toBe(0);
+      refuse([...required(), '--sha', RELEASE_SHA.replace('0', '1'), '--auth-stage', 'baseline'], 'is not this promotion');
+    });
+
+    it('refuses two local commits, even when the last one is a promotion', () => {
+      commitFile('clusters/prod-1/other/app.yaml');
+      expect(promoteWith([...standard(), '--with-tailnet', '--no-push']).status).toBe(0);
+      refuse([...standard(), '--with-tailnet'], NOT_LEVEL);
+    });
+
+    it('refuses a clone that is behind or has diverged', () => {
+      const other = join(box.root, 'other');
+      git(box.root, 'clone', '--quiet', remote, other);
+      git(other, 'commit', '--quiet', '--no-gpg-sign', '--allow-empty', '--message', 'newer');
+      git(other, 'push', '--quiet', 'origin', 'main');
+      published = remoteMain();
+      refuse(standard(), NOT_LEVEL);
+      expect(promoteWith([...standard(), '--with-tailnet', '--no-push']).status).toBe(0);
+      refuse([...standard(), '--with-tailnet'], NOT_LEVEL);
+    });
+
+    it.each([['another branch', ['checkout', '--quiet', '-b', 'side']], ['a detached commit', ['checkout', '--quiet', '--detach']]])('refuses %s', (_name, checkout) => {
+      git(target, ...checkout);
+      refuse(standard(), 'the production clone is not on main');
+    });
+  });
+
+  it('writes nothing when main of the production repository cannot be read', () => {
+    git(target, 'remote', 'set-url', 'origin', join(box.root, 'unreachable.git'));
+    const result = promoteWith(standard());
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('cannot read main of the production repository');
+    expect(existsSync(join(target, 'clusters'))).toBe(false);
   });
 
   it('adds the tailnet manifests on request and keeps the commit local with --no-push', () => {
@@ -297,6 +442,221 @@ describe('promote.sh', () => {
     expect(result.stderr).toContain('uncommitted changes under ops/k8s or ops/backup');
     expect(existsSync(join(target, 'clusters'))).toBe(false);
   });
+
+  describe('rollback-cutover.sh', () => {
+    const rollback = (args: string[] = [], extra: Record<string, string> = {}): Outcome =>
+      run(join(source, 'ops/k8s/scripts/rollback-cutover.sh'), ['--context', 'example', ...required(), ...args], { ...gitEnv(), STUB_REMOTE: remote, ...extra }, target);
+    const sequence = (): string[] => calls().flatMap((line) => {
+      const name = /get kustomizations\S+ (\S+) .*lastAppliedRevision/.exec(line)?.[1];
+      if (name !== undefined) return [`read ${name}`];
+      if (line.includes('get deployment taskoid-web')) return ['read taskoid-web'];
+      return /^(flux|pnpm) |^kubectl .* scale /.test(line) ? [line] : [];
+    });
+    const RESUME = 'flux --context example resume kustomization taskoid-app --namespace taskoid-gitops';
+    const SUSPEND = 'flux --context example suspend kustomization taskoid-app --namespace taskoid-gitops';
+    const SCALE = 'kubectl --context example --namespace taskoid scale deployment taskoid-web --replicas=0';
+    const PROBE = 'pnpm --dir';
+    const STOPPED = 'taskoid-app is suspended and taskoid-web has zero replicas';
+    const STOP = [SUSPEND, SCALE, 'read taskoid-web'];
+    const UNVERIFIED = [
+      'the state of taskoid-app is unverified. Before you retry, run both instant rollback commands again:',
+      '  flux --context example suspend kustomization taskoid-app -n taskoid-gitops &&',
+      '  kubectl --context example -n taskoid scale deployment taskoid-web --replicas=0',
+    ].join('\n');
+
+    beforeEach(() => {
+      stub('kubectl', [
+        'for arg in "$@"; do case "$arg" in taskoid-*) name="$arg" ;; esac; done',
+        'case " $* " in',
+        '  *".spec.suspend"*) printf \'%s\' "${STUB_SUSPENDED-true}"; exit 0 ;;',
+        '  *".status.lastAppliedRevision"*)',
+        '    if [ "$name" = "${STUB_STUCK:-}" ] || [ ! -e "$STUB_STDIN.$name" ]; then',
+        '      : >"$STUB_STDIN.$name"',
+        '      printf \'main@sha1:0000 True\'',
+        '    else',
+        '      printf \'main@sha1:%s %s\' "$(git -C "$STUB_REMOTE" rev-parse refs/heads/main)" "${STUB_READY:-True}"',
+        '      [ "$name" != "${STUB_MOVE_AFTER:-}" ] || move-main',
+        '    fi',
+        '    exit 0 ;;',
+        '  *" get deployment taskoid-web "*)',
+        '    if [ -s "$STUB_STDIN.web" ]; then cat "$STUB_STDIN.web"; elif [ -e "$STUB_STDIN.resumed" ]; then printf \'%s\' "${STUB_WEB_RESUMED-0 }"; else printf \'%s\' "${STUB_WEB-0 }"; fi',
+        '    exit 0 ;;',
+        '  *" scale "*) [ -n "${STUB_WEB_STAYS:-}" ] || rm -f "$STUB_STDIN.web"; exit "${STUB_SCALE_STATUS:-0}" ;;',
+        'esac',
+        KUBECTL_STUB,
+      ].join('\n'));
+      stub('flux', 'case " $* " in *" resume "*) : >"$STUB_STDIN.resumed"; exit "${STUB_RESUME_STATUS:-0}" ;; *) [ ! -e "$STUB_STDIN.resumed" ] || [ -z "${STUB_LATE_SUSPEND_FAILS:-}" ] || exit 1; rm -f "$STUB_STDIN.resumed" ;; esac');
+      stub('pnpm', '[ "${STUB_MOVE_AFTER:-}" != probe ] || move-main\nexit "${STUB_PROBE_STATUS:-0}"');
+      stub('move-main', 'git -C "$STUB_REMOTE" update-ref refs/heads/main "$(git -C "$STUB_REMOTE" commit-tree -m other "refs/heads/main^{tree}")"');
+    });
+
+    it('resumes the app only after Flux applied the pushed baseline, then probes', () => {
+      const result = rollback(['--with-tailnet']);
+      expect(result.status, result.stderr).toBe(0);
+      expect(kustomized()).toEqual(['data', 'migrate', 'app', 'drill', 'tailnet']);
+      expect(git(target, 'log', '-1', '--format=%B')).toContain('Auth stage: baseline');
+      expect(git(remote, 'rev-parse', 'refs/heads/main')).toBe(git(target, 'rev-parse', 'HEAD'));
+      expect(sequence()).toEqual([
+        ...STOP,
+        'read taskoid-data',
+        'read taskoid-data',
+        'read taskoid-migrate',
+        'read taskoid-migrate',
+        RESUME,
+        'read taskoid-app',
+        'read taskoid-app',
+        'read taskoid-web',
+        `pnpm --dir ${source} run k8s:rollback-drill -- --probe https://taskoid.example.test`,
+      ]);
+    });
+
+    it('renders no tailnet listener without the flag', () => {
+      expect(rollback().status).toBe(0);
+      expect(kustomized()).toEqual(['data', 'migrate', 'app', 'drill']);
+    });
+
+    it('keeps the app suspended after a failed push and finishes on a retry', () => {
+      rejectPushes();
+      const failed = rollback();
+      expect(failed.status).toBe(1);
+      expect(failed.stderr).toContain(STOPPED);
+      expect(sequence()).toEqual([...STOP, ...STOP]);
+      const head = git(target, 'rev-parse', 'HEAD');
+
+      acceptPushes();
+      const retried = rollback();
+      expect(retried.status, retried.stderr).toBe(0);
+      expect(git(remote, 'rev-parse', 'refs/heads/main')).toBe(head);
+      expect(sequence()).toContain(RESUME);
+    });
+
+    it.each([
+      ['stops the replica again', {}, STOPPED, UNVERIFIED],
+      ['calls the state unverified when the replica stays', { STUB_WEB_STAYS: '1' }, UNVERIFIED, STOPPED],
+    ])('reads the replicas again after a failed push that a late reconciliation overtook: %s', (_name, extra, state, wrong) => {
+      stub('sleep', 'exit 0');
+      rejectPushes('printf \'1 1\' >"$STUB_STDIN.web"');
+      const result = rollback([], extra);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(state);
+      expect(result.stderr).not.toContain(wrong);
+      expect(sequence().slice(0, 6)).toEqual([...STOP, ...STOP]);
+    }, 30_000);
+
+    it.each([
+      ['Flux never applies the commit to taskoid-data', { STUB_STUCK: 'taskoid-data' }, 'taskoid-data is not ready at'],
+      ['Flux never applies the commit to taskoid-migrate', { STUB_STUCK: 'taskoid-migrate' }, 'taskoid-migrate is not ready at'],
+      ['the commit is applied but not ready', { STUB_READY: 'False' }, 'taskoid-data is not ready at'],
+    ])('never resumes the app when %s', (_name, extra, message) => {
+      stub('sleep', 'exit 0');
+      const result = rollback([], extra);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(message);
+      expect(result.stderr).toContain(STOPPED);
+      expect(sequence()).not.toContain(RESUME);
+    }, 30_000);
+
+    it('never resumes the app from a clone on another branch', () => {
+      git(target, 'checkout', '--quiet', '-b', 'side');
+      const result = rollback();
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('the production clone is not on main');
+      expect(result.stderr).toContain(STOPPED);
+      expect(sequence()).toEqual([...STOP, ...STOP]);
+    });
+
+    it.each([
+      ['the scale is refused', { STUB_SCALE_STATUS: '1' }],
+      ['web pods keep running', { STUB_WEB: '0 1' }],
+      ['the web replica count cannot be read', { STUB_WEB: '' }],
+    ])('promotes nothing when %s', (_name, extra) => {
+      stub('sleep', 'exit 0');
+      const result = rollback([], extra);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('taskoid-web is not confirmed at zero replicas');
+      expect(result.stderr).toContain(UNVERIFIED);
+      expect(existsSync(join(target, 'clusters'))).toBe(false);
+    }, 30_000);
+
+    it('does not resume the app when main moved after Flux applied the baseline', () => {
+      const result = rollback([], { STUB_MOVE_AFTER: 'taskoid-migrate' });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('is not confirmed at');
+      expect(result.stderr).toContain(STOPPED);
+      expect(sequence()).not.toContain(RESUME);
+    });
+
+    it.each<readonly [string, Record<string, string>, string, boolean]>([
+      ['main moves before the web check', { STUB_MOVE_AFTER: 'taskoid-app' }, 'is not confirmed at', false],
+      ['main moves during the probe', { STUB_MOVE_AFTER: 'probe' }, 'is not confirmed at', true],
+      ['main moves during a probe that fails', { STUB_MOVE_AFTER: 'probe', STUB_PROBE_STATUS: '1' }, 'is not confirmed at', true],
+      ['the resume fails or loses its reply', { STUB_RESUME_STATUS: '1' }, 'the resume of taskoid-app is not confirmed', false],
+      ['web replicas remain after the resume', { STUB_WEB_RESUMED: '1 1' }, 'taskoid-web still has replicas', false],
+      ['the probe fails', { STUB_PROBE_STATUS: '1' }, 'the outside probe failed', true],
+    ])('stops the app again when %s', (_name, extra, message, probed) => {
+      stub('sleep', 'exit 0');
+      const result = rollback([], extra);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(message);
+      expect(result.stderr).toContain(STOPPED);
+      expect(result.stdout).not.toContain('rollback-cutover: done');
+      expect(sequence().slice(-3)).toEqual(STOP);
+      expect(sequence().some((line) => line.startsWith(PROBE))).toBe(probed);
+    }, 60_000);
+
+    it.each<readonly [string, Record<string, string>]>([
+      ['the resume', { STUB_RESUME_STATUS: '1' }],
+      ['the probe', { STUB_PROBE_STATUS: '1' }],
+    ])('calls the state unverified when the app cannot be suspended again after %s failed', (_name, extra) => {
+      const result = rollback([], { ...extra, STUB_LATE_SUSPEND_FAILS: '1' });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(UNVERIFIED);
+      expect(result.stderr).not.toContain(STOPPED);
+      expect(sequence().at(-1)).toBe(SUSPEND);
+    });
+
+    it('promotes nothing while the app is not suspended', () => {
+      const result = rollback([], { STUB_SUSPENDED: 'false' });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('run the instant rollback first');
+      expect(existsSync(join(target, 'clusters'))).toBe(false);
+    });
+
+    it('refuses an unknown argument before touching anything', () => {
+      expect(rollback(['[--with-tailnet]']).status).toBe(2);
+      expect(calls()).toEqual([]);
+    });
+  });
+});
+
+describe('runbook command blocks', () => {
+  const block = (first: string): string => {
+    const found = [...readFileSync(join(repoRoot, 'ops/k8s/README.md'), 'utf8').matchAll(/^```bash\n([\s\S]*?)^```$/gm)]
+      .map((match) => match[1] ?? '')
+      .filter((body) => body.startsWith(first));
+    expect(found).toHaveLength(1);
+    return (found[0] ?? '').replace(/<[A-Za-z_]+>/g, 'example');
+  };
+
+  it.each([
+    ['a refused suspend does not reach the scale', 'flux --context <context> suspend', 'flux --context example suspend'],
+    ['a refused backup Job is not waited for', 'backup_job=', 'kubectl --context example -n taskoid create job'],
+    ['a failed Flux check does not reach the issuer', 'flux --context <context> check', 'flux --context example check'],
+  ])('%s', (_name, first, failing) => {
+    const script = join(box.root, 'block.sh');
+    writeFileSync(script, block(first));
+    stub('flux', '');
+    stub('kubectl', '');
+    expect(run(script, []).status).toBe(0);
+    expect(calls()).toHaveLength(2);
+
+    writeFileSync(box.log, '');
+    stub('flux', 'exit 1');
+    stub('kubectl', 'exit 1');
+    expect(run(script, []).status).toBe(1);
+    expect(calls()).toHaveLength(1);
+    expect(calls()[0]).toContain(failing);
+  });
 });
 
 describe('create-secrets.sh', () => {
@@ -404,6 +764,102 @@ describe('bootstrap-roles.sh', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(message);
     expect(calls().filter((line) => line.includes(' exec '))).toEqual([]);
+  });
+});
+
+describe('first-account.sh', () => {
+  const script = k8sScript('first-account.sh');
+  const IMAGE = `ghcr.io/coderoadpl/taskoid@${DIGEST}`;
+  const ACCOUNT_LOG = 'First account created\nTASKOID_TAILSCALE_OWNER_USER_ID=user-1\nTASKOID_TAILSCALE_WORKSPACE_ID=wsp_1\n';
+  const ARGS = ['--context', 'example', '--email', 'owner@taskoid.example', '--name', 'Owner Example'];
+
+  beforeEach(() => {
+    stub('kubectl', [
+      'case " $* " in',
+      `  *" get job taskoid-migrate "*) printf '%s %s' "\${STUB_MIGRATED-1}" "\${STUB_IMAGE-${IMAGE}}" ;;`,
+      '  *".status.conditions"*)',
+      '    if [ -n "${STUB_GET_FAILS_ONCE:-}" ] && [ ! -e "$STUB_STDIN.failed" ]; then : >"$STUB_STDIN.failed"; exit 1; fi',
+      '    printf \'%s\' "${STUB_OUTCOME-Complete}" ;;',
+      '  *" create "*) cat >>"$STUB_STDIN"; exit "${STUB_CREATE_STATUS:-0}" ;;',
+      `  *" logs "*) [ -z "\${STUB_LOGS_FAIL:-}" ] || exit 1; printf '%s' "\${STUB_ACCOUNT_LOG-${ACCOUNT_LOG}}" ;;`,
+      'esac',
+    ].join('\n'));
+  });
+
+  it('runs the script on the migrated image, prints its output and removes the Job', () => {
+    const result = run(script, ARGS);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe(ACCOUNT_LOG);
+    expect(calls().filter((line) => line.includes('get job taskoid-migrate'))).toHaveLength(1);
+    const manifest = readFileSync(box.stdin, 'utf8');
+    expect(manifest).toContain(`image: "${IMAGE}"`);
+    expect(manifest).toContain('server/adapters/db/first-account.js');
+    expect(manifest).toContain('value: "owner@taskoid.example"');
+    expect(manifest).toContain('value: "Owner Example"');
+    expect(calls().at(-1)).toBe('kubectl --context example --namespace taskoid delete job taskoid-first-account');
+    expect(calls().some((line) => line.includes('get secret'))).toBe(false);
+  });
+
+  it('fails with the reason and removes the Job when the account is refused', () => {
+    const result = run(script, ARGS, { STUB_OUTCOME: 'FailureTarget Failed', STUB_ACCOUNT_LOG: 'First account refused: conflict' });
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('First account refused: conflict\n');
+    expect(result.stderr).toContain('run this again with the same email');
+    expect(calls().at(-1)).toContain('delete job taskoid-first-account');
+  });
+
+  it.each([
+    ['the migrations have not run', { STUB_MIGRATED: '' }, ARGS, 'has not succeeded'],
+    ['the image is not pinned', { STUB_IMAGE: 'ghcr.io/coderoadpl/taskoid:latest' }, ARGS, 'pinned by digest'],
+    ['the name would break the manifest', {}, [...ARGS, '--name', 'Owner "Example'], 'not accepted'],
+    ['Kubernetes would expand the name', {}, [...ARGS, '--name', '$(id)'], 'not accepted'],
+  ])('creates nothing when %s', (_name, extra, args, message) => {
+    const result = run(script, args, extra);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(message);
+    expect(calls().some((line) => line.includes(' create '))).toBe(false);
+  });
+
+  it('stops when an earlier Job is still there', () => {
+    const result = run(script, ARGS, { STUB_CREATE_STATUS: '1' });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('if an earlier run left it behind');
+    expect(calls().some((line) => line.includes(' delete '))).toBe(false);
+  });
+
+  it('keeps waiting when one status read fails', () => {
+    const result = run(script, ARGS, { STUB_GET_FAILS_ONCE: '1' });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(calls().filter((line) => line.includes('.status.conditions'))).toHaveLength(2);
+    expect(calls().at(-1)).toContain('delete job taskoid-first-account');
+  });
+
+  it.each([
+    ['its log cannot be read', { STUB_LOGS_FAIL: '1' }, 'its log could not be read'],
+    ['a failed run leaves no readable log', { STUB_LOGS_FAIL: '1', STUB_OUTCOME: 'Failed' }, 'its log could not be read'],
+    ['its log is empty', { STUB_ACCOUNT_LOG: '' }, 'is empty or lacks the ids'],
+    ['a failed run leaves an empty log', { STUB_ACCOUNT_LOG: '', STUB_OUTCOME: 'Failed' }, 'is empty or lacks the ids'],
+    ['its log lacks the workspace id', { STUB_ACCOUNT_LOG: 'TASKOID_TAILSCALE_OWNER_USER_ID=user-1\n' }, 'is empty or lacks the ids'],
+    ['its log lacks the user id', { STUB_ACCOUNT_LOG: 'TASKOID_TAILSCALE_WORKSPACE_ID=wsp_1\n' }, 'is empty or lacks the ids'],
+    ['it does not finish in time', { STUB_OUTCOME: '' }, 'did not finish in time'],
+  ])('leaves the Job in place when %s', (_name, extra, message) => {
+    stub('sleep', 'exit 0');
+    const result = run(script, ARGS, extra);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(message);
+    expect(calls().some((line) => line.includes(' delete '))).toBe(false);
+  }, 30_000);
+
+  it('requires a context, a namespace, an email and a name', () => {
+    expect(run(script, ['--context', 'example', '--name', 'Owner']).status).toBe(2);
+    expect(run(script, [...ARGS, '--namespace', '']).status).toBe(2);
+    expect(calls()).toEqual([]);
   });
 });
 
@@ -557,11 +1013,12 @@ describe('restore drill steps', () => {
     stub('psql', 'case "$*" in *table-counts.sql) printf \'%s\\n\' "$STUB_COUNTS" ;; *freshness.sql) printf \'%s\\n\' "$STUB_VERDICT" ;; esac');
   });
 
-  const COUNTS = 'public.tasks 3\npublic.audit_events 29\npublic.labels 0';
+  const COUNTS = 'public.tasks 3\npublic.audit_events 29\npublic.labels 0\npublic.members 0';
   const verifyEnv = (extra: Record<string, string> = {}): Record<string, string> => ({
     DRILL_RESTORE_DIR: restoreDir,
     RESTORE_DATABASE: 'taskoid_drill',
     DRILL_CORE_TABLES: 'tasks audit_events',
+    DRILL_PRESENT_TABLES: 'members',
     STUB_COUNTS: COUNTS,
     STUB_VERDICT: 'dump-fresh audit-fresh',
     ...extra,
@@ -586,7 +1043,7 @@ describe('restore drill steps', () => {
     expect(existsSync(join(restoreDir, 'artifact'))).toBe(false);
   });
 
-  it('passes a restored dump with populated core tables and fresh data', () => {
+  it('passes a restored dump with populated core tables, no members and fresh data', () => {
     writeFileSync(join(restoreDir, 'artifact'), `${ARTIFACT}\n`);
     const result = run(join(scripts, 'verify-restore.sh'), [], verifyEnv({ DRILL_AUDIT_WINDOW_SECONDS: '900' }));
     expect(result.status, result.stderr).toBe(0);
@@ -597,7 +1054,8 @@ describe('restore drill steps', () => {
   });
 
   it.each([
-    ['a missing core table', { DRILL_CORE_TABLES: 'tasks members' }, 'the core table members is missing'],
+    ['a missing core table', { DRILL_CORE_TABLES: 'tasks projects' }, 'the table projects is missing'],
+    ['a missing members table', { STUB_COUNTS: COUNTS.replace('\npublic.members 0', '') }, 'the table members is missing'],
     ['an empty core table', { DRILL_CORE_TABLES: 'tasks labels' }, 'the core table labels is empty'],
     ['a stale off-site dump', { STUB_VERDICT: 'dump-stale audit-fresh' }, 'is older than 7200s'],
     ['audit rows that stop long before the dump', { STUB_VERDICT: 'dump-fresh audit-stale' }, 'more than 3600s older than the dump'],
