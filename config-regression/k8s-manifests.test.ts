@@ -1024,7 +1024,7 @@ describe('ops/k8s manifests', () => {
   });
 
   it('ships shell scripts that parse, stop on errors and keep secrets off the command line', () => {
-    expect(shellFiles).toHaveLength(11);
+    expect(shellFiles).toHaveLength(12);
     for (const file of shellFiles) {
       const source = readFileSync(file, 'utf8');
       expect(spawnSync('sh', ['-n', file], { encoding: 'utf8' }).status, rel(file)).toBe(0);

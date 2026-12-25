@@ -4,10 +4,10 @@ The manifests, operator scripts and runbook for running Taskoid on the owner's
 k3s cluster. Every value in angle brackets is a placeholder. Nothing here holds
 a secret value: only Secret names and key names.
 
-**Status: not deployed.** Nothing in this directory has been applied to any
-cluster. The rehearsal on the disposable cluster (§11) and the owner decisions
-(§13) come before the first promotion, and so do the prerequisites that §14
-lists as missing.
+**Status: not deployed to `prod-1`.** The `data`, `migrate` and `app` parts, a
+backup and a restore into a recreated namespace were rehearsed on the disposable
+cluster on 2026-12-25 (§11). The owner decisions (§13), the cluster requirements
+and the missing prerequisites of §14 come before the first promotion.
 
 ## 1. Ground rules
 
@@ -75,7 +75,7 @@ ops/k8s/
     stage-3-gitops.yaml             owner applies, Kustomizations suspended
   scripts/
     create-secrets.sh  bootstrap-roles.sh  database-roles.sql
-    promote.sh  readback.sh  restore.sh
+    first-account.sh  promote.sh  readback.sh  restore.sh
 ```
 
 The two generated ConfigMaps take `backup.sh`, `restore.sh` and
@@ -395,11 +395,32 @@ convergent, sends the passwords to `psql` on stdin and prints none of them.
 
 ## 11. Rehearsal on `test-1` (agent, before any owner step)
 
-**Not run yet.** On 2026-12-24 only the web Deployment of `overlays/test-1/stack`,
-its Services, Ingresses, policies and the mock issuer ran on `test-1`, with a
-public Node image in place of the unpublished release image and a stand-in for
-the app process. The product's OIDC adapter, run inside the `app` container,
-completed the code flow against the issuer. The namespace is removed.
+**Run in part on 2026-12-25** with commit `9a0e427`, on k3s v1.37.2+k3s1, under
+Pod Security `restricted`. The `data`, `migrate` and `app` overlays of `prod-1`
+were rendered and applied by hand with synthetic data. The image was built from
+that commit and served by a stand-in registry, because no release image is
+published yet. The namespaces are removed.
+
+| Proved | Result |
+| --- | --- |
+| Empty namespace to an answering app, 36 migrations | 77 s |
+| Backup Job: encrypted dump and checksum | 17 s |
+| Namespace destroyed and recreated, dump restored, migrations run, app answers | 95 s after the old namespace was gone; `restore.sh` alone 26 s (limit 30 minutes) |
+| Source and restored copy compared | equal row counts in all 42 tables; one task with its comments and the audit list byte-identical; sign-in with the old password and a new write work |
+| Two migrate Jobs in parallel | both succeed |
+| `first-account.sh` on an empty database | account and workspace created; a second run changes nothing; another email, and a database with other accounts, are refused |
+| `tailscale-single-owner` with the printed ids, inside the pod, with a simulated Serve header | the owner reads and writes, a registered agent writes, another login gets `401`, password sign-up answers `404` |
+
+Not proved, and waiting for the published release image: its attestation and the
+pull through `taskoid-registry`. Not proved for other reasons: Flux reconciling
+these manifests (§14), the off-site upload and `taskoid-restore-verify` (no
+throwaway bucket), the real `tailscaled` sidecar, and sign-in in a browser.
+
+On 2026-12-24 the web Deployment of `overlays/test-1/stack` ran with the mock
+issuer and a stand-in for the app process. The product's OIDC adapter, run inside
+the `app` container, completed the code flow against the issuer.
+
+The full procedure:
 
 1. `overlays/test-1/generate-throwaway-secrets.sh` creates random throwaway
    Secrets in `taskoid-rehearsal` and `taskoid-rehearsal-drill` (it refuses any
@@ -502,7 +523,9 @@ still answers from an old pod fails when either probe reaches that pod. Unlike
 report the image digest; the attestation (§9) ties the digest to the commit.
 
 Preconditions: nothing in §14 is missing any more, the `test-1` rehearsal is
-recorded, and the identity provider's issuer is live.
+recorded, and the identity provider's issuer is live. An instance that starts
+empty and serves the tailnet only does not need the issuer; it follows
+"Empty start" below.
 
 | # | Who | Step |
 | --- | --- | --- |
@@ -522,6 +545,21 @@ recorded, and the identity provider's issuer is live.
 | 14 | Agent | `pnpm run k8s:verify-cutover -- --base-url https://<TASKOID_HOST> --expect-sha <commit>`; post the output |
 | 15 | **Owner** | Sign in; confirm the workspace, projects and audit history are the same as before; confirm a second account is denied |
 | 16 | **Owner** | Trigger the backup job and the restore verification once and record the restore time (limit 30 minutes). Calendar: client secret rotation at day 75, `TOKEN_PEPPERS` rotation, quarterly timed restore. Optional: `create-secrets.sh --with-tailnet`, `promote.sh --with-tailnet`; agents switch their origin to the new tailnet name and an agent write shows up live in the web app |
+
+**Empty start, tailnet only (no data to move, no Together yet).** It replaces
+steps 3, 4 and 9 to 15. The public web app stays at zero replicas throughout.
+
+| # | Who | Step |
+| --- | --- | --- |
+| E1 | **Owner** | Steps 1, 2, 5 and 6. `TOGETHER_OIDC_CLIENT_SECRET` must exist even now: the migrate Job references the key. Use a random value until the client is registered. Add `--with-tailnet` to `create-secrets.sh` |
+| E2 | **Owner** | Fill the parameters file. `TAILNET_HOST` is a `.ts.net` name and `TAILSCALE_TAGGED_AGENTS` holds at least one entry, otherwise the app refuses to start. Keep the example `OWNER_USER_ID` and `OWNER_WORKSPACE_ID` |
+| E3 | **Owner** | `promote.sh … --auth-stage baseline`, without `--with-tailnet`. Resume `taskoid-data`, run `bootstrap-roles.sh` once the database pod is ready, then resume `taskoid-migrate` |
+| E4 | **Owner** | `scripts/first-account.sh --context <context> --email <email> --name <name>`. It creates one account with its workspace in the image of the finished migrate Job and prints the values for `OWNER_USER_ID` (as `TASKOID_TAILSCALE_OWNER_USER_ID`) and `OWNER_WORKSPACE_ID` (as `TASKOID_TAILSCALE_WORKSPACE_ID`). The account has no password, so there is no secret to store. A second run with the same email prints the same ids; any other existing account stops it |
+| E5 | **Owner** | Put the two ids into the parameters file, run `promote.sh … --auth-stage baseline --with-tailnet`, resume `taskoid-app` |
+| E6 | **Owner** | Register each agent with the SQL in [`docs/tailscale-single-owner.md`](../../docs/tailscale-single-owner.md); `first-account.sh` prints the `tenant_id` it needs |
+
+Together joins later through the cutover: steps 3, 11, 12 and 13, then 14 and 15.
+`db:link-owner` links the same account, so its workspace and history stay.
 
 **Instant rollback, at any step after 13.** Seconds, nothing to render:
 
@@ -570,7 +608,42 @@ Recommendation first; none of these is decided by merging this directory.
 
 ## 14. Prerequisites: what is on `main` and what remains
 
-On `main`:
+### Cluster requirements
+
+These manifests install none of the components below. The owner checks that the
+cluster has them before `stage-3-gitops.yaml`.
+
+| Component | Needed for | Tested version |
+| --- | --- | --- |
+| Kubernetes 1.29 or newer | native sidecar in the drill | k3s v1.37.2+k3s1, with these manifests |
+| Flux: `source-controller` and `kustomize-controller`, API `source.toolkit.fluxcd.io/v1` and `kustomize.toolkit.fluxcd.io/v1` | the `GitRepository` and the four `Kustomization` objects in `taskoid-gitops` | v2.10.0: installs on k3s v1.37.2+k3s1 and accepts `stage-3-gitops.yaml`. **Reconciling these manifests is not tested.** Its `flux check --pre` requires Kubernetes 1.35 or newer |
+| cert-manager with a ready `ClusterIssuer` named in `CLUSTER_ISSUER` | `taskoid-web-tls` for the public Ingress; not used by the tailnet listener | v1.21.3: a Let's Encrypt `ClusterIssuer` with HTTP-01 through Traefik issued the certificate of a public Taskoid staging host |
+| Traefik as the ingress controller | the public Ingress | the one bundled with k3s v1.37.2+k3s1 |
+
+```bash
+flux check --components=source-controller,kustomize-controller
+kubectl get clusterissuer <CLUSTER_ISSUER> -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
+```
+
+The first command must pass and the second must print `True`. The Flux controllers
+and the test's git server did not fit next to other workloads on a 4 GiB node, so
+check the free memory of the cluster before installing Flux.
+
+### P1: registration is open by default
+
+A server without explicit settings runs `SIGN_IN_POLICY=open` and
+`TENANT_CREATION=open`. That suits self-hosting on a private network. On a public
+host it lets anyone create an account and a workspace, use the instance's storage
+and make it send sign-up mail to addresses they choose. It does not open other
+tenants' data.
+
+Every host reachable from the internet must therefore set
+`SIGN_IN_POLICY=together-only` and `TENANT_CREATION=closed`. Both `prod-1` app
+overlays already do. After every promotion of the web app confirm it from outside
+with the attest-only smoke (§12), which fails on any other sign-in policy, and
+never replace `taskoid-web-config` with a hand-written one.
+
+### On `main`
 
 - `pnpm run db:link-owner`, built into the image as
   `server/adapters/db/link-owner.js`, which the cutover migrate Job runs after
@@ -589,8 +662,14 @@ On `main`:
 - the mock issuer workload in `overlays/test-1/stack` (§11). `config-regression`
   keeps it out of `base`, `overlays/prod-1` and `bootstrap`.
 
-Still missing. The first item blocks a promotion and a full rehearsal, the second
-the browser sign-in of the rehearsal:
+- `pnpm run db:first-account`, built into the image as
+  `server/adapters/db/first-account.js`, and `scripts/first-account.sh`, which
+  runs it in the cluster (§12, "Empty start").
+
+### Still missing
+
+The first item blocks a promotion and a full rehearsal, the second the browser
+sign-in of the rehearsal:
 
 - **Owner:** move `.github/workflows-staged/release-image.yml` to
   `.github/workflows/`. Until then no release image is published;
@@ -626,12 +705,16 @@ the browser sign-in of the rehearsal:
 
 ## 16. Assumptions to verify in the rehearsal
 
-- The app image runs with a read-only root filesystem and a `/tmp` `emptyDir`.
+Confirmed on 2026-12-25 (§11): the app image runs with a read-only root filesystem
+and a `/tmp` `emptyDir`; health routes answer on the pod address without tenant
+resolution; the app runs on a role without DDL; the cluster runs Kubernetes 1.29
+or newer.
+
+Still open:
+
 - The bundled Traefik answers `503` for the public host while `taskoid-web` has
   no endpoints (the chart's `allowEmptyServices` default), which the rollback
   drill's probe expects.
-- Health routes answer on the pod address without tenant resolution.
-- The app runs on a role without DDL.
 - The reconciler's named-resource Roles are enough for `wait: true` (a read-only
   `list`/`watch` may have to be added).
 - `tailscaled` in userspace mode satisfies Pod Security `restricted` and serves
@@ -645,5 +728,4 @@ the browser sign-in of the rehearsal:
 - The cluster issuer's HTTP-01 solver uses a `ClusterIP` Service and pods
   labelled `acme.cert-manager.io/http01-solver: "true"` on port 8089.
 - The cluster is single-stack IPv4 (the egress blocks are IPv4 only).
-- The cluster runs Kubernetes 1.29 or newer (the drill uses a native sidecar).
 - The web app does not work under a path prefix today (`test-1` only, §14).
