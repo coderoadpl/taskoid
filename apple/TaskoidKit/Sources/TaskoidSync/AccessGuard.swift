@@ -9,6 +9,11 @@ package enum SyncCodes {
     package static let ambiguousDenial: Set<String> = ["forbidden", "insufficient_scope", "not_found"]
 }
 
+struct SessionEpochs: Sendable {
+    let access: String?
+    let session: String?
+}
+
 final class AccessGuard: Sendable {
     let store: any TaskoidStore
     let transport: any ScopedTransport
@@ -37,18 +42,20 @@ final class AccessGuard: Sendable {
         return scope
     }
 
-    func acceptVerifiedBinding(_ binding: String, previous: [MetaKey: String]) async throws -> String? {
+    func acceptVerifiedBinding(_ binding: String, previous: [MetaKey: String]) async throws -> SessionEpochs {
         try checkOpen()
         let expectedEpoch = previous[.accessEpoch]
-        guard previous[.receiptBinding] != binding else { return expectedEpoch }
+        guard previous[.receiptBinding] != binding else {
+            return SessionEpochs(access: expectedEpoch, session: previous[.sessionEpoch])
+        }
         let epoch = UUID().uuidString
         try await store.write { transaction in
             try self.checkOpen()
             guard try transaction.meta(.accessEpoch) == expectedEpoch else { throw SyncError.superseded }
-            try transaction.setMeta(.accessEpoch, epoch)
+            try transaction.startSession(epoch: epoch)
             try transaction.setMeta(.receiptBinding, binding)
         }
-        return epoch
+        return SessionEpochs(access: epoch, session: epoch)
     }
 
     enum Phase {
@@ -73,7 +80,7 @@ final class AccessGuard: Sendable {
             if phase == .verification { return true }
             if phase == .read {
                 switch error {
-                case .problem(.forbidden), .problem(.insufficientScope), .httpDenial(status: 403): return true
+                case .problem(.forbidden), .problem(.insufficientScope): return true
                 default: break
                 }
             }
@@ -96,7 +103,7 @@ final class AccessGuard: Sendable {
                 try transaction.purgeCachedContent()
                 try transaction.blockPendingOutbox(reason: "access_lost")
                 try transaction.setMeta(.accessRevoked, "true")
-                try transaction.setMeta(.accessEpoch, UUID().uuidString)
+                try transaction.startSession()
                 try transaction.setMeta(.projectionRevision, UUID().uuidString)
                 try transaction.setMeta(.receiptBinding, nil)
                 return true
@@ -119,15 +126,8 @@ final class AccessGuard: Sendable {
     }
 
     static func deniesAccess(_ error: SyncError) -> Bool {
-        switch error {
-        case .httpDenial(status: 401), .httpDenial(status: 403): true
-        case .problem(let problem): accessCode(problem.code)
-        default: false
-        }
-    }
-
-    private static func accessCode(_ code: String) -> Bool {
-        SyncCodes.accessLost.contains(code) || SyncCodes.ambiguousDenial.contains(code)
+        guard case .problem(let problem) = error else { return false }
+        return SyncCodes.accessLost.contains(problem.code) || SyncCodes.ambiguousDenial.contains(problem.code)
     }
 }
 

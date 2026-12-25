@@ -121,6 +121,159 @@ import Testing
         #expect(row.serverFailures == 0)
     }
 
+    @Test(arguments: [
+        SyncError.invalidResponse, .httpDenial(status: 401), .httpDenial(status: 403), .problem(.unauthorized), .problem(.authRequired),
+    ])
+    func aRepeatedlyRejectedWriteIsPostponedThenBlockedWhileThePullKeepsRunning(failure: SyncError) async throws {
+        let fixture = try SyncFixture()
+        defer { fixture.clean() }
+        try await fixture.engine.sync()
+        let poison = try await fixture.engine.enqueue(SyncFixture.create(title: "Poison"))
+        let next = try await fixture.engine.enqueue(SyncFixture.create(title: "Next"))
+        await fixture.transport.setWriteError(failure)
+        await fixture.transport.setSnapshot(try SyncFixture.snapshot(seq: "9"))
+
+        #expect(try await fixture.engine.sync().cursor == "9")
+        let row = try #require(try await fixture.store.outbox.replayCandidates().first)
+        #expect(row.state == .queued && row.serverFailures == 1)
+        #expect(row.retryAt == SyncFixture.now.addingTimeInterval(30).storeMilliseconds)
+
+        for _ in 1..<OutboxReplayer.serverFailureLimit {
+            fixture.clock.advance(1_800)
+            try await fixture.engine.sync()
+        }
+        let blocked = try await fixture.engine.unsyncedChanges().items.first { $0.id == poison.clientMutationId }
+        #expect(blocked?.reason == "retry_exhausted")
+        #expect(try await !fixture.store.tasks().isEmpty)
+
+        await fixture.transport.setWriteError(nil)
+        fixture.clock.advance(1_800)
+        #expect(try await fixture.engine.sync().receipts[next.clientMutationId] != nil)
+    }
+
+    @Test(arguments: [SyncError.problem(.unauthorized), .problem(.authRequired)])
+    func anUnauthorizedWriteStillPurgesWhenTheScopeCheckConfirmsTheLoss(failure: SyncError) async throws {
+        let fixture = try SyncFixture()
+        defer { fixture.clean() }
+        try await fixture.engine.sync()
+        try await fixture.engine.enqueue(SyncFixture.create())
+        await fixture.transport.setWriteError(failure, revokingWith: failure)
+
+        await #expect(throws: SyncError.accessLost) { try await fixture.engine.sync() }
+
+        #expect(try await fixture.store.tasks().isEmpty)
+        #expect(try await fixture.engine.unsyncedChanges().items.map(\.reason) == ["access_lost"])
+    }
+
+    @Test func aRowLeasedElsewhereHoldsLaterEditsButNotThePull() async throws {
+        let fixture = try SyncFixture()
+        defer { fixture.clean() }
+        try await fixture.engine.sync()
+        let first = try await fixture.engine.enqueue(SyncFixture.create(title: "First"))
+        let second = try await fixture.engine.enqueue(SyncFixture.create(title: "Second"))
+        let id = try #require(first.id)
+        try #require(try await fixture.store.outbox.claim(id: id, lease: .init(owner: "extension", duration: 90),
+                                                          now: SyncFixture.now) != nil)
+        await fixture.transport.setSnapshot(try SyncFixture.snapshot(seq: "9"))
+
+        #expect(try await fixture.engine.sync().cursor == "9")
+        #expect(await fixture.transport.sent.isEmpty)
+        #expect(try await fixture.store.outbox.entry(id: id)?.leaseOwner == "extension")
+
+        fixture.clock.advance(91)
+        try await fixture.engine.sync()
+        #expect(await fixture.transport.sent.map(\.key) == [first.clientMutationId, second.clientMutationId])
+    }
+
+    @Test func aRowLeasedElsewhereDuringTheReplayStopsTheQueueAndStillPulls() async throws {
+        let fixture = try SyncFixture()
+        defer { fixture.clean() }
+        try await fixture.engine.sync()
+        let rows = try await [
+            fixture.engine.enqueue(SyncFixture.create(title: "First")),
+            fixture.engine.enqueue(SyncFixture.create(title: "Second")),
+            fixture.engine.enqueue(SyncFixture.create(title: "Third")),
+        ]
+        let second = try #require(rows[1].id)
+        let outbox = fixture.store.outbox
+        await fixture.transport.onSend {
+            _ = try await outbox.claim(id: second, lease: .init(owner: "extension", duration: 90), now: SyncFixture.now)
+        }
+        await fixture.transport.setSnapshot(try SyncFixture.snapshot(seq: "9"))
+
+        let report = try await fixture.engine.sync()
+
+        #expect(report.cursor == "9")
+        #expect(Set(report.receipts.keys) == [rows[0].clientMutationId])
+        #expect(await fixture.transport.sent.map(\.key) == [rows[0].clientMutationId])
+        #expect(try await outbox.replayCandidates().map(\.clientMutationId) == rows.dropFirst().map(\.clientMutationId))
+    }
+
+    @Test(arguments: [nil, SyncError.problem(.internalError)])
+    func aPullByAnotherEngineDuringASendKeepsTheOutcomeOfThatSend(failure: SyncError?) async throws {
+        let fixture = try SyncFixture()
+        defer { fixture.clean() }
+        try await fixture.engine.sync()
+        let first = try await fixture.engine.enqueue(SyncFixture.create(title: "First"))
+        let second = try await fixture.engine.enqueue(SyncFixture.create(title: "Second"))
+        let other = FakeSyncTransport(scope: fixture.store.identity, snapshot: try SyncFixture.snapshot(seq: "9"),
+                                      receiptBinding: fixture.transport.receiptBinding)
+        let otherEngine = try SyncEngine(store: fixture.store, transport: other, clock: fixture.clock.clock)
+        await fixture.transport.setWriteError(failure)
+        await fixture.transport.onSend { try await otherEngine.sync() }
+
+        await #expect(throws: SyncError.superseded) { try await fixture.engine.sync() }
+
+        #expect(await other.sent.isEmpty)
+        #expect(try await fixture.store.meta()[.cursorSeq] == "9")
+        let sent = await fixture.transport.sent.map(\.key)
+        let rows = try await fixture.store.outbox.entries()
+        if failure == nil {
+            #expect(sent == [first.clientMutationId, second.clientMutationId])
+            #expect(rows.allSatisfy { $0.state == .acknowledged })
+        } else {
+            #expect(sent == [first.clientMutationId])
+            #expect(rows.map(\.state) == [.queued, .queued])
+            #expect(rows.map(\.serverFailures) == [1, 0])
+        }
+    }
+
+    @Test func aSendFromBeforeSignOutStaysStoppedAfterReconnectingWithTheSameBinding() async throws {
+        let fixture = try SyncFixture()
+        defer { fixture.clean() }
+        try await fixture.engine.sync()
+        try await fixture.engine.enqueue(SyncFixture.create(title: "First"))
+        try await fixture.engine.enqueue(SyncFixture.create(title: "Second"))
+        let reconnected = FakeSyncTransport(scope: fixture.store.identity, snapshot: try SyncFixture.snapshot(seq: "9"),
+                                            receiptBinding: fixture.transport.receiptBinding)
+        let signedOut = try WorkspaceRepository(store: fixture.store, transport: reconnected, timezone: "UTC")
+        let newEngine = try SyncEngine(store: fixture.store, transport: reconnected, clock: fixture.clock.clock)
+        await fixture.transport.onSend {
+            try await signedOut.purgeForSignOut()
+            try await newEngine.sync()
+        }
+
+        await #expect(throws: SyncError.superseded) { try await fixture.engine.sync() }
+
+        #expect(await fixture.transport.sent.count == 1)
+        #expect(try await fixture.store.outbox.entries().map(\.state) == [.attempted, .queued])
+        #expect(try await fixture.store.meta()[.receiptBinding] == fixture.transport.receiptBinding)
+    }
+
+    @Test func aNewSessionDuringTheReplayStillStopsTheOldOne() async throws {
+        let fixture = try SyncFixture()
+        defer { fixture.clean() }
+        try await fixture.engine.sync()
+        try await fixture.engine.enqueue(SyncFixture.create(title: "First"))
+        try await fixture.engine.enqueue(SyncFixture.create(title: "Second"))
+        let store = fixture.store
+        await fixture.transport.onSend { try await store.write { try $0.startSession() } }
+
+        await #expect(throws: SyncError.superseded) { try await fixture.engine.sync() }
+
+        #expect(await fixture.transport.sent.count == 1)
+    }
+
     @Test func claimHonoursTheRetryTime() async throws {
         let fixture = try SyncFixture()
         defer { fixture.clean() }

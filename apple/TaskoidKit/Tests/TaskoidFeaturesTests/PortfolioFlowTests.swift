@@ -271,7 +271,7 @@ struct PortfolioFlowTests {
         model.select(try #require(model.data?.groups.first?.bars.first))
         await model.loadInspection()
         #expect(model.inspection != nil)
-        await transport.setFailure(.httpDenial(status: 403), whileVerifying: true)
+        await transport.setFailure(.problem(.forbidden), whileVerifying: true)
         await model.load()
         #expect(model.data == nil && model.selectedID == nil && model.inspection == nil)
         let store = try fixture.store()

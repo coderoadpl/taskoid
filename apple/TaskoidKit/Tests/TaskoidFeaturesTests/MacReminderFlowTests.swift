@@ -83,7 +83,8 @@ struct MacReminderFlowTests {
         #expect(await center.deliveredPurges == 1)
     }
 
-    @Test(arguments: [401, 403]) func cancelledOverviewReadStillPurgesAfterAccessDenial(status: Int) async throws {
+    @Test(arguments: [SyncError.problem(.unauthorized), .problem(.forbidden)])
+    func cancelledOverviewReadStillPurgesAfterAccessDenial(denial: SyncError) async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }
         try await fixture.repository.engine.sync()
@@ -92,7 +93,6 @@ struct MacReminderFlowTests {
         let started = AsyncStream<Void>.makeStream()
         let resume = AsyncStream<Void>.makeStream()
         let transport = fixture.transport
-        let denial = SyncError.httpDenial(status: status)
         await transport.onNextOverview {
             started.continuation.finish()
             for await _ in resume.stream { }

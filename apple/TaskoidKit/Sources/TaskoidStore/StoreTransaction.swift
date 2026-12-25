@@ -134,6 +134,11 @@ package struct StoreTransaction {
             """, arguments: [reason])
     }
 
+    package func startSession(epoch: String = UUID().uuidString) throws {
+        try setMeta(.accessEpoch, epoch)
+        try setMeta(.sessionEpoch, epoch)
+    }
+
     package func purgeCachedContent(clearReminderSchedule: Bool = true) throws {
         try clearProjection()
         try db.execute(sql: "DELETE FROM read_model")
