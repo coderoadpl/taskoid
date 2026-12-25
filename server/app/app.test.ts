@@ -512,12 +512,12 @@ describe('buildApp routes', () => {
       const crypto = fakeOAuthCrypto();
       const actorId = '018f1234-5678-7000-8000-000000000001';
       const grant = { id: '018f1234-5678-7000-8000-00000000f001', clientId: 'client', tenantId: acme.id, userId: user.userId, actorId, scopes: ['tasks:read' as const, 'pat:issue' as const], resource: 'api' as const, createdAt: new Date('2026-07-01T00:00:00.000Z'), revokedAt: null };
-      deps.oauthSettings = { issuer: 'http://localhost', crypto };
+      deps.oauthSettings = { issuer: 'http://localhost', crypto, refreshRetryGrace: false };
       deps.oauth = {
         ...deps.oauth,
         findAccessPrincipal: async () => ({
           id: '018f1234-5678-7000-8000-00000000f002', grant, selector: oauthSelector, secretDigest: crypto.digest('access', 1, oauthSelector, oauthSecret) ?? '', pepperVersion: 1,
-          createdAt: grant.createdAt, expiresAt: new Date('2099-01-01T00:00:00.000Z'), revokedAt: null, scopes: grant.scopes,
+          createdAt: grant.createdAt, expiresAt: new Date('2099-01-01T00:00:00.000Z'), revokedAt: null, firstUsedAt: grant.createdAt, scopes: grant.scopes,
           actor: { id: actorId, tenantId: acme.id, userId: user.userId, displayName: user.name, kind: 'human', agentKind: null, hostLabel: null, color: 'gray', disabledAt: null },
           user: { id: user.userId, email: user.email, name: user.name, emailVerified: true },
         }),

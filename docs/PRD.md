@@ -223,7 +223,7 @@ Every pain point from [R00 §A] maps to requirements in §18 (FR) and §15 (NFR)
 
 | # | Pain point (R00) | Requirement ids | How Taskoid removes it |
 |---|---|---|---|
-| 1 | Hosted MCP OAuth token expired within hours | FR-60, FR-72, FR-74, FR-77, FR-78, NFR-7 | Owner's agents use a local stdio MCP and hooks with an explicitly expiring PAT per machine × agent kind (no hourly refresh); expiry is warned 14/7/1 days ahead; remote OAuth clients refresh single-flight with strict rotation (§9.5). |
+| 1 | Hosted MCP OAuth token expired within hours | FR-60, FR-72, FR-74, FR-77, FR-78, NFR-7 | Owner's agents use a local stdio MCP and hooks with an explicitly expiring PAT per machine × agent kind (no hourly refresh); expiry is warned 14/7/1 days ahead; remote OAuth clients refresh single-flight with rotation and a bounded retry grace (§9.5). |
 | 2 | MCP server dead/disconnected, removed | FR-60, FR-63, FR-123, NFR-7, NFR-18 | stdio MCP is a subprocess of the agent (no network cold start), never crashes on server outage; hooks work without MCP; errors distinguish disconnect, expiry, scope and timeout; conformance tests in CI. |
 | 3 | REST awkward for agents; 410 on old endpoints; one unscoped token | FR-50, FR-55, FR-62, FR-70, FR-71, FR-72, NFR-31 | First-party CLI with `--json`; versioned API with a published deprecation policy; per-capability, per-project tokens. |
 | 4 | Moving between sections needs a special endpoint | FR-9, FR-10 | One `PATCH /v1/tasks/{id}` accepts `statusId`, `sectionId`, `projectId` and `position` anchors atomically. |
@@ -936,7 +936,7 @@ Effective permission = subject ∩ token scopes ∩ project access ∩ operation
 
 ### 9.5 OAuth, CLI login, long-running clients
 
-- **Remote MCP and third-party clients** [R04 "sekwencja"; https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization]: 401 with `WWW-Authenticate: Bearer resource_metadata=…, scope=…` → PRM (path-specific and root) → RFC 8414 metadata with `S256` → pre-registration, then CIMD (SSRF-limited HTTPS fetch), then legacy DCR (off by default on self-host) → code + PKCE + state + `resource=https://<instance>/mcp`, `iss` validated → consent showing client, redirect host, audience, scopes, projects, lifetime and destructive capabilities. Opaque access tokens live 10 min and are checked against the grant on every request; refresh tokens rotate on every use, strictly single-use; grants end after 30 days idle or 180 days absolute, with re-consent offered earlier [https://www.rfc-editor.org/rfc/rfc9700.html]. Logout revokes the refresh family.
+- **Remote MCP and third-party clients** [R04 "sekwencja"; https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization]: 401 with `WWW-Authenticate: Bearer resource_metadata=…, scope=…` → PRM (path-specific and root) → RFC 8414 metadata with `S256` → pre-registration, then CIMD (SSRF-limited HTTPS fetch), then legacy DCR (off by default on self-host) → code + PKCE + state + `resource=https://<instance>/mcp`, `iss` validated → consent showing client, redirect host, audience, scopes, projects, lifetime and destructive capabilities. Opaque access tokens live 10 min and are checked against the grant on every request; refresh tokens rotate on every use and are single-use, except for a 180-second retry while the new pair is unused ([ADR-0014](decisions/0014-oauth-authorization-server-and-pats.md#refresh-retry-grace)); grants end after 30 days idle or 180 days absolute, with re-consent offered earlier [https://www.rfc-editor.org/rfc/rfc9700.html]. Logout revokes the refresh family.
 - **CLI login** `taskoid login --agent <kind>`: code + PKCE with a loopback redirect when a browser exists, RFC 8628 device flow for SSH/headless (10-minute code, 8-character user code, 5 s interval, `slow_down` +5 s) [https://www.rfc-editor.org/rfc/rfc8628.html]. The browser step shows the request and asks the human to confirm they started it. The grant holds only the one-time scope `pat:issue` for 10 minutes; the CLI calls `POST /api/v1/tokens/self-issue` once, stores the approved PAT in the keychain, and the grant is revoked. Hooks and stdio MCP use PATs, not refreshing OAuth tokens, because many hook processes start concurrently and concurrent refresh is what broke the owner's hosted MCP (pain 1) [R03 §4; https://github.com/anthropics/claude-code/issues/28256].
 - **Native apps** refresh ~60 s early, single-flight across processes (App Group lock), and ask for login on `invalid_grant`.
 - **Library gate**: oidc-provider v9 pinned and CIMD (experimental draft) tested against real clients; Better Auth's OAuth plugins reconsidered only once a feature → stable-version matrix shows the hardening outside betas [R04 §3; https://github.com/better-auth/better-auth/releases].
@@ -956,7 +956,7 @@ One PAT per machine × agent kind ("claude-code @ macbook-m1") with its own acto
 | Stolen token | Per host × agent credentials; minimal scopes/projects; keychain; required expiry; 10-min OAuth access; scanning kit; last-used anomalies; one-click revoke; rate limits. Keychains do not stop malware running as the user. |
 | Over-broad scope or IDOR | Default-deny presets; split scopes; human-only admin; policy on every path incl. search, SSE, snapshot, export, storage URLs; isolation tests (FR-104). |
 | Prompt-injected agent | `untrusted*` fields; proposal-required destructive ops; no tool touches tokens or scopes; sensitive lint; audit + undo; ceilings. Auth cannot prove intent [R04 §5; https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html]. |
-| Request, access or refresh replay | TLS; idempotency keys; webhook timestamps (5 min); short TTL; audience binding; strict refresh rotation with family revocation; client single-flight. |
+| Request, access or refresh replay | TLS; idempotency keys; webhook timestamps (5 min); short TTL; audience binding; refresh rotation with family revocation and a bounded retry grace (§9.5); client single-flight. |
 | Token in logs or chat | Redaction; show-once; scanning; revoke. |
 | Approval replay / TOCTOU | Approval binds subject, op ids, payload hash, versions, 10-min expiry, nonce (§8.10). |
 | Malicious client metadata | Exact issuer/redirect checks; PKCE + state + `iss`; SSRF-safe CIMD fetch. |
@@ -1413,7 +1413,7 @@ Each FR is testable as written; the test type is implied by the area (contract t
 - FR-75 Actor registry with one agent actor per machine × agent kind.
 - FR-76 Append-only audit log of every write with actor, token, session, host, source, plan, changes.
 - FR-77 Expiring tokens appear in Needs decision 14, 7 and 1 day(s) ahead, in `taskoid doctor` and in hook context.
-- FR-78 OAuth 2.1 authorization server (oidc-provider): code + PKCE S256, `resource` audience binding, `iss` response parameter, 10-minute opaque access tokens, strict single-use refresh rotation, 30-day inactivity and 180-day absolute grants, pre-registration and CIMD, DCR off by default.
+- FR-78 OAuth 2.1 authorization server (oidc-provider): code + PKCE S256, `resource` audience binding, `iss` response parameter, 10-minute opaque access tokens, single-use refresh rotation with a bounded retry grace (§9.5), 30-day inactivity and 180-day absolute grants, pre-registration and CIMD, DCR off by default.
 
 **I. Sync, real-time, Apple platforms**
 - FR-79 Monotonic per-workspace `seq` on every write.
@@ -1752,7 +1752,7 @@ Delivery split: US-093 exposes `openBlockerCount` in the task read model. US-029
 
 **US-053 Remote MCP and OAuth.** FR-61, FR-78, FR-124.
 - [ ] An unauthenticated `/mcp` call returns 401 with `resource_metadata`; a CIMD client completes code + PKCE S256 with `resource` and calls `find_tasks`.
-- [ ] Reusing a rotated refresh token revokes the family; an access token issued for another audience is rejected.
+- [ ] Reusing a rotated refresh token revokes the family, except for a retry inside the grace while the new pair is unused (§9.5); an access token issued for another audience is rejected.
 
 **US-063 Export and import round-trip.** FR-98, P10.
 - [ ] Export → import into an empty instance → export again yields identical JSON (ids preserved).

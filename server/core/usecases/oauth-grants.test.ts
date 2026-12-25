@@ -25,7 +25,7 @@ const seeded = () => {
   fixture.grants.set(OTHER_GRANT, { ...base, id: OTHER_GRANT, userId: 'user-b', createdAt: new Date('2026-12-02T00:00:00.000Z') });
   fixture.accessTokens.set('access-1', {
     id: 'access-1', grantId: GRANT, scopes: ['tasks:read'], selector: 'a'.repeat(24), secretDigest: 'd'.repeat(64), pepperVersion: 1,
-    createdAt: new Date('2026-12-18T09:00:00.000Z'), expiresAt: new Date('2026-12-18T09:10:00.000Z'), revokedAt: null,
+    createdAt: new Date('2026-12-18T09:00:00.000Z'), expiresAt: new Date('2026-12-18T09:10:00.000Z'), revokedAt: null, firstUsedAt: null, rotatedFromId: null,
   });
   return fixture;
 };

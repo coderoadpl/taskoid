@@ -4,14 +4,16 @@ import {
 import { authorizeTenant } from '../authorize.js';
 import type { Ctx } from '../context.js';
 import type {
-  NewOAuthSecret, OAuthAccessPrincipal, OAuthClient, OAuthCrypto, OAuthDeviceRecord, OAuthGrantRecord, OAuthRepository, OAuthResource, OAuthSecretKind,
-  OAuthSettings,
+  NewOAuthSecret, OAuthAccessPrincipal, OAuthClient, OAuthCrypto, OAuthDeviceRecord, OAuthGrantRecord, OAuthRefreshRecord, OAuthRepository, OAuthResource,
+  OAuthSecretKind, OAuthSettings, OAuthUnusedSuccessor,
 } from '../oauth-port.js';
 import type { AuthenticatedUser, Clock, IdGenerator } from '../ports.js';
 
 const OAUTH_CODE_TTL_SECONDS = 60;
 const OAUTH_ACCESS_TTL_SECONDS = 600;
 const OAUTH_REFRESH_TTL_SECONDS = 30 * 86_400;
+export const OAUTH_REFRESH_RETRY_GRACE_SECONDS = 180;
+const REFRESH_RACE_ATTEMPTS = 5;
 export const OAUTH_GRANT_MAX_SECONDS = 90 * 86_400;
 const DEVICE_CODE_TTL_SECONDS = 600;
 const DEVICE_POLL_INTERVAL_SECONDS = 5;
@@ -241,6 +243,22 @@ const resourceMatches = (params: ReadonlyMap<string, string>, grant: OAuthGrantR
   return requested === undefined || resourceOf(issuer, requested) === grant.resource;
 };
 
+const mintAccess = (scopes: readonly OAuthScope[], now: Date, settings: OAuthSettings, deps: OAuthDeps) => {
+  const access = mint(settings.crypto, 'access', deps.ids.nextId(), now, OAUTH_ACCESS_TTL_SECONDS * 1000);
+  const response: OAuthTokenResponse = { access_token: access.raw, token_type: 'Bearer', expires_in: OAUTH_ACCESS_TTL_SECONDS, scope: scopes.join(' ') };
+  return { record: { ...access.record, scopes }, response };
+};
+
+const mintPair = (grant: OAuthGrantRecord, scopes: readonly OAuthScope[], now: Date, settings: OAuthSettings, deps: OAuthDeps) => {
+  const access = mintAccess(scopes, now, settings, deps);
+  const refreshTtlMs = Math.min(OAUTH_REFRESH_TTL_SECONDS * 1000, grant.createdAt.getTime() + OAUTH_GRANT_MAX_SECONDS * 1000 - now.getTime());
+  const refresh = mint(settings.crypto, 'refresh', deps.ids.nextId(), now, refreshTtlMs);
+  return {
+    pair: { grantId: grant.id, access: access.record, refresh: { ...refresh.record, scopes } },
+    response: { ...access.response, refresh_token: refresh.raw },
+  };
+};
+
 const issuePair = async (
   grant: OAuthGrantRecord,
   scopes: readonly OAuthScope[],
@@ -248,15 +266,13 @@ const issuePair = async (
   settings: OAuthSettings,
   deps: OAuthDeps,
 ): Promise<Result<OAuthTokenResponse, OAuthError>> => {
-  const access = mint(settings.crypto, 'access', deps.ids.nextId(), now, OAUTH_ACCESS_TTL_SECONDS * 1000);
-  const refreshTtlMs = Math.min(OAUTH_REFRESH_TTL_SECONDS * 1000, grant.createdAt.getTime() + OAUTH_GRANT_MAX_SECONDS * 1000 - now.getTime());
-  const refresh = grant.scopes.includes(PAT_ISSUE_SCOPE) ? null : mint(settings.crypto, 'refresh', deps.ids.nextId(), now, refreshTtlMs);
-  const issued = await deps.oauth.issueTokens({
-    grantId: grant.id, access: { ...access.record, scopes }, refresh: refresh === null ? null : { ...refresh.record, scopes },
-  });
-  if (!issued) return err(oauthError('invalid_grant', 'The grant has been revoked'));
-  const response: OAuthTokenResponse = { access_token: access.raw, token_type: 'Bearer', expires_in: OAUTH_ACCESS_TTL_SECONDS, scope: scopes.join(' ') };
-  return ok(refresh === null ? response : { ...response, refresh_token: refresh.raw });
+  const revoked = err(oauthError('invalid_grant', 'The grant has been revoked'));
+  if (grant.scopes.includes(PAT_ISSUE_SCOPE)) {
+    const access = mintAccess(scopes, now, settings, deps);
+    return (await deps.oauth.issueTokens({ grantId: grant.id, access: access.record, refresh: null })) ? ok(access.response) : revoked;
+  }
+  const { pair, response } = mintPair(grant, scopes, now, settings, deps);
+  return (await deps.oauth.issueTokens(pair)) ? ok(response) : revoked;
 };
 
 const exchangeCode = async (
@@ -283,28 +299,58 @@ const exchangeCode = async (
   return issuePair(code.grant, code.grant.scopes, now, settings, deps);
 };
 
+const INVALID_REFRESH = oauthError('invalid_grant', 'The refresh token is invalid, expired or already used');
+
+const refreshableScopes = (
+  params: ReadonlyMap<string, string>,
+  client: OAuthClient,
+  token: OAuthRefreshRecord,
+  ceiling: readonly OAuthScope[],
+  now: Date,
+  issuer: string,
+): Result<readonly OAuthScope[], OAuthError> => {
+  if (token.expiresAt <= now || !grantLive(token.grant, client, now)) return err(INVALID_REFRESH);
+  if (!resourceMatches(params, token.grant, issuer)) return err(oauthError('invalid_target', 'The resource does not match the grant'));
+  const requested = params.get('scope');
+  const scopes = requested === undefined ? ceiling : parseScopes(requested, ceiling);
+  return scopes === null ? err(oauthError('invalid_scope', 'A refresh can only narrow the granted scope')) : ok(scopes);
+};
+
+const retryableSuccessor = (token: OAuthRefreshRecord, usedAt: Date, now: Date): OAuthUnusedSuccessor | null =>
+  now.getTime() - usedAt.getTime() < OAUTH_REFRESH_RETRY_GRACE_SECONDS * 1000 ? token.unusedSuccessor : null;
+
 const exchangeRefresh = async (
   params: ReadonlyMap<string, string>,
   client: OAuthClient,
   settings: OAuthSettings,
   deps: OAuthDeps,
 ): Promise<Result<OAuthTokenResponse, OAuthError>> => {
-  const invalid = err(oauthError('invalid_grant', 'The refresh token is invalid, expired or already used'));
+  const invalid = err(INVALID_REFRESH);
   const parts = parseSecret('refresh', params.get('refresh_token'));
   if (parts === null) return invalid;
-  const token = verified(settings.crypto, 'refresh', parts.secret, await deps.oauth.findRefreshToken(parts.selector), parts.selector);
-  if (token === null || token.grant.clientId !== client.id) return invalid;
   const now = new Date(deps.clock.nowIso());
-  if (!(await deps.oauth.useRefreshToken(token.id, now))) {
-    await deps.oauth.revokeGrant(token.grant.id, now, 'refresh_reuse');
+  const revokeReused = async (grantId: string) => {
+    await deps.oauth.revokeGrant(grantId, now, 'refresh_reuse');
     return invalid;
+  };
+  for (let attempt = 1; ; attempt += 1) {
+    const token = verified(settings.crypto, 'refresh', parts.secret, await deps.oauth.findRefreshToken(parts.selector), parts.selector);
+    if (token === null || token.grant.clientId !== client.id) return invalid;
+    if (attempt > REFRESH_RACE_ATTEMPTS) return revokeReused(token.grant.id);
+    if (token.usedAt === null) {
+      const scopes = refreshableScopes(params, client, token, token.scopes, now, settings.issuer);
+      if (!scopes.ok) return (await deps.oauth.useRefreshToken(token.id, now)) ? scopes : revokeReused(token.grant.id);
+      const { pair, response } = mintPair(token.grant, scopes.value, now, settings, deps);
+      if (await deps.oauth.rotateRefreshToken(token.id, pair, now, settings.refreshRetryGrace)) return ok(response);
+    } else {
+      const unused = settings.refreshRetryGrace ? retryableSuccessor(token, token.usedAt, now) : null;
+      if (unused === null) return revokeReused(token.grant.id);
+      const scopes = refreshableScopes(params, client, token, unused.scopes, now, settings.issuer);
+      if (!scopes.ok) return revokeReused(token.grant.id);
+      const { pair, response } = mintPair(token.grant, scopes.value, now, settings, deps);
+      if (await deps.oauth.replaceUnusedSuccessor(token.id, unused, pair, now)) return ok(response);
+    }
   }
-  if (token.expiresAt <= now || !grantLive(token.grant, client, now)) return invalid;
-  if (!resourceMatches(params, token.grant, settings.issuer)) return err(oauthError('invalid_target', 'The resource does not match the grant'));
-  const requested = params.get('scope');
-  const scopes = requested === undefined ? token.scopes : parseScopes(requested, token.scopes);
-  if (scopes === null) return err(oauthError('invalid_scope', 'A refresh can only narrow the granted scope'));
-  return issuePair(token.grant, scopes, now, settings, deps);
 };
 
 const exchangeDeviceCode = async (
@@ -395,7 +441,8 @@ export const findLiveOAuthAccessToken = async (
   if (settings === null || parts === null) return null;
   const row = verified(settings.crypto, 'access', parts.secret, await deps.oauth.findAccessPrincipal(parts.selector), parts.selector);
   const now = new Date(deps.clock.nowIso());
-  return row === null || row.revokedAt !== null || row.grant.revokedAt !== null || row.expiresAt <= now || row.actor.disabledAt !== null ? null : row;
+  if (row === null || row.revokedAt !== null || row.grant.revokedAt !== null || row.expiresAt <= now || row.actor.disabledAt !== null) return null;
+  return row.firstUsedAt !== null || (await deps.oauth.useAccessToken(row.id, now)) ? row : null;
 };
 
 export const authenticateOAuthAccessToken = async (
