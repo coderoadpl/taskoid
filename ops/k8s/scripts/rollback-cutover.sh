@@ -102,7 +102,9 @@ STATE
 }
 
 require_main() {
-  [ "$(git ls-remote origin refs/heads/main | cut -f 1)" = "$commit" ] ||
+  remote_main="$(git ls-remote origin refs/heads/main)" ||
+    die "main of the production repository is not confirmed at ${commit}"
+  [ "$(printf '%s\n' "$remote_main" | cut -f 1)" = "$commit" ] ||
     die "main of the production repository is not confirmed at ${commit}"
 }
 

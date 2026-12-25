@@ -778,18 +778,36 @@ describe('ops/k8s manifests', () => {
         if (!matching.some((rule) => rule.resourceNames?.includes(object.metadata.name) === true && ['get', 'update', 'patch'].every((verb) => rule.verbs.includes(verb)))) missing.push(`${id}: not named in the Role`);
       }
       for (const rule of rules) {
-        expect([...rule.apiGroups, ...rule.resources, ...rule.verbs], namespace).not.toContain('*');
-        expect(rule.resources.filter((resource) => ['secrets', 'serviceaccounts', 'roles', 'rolebindings', 'pods/exec'].includes(resource)), namespace).toEqual([]);
         if (!healthRules.includes(rule)) {
-          if (namespace === 'taskoid') expect(rule.verbs, namespace).not.toContain('list');
+          for (const group of rule.apiGroups) {
+            expect(Object.values(RESOURCE_BY_KIND), namespace).toEqual(expect.arrayContaining(rule.resources.map((resource) => [group, resource])));
+          }
           if ((rule.resourceNames?.length ?? 0) === 0) expect(rule.verbs, namespace).toEqual(['create']);
+          else expect(['get', 'update', 'patch', 'delete'], namespace).toEqual(expect.arrayContaining(rule.verbs));
         }
         if (rule.resources.some((resource) => ['statefulsets', 'persistentvolumeclaims'].includes(resource))) expect(rule.verbs, namespace).not.toContain('delete');
       }
     }
     expect(missing).toEqual([]);
-    const bindings = stage2.filter(({ object }) => object.kind === 'RoleBinding' && object.metadata.name === 'taskoid-reconciler');
-    expect(bindings.map(({ object }) => object.metadata.namespace).sort()).toEqual(['taskoid', 'taskoid-drill']);
+    const rbac = stage2.filter(({ object }) => ['Role', 'RoleBinding'].includes(object.kind)).map(({ object, namespace }) => ({
+      kind: object.kind,
+      namespace,
+      name: object.metadata.name,
+      ...(object.kind === 'RoleBinding' ? { roleRef: object['roleRef'], subjects: object['subjects'] } : {}),
+    }));
+    expect(rbac).toEqual([
+      ['taskoid', 'taskoid-reconciler', 'taskoid-gitops'],
+      ['taskoid-drill', 'taskoid-reconciler', 'taskoid-gitops'],
+      ['taskoid', 'taskoid-tailnet', 'taskoid'],
+    ].flatMap(([namespace, name, subjectNamespace]) => [
+      { kind: 'Role', namespace, name },
+      {
+        kind: 'RoleBinding', namespace, name,
+        roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name },
+        subjects: [{ kind: 'ServiceAccount', name, namespace: subjectNamespace }],
+      },
+    ]));
+    expect([...stage1, ...stage3].filter(({ object }) => ['Role', 'RoleBinding', 'ClusterRole', 'ClusterRoleBinding'].includes(object.kind))).toEqual([]);
     expect(stage2.filter(({ object }) => object.kind.startsWith('Cluster'))).toEqual([]);
   });
 

@@ -8,11 +8,13 @@ Repo bootstrapped 2026-11-10 from the PRD topic (claude-tmp/taskoid-prd). Servic
 - 2026-12-03, runda poprawek US-094: stała kwalifikacja wiersza „Unplanned”, poprawne końce i zakresy dat, znaczniki z przecinających okno WorkLogów, widoczność zadań zgodna z detalem epiki oraz odrębne zapytania o znaczniki i historię. Lokalnie `check` (3 163), integracja PostgreSQL (297) i `smoke` zielone. Diagnostyka na 4 800 zadaniach i 8 001 WorkLogach: 755 ms właściciel, 391 ms sesja o ograniczonym zakresie projektów. Obie sesje uwierzytelnia Better Auth; przydział ograniczonych uprawnień jest atrapą, ponieważ docelowe tokeny są poza zakresem US-094.
 - Decyzje podjęte za Ciebie: epiki bez projektu domowego mają osobne `unassignedEpics`, bez przypisywania do losowego projektu (`cofnij osobną grupę epik bez projektu`); prognoza bez historii kończy się dziś lub w dniu rozpoczęcia, jeśli jest późniejszy (`cofnij domyślną prognozę bez historii`).
 
-## PR #177 — druga runda poprawek (2026-12-25)
+## PR #177 — trzecia runda poprawek (2026-12-25)
 
-- [PR #177](https://github.com/coderoadpl/taskoid/pull/177), baza `36d86ef`: bezpieczne ponowne zastosowanie stage 3, dokładny kontrakt `TOKEN_PEPPERS`, zamknięte asercje RBAC i odrzucanie nieudanego odczytu rewizji w `applied()`. Manifesty bez zmian; bez kontaktu z klastrem.
-- Nowa regresja najpierw czerwona na starym skrypcie; po poprawce 126/127 testów operatora przeszło, jedyny błąd to znane `/tmp` kontra `/private/tmp`. Manifesty 26/26, 16/16 szerszych grantów odrzuconych na tymczasowej kopii, lint, oba typechecki, `sh -n` i doc-lint zielone.
-- Delta czeka na dwa niezależne przeglądy w wątku nadrzędnym; bez scalania. Decyzje podjęte za Ciebie: zachowany zakaz `list` poza regułami zdrowia w `taskoid` (`cofnij przeniesienie zakazu list`).
+- [PR #177](https://github.com/coderoadpl/taskoid/pull/177), baza tej rundy `9c197b87`: dokładny zestaw wszystkich ról i powiązań w stage 2, pełne `roleRef` i `subjects`, brak RBAC w stage 1 i 3 oraz jawne dozwolone pary grupa/zasób i operacje w obu przestrzeniach nazw. Manifesty pozostają bajtowo identyczne; bez kontaktu z klastrem.
+- `require_main()` jawnie odrzuca niezerowy status `git ls-remote`, także gdy polecenie wypisze prawidłowy SHA wewnątrz pętli oczekiwania. Dwa nowe przypadki najpierw czerwone na starym skrypcie, zielone po poprawce i ponownie czerwone po jej cofnięciu na tymczasowej kopii. Runbook wyjaśnia `true`/`false`/`<none>` i świeżo wypełnioną kopię stage 3 (§12, krok 6).
+- mac-mini-m6, Node 24.24.0, pnpm 10.34.5: manifesty 26/26; operator 128/129, jedyny błąd to pozostawione zgodnie z zakresem `/tmp` kontra `/private/tmp`. Wszystkie 14 prób mutacyjnych (13 punktów, dwa warianty `subjects`) odrzucone przez test uprawnień; po przywróceniu kopii 26/26. `dash`: oba nowe przypadki i ścieżka sukcesu 3/3. ESLint zmienionych testów, oba typechecki, `sh -n`, `dash -n`, doc-lint i `git diff --check` zielone.
+- Dowody lokalne: `/tmp/taskoid-pr177-evidence.cisGba/summary.json` i `dash.json`. Pełne `check`/`smoke`/`e2e`/`docker-smoke` poza zakresem lokalnej próby. Bez nowych komentarzy w kodzie; końcowy przegląd diffu komentarz po komentarzu. Delta wymaga dwóch niezależnych przeglądów w wątku nadrzędnym; bez scalania i bez obserwowania PR.
+- Decyzja podjęta za Ciebie: jeden parametryzowany test awarii odczytu przed wznowieniem i w pętli, bez zmieniania wspólnych atrap (`cofnij parametryzację awarii main`).
 
 ## M4-11 — Raycast (US-067, część 2)
 

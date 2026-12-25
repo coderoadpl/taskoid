@@ -588,6 +588,36 @@ describe('promote.sh', () => {
       expect(sequence()).not.toContain(RESUME);
     });
 
+    it.each([
+      ['before the resume', 'taskoid-migrate', false],
+      ['inside the wait loop', 'resumed', true],
+    ] as const)('rejects a failed main read that prints the expected SHA %s', (_name, marker, resumed) => {
+      const realGit = which('git');
+      stub('git', [
+        'case "$1" in',
+        '  ls-remote)',
+        `    "${realGit}" "$@" || exit $?`,
+        `    [ ! -e "$STUB_STDIN.${marker}" ] || exit 1`,
+        '    exit 0 ;;',
+        'esac',
+        `exec "${realGit}" "$@"`,
+      ].join('\n'));
+      const result = rollback();
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('main of the production repository is not confirmed at');
+      expect(result.stderr).toContain(STOPPED);
+      expect(result.stdout).not.toContain('rollback-cutover: done');
+      expect(sequence()).toEqual([
+        ...STOP,
+        'read taskoid-data',
+        'read taskoid-data',
+        'read taskoid-migrate',
+        'read taskoid-migrate',
+        ...(resumed ? [RESUME] : []),
+        ...STOP,
+      ]);
+    });
+
     it.each<readonly [string, Record<string, string>, string, boolean]>([
       ['main moves before the web check', { STUB_MOVE_AFTER: 'taskoid-app' }, 'is not confirmed at', false],
       ['main moves during the probe', { STUB_MOVE_AFTER: 'probe' }, 'is not confirmed at', true],
