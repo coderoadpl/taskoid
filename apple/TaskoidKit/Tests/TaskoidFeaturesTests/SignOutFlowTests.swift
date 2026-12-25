@@ -180,17 +180,22 @@ struct SignOutFlowTests {
     @Test func reconnectingWaitsUntilTheLeftoverDataIsCleared() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }
-        var closed = true
-        let session = try WorkspaceSession([fixture]) { _ in if closed { throw OpenFailure() } }
+        var failingOpens = Int.max
+        let session = try WorkspaceSession([fixture]) { _ in
+            guard failingOpens > 0 else { return }
+            failingOpens -= 1
+            throw OpenFailure()
+        }
         defer { session.cleanup() }
         try await session.leaveReminderAndWidgets(of: fixture)
         try session.restore(fixture)
         _ = await session.workspace.disconnect()
 
+        failingOpens = 1
         try await session.pin(fixture)
+        #expect(failingOpens == 0)
         #expect(session.workspace.requiresOnboarding)
 
-        closed = false
         try await session.pin(fixture)
 
         #expect(session.workspace.workspaceSlug == fixture.store.identity.workspaceId)
@@ -326,7 +331,7 @@ struct SignOutFlowTests {
         #expect(await [first, second].compactMap(\.self).count == 1)
 
         let asked = Task { await workspace.signOutPrompt() }
-        while workspace.canLeaveWorkspace { await Task.yield() }
+        for _ in 0..<10_000 where workspace.canLeaveWorkspace { await Task.yield() }
         #expect(await workspace.disconnect() == .signedOut)
         #expect(await asked.value == nil)
         #expect(await workspace.signOutPrompt() == nil)
