@@ -243,8 +243,8 @@ kubectl --context <context> -n default get endpointslices -l kubernetes.io/servi
 It must print one IPv4 address and port 6443, the k3s default; put the address
 alone into the parameter. `promote.sh` and `k8s:preflight-cutover` require four
 decimal octets from 0 to 255 without leading zeros, no port or CIDR suffix, and
-refuse `0.0.0.0`. The preflight also refuses the untouched example value. A wrong
-address leaves the tailnet pod without its state.
+refuse `0.0.0.0` and the untouched example value. A wrong address leaves the
+tailnet pod without its state.
 `<POD_CIDR>` in `AUTH_TRUSTED_PROXIES` is safe only together with `web-ingress`:
 no pod other than the ingress controller can reach the app, so no other pod can
 forge a forwarded address.
@@ -752,12 +752,12 @@ reconciliation that is already in progress, so check the replicas again after it
 settles before you treat writes as frozen.
 
 Then make it durable and prove it, inside a clean clone of `main` of the
-production repository. Before invoking `rollback-cutover.sh`, add
-`KUBE_API_ADDRESS` from the command in §6 to any older parameters file that lacks
-it. Otherwise `promote.sh` refuses the file after the rollback script has already
-stopped the public app. Run no other promotion while a rollback is running. Run
-exactly one of the two commands. With the tailnet listener, which keeps serving
-agents:
+production repository. Before invoking `rollback-cutover.sh`, set
+`KUBE_API_ADDRESS` from the command in §6 in any older parameters file that lacks
+it or still holds the example value. Otherwise `promote.sh` refuses the file after
+the rollback script has already stopped the public app. Run no other promotion
+while a rollback is running. Run exactly one of the two commands. With the tailnet
+listener, which keeps serving agents:
 
 ```bash
 <taskoid checkout>/ops/k8s/scripts/rollback-cutover.sh --context <context> --digest sha256:<digest> --sha <commit> --params <params file> --with-tailnet

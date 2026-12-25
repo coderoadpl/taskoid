@@ -69,8 +69,9 @@ case "$release_sha" in
   *[!0-9a-f]* | '') die '--sha must be a full 40-character commit id' ;;
 esac
 [ "${#release_sha}" -eq 40 ] || die '--sha must be a full 40-character commit id'
-[ -r "$params" ] || die "cannot read the parameter file ${params}"
-LC_ALL=C tr -d '\000' <"$params" | cmp -s - "$params" || die 'the parameter file contains a NUL byte'
+case "$params" in -*) params="./${params}" ;; esac
+[ -f "$params" ] && [ -r "$params" ] || die "cannot read the parameter file ${params}; it must be a regular file"
+{ LC_ALL=C tr -d '\000' <"$params" || printf 'x'; } | cmp -s - "$params" || die 'the parameter file contains a NUL byte or cannot be checked'
 
 substitutions="$(mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
 rendered_raw="$(mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"

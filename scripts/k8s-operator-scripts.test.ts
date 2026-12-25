@@ -461,12 +461,52 @@ describe('promote.sh', () => {
       stub('git', `exec "${which('git')}" "$@"`);
       const result = promoteWith(standard(), {}, target, shell);
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain('the parameter file contains a NUL byte');
+      expect(result.stderr).toContain('the parameter file contains a NUL byte or cannot be checked');
       expect(`${result.stdout}${result.stderr}`).not.toContain(value);
       expect(`${result.stdout}${result.stderr}`).not.toContain(value.replaceAll('\u0000', ''));
       expect(calls()).toEqual([]);
       expect(existsSync(join(target, 'clusters'))).toBe(false);
       expect(readdirSync(box.root).filter((name) => name.startsWith('taskoid-promote.'))).toEqual([]);
+      expect(git(target, 'rev-list', '--all')).toBe('');
+      expect(git(remote, 'rev-list', '--all')).toBe('');
+    });
+
+    it.each([
+      ['a clean file', 'TASKOID_HOST=taskoid.example.test\n'],
+      ['a NUL file', 'TASKOID_HOST=taskoid.\u0000example.test\n'],
+    ])('refuses %s when tr copies its input but fails before rendering, committing or pushing', (_name, parameterFile) => {
+      writeFileSync(params, parameterFile);
+      stub('git', `exec "${which('git')}" "$@"`);
+      stub('tr', 'cat\nexit 9');
+      const result = promoteWith(standard(), {}, target, shell);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('promote: the parameter file contains a NUL byte or cannot be checked');
+      expect(calls()).toEqual(['tr -d \\000']);
+      expect(existsSync(join(target, 'clusters'))).toBe(false);
+      expect(git(target, 'rev-list', '--all')).toBe('');
+      expect(git(remote, 'rev-list', '--all')).toBe('');
+    });
+
+    it.each(['-', '-foo'])('promotes with the parameter file named %s passed by exactly that name', (name) => {
+      writeFileSync(join(target, name), 'TASKOID_HOST=taskoid.example.test\n');
+      params = name;
+      const result = promoteWith(standard(), {}, target, shell);
+      expect(result.status, result.stderr).toBe(0);
+      expect(rendered('app')).toContain('host: taskoid.example.test\n');
+      expect(remoteMain()).toBe(git(target, 'rev-parse', 'HEAD'));
+      expect(result.stdout).toContain('pushed');
+    });
+
+    it.each(['directory', 'pipe'])('refuses a parameter %s before rendering, committing or pushing', (kind) => {
+      rmSync(params);
+      if (kind === 'directory') mkdirSync(params);
+      else expect(spawnSync('mkfifo', [params]).status).toBe(0);
+      stub('git', `exec "${which('git')}" "$@"`);
+      const result = promoteWith(standard(), {}, target, shell);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`promote: cannot read the parameter file ${params}; it must be a regular file`);
+      expect(calls()).toEqual([]);
+      expect(existsSync(join(target, 'clusters'))).toBe(false);
       expect(git(target, 'rev-list', '--all')).toBe('');
       expect(git(remote, 'rev-list', '--all')).toBe('');
     });
@@ -564,9 +604,51 @@ describe('promote.sh', () => {
       const result = rollback();
       expect(calls()).toEqual([]);
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain('rollback-cutover: the parameter file contains a NUL byte');
+      expect(result.stderr).toContain('rollback-cutover: the parameter file contains a NUL byte or cannot be checked');
       expect(`${result.stdout}${result.stderr}`).not.toContain('taskoid.\u0000example.test');
       expect(`${result.stdout}${result.stderr}`).not.toContain('taskoid.example.test');
+      expect(existsSync(join(target, 'clusters'))).toBe(false);
+      expect(git(target, 'rev-list', '--all')).toBe('');
+      expect(git(remote, 'rev-list', '--all')).toBe('');
+    });
+
+    it.each([
+      ['a clean file', 'TASKOID_HOST=taskoid.example.test\n'],
+      ['a NUL file', 'TASKOID_HOST=taskoid.\u0000example.test\n'],
+    ])('refuses %s when tr copies its input but fails before any cluster command', (_name, parameterFile) => {
+      writeFileSync(params, parameterFile);
+      stub('git', `exec "${which('git')}" "$@"`);
+      stub('tr', 'cat\nexit 9');
+      const result = rollback();
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('rollback-cutover: the parameter file contains a NUL byte or cannot be checked');
+      expect(calls()).toEqual(['tr -d \\000']);
+      expect(existsSync(join(target, 'clusters'))).toBe(false);
+      expect(git(target, 'rev-list', '--all')).toBe('');
+      expect(git(remote, 'rev-list', '--all')).toBe('');
+    });
+
+    it.each(['-', '-foo'])('reads the parameter file named %s passed by exactly that name before checking suspension', (name) => {
+      writeFileSync(join(target, name), 'TASKOID_HOST=taskoid.example.test\n');
+      params = name;
+      const result = rollback([], { STUB_SUSPENDED: 'false' });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('the Kustomization taskoid-app is not suspended; run the instant rollback first');
+      expect(calls().filter((line) => line.startsWith('kubectl'))).toEqual([
+        'kubectl --context example --namespace taskoid-gitops get kustomizations.kustomize.toolkit.fluxcd.io taskoid-app --output jsonpath={.spec.suspend}',
+      ]);
+      expect(existsSync(join(target, 'clusters'))).toBe(false);
+    });
+
+    it.each(['directory', 'pipe'])('refuses a parameter %s before any cluster command', (kind) => {
+      rmSync(params);
+      if (kind === 'directory') mkdirSync(params);
+      else expect(spawnSync('mkfifo', [params]).status).toBe(0);
+      stub('git', `exec "${which('git')}" "$@"`);
+      const result = rollback();
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`rollback-cutover: cannot read the parameter file ${params}; it must be a regular file`);
+      expect(calls()).toEqual([]);
       expect(existsSync(join(target, 'clusters'))).toBe(false);
       expect(git(target, 'rev-list', '--all')).toBe('');
       expect(git(remote, 'rev-list', '--all')).toBe('');
