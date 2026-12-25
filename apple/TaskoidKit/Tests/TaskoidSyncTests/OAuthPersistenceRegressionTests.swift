@@ -13,9 +13,19 @@ struct OAuthPersistenceRegressionTests {
     @Test(arguments: ConcurrentChange.allCases, [false, true])
     func aPausedLiveSaveCannotUndoAnotherCredentialsMutation(_ change: ConcurrentChange, separateStores: Bool) throws {
         let backend = PausingKeychain(OAuthFixture.grant(1))
-        let firstStore = KeychainOAuthTokenStore(backend: backend.backend)
+        let waiting = DispatchSemaphore(value: 0)
+        let observeNextWait = Mutex(false)
+        let observe: @Sendable (KeychainOAuthTokenStore.AccessEvent) -> Void = { event in
+            guard event == .waiting else { return }
+            let observed = observeNextWait.withLock { armed in
+                defer { armed = false }
+                return armed
+            }
+            if observed { waiting.signal() }
+        }
+        let firstStore = KeychainOAuthTokenStore(backend: backend.backend, observeAccess: observe)
         let shared = SharedTokenStore(firstStore)
-        let secondStore: any OAuthTokenStore = separateStores ? KeychainOAuthTokenStore(backend: backend.backend) : shared
+        let secondStore: any OAuthTokenStore = separateStores ? KeychainOAuthTokenStore(backend: backend.backend, observeAccess: observe) : shared
         let first = ConnectionCredentials.live(keychain: separateStores ? firstStore : shared)
         let second = ConnectionCredentials.live(keychain: secondStore)
         let next = ConnectionCredentials.staged(keychain: secondStore)
@@ -27,12 +37,10 @@ struct OAuthPersistenceRegressionTests {
             do { try first.save(OAuthFixture.grant(2)) }
             catch { Issue.record(error) }
         }
-        defer { backend.resumeRead.signal() }
-        try #require(backend.readPaused.wait(timeout: .now() + 5) == .success)
-        let changing = DispatchSemaphore(value: 0)
+        backend.readPaused.wait()
+        observeNextWait.withLock { $0 = true }
         let changed = DispatchSemaphore(value: 0)
         DispatchQueue.global().async {
-            changing.signal()
             defer { changed.signal() }
             do {
                 switch change {
@@ -41,15 +49,59 @@ struct OAuthPersistenceRegressionTests {
                 }
             } catch { Issue.record(error) }
         }
-        try #require(changing.wait(timeout: .now() + 5) == .success)
-        let completedWhilePaused = changed.wait(timeout: .now() + 1) == .success
+        waiting.wait()
         backend.resumeRead.signal()
-        try #require(saved.wait(timeout: .now() + 5) == .success)
-        if !completedWhilePaused { try #require(changed.wait(timeout: .now() + 5) == .success) }
+        saved.wait()
+        changed.wait()
         switch change {
         case .signOut: #expect(try firstStore.load(issuer: OAuthFixture.issuer) == nil)
         case .newSignIn: #expect(try firstStore.load(issuer: OAuthFixture.issuer)?.id == next.grantID)
         }
+    }
+
+    @Test(arguments: [false, true])
+    func aLiveSaveRefusesADifferentGrantID(attemptHasID: Bool) throws {
+        var foreign = OAuthFixture.grant(9)
+        foreign.id = UUID()
+        let backend = PausingKeychain(foreign)
+        let store = KeychainOAuthTokenStore(backend: backend.backend)
+        var attempted = OAuthFixture.grant(2)
+        attempted.id = attemptHasID ? UUID() : nil
+
+        #expect(throws: OAuthFailure.signInRequired) { try ConnectionCredentials.live(keychain: store).save(attempted) }
+
+        #expect(try store.load(issuer: OAuthFixture.issuer) == foreign)
+        #expect(backend.adds == 0)
+    }
+
+    @Test func aLiveSaveChecksAndWritesWithinOneStoreAccess() throws {
+        let steps = Mutex<[String]>([])
+        let backend = PausingKeychain(OAuthFixture.grant(1), observe: { step in steps.withLock { $0.append(step) } })
+        let store = KeychainOAuthTokenStore(backend: backend.backend, observeAccess: { event in
+            steps.withLock { $0.append(String(describing: event)) }
+        })
+
+        try ConnectionCredentials.live(keychain: store).save(OAuthFixture.grant(2))
+
+        #expect(steps.withLock { $0 } == ["waiting", "acquired", "copy", "update", "released"])
+        #expect(try store.load(issuer: OAuthFixture.issuer) == OAuthFixture.grant(2))
+    }
+
+    @Test(arguments: [false, true])
+    func aNewSignInWritesWithinOneStoreAccess(existing: Bool) throws {
+        let steps = Mutex<[String]>([])
+        let backend = PausingKeychain(existing ? OAuthFixture.grant(1) : nil, observe: { step in steps.withLock { $0.append(step) } })
+        let store = KeychainOAuthTokenStore(backend: backend.backend, observeAccess: { event in
+            steps.withLock { $0.append(String(describing: event)) }
+        })
+        var replacement = OAuthFixture.grant(9)
+        replacement.id = UUID()
+
+        try store.save(replacement)
+
+        let writes = existing ? ["update"] : ["update", "add"]
+        #expect(steps.withLock { $0 } == ["waiting", "acquired"] + writes + ["released"])
+        #expect(try store.load(issuer: OAuthFixture.issuer) == replacement)
     }
 
     @Test func aLiveSaveRefusesAMissingItemButANewSignInStillAdds() throws {
@@ -171,11 +223,18 @@ private final class PausingKeychain: Sendable {
     }
 
     private let state: Mutex<State>
+    private let observe: @Sendable (String) -> Void
     let readPaused = DispatchSemaphore(value: 0)
     let resumeRead = DispatchSemaphore(value: 0)
 
-    init(_ grant: OAuthGrant? = nil) {
+    init(_ grant: OAuthGrant? = nil, observe: @escaping @Sendable (String) -> Void = { _ in }) {
         state = Mutex(State(data: grant.flatMap { try? JSONEncoder().encode($0) }))
+        self.observe = observe
+    }
+
+    private func record(_ operation: String) {
+        #expect(KeychainOAuthTokenStore.access.withLockIfAvailable { _ in true } == nil)
+        observe(operation)
     }
 
     var adds: Int { state.withLock { $0.adds } }
@@ -187,18 +246,20 @@ private final class PausingKeychain: Sendable {
     var backend: KeychainBackend {
         KeychainBackend(
             copy: { _ in
+                self.record("copy")
                 let (data, pause) = self.state.withLock { state in
                     defer { state.pauseRead = false }
                     return (state.data, state.pauseRead)
                 }
                 if pause {
                     self.readPaused.signal()
-                    if self.resumeRead.wait(timeout: .now() + 15) != .success { Issue.record("Paused Keychain read timed out") }
+                    self.resumeRead.wait()
                 }
                 return data.map { (errSecSuccess, $0) } ?? (errSecItemNotFound, nil)
             },
             add: { attributes in
-                self.state.withLock { state in
+                self.record("add")
+                return self.state.withLock { state in
                     state.adds += 1
                     guard state.data == nil else { return errSecDuplicateItem }
                     state.data = attributes[kSecValueData as String] as? Data
@@ -206,7 +267,8 @@ private final class PausingKeychain: Sendable {
                 }
             },
             update: { _, attributes in
-                self.state.withLock { state in
+                self.record("update")
+                return self.state.withLock { state in
                     if state.removeOnUpdate {
                         state.data = nil
                         state.removeOnUpdate = false
@@ -217,7 +279,8 @@ private final class PausingKeychain: Sendable {
                 }
             },
             delete: { _ in
-                self.state.withLock { state in
+                self.record("delete")
+                return self.state.withLock { state in
                     if state.deleteFails { return errSecAuthFailed }
                     let existed = state.data != nil
                     state.data = nil
