@@ -34,7 +34,8 @@ export const createFirstAccount = async (
   const user = { id: ids.nextId(), ...request };
   const plan = planWorkspaceProvision(user, { ids, clock });
   await store.createIfEmpty(user, { ...plan, request: { ...plan.request, requestId: FIRST_ACCOUNT_MARKER } });
-  const settled = settledAccount(request, await store.read(FIRST_ACCOUNT_MARKER));
-  if (!settled.ok) return settled;
-  return ok({ change: settled.value.userId === user.id ? 'created' : 'unchanged', account: settled.value });
+  const after = await store.read(FIRST_ACCOUNT_MARKER);
+  if (after.provisioned?.userId === user.id) return ok({ change: 'created', account: after.provisioned });
+  const settled = settledAccount(request, after);
+  return settled.ok ? ok({ change: 'unchanged', account: settled.value }) : settled;
 };

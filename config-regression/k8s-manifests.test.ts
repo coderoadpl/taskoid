@@ -893,7 +893,7 @@ describe('ops/k8s manifests', () => {
     const createdTables = new Set(readdirSync(join(repoRoot, 'server/drizzle')).filter((name) => name.endsWith('.sql'))
       .flatMap((name) => [...readFileSync(join(repoRoot, 'server/drizzle', name), 'utf8').matchAll(/CREATE TABLE(?: IF NOT EXISTS)? "([a-z_]+)"/g)].map((match) => match[1])));
     const coreTables = (envOf(restore)['DRILL_CORE_TABLES'] ?? '').split(' ');
-    expect(coreTables).toEqual(['tenants', 'user', 'members', 'projects', 'tasks', 'audit_events']);
+    expect(coreTables).toEqual(['tenants', 'user', 'tenant_admins', 'projects', 'tasks', 'audit_events']);
     expect(coreTables.filter((table) => !createdTables.has(table))).toEqual([]);
 
     const files = readKustomization(join(k8sRoot, 'base/drill')).configMapGenerator.flatMap((generator) => generator.files);

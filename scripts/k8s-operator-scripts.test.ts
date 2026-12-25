@@ -417,9 +417,11 @@ describe('first-account.sh', () => {
       'case " $* " in',
       '  *".status.succeeded"*) printf \'%s\' "${STUB_MIGRATED-1}" ;;',
       `  *"containers[0].image"*) printf '%s' "\${STUB_IMAGE-${IMAGE}}" ;;`,
-      '  *".status.conditions"*) printf \'%s\' "${STUB_OUTCOME-Complete}" ;;',
+      '  *".status.conditions"*)',
+      '    if [ -n "${STUB_GET_FAILS_ONCE:-}" ] && [ ! -e "$STUB_STDIN.failed" ]; then : >"$STUB_STDIN.failed"; exit 1; fi',
+      '    printf \'%s\' "${STUB_OUTCOME-Complete}" ;;',
       '  *" create "*) cat >>"$STUB_STDIN"; exit "${STUB_CREATE_STATUS:-0}" ;;',
-      '  *" logs "*) printf \'First account output\\n\' ;;',
+      '  *" logs "*) [ -z "${STUB_LOGS_FAIL:-}" ] || exit 1; printf \'First account output\\n\' ;;',
       'esac',
     ].join('\n'));
   });
@@ -443,7 +445,7 @@ describe('first-account.sh', () => {
 
     expect(result.status).toBe(1);
     expect(result.stdout).toContain('First account output');
-    expect(result.stderr).toContain('no account was created');
+    expect(result.stderr).toContain('run this again with the same email');
     expect(calls().at(-1)).toContain('delete job taskoid-first-account');
   });
 
@@ -468,8 +470,30 @@ describe('first-account.sh', () => {
     expect(calls().some((line) => line.includes(' delete '))).toBe(false);
   });
 
-  it('requires a context, an email and a name', () => {
+  it('keeps waiting when one status read fails', () => {
+    const result = run(script, ARGS, { STUB_GET_FAILS_ONCE: '1' });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(calls().filter((line) => line.includes('.status.conditions'))).toHaveLength(2);
+    expect(calls().at(-1)).toContain('delete job taskoid-first-account');
+  });
+
+  it.each([
+    ['its log cannot be read', { STUB_LOGS_FAIL: '1' }, 'its log could not be read'],
+    ['a failed run leaves no readable log', { STUB_LOGS_FAIL: '1', STUB_OUTCOME: 'Failed' }, 'its log could not be read'],
+    ['it does not finish in time', { STUB_OUTCOME: '' }, 'did not finish in time'],
+  ])('leaves the Job in place when %s', (_name, extra, message) => {
+    stub('sleep', 'exit 0');
+    const result = run(script, ARGS, extra);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(message);
+    expect(calls().some((line) => line.includes(' delete '))).toBe(false);
+  }, 30_000);
+
+  it('requires a context, a namespace, an email and a name', () => {
     expect(run(script, ['--context', 'example', '--name', 'Owner']).status).toBe(2);
+    expect(run(script, [...ARGS, '--namespace', '']).status).toBe(2);
     expect(calls()).toEqual([]);
   });
 });

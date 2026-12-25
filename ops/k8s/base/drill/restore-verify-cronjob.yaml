@@ -165,7 +165,7 @@ spec:
                 - name: DRILL_RESTORE_DIR
                   value: /restore
                 - name: DRILL_CORE_TABLES
-                  value: tenants user members projects tasks audit_events
+                  value: tenants user tenant_admins projects tasks audit_events
                 - name: DRILL_MAX_DUMP_AGE_SECONDS
                   value: "7200"
                 - name: DRILL_AUDIT_WINDOW_SECONDS

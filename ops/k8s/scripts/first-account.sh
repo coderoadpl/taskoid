@@ -8,8 +8,9 @@ Usage: first-account.sh --context <kube context> --email <email> --name <display
 
 Creates the owner account and its workspace in an empty database, with the
 image of the taskoid-migrate Job. Prints the identifiers the tailnet listener
-needs and no secret. A second run with the same email changes nothing; a
-database that already holds another account or workspace is refused.
+needs and no secret. A second run with the same email changes nothing and
+prints the same identifiers. A database with any other account, or with a
+workspace but no account, is refused.
 USAGE
   exit 2
 }
@@ -36,7 +37,7 @@ while [ $# -gt 0 ]; do
     *) usage ;;
   esac
 done
-[ -n "$context" ] && [ -n "$email" ] && [ -n "$name" ] || usage
+[ -n "$context" ] && [ -n "$namespace" ] && [ -n "$email" ] && [ -n "$name" ] || usage
 case "$email$name" in
   *[\"\\$]* | *[[:cntrl:]]*) die 'quotes, backslashes, dollar signs and control characters are not accepted in --email or --name' ;;
 esac
@@ -110,19 +111,23 @@ EOF_JOB
 outcome=''
 attempt=0
 while [ "$attempt" -lt 160 ]; do
-  outcome="$(in_namespace get job "$job" --output 'jsonpath={.status.conditions[?(@.status=="True")].type}')"
+  outcome="$(in_namespace get job "$job" --output 'jsonpath={.status.conditions[?(@.status=="True")].type}')" || outcome=''
   case " $outcome " in
     *' Complete '* | *' Failed '*) break ;;
   esac
   attempt=$((attempt + 1))
   sleep 2
 done
-in_namespace logs "job/${job}" || true
 case " $outcome " in
-  *' Complete '*) in_namespace delete job "$job" >/dev/null ;;
-  *' Failed '*)
-    in_namespace delete job "$job" >/dev/null
-    die 'no account was created; the reason is above'
+  *' Complete '* | *' Failed '*) ;;
+  *)
+    in_namespace logs "job/${job}" || true
+    die "the Job ${namespace}/${job} did not finish in time or its state could not be read; it is left in place"
     ;;
-  *) die "the Job ${namespace}/${job} did not finish in time; it is left in place" ;;
+esac
+in_namespace logs "job/${job}" ||
+  die "the Job ${namespace}/${job} ended (${outcome}) but its log could not be read; it is left in place for an hour. Read the log, or delete the Job and run this again with the same email"
+in_namespace delete job "$job" >/dev/null
+case " $outcome " in
+  *' Failed '*) die 'the Job failed; its log is above. Unless the log says "refused", run this again with the same email: it never creates a second account' ;;
 esac

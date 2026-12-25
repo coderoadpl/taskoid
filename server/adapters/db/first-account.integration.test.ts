@@ -9,12 +9,13 @@ import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { createFirstAccount } from '#core/index.js';
+import { createFirstAccount, linkUpstreamOwner } from '#core/index.js';
 
 import { createFirstAccountStore } from './first-account-store.js';
 import * as schema from './schema.js';
 import { tenants, user } from './schema.js';
 import { createTailscaleOwnerReader } from './tailscale-owner-repository.js';
+import { createUpstreamOwnerLinkStore } from './upstream-owner-link-store.js';
 import { createUuidV7Generator } from './uuid-v7.js';
 
 const database = `taskoid_first_account_itest_${randomUUID().replaceAll('-', '')}`;
@@ -153,6 +154,18 @@ describe('db:first-account against Postgres', () => {
 });
 
 describe('createFirstAccount over the Postgres store', () => {
+  it('creates an account db:link-owner can link to Together', async () => {
+    const created = await create();
+    if (!created.ok) throw new Error('The first account was not created');
+    const { userId, workspaceId } = created.value.account;
+    const target = { subject: 'subject-of-the-owner', userId, workspaceId, host: 'taskoid.example' };
+    const store = createUpstreamOwnerLinkStore(db, { providerId: 'together', ids: createUuidV7Generator() });
+
+    expect(await linkUpstreamOwner(target, { store })).toEqual({ ok: true, value: { link: 'created', host: 'created' } });
+    expect(await linkUpstreamOwner(target, { store })).toEqual({ ok: true, value: { link: 'unchanged', host: 'unchanged' } });
+    expect(await counts()).toMatchObject({ users: 1, workspaces: 1, credentials: 1 });
+  });
+
   it('refuses a workspace that has no account', async () => {
     await db.insert(tenants).values({
       id: 'orphan', publicId: '019b0000-0000-7000-8000-000000000042', slug: 'orphan', name: 'Orphan', createdAt: new Date().toISOString(),

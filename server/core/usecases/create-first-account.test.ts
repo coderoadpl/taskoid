@@ -64,6 +64,13 @@ describe('createFirstAccount', () => {
     expect(created).toEqual([]);
   });
 
+  it('still recognises the first account after its owner adds a workspace', async () => {
+    const { result, created } = await run({ ...holding(accountOf('earlier-user')), workspaces: 2 });
+
+    expect(result).toEqual({ ok: true, value: { change: 'unchanged', account: accountOf('earlier-user') } });
+    expect(created).toEqual([]);
+  });
+
   it.each([
     ['an account that signed up', holding(null), 'account_exists'],
     ['a first account with another email', holding(accountOf('earlier-user', 'other@taskoid.example')), 'account_exists'],
@@ -80,6 +87,12 @@ describe('createFirstAccount', () => {
     const { result } = await run(empty, () => holding(accountOf('winner')));
 
     expect(result).toEqual({ ok: true, value: { change: 'unchanged', account: accountOf('winner') } });
+  });
+
+  it('reports the created account when someone signs up right after the write', async () => {
+    const { result } = await run(empty, (id) => ({ ...holding(accountOf(id)), users: 2 }));
+
+    expect(result).toMatchObject({ ok: true, value: { change: 'created' } });
   });
 
   it('refuses when someone signs up between the check and the write', async () => {

@@ -27,7 +27,7 @@ export const ROLLBACK_STEPS = [
   '  flux suspend kustomization taskoid-app -n taskoid-gitops',
   `  kubectl -n taskoid scale deployment ${WEB_DEPLOYMENT} --replicas=0`,
   'Durable rollback (owner, from a clone of the production repository):',
-  '  <taskoid checkout>/ops/k8s/scripts/promote.sh --digest sha256:<digest> --sha <commit> --params <params file> --auth-stage baseline',
+  '  <taskoid checkout>/ops/k8s/scripts/promote.sh --digest sha256:<digest> --sha <commit> --params <params file> --auth-stage baseline [--with-tailnet, when the tailnet listener is in use]',
   '  flux resume kustomization taskoid-app -n taskoid-gitops',
   'Then: pnpm run k8s:rollback-drill -- --probe https://<TASKOID_HOST>',
 ].join('\n');

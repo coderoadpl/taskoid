@@ -13,41 +13,45 @@ const countRows = async (db: Db): Promise<{ users: number; workspaces: number }>
 };
 
 export const createFirstAccountStore = (db: Db): FirstAccountStore => ({
-  read: async (marker) => {
-    const [provisioned] = await db
-      .select({
-        userId: user.id,
-        email: user.email,
-        tenantId: tenants.id,
-        workspaceId: tenants.publicId,
-        workspaceSlug: tenants.slug,
-      })
-      .from(auditEvents)
-      .innerJoin(tenants, eq(tenants.id, auditEvents.tenantId))
-      .innerJoin(user, eq(user.id, auditEvents.actorUserId))
-      .innerJoin(
-        tenantAdmins,
-        and(eq(tenantAdmins.tenantId, tenants.id), eq(tenantAdmins.userId, user.id), eq(tenantAdmins.role, 'owner')),
-      )
-      .innerJoin(
-        actors,
-        and(
-          eq(actors.tenantId, tenants.id),
-          eq(actors.userId, user.id),
-          eq(actors.kind, 'human'),
-          isNull(actors.disabledAt),
-        ),
-      )
-      .where(
-        and(
-          eq(auditEvents.action, 'workspace.create'),
-          eq(auditEvents.source, 'system'),
-          eq(auditEvents.requestId, marker),
-        ),
-      )
-      .limit(1);
-    return { ...(await countRows(db)), provisioned: provisioned ?? null };
-  },
+  read: (marker) =>
+    db.transaction(
+      async (tx) => {
+        const [provisioned] = await tx
+          .select({
+            userId: user.id,
+            email: user.email,
+            tenantId: tenants.id,
+            workspaceId: tenants.publicId,
+            workspaceSlug: tenants.slug,
+          })
+          .from(auditEvents)
+          .innerJoin(tenants, eq(tenants.id, auditEvents.tenantId))
+          .innerJoin(user, eq(user.id, auditEvents.actorUserId))
+          .innerJoin(
+            tenantAdmins,
+            and(eq(tenantAdmins.tenantId, tenants.id), eq(tenantAdmins.userId, user.id), eq(tenantAdmins.role, 'owner')),
+          )
+          .innerJoin(
+            actors,
+            and(
+              eq(actors.tenantId, tenants.id),
+              eq(actors.userId, user.id),
+              eq(actors.kind, 'human'),
+              isNull(actors.disabledAt),
+            ),
+          )
+          .where(
+            and(
+              eq(auditEvents.action, 'workspace.create'),
+              eq(auditEvents.source, 'system'),
+              eq(auditEvents.requestId, marker),
+            ),
+          )
+          .limit(1);
+        return { ...(await countRows(tx)), provisioned: provisioned ?? null };
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    ),
   createIfEmpty: (account, plan) =>
     db.transaction(async (tx) => {
       await tx.execute(sql`LOCK TABLE ${user}, ${tenants} IN SHARE ROW EXCLUSIVE MODE`);
