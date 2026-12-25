@@ -26,7 +26,7 @@ const DURABLE_ROLLBACK = '<taskoid checkout>/ops/k8s/scripts/rollback-cutover.sh
 
 export const ROLLBACK_STEPS = [
   'Instant rollback (owner, seconds, nothing to render):',
-  '  flux --context <context> suspend kustomization taskoid-app -n taskoid-gitops',
+  '  flux --context <context> suspend kustomization taskoid-app -n taskoid-gitops &&',
   `  kubectl --context <context> -n taskoid scale deployment ${WEB_DEPLOYMENT} --replicas=0`,
   'Durable rollback (owner, in a clean clone of the production repository). Run exactly one:',
   '  with the tailnet listener:',

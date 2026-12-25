@@ -7,10 +7,12 @@ usage() {
 Usage: promote.sh --digest sha256:<64 hex> --sha <40 hex commit> --params <file>
                   --auth-stage baseline|cutover [--with-tailnet] [--no-push]
 
-Run it inside a clone of the production repository. It renders the prod-1
-overlay of this checkout into clusters/prod-1/taskoid/{data,migrate,app,drill},
-makes one signed commit and pushes it. The parameter file holds non-secret
-values only (see overlays/prod-1/params.example.env). --auth-stage picks the
+Run it inside a clone of the production repository, on main and level with
+origin. It renders the prod-1 overlay of this checkout into
+clusters/prod-1/taskoid/{data,migrate,app,drill}, makes one signed commit and
+pushes it. The only local commit it accepts is the same promotion, left by a
+failed push; it pushes that one. The parameter file holds non-secret values
+only (see overlays/prod-1/params.example.env). --auth-stage picks the
 app and migrate overlays: baseline renders overlays/prod-1/app (public web
 stopped) and overlays/prod-1/migrate (migrations only); cutover renders
 overlays/prod-1/app-cutover (Together sign-in, OAuth server on) and
@@ -72,7 +74,8 @@ esac
 substitutions="$(mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
 rendered_raw="$(mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
 staging="$(mktemp -d "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
-trap 'rm -rf -- "$substitutions" "$rendered_raw" "$staging"' EXIT
+pending_copy="$(mktemp -d "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
+trap 'rm -rf -- "$substitutions" "$rendered_raw" "$staging" "$pending_copy"' EXIT
 trap 'exit 1' HUP INT TERM
 
 placeholder_subject() {
@@ -121,6 +124,28 @@ target_root="$(git rev-parse --show-toplevel 2>/dev/null)" || die 'run promote.s
 [ -z "$(git -C "$source_root" status --porcelain -- ops/k8s ops/backup)" ] || die 'the Taskoid checkout has uncommitted changes under ops/k8s or ops/backup'
 source_commit="$(git -C "$source_root" rev-parse HEAD)"
 
+fresh_clone='use a fresh clone of main of the production repository and run the same command there'
+[ "$(git -C "$target_root" symbolic-ref --quiet --short HEAD)" = main ] || die "the production clone is not on main; ${fresh_clone}"
+head="$(git -C "$target_root" rev-parse --verify --quiet HEAD)" || head=''
+pending=''
+if [ -n "$push" ]; then
+  remote_main="$(git -C "$target_root" ls-remote origin refs/heads/main)" || die 'cannot read main of the production repository; nothing was changed, run the same command again'
+  remote_main="${remote_main%%[!0-9a-f]*}"
+  if [ "$head" != "$remote_main" ]; then
+    pending=1
+    [ -n "$head" ] &&
+      [ "$(git -C "$target_root" rev-list --parents --max-count 1 HEAD)" = "${head}${remote_main:+ ${remote_main}}" ] &&
+      [ -z "$(git -C "$target_root" diff-tree --root --no-commit-id --name-only -r HEAD -- ':(exclude)clusters/prod-1/taskoid')" ] ||
+      die "main of the production clone is neither level with origin nor exactly one pending promotion ahead of it; ${fresh_clone}"
+  fi
+fi
+
+push_head() {
+  git -C "$target_root" push --quiet origin HEAD:refs/heads/main ||
+    die "commit ${head} is not pushed. After a network error run the same command again; if the push was rejected, ${fresh_clone}"
+  printf 'promote: pushed %s, Flux picks the commit up after it verifies the signature\n' "$head"
+}
+
 render() {
   kubectl kustomize --load-restrictor LoadRestrictionsNone "${source_root}/ops/k8s/overlays/prod-1/$1" >"$rendered_raw" ||
     die "cannot render overlays/prod-1/$1"
@@ -153,6 +178,15 @@ if grep -rqE '^kind: Secret$' "$staging"; then
   die 'the rendered output holds a Secret object'
 fi
 
+if [ -n "$pending" ]; then
+  git -C "$target_root" archive HEAD clusters/prod-1/taskoid | tar -xf - -C "$pending_copy" &&
+    diff -r "$staging" "${pending_copy}/clusters/prod-1/taskoid" >/dev/null ||
+    die "the local commit ${head} is not this promotion; ${fresh_clone}"
+  printf 'promote: commit %s already holds this promotion and is not pushed yet\n' "$head"
+  push_head
+  exit 0
+fi
+
 destination="${target_root}/clusters/prod-1/taskoid"
 for part in $parts; do
   rm -rf -- "${destination:?}/${part}"
@@ -163,19 +197,19 @@ chmod -R u=rwX,go=rX "$destination"
 
 git -C "$target_root" add --all -- clusters/prod-1/taskoid
 if git -C "$target_root" diff --cached --quiet -- clusters/prod-1/taskoid; then
-  printf 'promote: clusters/prod-1/taskoid already matches %s, nothing to commit\n' "$digest"
-else
-  git -C "$target_root" commit --quiet --gpg-sign \
-    --message "Promote taskoid ${release_sha}" \
-    --message "Image digest: ${digest}
+  printf 'promote: commit %s already holds %s, nothing to commit or push\n' "$head" "$digest"
+  exit 0
+fi
+git -C "$target_root" commit --quiet --gpg-sign \
+  --message "Promote taskoid ${release_sha}" \
+  --message "Image digest: ${digest}
 Config revision: ${config_revision}
 Auth stage: ${auth_stage}
 Manifests from: ${source_commit}" -- clusters/prod-1/taskoid
-  printf 'promote: committed %s (config revision %s, auth stage %s)\n' "$(git -C "$target_root" rev-parse HEAD)" "$config_revision" "$auth_stage"
-fi
+head="$(git -C "$target_root" rev-parse HEAD)"
+printf 'promote: committed %s (config revision %s, auth stage %s)\n' "$head" "$config_revision" "$auth_stage"
 if [ -n "$push" ]; then
-  git -C "$target_root" push --quiet origin HEAD
-  printf 'promote: pushed, Flux picks the commit up after it verifies the signature\n'
+  push_head
 else
   printf 'promote: not pushed (--no-push)\n'
 fi

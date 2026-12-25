@@ -362,9 +362,9 @@ convergent, sends the passwords to `psql` on stdin and prints none of them.
 2. The agent posts a release candidate: commit SHA, image digest, links to the
    green checks, and the migration list since the last promotion.
 3. The owner runs `promote.sh` inside a clone of the production repository. The
-   clone must be clean: the script replaces the directories
-   `clusters/prod-1/taskoid/{data,migrate,app,drill}` as a whole, so an
-   uncommitted change in them is lost. Run exactly one of the two commands.
+   clone must be on `main`, level with `origin` and clean: the script replaces
+   the directories `clusters/prod-1/taskoid/{data,migrate,app,drill}` as a whole,
+   so an uncommitted change in them is lost. Run exactly one of the two commands.
 
    With the tailnet listener:
 
@@ -380,8 +380,12 @@ convergent, sends the passwords to `psql` on stdin and prints none of them.
 
    It renders the `prod-1` overlay with that digest for the app, the migrate Job
    and the drill, refuses an unset placeholder or a rendered Secret, makes one
-   signed commit and pushes it. `--no-push` stops before the push. If the push
-   fails, run the same command again: it pushes the commit that is still local.
+   signed commit and pushes it. It always prints the full production commit id.
+   `--no-push` stops before the push. After a network error run the same command
+   again: it pushes the commit that is still local. When the push is rejected or
+   the script refuses the clone (another branch, other local commits, behind
+   `origin`), make a fresh clone of `main` and run the command there; an app that
+   is stopped stays stopped until then. The script never force-pushes.
    `--auth-stage` is required and names the app and migrate overlays:
    `baseline` renders `app` (web stopped, `OAUTH_SERVER` off) and `migrate`
    (migrations only), `cutover` renders `app-cutover` (web running,
@@ -605,25 +609,29 @@ history stay.
 | T7 | Agent, **owner** | Steps 14 and 15 |
 
 The backup of T5 and step 16. The Job name is unique, so an earlier Job is never
-mistaken for this one. The Job completes only after the off-site upload; if the
-last command times out, read the Job's log and do not continue:
+mistaken for this one. The Job completes only after the off-site upload; if a
+command fails or the last one times out, read the Job's log and do not continue:
 
 ```bash
-backup_job="backup-manual-$(date -u +%Y%m%d%H%M%S)"
-kubectl --context <context> -n taskoid create job --from=cronjob/taskoid-postgres-backup "$backup_job"
+backup_job="backup-manual-$(date -u +%Y%m%d%H%M%S)" &&
+kubectl --context <context> -n taskoid create job --from=cronjob/taskoid-postgres-backup "$backup_job" &&
 kubectl --context <context> -n taskoid wait --for=condition=complete --timeout=46m "job/$backup_job"
 ```
 
 **Instant rollback, at any step after 13.** Seconds, nothing to render:
 
 ```bash
-flux --context <context> suspend kustomization taskoid-app -n taskoid-gitops
+flux --context <context> suspend kustomization taskoid-app -n taskoid-gitops &&
 kubectl --context <context> -n taskoid scale deployment taskoid-web --replicas=0
 ```
 
-Then make it durable and prove it, inside a clean clone of the production
-repository. Run exactly one of the two commands. With the tailnet listener,
-which keeps serving agents:
+If the first command fails, the second does not run and the public app may still
+serve: fix the access and run both again.
+
+Then make it durable and prove it, inside a clean clone of `main` of the
+production repository. Run no other promotion while a rollback is running. Run
+exactly one of the two commands. With the tailnet listener, which keeps serving
+agents:
 
 ```bash
 <taskoid checkout>/ops/k8s/scripts/rollback-cutover.sh --context <context> --digest sha256:<digest> --sha <commit> --params <params file> --with-tailnet
@@ -635,16 +643,23 @@ Without a tailnet listener (Flux deletes one that runs):
 <taskoid checkout>/ops/k8s/scripts/rollback-cutover.sh --context <context> --digest sha256:<digest> --sha <commit> --params <params file>
 ```
 
-The script promotes the baseline and keeps `taskoid-app` suspended until
-`taskoid-data` and `taskoid-migrate` are ready at the pushed commit, which Flux
-applies only after it has verified the signature. It then resumes `taskoid-app`,
-waits for that commit and zero web replicas, and probes `https://<TASKOID_HOST>`
-from outside. The first failure stops it and says whether the app is still
-suspended. After a failed push or a timeout run the same command again; if the
-app is already resumed, run the instant rollback first. Never resume
-`taskoid-app` by hand here: Flux would restore the public app. The data,
-the actors and the audit history stay where they are. Before step 15 the old listener restarts on the
-kept backup with no loss. After writes on the cluster, take a dump there and
+The script scales `taskoid-web` to zero, promotes the baseline and keeps
+`taskoid-app` suspended until `taskoid-data` and `taskoid-migrate` are ready at
+the pushed commit, which Flux applies only after it has verified the signature.
+It then resumes `taskoid-app`, waits for that commit and zero web replicas, and
+probes `https://<TASKOID_HOST>` from outside. If `main` moves after the resume, it suspends the app and scales
+web to zero again. The first failure stops the script and prints the state of the
+app:
+
+- still suspended, after a network error or a timeout: run the same command
+  again;
+- suspended, after a rejected push, a refused clone or a moved `main`: leave the
+  app stopped, make a fresh clone of `main` and run the command there;
+- unverified: run the instant rollback again first, then the same command.
+
+Never resume `taskoid-app` by hand here: Flux would restore the public app. The
+data, the actors and the audit history stay where they are. Before step 15 the
+old listener restarts on the kept backup with no loss. After writes on the cluster, take a dump there and
 restore it on the old host first. A bad release rolls back through the
 previous digest (§9). There is no step without a way back while the step-9
 backup is retained.
@@ -687,7 +702,7 @@ cluster has them before `stage-3-gitops.yaml`.
 | Traefik as the ingress controller | the public Ingress | the one bundled with k3s v1.37.2+k3s1 |
 
 ```bash
-flux --context <context> check --components=source-controller,kustomize-controller
+flux --context <context> check --components=source-controller,kustomize-controller &&
 kubectl --context <context> get clusterissuer <CLUSTER_ISSUER> -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
 ```
 

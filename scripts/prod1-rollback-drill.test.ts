@@ -204,7 +204,7 @@ describe('rollback-drill', () => {
     const commands = ROLLBACK_STEPS.split('\n').map((line) => line.trim()).filter((line) => /^(flux|kubectl|<)/.test(line));
     const durable = '<taskoid checkout>/ops/k8s/scripts/rollback-cutover.sh --context <context> --digest sha256:<digest> --sha <commit> --params <params file>';
     expect(commands).toEqual([
-      'flux --context <context> suspend kustomization taskoid-app -n taskoid-gitops',
+      'flux --context <context> suspend kustomization taskoid-app -n taskoid-gitops &&',
       'kubectl --context <context> -n taskoid scale deployment taskoid-web --replicas=0',
       `${durable} --with-tailnet`,
       durable,
