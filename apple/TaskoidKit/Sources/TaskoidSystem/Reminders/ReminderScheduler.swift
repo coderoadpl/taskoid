@@ -83,9 +83,7 @@ package actor ReminderScheduler {
                 try await reconcilePending()
             case .purge:
                 suspended = true
-                let identifiers = await center.pendingNotificationRequests().map(\.identifier)
-                await remove(identifiers.filter { $0.hasPrefix(namespace.reminderPrefix) || $0.hasPrefix(namespace.snoozePrefix) })
-                await center.removeDeliveredReminders(in: namespace)
+                await center.removeReminders(withPrefixes: namespace.prefixes)
             case let .snooze(payload, isCurrent, fireAt):
                 try await scheduleSnooze(payload, isCurrent: isCurrent, fireAt: fireAt)
             }
@@ -139,8 +137,7 @@ package actor ReminderScheduler {
     }
 
     private func remove(_ identifiers: [String]) async {
-        guard !identifiers.isEmpty else { return }
-        await center.removePendingNotificationRequests(withIdentifiers: identifiers.sorted())
+        await center.removePending(identifiers)
     }
 
     private static func permitsScheduling(_ status: UNAuthorizationStatus) -> Bool {

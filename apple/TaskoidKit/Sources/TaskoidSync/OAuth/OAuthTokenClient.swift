@@ -6,13 +6,15 @@ package struct OAuthGrant: Codable, Equatable, Sendable, CustomStringConvertible
     package let refreshToken: String
     package let expiresAt: Date
     package let scope: String
+    package var id: UUID?
 
-    package init(endpoints: OAuthEndpoints, accessToken: String, refreshToken: String, expiresAt: Date, scope: String) {
+    package init(endpoints: OAuthEndpoints, accessToken: String, refreshToken: String, expiresAt: Date, scope: String, id: UUID? = nil) {
         self.endpoints = endpoints
         self.accessToken = accessToken
         self.refreshToken = refreshToken
         self.expiresAt = expiresAt
         self.scope = scope
+        self.id = id
     }
 
     package var description: String { "OAuthGrant(issuer: \(endpoints.issuer.absoluteString), expiresAt: \(expiresAt), tokens: <redacted>)" }
@@ -44,12 +46,14 @@ package struct OAuthTokenClient: Sendable {
     }
 
     package func refresh(_ current: OAuthGrant) async throws -> OAuthGrant {
-        try await grant([
+        var rotated = try await grant([
             ("grant_type", "refresh_token"),
             ("refresh_token", current.refreshToken),
             ("client_id", TaskoidOAuthClient.clientID),
             ("resource", endpoints.issuer.absoluteString),
         ])
+        rotated.id = current.id
+        return rotated
     }
 
     package func revoke(_ token: String) async throws {

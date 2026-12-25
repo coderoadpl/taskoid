@@ -186,7 +186,7 @@ struct MacReminderFlowTests {
                                              workspaceID: identity.workspaceId, slug: "acme", name: "Fixture", timezone: "UTC", weekStart: 1)
         defaults.set(try JSONEncoder().encode(connection), forKey: MacWorkspaceModel.key)
         let effects = scheduler.syncEffects()
-        let workspace = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: false, assemble: { _ in
+        let workspace = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: false, assemble: { _, _ in
             try (PortfolioRepository(store: fixture.store, transport: fixture.transport, effects: effects),
                  WorkspaceRepository(store: fixture.store, transport: fixture.transport, timezone: "UTC",
                                      clock: .init { WorkspaceFixture.now }, effects: effects), scheduler)
@@ -234,7 +234,7 @@ struct SuspendingNotificationCenter: NotificationCenterClient {
         await center.removePendingNotificationRequests(withIdentifiers: identifiers)
     }
 
-    func removeDeliveredReminders(in namespace: ReminderNamespace) async {
-        await center.removeDeliveredReminders(in: namespace)
+    func removeDeliveredReminders(withPrefixes prefixes: [String]) async {
+        await center.removeDeliveredReminders(withPrefixes: prefixes)
     }
 }

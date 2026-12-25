@@ -26,6 +26,8 @@ package struct WorkspaceRepository: Sendable {
         reads = WorkspaceReads(store: store, transport: transport, activeStore: activeStore, effects: effects)
     }
 
+    package var installID: String { store.installID }
+
     package struct OpenedStore: Sendable {
         package let store: GRDBTaskoidStore
         let location: StoreLocation
@@ -56,13 +58,13 @@ package struct WorkspaceRepository: Sendable {
     package static func live(opened: OpenedStore, connection: WorkspaceConnection, sessionID: UUID, appGroup: String?,
                              effects: SyncEffects = .init(), makeEffects: (GRDBTaskoidStore) -> SyncEffects = { _ in .init() },
                              widgetsInvalidated: (@Sendable () async -> Void)? = nil,
-                             credentials: any OAuthTokenStore = KeychainOAuthTokenStore(),
+                             credentials: ConnectionCredentials = .live(),
                              widgetsChanged: @escaping @Sendable () async -> Void) throws -> (PortfolioRepository, Self) {
         let (store, location, attributionHost) = (opened.store, opened.location, opened.attributionHost)
         let transport = try HTTPSyncTransport(scope: connection.identity, workspaceSlug: connection.slug, sessionID: sessionID,
                                               host: attributionHost,
                                               receiptBinding: store.installID,
-                                              authorizer: OAuthSession.authorizer(for: connection, store: credentials))
+                                              authorizer: credentials.authorizer(for: connection))
         let activeStore = location.widgetsAvailable ? appGroup.map(ActiveStoreKey.init(suiteName:)) : nil
         let binding = activeStore.map { WidgetStoreBinding(activeStore: $0, key: connection.identity.key, notify: widgetsChanged) }
         let liveEffects = effects.followed(by: makeEffects(store)).followed(by: SyncEffects(

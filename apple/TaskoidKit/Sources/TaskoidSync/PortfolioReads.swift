@@ -15,6 +15,8 @@ package struct WorkspaceConnection: Codable, Equatable, Sendable {
     package let timezone: String
     package let weekStart: Int
     package let authorization: WorkspaceAuthorization?
+    package var grantID: UUID?
+    package var storeInstallID: String?
 
     package init(origin: URL, principalID: String, workspaceID: String, slug: String, name: String, timezone: String, weekStart: Int,
                  authorization: WorkspaceAuthorization? = nil) {
@@ -30,6 +32,22 @@ package struct WorkspaceConnection: Codable, Equatable, Sendable {
 
     package var identity: StoreIdentity {
         .init(origin: origin.absoluteString, principalId: principalID, workspaceId: workspaceID)
+    }
+
+    package var withoutBindings: Self {
+        var connection = self
+        connection.grantID = nil
+        connection.storeInstallID = nil
+        return connection
+    }
+
+    package func mayUseStore(_ installID: String?) -> Bool {
+        guard let storeInstallID, let installID else { return true }
+        return storeInstallID == installID
+    }
+
+    package func mayShareStore(with other: Self) -> Bool {
+        identity == other.identity && mayUseStore(other.storeInstallID)
     }
 
     package static func validateOrigin(_ value: String) throws -> URL {

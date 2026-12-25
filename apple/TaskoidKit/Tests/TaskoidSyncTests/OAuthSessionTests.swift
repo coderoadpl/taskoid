@@ -143,10 +143,10 @@ import Testing
                                           timezone: "UTC", weekStart: 1)
         let oauth = WorkspaceConnection(origin: OAuthFixture.issuer, principalID: "p", workspaceID: "w", slug: "acme", name: "Acme",
                                         timezone: "UTC", weekStart: 1, authorization: .oauth)
-        #expect(OAuthSession.authorizer(for: network, store: MemoryTokenStore(OAuthFixture.grant())) == nil)
-        let missing = try #require(OAuthSession.authorizer(for: oauth, store: MemoryTokenStore()))
+        #expect(ConnectionCredentials.live(keychain: MemoryTokenStore(OAuthFixture.grant())).authorizer(for: network) == nil)
+        let missing = try #require(ConnectionCredentials.live(keychain: MemoryTokenStore()).authorizer(for: oauth))
         await #expect(throws: OAuthFailure.signInRequired) { try await missing.accessToken() }
-        let restored = try #require(OAuthSession.authorizer(for: oauth, store: MemoryTokenStore(OAuthFixture.grant(4, expiresIn: 3_600 * 24 * 365 * 10))))
+        let restored = try #require(ConnectionCredentials.live(keychain: MemoryTokenStore(OAuthFixture.grant(4, expiresIn: 3_600 * 24 * 365 * 10))).authorizer(for: oauth))
         #expect(try await restored.accessToken() == OAuthFixture.token("tkat", 4))
     }
 

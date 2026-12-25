@@ -77,10 +77,47 @@ to open **Unsynced**. Today, Upcoming, and search list it only after it syncs.
   The draft stays bound to the workspace that opened it.
 
 Malformed or unsupported links show a dismissible notice without replacing the
-current screen or draft. Signing out unpins the workspace and clears its local
-projection, sync cursor, cached reads, widgets, and reminders from disk. Unsynced
-outbox entries stay bound to the original workspace. Reconnect to that workspace
-to replay queued edits; other workspaces cannot replay them.
+current screen or draft.
+
+**Settings → Sign out** in both apps unpins the workspace, ends its sign-in, and
+always clears its widgets and all Taskoid reminders. It also clears the local
+projection, sync cursor, and cached reads. When the local store or the saved
+connection cannot be read, sign-out still works, but the offline data stays on the
+device until the store can be opened. The app says so and keeps that data out of
+the app, widgets, and reminders. If the store was the problem, the app remembers
+the workspace and finishes the cleanup once the store opens again.
+
+Offline data is tied to the store that holds it. The app can open a different store,
+for example when the App Group container is unavailable, so these rules apply:
+
+- A saved workspace starts only on the store it was saved for. On any other store
+  the app shows an error. Try again later, or sign out and connect again to use the
+  store that is open now.
+- Sign-out records the store before it clears anything, and drops the record only
+  when the store is cleared and the saved connection is gone. A store with a record
+  is never opened as a workspace. If the app is stopped at any point in between, the
+  next launch finishes the sign-out instead of restoring the workspace.
+- Widgets, App Intents and the share extension lose access to the workspace just
+  before the record is written, so they stay out of it even if the app is stopped
+  there. A widget that is already on screen changes when iOS or macOS reloads it.
+- While a sign-out runs, no other cleanup starts. One that is requested in the
+  meantime, for example when the app becomes active, runs right after the sign-out.
+
+Switching to another workspace clears the previous one the same way, with one
+difference: if the previous store cannot be cleared, the switch stops and the
+previous workspace stays connected. Pinning the same workspace again keeps its
+data. A new sign-in replaces the previous one only when the switch succeeds.
+**Cancel** stops a switch until the app starts clearing the previous workspace;
+after that the switch runs to its end.
+
+Each saved connection names the sign-in it belongs to. When the stored sign-in is
+a different one, the app neither uses nor revokes it and asks you to sign in again.
+Connections saved by older versions keep working.
+
+Both actions warn about unsynced edits first and never delete them. Unsynced outbox
+entries stay bound to the original workspace. Reconnect to that workspace to replay
+queued edits; other workspaces cannot replay them. Attempts older than 24 hours are
+not replayed; they appear under **Unsynced**.
 
 ## iOS Quick Capture and sharing
 

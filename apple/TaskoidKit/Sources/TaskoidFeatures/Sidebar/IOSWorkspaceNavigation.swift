@@ -32,7 +32,9 @@ public enum IOSWorkspaceTab: String, CaseIterable, Identifiable, Sendable {
 public final class IOSWorkspaceNavigation {
     public let workspace: MacWorkspaceModel
     public private(set) var tab: IOSWorkspaceTab = .portfolio
-    public var onboardingPresented = false
+    public var onboardingPresented = false {
+        didSet { if oldValue && !onboardingPresented { workspace.endOnboarding() } }
+    }
     public var quickCapturePresented = false
 
     public var canCapture: Bool {
@@ -88,7 +90,7 @@ public final class IOSWorkspaceNavigation {
     }
 
     public func connect() {
-        guard !workspace.signOutInProgress, workspace.signOutError == nil else { return }
+        guard !workspace.signOutInProgress else { return }
         workspace.prepareOnboarding()
         onboardingPresented = true
     }
@@ -117,16 +119,15 @@ public final class IOSWorkspaceNavigation {
 
     public func syncNow() async {
         await workspace.waitUntilStarted()
-        guard !workspace.signOutInProgress, workspace.signOutError == nil, let tasks = workspace.tasks else { return }
+        guard !workspace.signOutInProgress, let tasks = workspace.tasks else { return }
         await tasks.synchronize(waitForCurrent: true)
-        if !workspace.signOutInProgress, workspace.signOutError == nil, workspace.tasks === tasks { workspace.portfolio?.refresh() }
+        if !workspace.signOutInProgress, workspace.tasks === tasks { workspace.portfolio?.refresh() }
     }
 
     public var syncInProgress: Bool { workspace.tasks?.syncing == true }
 
     public var connectionStatus: String {
         if workspace.signOutInProgress { return String(localized: "Signing out…") }
-        if let message = workspace.signOutError { return message }
         if workspace.isStarting { return String(localized: "Opening workspace…") }
         if let message = workspace.startupError { return message }
         guard let tasks = workspace.tasks else { return String(localized: "Not connected") }
@@ -142,7 +143,7 @@ public final class IOSWorkspaceNavigation {
     }
 
     public func signOut() async {
-        if await workspace.disconnect() {
+        if await workspace.disconnect() != .notStarted {
             agenda = .inbox
             selectedProject = nil
             showsEpics = false

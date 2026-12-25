@@ -13,6 +13,7 @@ public final class OnboardingModel {
     }
 
     typealias Authenticate = @Sendable (URL) async throws -> URL
+    typealias SignInOAuth = @Sendable (OAuthEndpoints, Authenticate, ConnectionCredentials) async throws -> WorkspaceConnection
     static let oauthCallbackScheme = TaskoidOAuthClient.callbackScheme
 
     var origin = "" {
@@ -23,24 +24,31 @@ public final class OnboardingModel {
 
     private(set) var phase: Phase = .entry
     private(set) var browserSignIn: URL?
+    private(set) var committing = false
     private let discover: @Sendable (URL) async throws -> WorkspaceConnection
     private let signInOptions: @Sendable (URL) async throws -> SignInOptions
     private let probeOAuth: @Sendable (URL) async throws -> OAuthAvailability
-    private let signInOAuth: @Sendable (OAuthEndpoints, Authenticate) async throws -> WorkspaceConnection
+    private let signInOAuth: SignInOAuth
+    private let stageCredentials: @Sendable () -> ConnectionCredentials
     private var verificationID = UUID()
+    @ObservationIgnored private var staged: ConnectionCredentials?
+    @ObservationIgnored private(set) var discarding: Task<Void, Never>?
 
     init(discover: @escaping @Sendable (URL) async throws -> WorkspaceConnection = { try await WorkspaceConnection.discover($0) },
          signInOptions: @escaping @Sendable (URL) async throws -> SignInOptions = { try await SignInOptions.discover($0) },
          probeOAuth: @escaping @Sendable (URL) async throws -> OAuthAvailability = { try await OAuthDiscovery.probe(origin: $0) },
-         signInOAuth: @escaping @Sendable (OAuthEndpoints, Authenticate) async throws -> WorkspaceConnection = OnboardingModel.signInWithOAuth) {
+         signInOAuth: @escaping SignInOAuth = OnboardingModel.signInWithOAuth,
+         stageCredentials: @escaping @Sendable () -> ConnectionCredentials = { .staged() }) {
         self.discover = discover
         self.signInOptions = signInOptions
         self.probeOAuth = probeOAuth
         self.signInOAuth = signInOAuth
+        self.stageCredentials = stageCredentials
     }
 
-    nonisolated static func signInWithOAuth(_ endpoints: OAuthEndpoints, authenticate: Authenticate) async throws -> WorkspaceConnection {
-        let session = try await OAuthSession.signIn(endpoints: endpoints, authenticate: authenticate)
+    nonisolated static func signInWithOAuth(_ endpoints: OAuthEndpoints, authenticate: Authenticate,
+                                            credentials: ConnectionCredentials) async throws -> WorkspaceConnection {
+        let session = try await OAuthSession.signIn(endpoints: endpoints, authenticate: authenticate, store: credentials)
         do {
             return try await WorkspaceConnection.discover(endpoints.issuer, oauth: session)
         } catch {
@@ -49,17 +57,30 @@ public final class OnboardingModel {
         }
     }
 
+    var verifiedAttempt: UUID? {
+        guard case .verified = phase else { return nil }
+        return verificationID
+    }
+
     func resetVerification() {
+        guard !committing else { return }
         verificationID = UUID()
         phase = .entry
         browserSignIn = nil
+        discardStagedCredentials()
+    }
+
+    private func discardStagedCredentials() {
+        guard let discarded = staged else { return }
+        staged = nil
+        discarding = Task { await discarded.discard() }
     }
 
     func verify() async {
-        let id = UUID()
-        verificationID = id
+        guard !committing else { return }
+        resetVerification()
+        let id = verificationID
         phase = .checking
-        browserSignIn = nil
         var validated: URL?
         do {
             let url = try WorkspaceConnection.validateOrigin(origin)
@@ -101,14 +122,18 @@ public final class OnboardingModel {
         let id = UUID()
         verificationID = id
         phase = .signingIn
+        let credentials = stageCredentials()
         do {
-            let connection = try await signInOAuth(endpoints, authenticate)
-            guard id == verificationID else { return }
+            let connection = try await signInOAuth(endpoints, authenticate, credentials)
+            guard id == verificationID else { throw CancellationError() }
             guard connection.origin == endpoints.issuer, connection.authorization == .oauth else { throw SyncError.scopeMismatch }
+            staged = credentials
             phase = .verified(connection)
         } catch {
-            guard id == verificationID else { return }
-            phase = error is CancellationError ? .signInAvailable(endpoints) : .failed(ConnectionFeedback.message(for: error))
+            if id == verificationID {
+                phase = error is CancellationError ? .signInAvailable(endpoints) : .failed(ConnectionFeedback.message(for: error))
+            }
+            await credentials.discard()
         }
     }
 
@@ -125,12 +150,26 @@ public final class OnboardingModel {
         }
     }
 
-    func pin(using save: (WorkspaceConnection) async throws -> Void) async {
-        guard case let .verified(connection) = phase else { return }
+    func pin(
+        _ attempt: UUID,
+        using save: @MainActor (WorkspaceConnection, ConnectionCredentials?, _ beginCommit: @MainActor () throws -> Void) async throws -> Void
+    ) async -> Bool {
+        guard attempt == verificationID, case let .verified(connection) = phase else { return false }
+        let credentials = staged
+        staged = nil
         do {
-            try await save(connection)
+            try await save(connection, credentials) {
+                guard attempt == verificationID else { throw CancellationError() }
+                committing = true
+            }
+            committing = false
+            resetVerification()
+            return true
         } catch {
-            phase = .failed(ConnectionFeedback.message(for: error))
+            committing = false
+            if attempt == verificationID { phase = .failed(ConnectionFeedback.message(for: error)) }
+            await credentials?.discard()
+            return false
         }
     }
 }
@@ -142,7 +181,12 @@ public final class MacWorkspaceModel {
         case idle, loading, ready, failed(String)
     }
 
+    public enum SignOutResult: Equatable, Sendable {
+        case notStarted, signedOut, dataLeftOnDevice
+    }
+
     typealias Prepared = (PortfolioRepository, WorkspaceRepository?, ReminderScheduler?)
+    typealias Assemble = @MainActor (WorkspaceConnection, ConnectionCredentials) async throws -> Prepared
 
     static let key = "taskoid.workspace.connection.v1"
 
@@ -153,12 +197,18 @@ public final class MacWorkspaceModel {
     public private(set) var tasks: MacTasksModel?
     public private(set) var startup: StartupState = .idle
     public private(set) var signOutInProgress = false
-    public private(set) var signOutError: String?
-    public var connectionSettingsPresented = false
+    private var checkingUnsentChanges = false
+    private var pendingCleanup: [PendingCleanup] = []
+    private var unreadableConnectionLeftData = false
+    public var connectionSettingsPresented = false {
+        didSet { if oldValue && !connectionSettingsPresented { endOnboarding() } }
+    }
     private var connection: WorkspaceConnection?
     private let defaults: UserDefaults
     public private(set) var quickAdd: QuickAddModel?
-    private let makeWorkspace: @MainActor (WorkspaceConnection) async throws -> Prepared
+    private let makeWorkspace: Assemble
+    private let liveCredentials: @Sendable () -> ConnectionCredentials
+    private let traces: WorkspaceTraces
     private let monitorQuickAdd: Bool
     private let backgroundRefreshInvalidated: @MainActor @Sendable () -> Void
     private let syncActivity: SyncActivity
@@ -167,7 +217,11 @@ public final class MacWorkspaceModel {
     @ObservationIgnored private var pollingCadence: (@MainActor @Sendable () -> PollingCadence)?
     @ObservationIgnored private var pollingTask: Task<Void, Never>?
     @ObservationIgnored private var startupTask: Task<Void, Never>?
+    @ObservationIgnored private var restoreID = UUID()
+    @ObservationIgnored private var cleanupTask: Task<Void, Never>?
+    @ObservationIgnored private var cleanupRequestedDuringSignOut = false
     @ObservationIgnored private var storedConnection: WorkspaceConnection?
+    @ObservationIgnored private var credentials: ConnectionCredentials?
     @ObservationIgnored private var syncRequestedDuringStartup = false
     private(set) var pinInProgress = false
 
@@ -178,7 +232,10 @@ public final class MacWorkspaceModel {
                             widgetsChanged: @escaping @Sendable () async -> Void = {}) {
         let center = localReminders ? UserNotificationCenterClient() : nil
         self.init(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: true,
-                  backgroundRefreshInvalidated: backgroundRefreshInvalidated, syncActivity: syncActivity, assemble: { connection in
+                  backgroundRefreshInvalidated: backgroundRefreshInvalidated, syncActivity: syncActivity,
+                  traces: WorkspaceTraces(center: center, activeStore: appGroup.map(ActiveStoreKey.init(suiteName:)),
+                                          widgetsInvalidated: widgetsInvalidated),
+                  assemble: { connection, credentials in
             let opened = try await WorkspaceRepository.openStore(connection: connection, appGroup: appGroup)
             var scheduler: ReminderScheduler?
             let (portfolio, tasks) = try WorkspaceRepository.live(
@@ -187,7 +244,7 @@ public final class MacWorkspaceModel {
                 makeEffects: { store in
                     scheduler = center.map { ReminderScheduler(store: store, center: $0) }
                     return scheduler?.syncEffects() ?? .init()
-                }, widgetsInvalidated: widgetsInvalidated, widgetsChanged: widgetsChanged
+                }, widgetsInvalidated: widgetsInvalidated, credentials: credentials, widgetsChanged: widgetsChanged
             )
             return (portfolio, tasks, scheduler)
         })
@@ -201,7 +258,7 @@ public final class MacWorkspaceModel {
         defaults: UserDefaults, onboarding: OnboardingModel,
         makeWorkspace: @escaping (WorkspaceConnection) throws -> (PortfolioRepository, WorkspaceRepository?)
     ) {
-        self.init(defaults: defaults, onboarding: onboarding, monitorQuickAdd: false, assemble: { connection in
+        self.init(defaults: defaults, onboarding: onboarding, monitorQuickAdd: false, assemble: { connection, _ in
             let (portfolio, tasks) = try makeWorkspace(connection)
             return (portfolio, tasks, nil)
         })
@@ -210,8 +267,12 @@ public final class MacWorkspaceModel {
     init(defaults: UserDefaults, onboarding: OnboardingModel, monitorQuickAdd: Bool,
          backgroundRefreshInvalidated: @escaping @MainActor @Sendable () -> Void = {},
          syncActivity: SyncActivity = .none,
-         signOutCredentials: @escaping @Sendable (WorkspaceConnection) async -> Void = { await OAuthSession.signOut(origin: $0.origin) },
-         assemble: @escaping @MainActor (WorkspaceConnection) async throws -> Prepared) {
+         signOutCredentials: @escaping @Sendable (WorkspaceConnection) async -> Void = {
+             await OAuthSession.signOut(origin: $0.origin, grantID: $0.grantID)
+         },
+         liveCredentials: @escaping @Sendable () -> ConnectionCredentials = { .live() },
+         traces: WorkspaceTraces = .none,
+         assemble: @escaping Assemble) {
         self.defaults = defaults
         self.signOutCredentials = signOutCredentials
         self.onboarding = onboarding
@@ -219,16 +280,31 @@ public final class MacWorkspaceModel {
         self.monitorQuickAdd = monitorQuickAdd
         self.backgroundRefreshInvalidated = backgroundRefreshInvalidated
         self.syncActivity = syncActivity
+        self.liveCredentials = liveCredentials
+        self.traces = traces
+        if let pending = defaults.data(forKey: PendingCleanup.key) {
+            do {
+                pendingCleanup = try JSONDecoder().decode([PendingCleanup].self, from: pending)
+            } catch {
+                unreadableConnectionLeftData = true
+            }
+        }
+        var interruptedSignOut: WorkspaceConnection?
         if let stored = defaults.data(forKey: Self.key) {
             do {
                 let connection = try JSONDecoder().decode(WorkspaceConnection.self, from: stored)
-                onboarding.origin = connection.origin.absoluteString
-                storedConnection = connection
-                restore(connection)
+                if pendingCleanup.contains(where: { $0.connection.mayShareStore(with: connection) }) {
+                    interruptedSignOut = connection
+                } else {
+                    onboarding.origin = connection.origin.absoluteString
+                    storedConnection = connection
+                    restore(connection)
+                }
             } catch {
                 startup = .failed(ConnectionFeedback.message(for: error))
             }
         }
+        startCleanup(finishing: interruptedSignOut)
     }
 
     public var startupError: String? {
@@ -238,7 +314,63 @@ public final class MacWorkspaceModel {
 
     public var isStarting: Bool { startup == .loading }
     public var requiresOnboarding: Bool { portfolio == nil && startup == .idle }
-    public var canRetryStartup: Bool { startupError != nil && storedConnection != nil && connection == nil }
+    public var canRetryStartup: Bool { startupError != nil && storedConnection != nil && connection == nil && !signOutInProgress && !pinInProgress }
+
+    public var canSignOut: Bool { !requiresOnboarding }
+    public var canLeaveWorkspace: Bool { !signOutInProgress && !pinInProgress && !checkingUnsentChanges }
+
+    public var offlineDataNotice: String? {
+        var notices = pendingCleanup.compactMap(\.notice)
+        if unreadableConnectionLeftData {
+            notices.append(String(localized: "Taskoid could not read which workspace was connected, so its offline data may still be on this device. Reminders and widgets are cleared. To remove the data, connect to that workspace again and sign out. If you signed in to it with Taskoid, also revoke the old sign-in under Connected apps in Taskoid settings on the web."))
+        }
+        return notices.isEmpty ? nil : notices.joined(separator: "\n\n")
+    }
+
+    public var canFinishCleanup: Bool { pendingCleanup.contains { $0.notice != nil } }
+
+    public struct LeavePrompt: Equatable, Sendable {
+        public let warning: String?
+    }
+
+    public func signOutPrompt() async -> LeavePrompt? {
+        guard canSignOut else { return nil }
+        return await leavePrompt()
+    }
+
+    func switchPrompt() async -> LeavePrompt? {
+        guard case .verified(let pinned) = onboarding.phase else { return nil }
+        guard canSignOut, (connection ?? storedConnection)?.identity != pinned.identity else { return LeavePrompt(warning: nil) }
+        guard let prompt = await leavePrompt(), onboarding.phase == .verified(pinned) else { return nil }
+        return prompt
+    }
+
+    private func leavePrompt() async -> LeavePrompt? {
+        guard canLeaveWorkspace else { return nil }
+        checkingUnsentChanges = true
+        defer { checkingUnsentChanges = false }
+        let left = connection ?? storedConnection
+        await waitUntilStarted()
+        let warning = await unsentChangesWarning()
+        guard canSignOut, !signOutInProgress, !pinInProgress, (connection ?? storedConnection)?.identity == left?.identity else { return nil }
+        return LeavePrompt(warning: warning)
+    }
+
+    private func unsentChangesWarning() async -> String? {
+        guard let items = try? await tasks?.repository.engine.unsyncedChanges().items else {
+            return String(localized: "Taskoid could not check for unsent changes. If there are any, they stay on this device. Connect to this workspace again to send or review them.")
+        }
+        let waiting = items.count { $0.state == .queued || $0.state == .attempted }
+        let stuck = items.count - waiting
+        var warnings: [String] = []
+        if waiting > 0 {
+            warnings.append(String(localized: "Unsent changes: \(waiting). They stay on this device until you connect to this workspace again. Then they are sent, or shown under Unsynced."))
+        }
+        if stuck > 0 {
+            warnings.append(String(localized: "Changes Taskoid cannot send on its own: \(stuck). They stay on this device. To review them, connect to this workspace again and open Unsynced."))
+        }
+        return warnings.isEmpty ? nil : warnings.joined(separator: "\n\n")
+    }
 
     public func retryStartup() {
         guard canRetryStartup, let storedConnection else { return }
@@ -251,20 +383,42 @@ public final class MacWorkspaceModel {
 
     private func restore(_ stored: WorkspaceConnection) {
         startup = .loading
+        let id = UUID()
+        restoreID = id
+        let credentials = currentCredentials()
+        let cleanup = cleanupTask
         startupTask = Task { [weak self] in
+            await cleanup?.value
             guard let self else { return }
             defer { startupTask = nil }
             do {
-                let prepared = try await makeWorkspace(stored)
-                guard startup == .loading, connection == nil else { return }
-                install(stored, prepared: prepared, now: { .now }, restoring: true)
+                let prepared = try await makeWorkspace(stored, credentials)
+                guard id == restoreID, connection == nil else { return }
+                let admitted = try admit(prepared, for: stored)
+                if admitted != stored { defaults.set(try JSONEncoder().encode(admitted), forKey: Self.key) }
+                install(admitted, prepared: prepared, now: { .now }, restoring: true)
                 if syncRequestedDuringStartup { tasks?.pollNow() }
             } catch {
-                guard startup == .loading else { return }
+                guard id == restoreID else { return }
                 startup = .failed(ConnectionFeedback.message(for: error))
             }
             syncRequestedDuringStartup = false
         }
+    }
+
+    private func currentCredentials() -> ConnectionCredentials {
+        let current = credentials ?? liveCredentials()
+        credentials = current
+        return current
+    }
+
+    private func admit(_ prepared: Prepared, for connection: WorkspaceConnection) throws -> WorkspaceConnection {
+        let installID = prepared.1?.installID
+        guard connection.mayUseStore(installID) else { throw StoreMismatch() }
+        var admitted = connection
+        admitted.storeInstallID = installID ?? connection.storeInstallID
+        guard !pendingCleanup.contains(where: { $0.connection.mayShareStore(with: admitted) }) else { throw CleanupPending() }
+        return admitted
     }
 
     public var workspaceName: String? { connection?.name }
@@ -275,7 +429,7 @@ public final class MacWorkspaceModel {
     public func dismissLinkedCapture() { linkedCapture = nil }
 
     private var backgroundRefreshTasks: MacTasksModel? {
-        guard !signOutInProgress, !pinInProgress, signOutError == nil else { return nil }
+        guard !signOutInProgress, !pinInProgress else { return nil }
         return tasks
     }
 
@@ -300,6 +454,7 @@ public final class MacWorkspaceModel {
     public func synchronizeNow() {
         if isStarting { syncRequestedDuringStartup = true }
         tasks?.pollNow()
+        finishPendingCleanup()
     }
 
     public func flushPendingChanges() {
@@ -346,7 +501,7 @@ public final class MacWorkspaceModel {
 
     func receiveDeepLink(_ url: URL, formPresented: Bool,
                          navigate: @escaping @MainActor (DeepLink) async throws -> Void) -> Task<Void, Never>? {
-        guard !signOutInProgress, signOutError == nil else { return nil }
+        guard !signOutInProgress else { return nil }
         return deepLinkRouter.receive(url) { [weak self] link in
             await self?.waitUntilStarted()
             try Task.checkCancellation()
@@ -364,40 +519,132 @@ public final class MacWorkspaceModel {
         }
     }
 
-    func disconnect() async -> Bool {
-        guard !signOutInProgress, !pinInProgress else { return false }
+    @discardableResult
+    public func disconnect() async -> SignOutResult {
+        guard !signOutInProgress, !pinInProgress else { return .notStarted }
         signOutInProgress = true
         backgroundRefreshInvalidated()
-        signOutError = nil
-        defer { signOutInProgress = false }
+        defer {
+            signOutInProgress = false
+            if cleanupRequestedDuringSignOut { finishPendingCleanup() }
+        }
+        restoreID = UUID()
         await waitUntilStarted()
+        await cleanupTask?.value
 
-        deepLinkRouter.cancelNavigation()
-        if let notice = deepLinkRouter.notice { deepLinkRouter.dismiss(notice) }
+        let ended = connection ?? storedConnection
+        let unreadable = ended == nil && startupError != nil
+        if let ended {
+            tasks?.repository.deselectWidgets()
+            traces.hide(ended)
+            setPendingCleanup(pendingCleanup.filter { !$0.covers(ended) } + [.init(connection: ended, cause: .signOutStarted)])
+        }
         dismissLinkedCapture()
         onboarding.resetVerification()
-        portfolio?.stopForSignOut()
-        quickAdd?.stop()
-        quickAdd = nil
-        await tasks?.stopForSignOut()
-        do {
-            try await tasks?.repository.purgeForSignOut()
-        } catch {
-            await tasks?.reminders?.purgeCachedContent()
-            signOutError = String(localized: "Taskoid could not clear its offline data. Try signing out again.")
-            return false
+        await stopSession()
+        var leftBehind: PendingCleanup.Cause?
+        if let ended {
+            do throws(OfflineDataPurgeFailure) { try await purgeLocalData(of: ended) } catch { leftBehind = error.cause }
         }
         await tasks?.reminders?.purgeCachedContent()
-        if let connection, connection.authorization == .oauth { await signOutCredentials(connection) }
+        await traces.clear()
+        credentials?.end()
+        credentials = nil
         defaults.removeObject(forKey: Self.key)
-        connection = nil
-        portfolio = nil
-        tasks = nil
-        restartPolling()
+        if let ended { settleCleanup(of: ended, leftBehind: leftBehind) }
+        unreadableConnectionLeftData = unreadable
+        closeSession()
         startup = .idle
         storedConnection = nil
         onboarding.origin = ""
-        return true
+        if let ended, ended.authorization == .oauth { await signOutCredentials(ended) }
+        return unreadable || leftBehind != nil ? .dataLeftOnDevice : .signedOut
+    }
+
+    private func stopSession() async {
+        deepLinkRouter.cancelNavigation()
+        if let notice = deepLinkRouter.notice { deepLinkRouter.dismiss(notice) }
+        portfolio?.stopForSignOut()
+        quickAdd?.stop()
+        await tasks?.stopForSignOut()
+    }
+
+    private func closeSession() {
+        connection = nil
+        portfolio = nil
+        tasks = nil
+        quickAdd = nil
+        restartPolling()
+    }
+
+    private func purgeLocalData(of ended: WorkspaceConnection) async throws(OfflineDataPurgeFailure) {
+        if connection != nil {
+            do {
+                try await tasks?.repository.purgeForSignOut()
+                return
+            } catch {}
+        }
+        try await reopenAndPurge(ended)
+    }
+
+    private func reopenAndPurge(_ ended: WorkspaceConnection) async throws(OfflineDataPurgeFailure) {
+        do {
+            let (_, repository, reminders) = try await makeWorkspace(ended, .ended())
+            guard ended.mayUseStore(repository?.installID) else { throw OfflineDataPurgeFailure(cause: .unavailable) }
+            try await repository?.purgeForSignOut()
+            await reminders?.purgeCachedContent()
+        } catch {
+            throw OfflineDataPurgeFailure(cause: .init(error))
+        }
+    }
+
+    private func setPendingCleanup(_ pending: [PendingCleanup]) {
+        pendingCleanup = pending
+        if pending.isEmpty {
+            defaults.removeObject(forKey: PendingCleanup.key)
+        } else if let encoded = try? JSONEncoder().encode(pending) {
+            defaults.set(encoded, forKey: PendingCleanup.key)
+        }
+    }
+
+    private func settleCleanup(of ended: WorkspaceConnection, leftBehind cause: PendingCleanup.Cause?) {
+        setPendingCleanup(pendingCleanup.compactMap { entry in
+            guard entry.covers(ended) else { return entry }
+            return cause.map { PendingCleanup(connection: entry.connection, cause: $0) }
+        })
+    }
+
+    @discardableResult
+    public func finishPendingCleanup() -> Task<Void, Never>? {
+        if let cleanupTask { return cleanupTask }
+        cleanupRequestedDuringSignOut = signOutInProgress
+        guard !signOutInProgress else { return nil }
+        return startCleanup(finishing: nil)
+    }
+
+    @discardableResult
+    private func startCleanup(finishing interruptedSignOut: WorkspaceConnection?) -> Task<Void, Never>? {
+        guard !pendingCleanup.isEmpty else { return nil }
+        if let interruptedSignOut { traces.hide(interruptedSignOut) }
+        let startup = startupTask
+        let task = Task {
+            await startup?.value
+            defer { cleanupTask = nil }
+            if let interruptedSignOut { await finishSignOut(of: interruptedSignOut) }
+            for pending in pendingCleanup where pending.connection.identity != connection?.identity {
+                var cause: PendingCleanup.Cause?
+                do throws(OfflineDataPurgeFailure) { try await reopenAndPurge(pending.connection) } catch { cause = error.cause }
+                settleCleanup(of: pending.connection, leftBehind: cause)
+            }
+        }
+        cleanupTask = task
+        return task
+    }
+
+    private func finishSignOut(of ended: WorkspaceConnection) async {
+        await traces.clear()
+        if ended.authorization == .oauth { await signOutCredentials(ended) }
+        defaults.removeObject(forKey: Self.key)
     }
 
     func submitLinkedCapture(_ capture: LinkedCapture, input: LinkedCaptureInput) async throws {
@@ -415,36 +662,98 @@ public final class MacWorkspaceModel {
         onboarding.resetVerification()
     }
 
-    func pinWorkspace() async {
-        guard !signOutInProgress, !pinInProgress, signOutError == nil else { return }
+    public func endOnboarding() { onboarding.resetVerification() }
+
+    @discardableResult
+    func pinWorkspace() async -> Bool {
+        guard !signOutInProgress, !pinInProgress, let attempt = onboarding.verifiedAttempt else { return false }
         pinInProgress = true
         defer { pinInProgress = false }
         await waitUntilStarted()
-        await onboarding.pin { pinned in
+        await finishPendingCleanup()?.value
+        return await onboarding.pin(attempt) { verified, staged, beginCommit in
+            var pinned = verified
+            pinned.grantID = staged?.grantID
+            let next = staged ?? liveCredentials()
+            let ended = connection ?? storedConnection
+            if let ended, ended.identity == pinned.identity { pinned.storeInstallID = ended.storeInstallID }
+            let prepared: Prepared
+            (pinned, prepared) = try await open(pinned, credentials: next)
             let encoded = try JSONEncoder().encode(pinned)
-            let prepared = try await makeWorkspace(pinned)
-            backgroundRefreshInvalidated()
-            deepLinkRouter.cancelNavigation()
-            portfolio?.stopForSignOut()
-            quickAdd?.stop()
-            await tasks?.stopForSignOut()
+            try beginCommit()
+
+            let replacedGrant: OAuthGrant?
+            if let ended {
+                replacedGrant = try await leave(ended, for: pinned, committing: next)
+            } else {
+                if startupError != nil {
+                    unreadableConnectionLeftData = true
+                    await traces.clear()
+                }
+                replacedGrant = try next.commit(replacing: credentials)
+            }
+            credentials = next
             defaults.set(encoded, forKey: Self.key)
             install(pinned, prepared: prepared, now: { .now })
+
+            if let replacedGrant { await next.revoke(replacedGrant) }
+            let grantStaysInUse = pinned.authorization == .oauth && pinned.origin == ended?.origin
+            if let ended, ended.authorization == .oauth, !grantStaysInUse { await signOutCredentials(ended) }
+        }
+    }
+
+    private func open(_ pinned: WorkspaceConnection,
+                      credentials: ConnectionCredentials) async throws -> (WorkspaceConnection, Prepared) {
+        do {
+            let prepared = try await makeWorkspace(pinned, credentials)
+            return try (admit(prepared, for: pinned), prepared)
+        } catch let error as StoreMismatch {
+            throw error
+        } catch {
+            throw pendingCleanup.contains { $0.connection.identity == pinned.identity } ? CleanupPending() : error
+        }
+    }
+
+    private func leave(_ ended: WorkspaceConnection, for pinned: WorkspaceConnection,
+                       committing next: ConnectionCredentials) async throws -> OAuthGrant? {
+        backgroundRefreshInvalidated()
+        await stopSession()
+        do {
+            if ended.identity != pinned.identity {
+                try await purgeLocalData(of: ended)
+                await tasks?.reminders?.purgeCachedContent()
+            }
+            return try next.commit(replacing: credentials)
+        } catch {
+            await resume(ended)
+            throw error
+        }
+    }
+
+    private func resume(_ ended: WorkspaceConnection) async {
+        do {
+            let prepared = try await makeWorkspace(ended, currentCredentials())
+            install(try admit(prepared, for: ended), prepared: prepared, now: { .now }, restoring: true)
+        } catch {
+            closeSession()
+            storedConnection = ended
+            startup = .failed(ConnectionFeedback.message(for: error))
         }
     }
 
     func install(_ pinned: WorkspaceConnection, persist: Bool, now: @escaping @Sendable () -> Date = { .now }) async throws {
         await waitUntilStarted()
         guard connection == nil else { throw SyncError.busy }
-        let prepared = try await makeWorkspace(pinned)
+        let prepared = try await makeWorkspace(pinned, currentCredentials())
         guard connection == nil else { throw SyncError.busy }
-        if persist { defaults.set(try JSONEncoder().encode(pinned), forKey: Self.key) }
-        install(pinned, prepared: prepared, now: now)
+        let admitted = try admit(prepared, for: pinned)
+        if persist { defaults.set(try JSONEncoder().encode(admitted), forKey: Self.key) }
+        install(admitted, prepared: prepared, now: now)
     }
 
     func install(_ pinned: WorkspaceConnection, prepared: Prepared, now: @escaping @Sendable () -> Date, restoring: Bool = false) {
         let (repository, taskRepository, scheduler) = prepared
-        if connection != pinned && !restoring {
+        if connection?.withoutBindings != pinned.withoutBindings && !restoring {
             deepLinkRouter.cancelNavigation()
             dismissLinkedCapture()
         }
@@ -517,6 +826,15 @@ extension MacWorkspaceModel {
 
 enum ConnectionFeedback {
     static func message(for error: any Error) -> String {
+        if error is OfflineDataPurgeFailure {
+            return String(localized: "Taskoid could not clear the offline data of the connected workspace, so it did not switch. Try again, or sign out first.")
+        }
+        if error is CleanupPending {
+            return String(localized: "Taskoid did not connect, because old offline data from this workspace is still on this device and could not be removed. Try again. If a newer version of Taskoid saved the data, update Taskoid first.")
+        }
+        if error is StoreMismatch {
+            return String(localized: "Taskoid could not open the offline data this workspace uses on this device. Try again. If that does not help, sign out and connect again. Unsent changes stay on this device.")
+        }
         if let failure = error as? OAuthFailure { return message(for: failure) }
         guard let error = error as? SyncError else { return String(localized: "Taskoid could not open or update its local data.") }
         switch error {

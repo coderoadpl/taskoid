@@ -20,6 +20,7 @@ public struct WorkspaceConnectPlaceholder: View {
                 Label("Connect to Taskoid", systemImage: "point.3.connected.trianglepath.dotted")
             } description: {
                 Text(workspace.startupError ?? String(localized: prompt))
+                OfflineDataNotice(workspace: workspace)
             } actions: {
                 if workspace.canRetryStartup {
                     Button("Try again", action: workspace.retryStartup)

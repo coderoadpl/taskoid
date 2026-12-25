@@ -31,7 +31,20 @@ package protocol NotificationCenterClient: Sendable {
     func pendingNotificationRequests() async -> [PendingNotification]
     func add(_ reminder: ScheduledReminder) async throws
     func removePendingNotificationRequests(withIdentifiers identifiers: [String]) async
-    func removeDeliveredReminders(in namespace: ReminderNamespace) async
+    func removeDeliveredReminders(withPrefixes prefixes: [String]) async
+}
+
+extension NotificationCenterClient {
+    package func removeReminders(withPrefixes prefixes: [String]) async {
+        let identifiers = await pendingNotificationRequests().map(\.identifier)
+        await removePending(identifiers.filter { identifier in prefixes.contains(where: identifier.hasPrefix) })
+        await removeDeliveredReminders(withPrefixes: prefixes)
+    }
+
+    func removePending(_ identifiers: [String]) async {
+        guard !identifiers.isEmpty else { return }
+        await removePendingNotificationRequests(withIdentifiers: identifiers.sorted())
+    }
 }
 
 @MainActor
@@ -78,11 +91,11 @@ package struct UserNotificationCenterClient: NotificationCenterClient {
         center.removePendingNotificationRequests(withIdentifiers: identifiers)
     }
 
-    package func removeDeliveredReminders(in namespace: ReminderNamespace) async {
+    package func removeDeliveredReminders(withPrefixes prefixes: [String]) async {
         let identifiers: [String] = await withCheckedContinuation { continuation in
             center.getDeliveredNotifications { @Sendable notifications in
-                continuation.resume(returning: notifications.map(\.request.identifier).filter {
-                    $0.hasPrefix(namespace.reminderPrefix) || $0.hasPrefix(namespace.snoozePrefix)
+                continuation.resume(returning: notifications.map(\.request.identifier).filter { identifier in
+                    prefixes.contains(where: identifier.hasPrefix)
                 })
             }
         }
@@ -124,6 +137,7 @@ package actor InMemoryNotificationCenterClient: NotificationCenterClient {
     package private(set) var authorizationRequests = 0
     package private(set) var additions: [ScheduledReminder] = []
     package private(set) var removals: [[String]] = []
+    package private(set) var delivered: [String] = []
     package private(set) var deliveredPurges = 0
 
     package init(status: UNAuthorizationStatus = .notDetermined, grantsAuthorization: Bool = true,
@@ -152,7 +166,15 @@ package actor InMemoryNotificationCenterClient: NotificationCenterClient {
         pending[reminder.identifier] = .init(identifier: reminder.identifier, metadata: reminder.metadata)
     }
 
-    package func removeDeliveredReminders(in namespace: ReminderNamespace) { deliveredPurges += 1 }
+    package func deliver(_ reminder: ScheduledReminder) {
+        pending.removeValue(forKey: reminder.identifier)
+        delivered.append(reminder.identifier)
+    }
+
+    package func removeDeliveredReminders(withPrefixes prefixes: [String]) {
+        deliveredPurges += 1
+        delivered.removeAll { identifier in prefixes.contains(where: identifier.hasPrefix) }
+    }
 
     package func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {
         removals.append(identifiers)

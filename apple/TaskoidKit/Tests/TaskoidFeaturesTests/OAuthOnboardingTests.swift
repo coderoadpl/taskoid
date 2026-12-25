@@ -6,7 +6,7 @@ import Testing
 
 @MainActor
 struct OAuthOnboardingTests {
-    private nonisolated static let origin = "https://taskoid.example.test"
+    nonisolated static let origin = "https://taskoid.example.test"
 
     @Test func aDormantServerKeepsTheExistingAccessFailure() async throws {
         let probes = Mutex(0)
@@ -75,7 +75,7 @@ struct OAuthOnboardingTests {
         let opened = Mutex<[URL]>([])
         let model = OnboardingModel(discover: { _ in throw SyncError.httpDenial(status: 401) },
                                     probeOAuth: { _ in .available(endpoints) },
-                                    signInOAuth: { received, authenticate in
+                                    signInOAuth: { received, authenticate, _ in
                                         #expect(received == endpoints)
                                         _ = try await authenticate(received.authorization)
                                         return connection
@@ -94,7 +94,7 @@ struct OAuthOnboardingTests {
         let endpoints = try Self.endpoints()
         let model = OnboardingModel(discover: { _ in throw SyncError.httpDenial(status: 401) },
                                     probeOAuth: { _ in .available(endpoints) },
-                                    signInOAuth: { _, authenticate in _ = try await authenticate(endpoints.authorization); throw OAuthFailure.signInRequired })
+                                    signInOAuth: { _, authenticate, _ in _ = try await authenticate(endpoints.authorization); throw OAuthFailure.signInRequired })
         model.origin = Self.origin
         await model.verify()
         await model.signIn { _ in throw CancellationError() }
@@ -106,7 +106,7 @@ struct OAuthOnboardingTests {
         let legacy = try Self.connection(authorization: nil)
         let model = OnboardingModel(discover: { _ in throw SyncError.httpDenial(status: 401) },
                                     probeOAuth: { _ in .available(endpoints) },
-                                    signInOAuth: { _, _ in legacy })
+                                    signInOAuth: { _, _, _ in legacy })
         model.origin = Self.origin
         await model.verify()
         await model.signIn { $0 }
@@ -117,7 +117,7 @@ struct OAuthOnboardingTests {
         let endpoints = try Self.endpoints()
         let model = OnboardingModel(discover: { _ in throw SyncError.httpDenial(status: 401) },
                                     probeOAuth: { _ in .available(endpoints) },
-                                    signInOAuth: { _, _ in throw OAuthFailure.authorizationDenied })
+                                    signInOAuth: { _, _, _ in throw OAuthFailure.authorizationDenied })
         model.origin = Self.origin
         await model.verify()
         await model.signIn { $0 }
@@ -134,17 +134,17 @@ struct OAuthOnboardingTests {
         let signedOut = Mutex<[URL]>([])
         let workspace = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: false,
                                           signOutCredentials: { connection in signedOut.withLock { $0.append(connection.origin) } },
-                                          assemble: { _ in
+                                          assemble: { _, _ in
                                               try (PortfolioRepository(store: fixture.store, transport: fixture.transport), fixture.repository, nil)
                                           })
         let connection = try Self.connection(authorization: authorization)
         try await workspace.install(connection, persist: true, now: { WorkspaceFixture.now })
-        #expect(await workspace.disconnect())
+        #expect(await workspace.disconnect() == .signedOut)
         #expect(signedOut.withLock { $0 } == (authorization == .oauth ? [connection.origin] : []))
         #expect(defaults.data(forKey: MacWorkspaceModel.key) == nil)
     }
 
-    private nonisolated static func endpoints() throws -> OAuthEndpoints {
+    nonisolated static func endpoints(origin: String = origin) throws -> OAuthEndpoints {
         let metadata: [String: Any] = [
             "issuer": origin,
             "authorization_endpoint": "\(origin)/oauth/authorize",
