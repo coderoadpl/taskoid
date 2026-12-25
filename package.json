@@ -33,6 +33,7 @@
     "db:generate": "tsx node_modules/drizzle-kit/bin.cjs generate",
     "db:migrate": "tsx server/adapters/db/migrate.ts",
     "db:seed": "tsx server/adapters/db/seed.ts",
+    "db:first-account": "tsx server/adapters/db/first-account.ts",
     "db:link-owner": "tsx server/adapters/db/link-owner.ts",
     "cli": "tsx packages/cli/src/main.ts",
     "build:cli": "tsx scripts/build-cli.ts bundle",

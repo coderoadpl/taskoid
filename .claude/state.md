@@ -70,6 +70,15 @@ Repo bootstrapped 2026-11-10 from the PRD topic (claude-tmp/taskoid-prd). Servic
 - Decyzje podjęte za Ciebie: odmowa startu przy zbyt szerokiej podsieci proxy (`cofnij odmowę szerokich podsieci proxy`); tryb attest wymaga polityki together-only, a serwer OAuth jest w nim opcjonalny (`cofnij wymóg together-only w attest`); `EXPECTED_VERSION` bez trybu attest kończy się błędem (`cofnij błąd EXPECTED_VERSION`).
 - Poprawki po przeglądzie PR #150: `EXPECTED_SHA` i `EXPECTED_VERSION` są porównywane z `/api/health/live` i `/api/health/ready`, a nowy test `health.release` wymaga tego samego wydania w obu, także bez podanych oczekiwań (`cofnij zgodność live i ready`); klucze ConfigMapy są sprawdzane względem `serverEnvSchema`, a jawna lista dozwolonych kluczy zostaje, żeby nie wpuścić tam sekretów (`cofnij listę kluczy ConfigMapy`).
 
+## Próba startu `prod-1` i pierwsze konto (2026-12-25)
+
+- `staging-1`: wdrożony `9a0e427` (poprzednio `f76a398`), migracje 36/36, zdrowie, odczyt i zapis sprawdzone z zewnątrz; kopia bazy sprzed zmiany i notatka powrotu są na elitedesk-800-g5.
+- `test-1`: części `data`, `migrate` i `app` z overlaya `prod-1` wstały w pustej przestrzeni nazw, kopia przeszła zniszczenie i odtworzenie (95 s od usunięcia starej przestrzeni nazw), liczby wierszy w 42 tabelach zgodne. Zapis: §11 w `ops/k8s/README.md`. Przestrzenie nazw usunięte.
+- PR #157: `pnpm run db:first-account` i `ops/k8s/scripts/first-account.sh` dla pustej instancji, ścieżka „Empty start” w §12, wymagania klastra i P1 o otwartej rejestracji w §14.
+- Nie sprawdzono: uzgadniania manifestów przez Flux. Kontrolery v2.10.0 wstały na `test-1` i przyjęły obiekty, ale VM z 4 GiB nie zmieściła próby: API padło na kilkanaście sekund, sąsiednie aplikacje się zrestartowały. Flux usunięty. Kolejna próba potrzebuje większej maszyny.
+- Zostaje: przeniesienie `release-image.yml` przez właściciela, potem obraz z atestem, pobranie przez `taskoid-registry`, kopia poza klastrem i `restore-verify`.
+- Decyzje podjęte za Ciebie: pierwsze konto bez hasła, Together dołącza później przez `db:link-owner` (`cofnij konto bez hasła`); skrypt rozpoznaje własne konto po wpisie audytu i odmawia każdemu innemu (`cofnij rozpoznawanie po audycie`); skrypt klastrowy bierze obraz z zakończonego Joba migracji (`cofnij obraz z Joba migracji`); wymóg together-only i zamkniętego tworzenia workspace'ów dla publicznego hosta zapisany w dokumentacji, bez zmiany domyślnych ustawień (`cofnij wymóg w dokumentacji`).
+
 ## Natywny Apple — audyt i fala 1 (2026-12-24)
 
 - Branch `t3/apple-native-audit-wave-one` z `c99a430`, `mac-mini-m6`, Xcode 27.2 (27B52), Swift 6.4.2. Punkt wyjścia zmierzony przed zmianami: `gate.sh spm`, `mac` i `ios` (iOS 27.2) zielone, bez stubów i TODO w `apple/`. Wyniki po zmianach są w opisie PR.

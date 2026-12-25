@@ -5,12 +5,17 @@ scripts="$(dirname -- "$0")"
 restore_dir="${DRILL_RESTORE_DIR:-/restore}"
 database="${RESTORE_DATABASE:?RESTORE_DATABASE is required}"
 core_tables="${DRILL_CORE_TABLES:?DRILL_CORE_TABLES is required}"
+present_tables="${DRILL_PRESENT_TABLES:?DRILL_PRESENT_TABLES is required}"
 max_dump_age_seconds="${DRILL_MAX_DUMP_AGE_SECONDS:-7200}"
 audit_window_seconds="${DRILL_AUDIT_WINDOW_SECONDS:-3600}"
 
 fail() {
   printf 'drill: %s\n' "$*" >&2
   exit 1
+}
+
+rows_of() {
+  printf '%s\n' "$counts" | awk -v name="public.$1" '$1 == name { print $2 }'
 }
 
 artifact="$(cat "${restore_dir}/artifact")"
@@ -22,9 +27,12 @@ sh "${scripts}/restore.sh" "${restore_dir}/${artifact}"
 counts="$(psql --dbname "$database" --no-psqlrc --quiet --tuples-only --no-align --field-separator ' ' \
   --set ON_ERROR_STOP=1 --file "${scripts}/table-counts.sql")"
 printf '%s\n' "$counts"
+for table in $core_tables $present_tables; do
+  rows="$(rows_of "$table")"
+  [ -n "$rows" ] || fail "the table ${table} is missing from the restored database"
+done
 for table in $core_tables; do
-  rows="$(printf '%s\n' "$counts" | awk -v name="public.${table}" '$1 == name { print $2 }')"
-  [ -n "$rows" ] || fail "the core table ${table} is missing from the restored database"
+  rows="$(rows_of "$table")"
   [ "$rows" -gt 0 ] || fail "the core table ${table} is empty in the restored database"
 done
 
