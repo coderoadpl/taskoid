@@ -378,6 +378,7 @@ const fluxSchema = z.looseObject({
     suspend: z.boolean().optional(),
     prune: z.boolean().optional(),
     wait: z.boolean().optional(),
+    healthChecks: z.array(z.object({ apiVersion: z.string(), kind: z.string(), name: z.string(), namespace: z.string() })).optional(),
     force: z.boolean().optional(),
     path: z.string(),
     targetNamespace: z.string(),
@@ -773,12 +774,15 @@ describe('ops/k8s manifests', () => {
       }
       for (const rule of rules) {
         expect([...rule.apiGroups, ...rule.resources, ...rule.verbs], namespace).not.toContain('*');
-        expect(rule.resources.filter((resource) => ['secrets', 'serviceaccounts', 'roles', 'rolebindings', 'pods', 'pods/exec'].includes(resource)), namespace).toEqual([]);
-        if (rule.resourceNames === undefined) expect(rule.verbs, namespace).toEqual(['create']);
+        expect(rule.resources.filter((resource) => ['secrets', 'serviceaccounts', 'roles', 'rolebindings', 'pods/exec'].includes(resource)), namespace).toEqual([]);
+        const readForHealth = rule.resources.some((resource) => ['pods', 'replicasets'].includes(resource));
+        if (rule.resourceNames === undefined) expect(rule.verbs, namespace).toEqual([readForHealth ? 'list' : 'create']);
         if (rule.resources.some((resource) => ['statefulsets', 'persistentvolumeclaims'].includes(resource))) expect(rule.verbs, namespace).not.toContain('delete');
       }
     }
     expect(missing).toEqual([]);
+    const listed = roleFor('taskoid').filter((rule) => rule.verbs.includes('list')).flatMap((rule) => rule.resources);
+    expect(listed.sort(), 'Flux reads the pods and ReplicaSets of a workload to judge its health').toEqual(['pods', 'replicasets']);
     const bindings = stage2.filter(({ object }) => object.kind === 'RoleBinding' && object.metadata.name === 'taskoid-reconciler');
     expect(bindings.map(({ object }) => object.metadata.namespace).sort()).toEqual(['taskoid', 'taskoid-drill']);
     expect(stage2.filter(({ object }) => object.kind.startsWith('Cluster'))).toEqual([]);
@@ -806,7 +810,10 @@ describe('ops/k8s manifests', () => {
     ]);
     for (const { name, namespace, spec } of fluxKustomizations) {
       expect(namespace, name).toBe('taskoid-gitops');
-      expect([spec.suspend, spec.prune, spec.wait], name).toEqual([true, true, true]);
+      expect([spec.suspend, spec.prune], name).toEqual([true, true]);
+      expect([spec.wait === true, spec.healthChecks], name).toEqual(name === 'taskoid-data'
+        ? [false, [{ apiVersion: 'apps/v1', kind: 'StatefulSet', name: 'taskoid-postgres', namespace: 'taskoid' }]]
+        : [true, undefined]);
       expect(spec.serviceAccountName, name).toBe('taskoid-reconciler');
       expect(spec.sourceRef, name).toEqual({ kind: 'GitRepository', name: 'taskoid-production' });
       expect(spec.force === true, name).toBe(name === 'taskoid-migrate');
