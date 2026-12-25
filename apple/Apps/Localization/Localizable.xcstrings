@@ -3914,6 +3914,17 @@
         }
       }
     },
+    "Taskoid could not check for unsent changes. Any it finds later are sent only after you connect to this workspace again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Taskoid nie mógł sprawdzić, czy są niewysłane zmiany. Jeśli je później znajdzie, wyśle je dopiero po ponownym połączeniu z tą przestrzenią roboczą."
+          }
+        }
+      }
+    },
     "Taskoid could not clear its offline data. Try signing out again." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4647,6 +4658,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sesje bez zadania"
+          }
+        }
+      }
+    },
+    "Unsent changes: %lld. They stay on this device and are sent only after you connect to this workspace again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niewysłane zmiany: %lld. Zostaną na tym urządzeniu i zostaną wysłane dopiero po ponownym połączeniu z tą przestrzenią roboczą."
           }
         }
       }

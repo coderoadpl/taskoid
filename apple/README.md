@@ -77,10 +77,15 @@ to open **Unsynced**. Today, Upcoming, and search list it only after it syncs.
   The draft stays bound to the workspace that opened it.
 
 Malformed or unsupported links show a dismissible notice without replacing the
-current screen or draft. Signing out unpins the workspace and clears its local
-projection, sync cursor, cached reads, widgets, and reminders from disk. Unsynced
-outbox entries stay bound to the original workspace. Reconnect to that workspace
-to replay queued edits; other workspaces cannot replay them.
+current screen or draft.
+
+**Settings → Sign out** in both apps unpins the workspace and clears its local
+projection, sync cursor, cached reads, widgets, and reminders from disk. It stays
+available when the local store or the saved connection cannot be read. Switching
+to another workspace clears the previous one the same way; pinning the same
+workspace again keeps its data. Unsynced outbox entries stay bound to the original
+workspace, and sign-out warns about them. Reconnect to that workspace to replay
+queued edits; other workspaces cannot replay them.
 
 ## iOS Quick Capture and sharing
 

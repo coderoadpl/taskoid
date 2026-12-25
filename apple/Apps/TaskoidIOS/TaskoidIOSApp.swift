@@ -220,7 +220,6 @@ struct IOSRootView: View {
 
 private struct IOSConnectionSettings: View {
     let navigation: IOSWorkspaceNavigation
-    @State private var confirmingSignOut = false
 
     var body: some View {
         let workspace = navigation.workspace
@@ -237,17 +236,7 @@ private struct IOSConnectionSettings: View {
                         .disabled(navigation.syncInProgress || workspace.signOutInProgress || workspace.signOutError != nil)
                 }
             }
-            if workspace.portfolio != nil {
-                Section {
-                    Button("Sign out", role: .destructive) { confirmingSignOut = true }
-                        .disabled(workspace.signOutInProgress)
-                } footer: {
-                    Text("Signing out clears offline workspace data on this device. Unsynced changes stay with the original workspace.")
-                }
-            }
-        }
-        .confirmationDialog("Sign out of this workspace?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
-            Button("Sign out", role: .destructive) { Task { await navigation.signOut() } }
+            SignOutSection(workspace: workspace, signOut: navigation.signOut)
         }
     }
 }

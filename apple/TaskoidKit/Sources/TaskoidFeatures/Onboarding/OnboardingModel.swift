@@ -240,6 +240,17 @@ public final class MacWorkspaceModel {
     public var requiresOnboarding: Bool { portfolio == nil && startup == .idle }
     public var canRetryStartup: Bool { startupError != nil && storedConnection != nil && connection == nil }
 
+    public var canSignOut: Bool { !requiresOnboarding }
+
+    public func signOutWarning() async -> String? {
+        await waitUntilStarted()
+        guard let count = try? await tasks?.repository.engine.unsyncedChanges().items.count else {
+            return String(localized: "Taskoid could not check for unsent changes. Any it finds later are sent only after you connect to this workspace again.")
+        }
+        guard count > 0 else { return nil }
+        return String(localized: "Unsent changes: \(count). They stay on this device and are sent only after you connect to this workspace again.")
+    }
+
     public func retryStartup() {
         guard canRetryStartup, let storedConnection else { return }
         restore(storedConnection)
@@ -364,7 +375,8 @@ public final class MacWorkspaceModel {
         }
     }
 
-    func disconnect() async -> Bool {
+    @discardableResult
+    public func disconnect() async -> Bool {
         guard !signOutInProgress, !pinInProgress else { return false }
         signOutInProgress = true
         backgroundRefreshInvalidated()
@@ -372,23 +384,9 @@ public final class MacWorkspaceModel {
         defer { signOutInProgress = false }
         await waitUntilStarted()
 
-        deepLinkRouter.cancelNavigation()
-        if let notice = deepLinkRouter.notice { deepLinkRouter.dismiss(notice) }
         dismissLinkedCapture()
         onboarding.resetVerification()
-        portfolio?.stopForSignOut()
-        quickAdd?.stop()
-        quickAdd = nil
-        await tasks?.stopForSignOut()
-        do {
-            try await tasks?.repository.purgeForSignOut()
-        } catch {
-            await tasks?.reminders?.purgeCachedContent()
-            signOutError = String(localized: "Taskoid could not clear its offline data. Try signing out again.")
-            return false
-        }
-        await tasks?.reminders?.purgeCachedContent()
-        if let connection, connection.authorization == .oauth { await signOutCredentials(connection) }
+        do { try await endSession() } catch { return false }
         defaults.removeObject(forKey: Self.key)
         connection = nil
         portfolio = nil
@@ -398,6 +396,34 @@ public final class MacWorkspaceModel {
         storedConnection = nil
         onboarding.origin = ""
         return true
+    }
+
+    private func endSession(replacedBy pinned: WorkspaceConnection? = nil) async throws {
+        deepLinkRouter.cancelNavigation()
+        if let notice = deepLinkRouter.notice { deepLinkRouter.dismiss(notice) }
+        portfolio?.stopForSignOut()
+        quickAdd?.stop()
+        await tasks?.stopForSignOut()
+        guard let ended = connection ?? storedConnection else { return }
+        if ended.identity != pinned?.identity {
+            quickAdd = nil
+            try await purgeLocalData(of: ended)
+        }
+        let grantStaysInUse = pinned?.authorization == .oauth && pinned?.origin == ended.origin
+        if ended.authorization == .oauth, !grantStaysInUse { await signOutCredentials(ended) }
+    }
+
+    private func purgeLocalData(of ended: WorkspaceConnection) async throws {
+        var (repository, reminders) = (tasks?.repository, tasks?.reminders)
+        if connection == nil, let reopened = try? await makeWorkspace(ended) { (_, repository, reminders) = reopened }
+        do {
+            try await repository?.purgeForSignOut()
+        } catch {
+            await reminders?.purgeCachedContent()
+            signOutError = ConnectionFeedback.message(for: OfflineDataPurgeFailure())
+            throw OfflineDataPurgeFailure()
+        }
+        await reminders?.purgeCachedContent()
     }
 
     func submitLinkedCapture(_ capture: LinkedCapture, input: LinkedCaptureInput) async throws {
@@ -424,10 +450,7 @@ public final class MacWorkspaceModel {
             let encoded = try JSONEncoder().encode(pinned)
             let prepared = try await makeWorkspace(pinned)
             backgroundRefreshInvalidated()
-            deepLinkRouter.cancelNavigation()
-            portfolio?.stopForSignOut()
-            quickAdd?.stop()
-            await tasks?.stopForSignOut()
+            try await endSession(replacedBy: pinned)
             defaults.set(encoded, forKey: Self.key)
             install(pinned, prepared: prepared, now: { .now })
         }
@@ -515,8 +538,13 @@ extension MacWorkspaceModel {
 }
 #endif
 
+private struct OfflineDataPurgeFailure: Error {}
+
 enum ConnectionFeedback {
     static func message(for error: any Error) -> String {
+        if error is OfflineDataPurgeFailure {
+            return String(localized: "Taskoid could not clear its offline data. Try signing out again.")
+        }
         if let failure = error as? OAuthFailure { return message(for: failure) }
         guard let error = error as? SyncError else { return String(localized: "Taskoid could not open or update its local data.") }
         switch error {

@@ -167,7 +167,12 @@ private struct MacConnectionSettings: View {
                     workspace.prepareOnboarding()
                     workspace.connectionSettingsPresented = true
                 }
+                .disabled(workspace.signOutInProgress || workspace.signOutError != nil)
+                if let message = workspace.signOutError ?? workspace.startupError {
+                    Label(message, systemImage: "exclamationmark.circle").foregroundStyle(.orange)
+                }
             }
+            SignOutSection(workspace: workspace) { await workspace.disconnect() }
             MacQuickAddSettings(shortcut: shortcut)
         }
         .formStyle(.grouped)
