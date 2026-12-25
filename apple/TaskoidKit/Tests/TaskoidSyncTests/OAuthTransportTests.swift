@@ -64,6 +64,37 @@ import TaskoidStore
         #expect(BearerAPIProtocol.authorizations.withLock { $0.isEmpty })
     }
 
+    @Test func anUnreadableKeychainPreservesOfflineDataAndRecoversOnTheSameTransport() async throws {
+        let grant = OAuthFixture.grant(1, expiresIn: 3_600 * 24 * 365 * 10)
+        BearerAPIProtocol.reset(accepting: grant.accessToken)
+        let api = Self.session()
+        defer { api.invalidateAndCancel() }
+        let fixture = try SyncFixture()
+        defer { fixture.clean() }
+        try await fixture.engine.sync()
+        let queued = try await fixture.engine.enqueue(SyncFixture.create())
+        let cached = try await fixture.store.tasks()
+        let widgets = try await fixture.store.widgetSnapshot(.today)
+        let store = TransientTokenStore(grant, readFailures: 10)
+        let connection = WorkspaceConnection(origin: OAuthFixture.issuer, principalID: "owner", workspaceID: "workspace", slug: "acme",
+                                             name: "Acme", timezone: "UTC", weekStart: 1, authorization: .oauth)
+        let transport = try HTTPSyncTransport(scope: SyncFixture.identity, workspaceSlug: "acme", sessionID: UUID(), host: "oauth-test",
+                                              session: api, authorizer: ConnectionCredentials.live(keychain: store).authorizer(for: connection))
+        let engine = try SyncEngine(store: fixture.store, transport: transport)
+        for _ in 0..<10 {
+            await #expect(throws: SyncError.credentialsUnavailable) { try await engine.sync() }
+        }
+        #expect(BearerAPIProtocol.authorizations.withLock { $0.isEmpty })
+        #expect(try await fixture.store.tasks().map(\.title) == cached.map(\.title))
+        #expect(try await fixture.store.widgetSnapshot(.today).rows == widgets.rows)
+        #expect(try await fixture.store.meta()[.accessRevoked] == nil)
+        let entry = try #require(try await fixture.store.outbox.entries().first)
+        #expect(entry.clientMutationId == queued.clientMutationId && entry.state == .queued && entry.serverFailures == 0)
+        #expect(store.stored == grant && store.saves.isEmpty && store.deletes == 0)
+        #expect(try await transport.verifyScope().identity == SyncFixture.identity)
+        #expect(BearerAPIProtocol.authorizations.withLock { $0.count } == 1)
+    }
+
     @Test func aDiscoveryForAnotherOriginRefusesTheGrant() async throws {
         BearerAPIProtocol.reset(accepting: OAuthFixture.token("tkat", 1))
         let api = Self.session()

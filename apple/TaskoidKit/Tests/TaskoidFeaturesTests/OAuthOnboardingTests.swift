@@ -37,6 +37,25 @@ struct OAuthOnboardingTests {
         #expect(probes.withLock { $0 } == 0)
     }
 
+    @Test func temporarilyUnreadableCredentialsNeverOfferSignInAndExplainTheLocalRetry() async throws {
+        let probes = Mutex(0)
+        let options = Mutex(0)
+        let model = OnboardingModel(discover: { _ in throw SyncError.credentialsUnavailable },
+                                    signInOptions: { _ in options.withLock { $0 += 1 }; return .init(policy: .open, together: true) },
+                                    probeOAuth: { _ in probes.withLock { $0 += 1 }; return .available(try Self.endpoints()) })
+        model.origin = Self.origin
+        await model.verify()
+        let expected = "Taskoid cannot read your sign-in from the Keychain right now. Unlock your device or Keychain, then try again. Your offline data and unsent changes are kept."
+        #expect(ConnectionFeedback.message(for: SyncError.credentialsUnavailable) == expected)
+        #expect(model.phase == .failed(expected))
+        #expect(probes.withLock { $0 } == 0 && options.withLock { $0 } == 0)
+        #expect(model.browserSignIn == nil)
+        #expect(!SignInGuidance.consultsServer(after: SyncError.credentialsUnavailable))
+        let guidance = SignInGuidance(after: SyncError.credentialsUnavailable, options: .init(policy: .togetherOnly, together: true),
+                                      origin: URL(string: Self.origin))
+        #expect(guidance.message == expected && guidance.browserSignIn == nil)
+    }
+
     @Test func aFailedProbeFallsBackToTheAccessFailure() async throws {
         let model = OnboardingModel(discover: { _ in throw SyncError.httpDenial(status: 401) },
                                     signInOptions: { _ in .dormant },

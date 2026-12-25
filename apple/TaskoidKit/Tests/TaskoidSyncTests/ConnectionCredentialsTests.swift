@@ -28,8 +28,8 @@ struct ConnectionCredentialsTests {
 
         #expect(try credentials.commit() == OAuthFixture.grant(1))
         #expect(keychain.stored == Self.grant(2, of: credentials))
-        try credentials.save(OAuthFixture.grant(3))
-        #expect(keychain.stored == OAuthFixture.grant(3))
+        try credentials.save(Self.grant(3, of: credentials))
+        #expect(keychain.stored == Self.grant(3, of: credentials))
     }
 
     @Test func aFailedCommitKeepsTheGrantStagedSoItCanBeRevoked() async throws {

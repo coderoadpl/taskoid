@@ -7,14 +7,17 @@ package actor OAuthSession: TaskoidBearerAuthorizer {
     private static let logger = Logger(subsystem: "pl.coderoad.taskoid", category: "oauth")
 
     package nonisolated let issuer: URL
+    nonisolated let grantID: UUID?
     private let store: any OAuthTokenStore
     private let client: OAuthTokenClient
     private let now: @Sendable () -> Date
     private var grant: OAuthGrant?
+    private var needsSave = false
     private var refreshing: Task<OAuthGrant, any Error>?
 
     package init(grant: OAuthGrant, store: any OAuthTokenStore, http: OAuthHTTP = .live(), now: @escaping @Sendable () -> Date = { .now }) {
         issuer = grant.endpoints.issuer
+        grantID = grant.id
         self.grant = grant
         self.store = store
         self.now = now
@@ -70,7 +73,10 @@ package actor OAuthSession: TaskoidBearerAuthorizer {
 
     package func accessToken() async throws -> String {
         guard let grant else { throw OAuthFailure.signInRequired }
-        if grant.expiresAt.timeIntervalSince(now()) > Self.refreshLeeway { return grant.accessToken }
+        if grant.expiresAt.timeIntervalSince(now()) > Self.refreshLeeway {
+            persistIfNeeded()
+            return grant.accessToken
+        }
         return try await refresh(rejected: grant.accessToken).accessToken
     }
 
@@ -83,6 +89,7 @@ package actor OAuthSession: TaskoidBearerAuthorizer {
         refreshing = nil
         let revoked = grant
         grant = nil
+        needsSave = false
         wipe()
         if let revoked {
             do {
@@ -96,6 +103,7 @@ package actor OAuthSession: TaskoidBearerAuthorizer {
     private func refresh(rejected: String) async throws -> OAuthGrant {
         if let refreshing { return try await refreshing.value }
         guard let current = grant else { throw OAuthFailure.signInRequired }
+        persistIfNeeded()
         guard current.accessToken == rejected else { return current }
         let task = Task { try await self.rotate(current) }
         refreshing = task
@@ -110,18 +118,26 @@ package actor OAuthSession: TaskoidBearerAuthorizer {
         } catch OAuthFailure.signInRequired {
             if grant == current {
                 grant = nil
+                needsSave = false
                 wipe()
             }
             throw OAuthFailure.signInRequired
         }
         guard grant == current else { throw OAuthFailure.signInRequired }
         grant = rotated
+        needsSave = true
+        persistIfNeeded()
+        return rotated
+    }
+
+    private func persistIfNeeded() {
+        guard needsSave, let grant else { return }
         do {
-            try store.save(rotated)
+            try store.save(grant)
+            needsSave = false
         } catch {
             Self.logger.error("OAuth refresh could not update the Keychain; the rotated grant stays in memory")
         }
-        return rotated
     }
 
     private func wipe() {
@@ -131,9 +147,4 @@ package actor OAuthSession: TaskoidBearerAuthorizer {
             Self.logger.error("OAuth sign-out could not remove the Keychain grant")
         }
     }
-}
-
-struct MissingOAuthGrant: TaskoidBearerAuthorizer {
-    func accessToken() async throws -> String { throw OAuthFailure.signInRequired }
-    func refreshAccessToken(rejected: String) async throws -> String { throw OAuthFailure.signInRequired }
 }

@@ -3958,6 +3958,17 @@
         }
       }
     },
+    "Taskoid cannot read your sign-in from the Keychain right now. Unlock your device or Keychain, then try again. Your offline data and unsent changes are kept." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Taskoid nie może teraz odczytać logowania z Pęku kluczy. Odblokuj urządzenie lub Pęk kluczy i spróbuj ponownie. Dane offline i niewysłane zmiany zostają na urządzeniu."
+          }
+        }
+      }
+    },
     "Taskoid could not check for unsent changes. If there are any, they stay on this device. Connect to this workspace again to send or review them." : {
       "extractionState" : "manual",
       "localizations" : {

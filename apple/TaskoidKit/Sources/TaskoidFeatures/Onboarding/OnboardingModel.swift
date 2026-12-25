@@ -847,6 +847,7 @@ enum ConnectionFeedback {
         case .accessLost, .scopeMismatch, .httpDenial, .problem(.unauthorized), .problem(.authRequired), .problem(.forbidden),
              .problem(.insufficientScope), .problem(.workspaceNotFound):
             return String(localized: "The server did not grant access to this workspace. Check the Tailscale owner and pinned connection.")
+        case .credentialsUnavailable: return String(localized: "Taskoid cannot read your sign-in from the Keychain right now. Unlock your device or Keychain, then try again. Your offline data and unsent changes are kept.")
         case .signInRequired: return String(localized: "Your Taskoid sign-in has ended. Open the connection settings and sign in again.")
         case .busy: return String(localized: "This task has a change waiting to sync.")
         case .superseded: return String(localized: "Workspace access changed during the request. Refresh to try again.")
