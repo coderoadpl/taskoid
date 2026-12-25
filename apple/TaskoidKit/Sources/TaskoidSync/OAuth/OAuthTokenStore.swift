@@ -1,9 +1,12 @@
 import Foundation
+import os
 import Security
+import Synchronization
 
 package protocol OAuthTokenStore: Sendable {
     func load(issuer: URL) throws -> OAuthGrant?
     func save(_ grant: OAuthGrant) throws
+    func updateExisting(_ grant: OAuthGrant) throws
     func delete(issuer: URL) throws
 }
 
@@ -39,6 +42,8 @@ package struct KeychainBackend: Sendable {
 
 package struct KeychainOAuthTokenStore: OAuthTokenStore {
     package static let service = "pl.coderoad.taskoid.oauth"
+    private static let access = Mutex(())
+    private static let logger = Logger(subsystem: "pl.coderoad.taskoid", category: "oauth")
 
     private let backend: KeychainBackend
 
@@ -47,6 +52,27 @@ package struct KeychainOAuthTokenStore: OAuthTokenStore {
     }
 
     package func load(issuer: URL) throws -> OAuthGrant? {
+        try Self.access.withLock { _ in try loadGrant(issuer: issuer) }
+    }
+
+    package func save(_ grant: OAuthGrant) throws {
+        try Self.access.withLock { _ in try write(grant, allowingInsert: true) }
+    }
+
+    package func updateExisting(_ grant: OAuthGrant) throws {
+        try Self.access.withLock { _ in
+            guard let saved = try loadGrant(issuer: grant.endpoints.issuer), saved.id == grant.id else {
+                throw OAuthFailure.signInRequired
+            }
+            try write(grant, allowingInsert: false)
+        }
+    }
+
+    package func delete(issuer: URL) throws {
+        try Self.access.withLock { _ in try remove(issuer: issuer) }
+    }
+
+    private func loadGrant(issuer: URL) throws -> OAuthGrant? {
         var query = Self.item(issuer)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -54,13 +80,14 @@ package struct KeychainOAuthTokenStore: OAuthTokenStore {
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data else { throw OAuthFailure.keychain(status) }
         guard let grant = try? JSONDecoder().decode(OAuthGrant.self, from: data), grant.endpoints.issuer == issuer else {
-            try delete(issuer: issuer)
+            do { try remove(issuer: issuer) }
+            catch { Self.logger.error("The unreadable OAuth Keychain item could not be removed") }
             return nil
         }
         return grant
     }
 
-    package func save(_ grant: OAuthGrant) throws {
+    private func write(_ grant: OAuthGrant, allowingInsert: Bool) throws {
         let query = Self.item(grant.endpoints.issuer)
         let attributes: [String: Any] = [
             kSecValueData as String: try JSONEncoder().encode(grant),
@@ -69,11 +96,12 @@ package struct KeychainOAuthTokenStore: OAuthTokenStore {
         let status = backend.update(query, attributes)
         if status == errSecSuccess { return }
         guard status == errSecItemNotFound else { throw OAuthFailure.keychain(status) }
+        guard allowingInsert else { throw OAuthFailure.signInRequired }
         let added = backend.add(query.merging(attributes) { _, new in new })
         guard added == errSecSuccess else { throw OAuthFailure.keychain(added) }
     }
 
-    package func delete(issuer: URL) throws {
+    private func remove(issuer: URL) throws {
         let status = backend.delete(Self.item(issuer))
         guard status == errSecSuccess || status == errSecItemNotFound else { throw OAuthFailure.keychain(status) }
     }

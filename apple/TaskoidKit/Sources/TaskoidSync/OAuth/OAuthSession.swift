@@ -133,8 +133,11 @@ package actor OAuthSession: TaskoidBearerAuthorizer {
     private func persistIfNeeded() {
         guard needsSave, let grant else { return }
         do {
-            try store.save(grant)
+            try store.updateExisting(grant)
             needsSave = false
+        } catch OAuthFailure.signInRequired {
+            needsSave = false
+            Self.logger.error("OAuth refresh save was refused; the rotated grant stays in memory")
         } catch {
             Self.logger.error("OAuth refresh could not update the Keychain; the rotated grant stays in memory")
         }
