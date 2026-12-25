@@ -59,7 +59,7 @@ import TaskoidStore
         let connection = WorkspaceConnection(origin: OAuthFixture.issuer, principalID: "owner", workspaceID: "workspace", slug: "acme",
                                              name: "Acme", timezone: "UTC", weekStart: 1, authorization: .oauth)
         let transport = try HTTPSyncTransport(scope: identity, workspaceSlug: "acme", sessionID: UUID(), host: "oauth-test", session: api,
-                                              authorizer: OAuthSession.authorizer(for: connection, store: MemoryTokenStore()))
+                                              authorizer: ConnectionCredentials.live(keychain: MemoryTokenStore()).authorizer(for: connection))
         await #expect(throws: SyncError.signInRequired) { try await transport.snapshot() }
         #expect(BearerAPIProtocol.authorizations.withLock { $0.isEmpty })
     }

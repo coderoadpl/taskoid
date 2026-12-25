@@ -4035,13 +4035,13 @@
         }
       }
     },
-    "Taskoid could not read which workspace was connected, so its offline data may still be on this device. Reminders and widgets are cleared. To remove the data, connect to that workspace again and sign out." : {
+    "Taskoid could not read which workspace was connected, so its offline data may still be on this device. Reminders and widgets are cleared. To remove the data, connect to that workspace again and sign out. If you signed in to it with Taskoid, also revoke the old sign-in under Connected apps in Taskoid settings on the web." : {
       "extractionState" : "manual",
       "localizations" : {
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Taskoid nie mógł odczytać, która przestrzeń robocza była połączona, więc jej dane offline mogą być nadal na tym urządzeniu. Przypomnienia i widżety są wyczyszczone. Aby usunąć dane, połącz się ponownie z tą przestrzenią i wyloguj się."
+            "value" : "Taskoid nie mógł odczytać, która przestrzeń robocza była połączona, więc jej dane offline mogą być nadal na tym urządzeniu. Przypomnienia i widżety są wyczyszczone. Aby usunąć dane, połącz się ponownie z tą przestrzenią i wyloguj się. Jeśli połączenie używało logowania przez Taskoid, cofnij też stary dostęp w sekcji „Połączone aplikacje” w ustawieniach Taskoid w przeglądarce."
           }
         }
       }
@@ -4053,6 +4053,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nie udało się zweryfikować odpowiedzi logowania. Spróbuj ponownie."
+          }
+        }
+      }
+    },
+    "Taskoid did not connect, because old offline data from this workspace is still on this device and could not be removed. Try again. If a newer version of Taskoid saved the data, update Taskoid first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Taskoid nie połączył się, bo stare dane offline z tej przestrzeni roboczej są nadal na tym urządzeniu i nie udało się ich usunąć. Spróbuj ponownie. Jeśli dane zapisała nowsza wersja Taskoid, najpierw zaktualizuj Taskoid."
           }
         }
       }
@@ -4717,13 +4728,13 @@
         }
       }
     },
-    "Unsent changes: %lld. They stay on this device and are sent only after you connect to this workspace again." : {
+    "Unsent changes: %lld. They stay on this device until you connect to this workspace again. Then they are sent, or shown under Unsynced." : {
       "extractionState" : "manual",
       "localizations" : {
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Niewysłane zmiany: %lld. Zostaną na tym urządzeniu i zostaną wysłane dopiero po ponownym połączeniu z tą przestrzenią roboczą."
+            "value" : "Niewysłane zmiany: %lld. Zostaną na tym urządzeniu, dopóki nie połączysz się ponownie z tą przestrzenią roboczą. Wtedy zostaną wysłane albo pokazane w widoku „Niezsynchronizowane”."
           }
         }
       }

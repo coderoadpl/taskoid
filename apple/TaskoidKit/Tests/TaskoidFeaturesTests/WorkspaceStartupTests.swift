@@ -90,7 +90,7 @@ struct WorkspaceStartupTests {
         }
 
         let signOut = Task { await workspace.disconnect() }
-        open.yield()
+        open.finish()
         #expect(await signOut.value == .signedOut)
         #expect(workspace.startup == .idle && workspace.requiresOnboarding)
         #expect(workspace.tasks == nil && defaults.data(forKey: MacWorkspaceModel.key) == nil)

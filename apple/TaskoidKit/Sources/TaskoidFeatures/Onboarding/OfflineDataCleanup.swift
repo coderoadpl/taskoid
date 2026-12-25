@@ -7,6 +7,8 @@ struct OfflineDataPurgeFailure: Error {
     let cause: PendingCleanup.Cause
 }
 
+struct CleanupPending: Error {}
+
 struct PendingCleanup: Codable, Equatable {
     enum Cause: String, Codable {
         case newerSchema, unavailable

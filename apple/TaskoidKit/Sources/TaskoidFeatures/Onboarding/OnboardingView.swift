@@ -30,6 +30,7 @@ public struct OnboardingView: View {
                 TextField("https://taskoid.example.ts.net", text: $model.origin)
                     .textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced))
                     .onSubmit(check)
+                    .disabled(model.committing)
                     .accessibilityLabel("Server origin")
                 if case .failed(let reason) = model.phase {
                     Label(reason, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.orange)
@@ -55,6 +56,7 @@ public struct OnboardingView: View {
             }
             HStack {
                 Button("Cancel", role: .cancel) { dismiss() }
+                    .disabled(model.committing)
                 Spacer()
                 if model.phase == .checking || model.phase == .signingIn {
                     ProgressView().controlSize(.small).accessibilityLabel("Checking connection")
@@ -83,6 +85,7 @@ public struct OnboardingView: View {
         #else
         .frame(maxWidth: 470)
         #endif
+        .interactiveDismissDisabled(model.committing)
         .accessibilityIdentifier("workspace-onboarding")
         .task(id: verifyID) {
             if verifyID != nil { await model.verify() }
@@ -98,8 +101,7 @@ public struct OnboardingView: View {
     }
 
     private func pin() async {
-        await workspace.pinWorkspace()
-        if case .verified = workspace.onboarding.phase { dismiss() }
+        if await workspace.pinWorkspace() { dismiss() }
     }
 
     private func signIn() {

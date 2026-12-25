@@ -154,7 +154,7 @@ struct SignOutFlowTests {
 
         #expect(await session.workspace.disconnect() == .dataLeftOnDevice)
 
-        #expect(await session.pendingReminders().isEmpty)
+        #expect(await session.reminders().isEmpty)
         #expect(session.activeStore.current == nil)
         #expect(session.workspace.offlineDataNotice == Self.newerSchemaNotice)
         #expect(try await fixture.store.outbox.entries().map(\.state) == [.queued])
@@ -163,7 +163,7 @@ struct SignOutFlowTests {
             try await session.pin(other)
             #expect(session.workspace.workspaceSlug == "second")
             #expect(session.workspace.offlineDataNotice == Self.newerSchemaNotice)
-            #expect(await session.pendingReminders().isEmpty)
+            #expect(await session.reminders().isEmpty)
             #expect(session.activeStore.current != fixture.store.identity.key)
         }
 
@@ -194,6 +194,7 @@ struct SignOutFlowTests {
         failingOpens = 1
         try await session.pin(fixture)
         #expect(failingOpens == 0)
+        #expect(session.workspace.onboarding.phase == .failed(Self.leftoverInTheWay))
         #expect(session.workspace.requiresOnboarding)
 
         try await session.pin(fixture)
@@ -226,7 +227,7 @@ struct SignOutFlowTests {
         try await session.pin(second)
 
         #expect(session.workspace.workspaceSlug == "second")
-        #expect(await session.pendingReminders().isEmpty)
+        #expect(await session.reminders().isEmpty)
         #expect(session.activeStore.current != first.store.identity.key)
         #expect(session.workspace.offlineDataNotice == Self.unavailableNotice)
         #expect(try await first.store.outbox.entries().map(\.state) == [.queued])
@@ -265,9 +266,10 @@ struct SignOutFlowTests {
 
         #expect(session.workspace.requiresOnboarding && !session.workspace.canSignOut)
         #expect(session.defaults.data(forKey: MacWorkspaceModel.key) == nil)
-        #expect(await session.pendingReminders().isEmpty)
+        #expect(await session.reminders().isEmpty)
         #expect(session.activeStore.current == nil)
         #expect(session.workspace.offlineDataNotice?.hasPrefix("Taskoid could not read which workspace was connected") == true)
+        #expect(session.workspace.offlineDataNotice?.contains("Connected apps") == true)
         #expect(!session.workspace.canFinishCleanup)
     }
 
@@ -305,7 +307,7 @@ struct SignOutFlowTests {
 
         try await Self.queueCapture(in: first)
         try await Self.queueCapture(in: first)
-        let waiting = "Unsent changes: 2. They stay on this device and are sent only after you connect to this workspace again."
+        let waiting = "Unsent changes: 2. They stay on this device until you connect to this workspace again. Then they are sent, or shown under Unsynced."
         #expect(await session.workspace.signOutPrompt() == .init(warning: "\(waiting)\n\n\(stuck)"))
 
         try await session.verify(first)
@@ -338,6 +340,7 @@ struct SignOutFlowTests {
     }
 
     private static let switchStopped = "Taskoid could not clear the offline data of the connected workspace, so it did not switch. Try again, or sign out first."
+    private static let leftoverInTheWay = "Taskoid did not connect, because old offline data from this workspace is still on this device and could not be removed. Try again. If a newer version of Taskoid saved the data, update Taskoid first."
     private static let unavailableNotice = "Offline data from Fixture is still on this device, because Taskoid could not open it. Until it is removed, it stays hidden and unsent changes are kept."
     private static let newerSchemaNotice = "Offline data from Fixture is still on this device, because a newer version of Taskoid saved it. Update Taskoid to remove it. Until then it stays hidden and unsent changes are kept."
 

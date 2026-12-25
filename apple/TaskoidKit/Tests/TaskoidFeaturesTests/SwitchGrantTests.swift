@@ -73,7 +73,8 @@ struct SwitchGrantTests {
         #expect(session.workspace.workspaceSlug == "second")
         #expect(session.server.revoked == ["old-refresh"])
         #expect(session.server.savedAtRevocation == [second.store.identity])
-        #expect(session.grants[new.endpoints.issuer] == new)
+        #expect(session.grants[new.endpoints.issuer]?.refreshToken == new.refreshToken)
+        #expect(try session.grants[new.endpoints.issuer]?.id == #require(session.savedConnection()?.grantID))
         #expect(sameServer || session.grants[old.endpoints.issuer] == nil)
     }
 

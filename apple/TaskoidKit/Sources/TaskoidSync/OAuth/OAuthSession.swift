@@ -22,10 +22,16 @@ package actor OAuthSession: TaskoidBearerAuthorizer {
     }
 
     package static func restore(
-        origin: URL, store: any OAuthTokenStore = KeychainOAuthTokenStore(), http: OAuthHTTP = .live(), now: @escaping @Sendable () -> Date = { .now }
+        origin: URL, grantID: UUID? = nil, store: any OAuthTokenStore = KeychainOAuthTokenStore(), http: OAuthHTTP = .live(),
+        now: @escaping @Sendable () -> Date = { .now }
     ) throws -> OAuthSession? {
         let issuer = try HTTPSyncTransport.origin(origin.absoluteString)
-        return try store.load(issuer: issuer).map { OAuthSession(grant: $0, store: store, http: http, now: now) }
+        guard let grant = try store.load(issuer: issuer) else { return nil }
+        guard grant.id == grantID else {
+            logger.error("The stored OAuth grant belongs to another sign-in")
+            return nil
+        }
+        return OAuthSession(grant: grant, store: store, http: http, now: now)
     }
 
     package static func signIn(
@@ -49,9 +55,10 @@ package actor OAuthSession: TaskoidBearerAuthorizer {
         return OAuthSession(grant: grant, store: store, http: http, now: now)
     }
 
-    package static func signOut(origin: URL, store: any OAuthTokenStore = KeychainOAuthTokenStore(), http: OAuthHTTP = .live()) async {
+    package static func signOut(origin: URL, grantID: UUID? = nil, store: any OAuthTokenStore = KeychainOAuthTokenStore(),
+                                http: OAuthHTTP = .live()) async {
         do {
-            guard let session = try restore(origin: origin, store: store, http: http) else { return }
+            guard let session = try restore(origin: origin, grantID: grantID, store: store, http: http) else { return }
             await session.signOut()
         } catch {
             if let issuer = try? HTTPSyncTransport.origin(origin.absoluteString) { try? store.delete(issuer: issuer) }
@@ -122,20 +129,6 @@ package actor OAuthSession: TaskoidBearerAuthorizer {
             try store.delete(issuer: issuer)
         } catch {
             Self.logger.error("OAuth sign-out could not remove the Keychain grant")
-        }
-    }
-}
-
-extension OAuthSession {
-    package static func authorizer(
-        for connection: WorkspaceConnection, store: any OAuthTokenStore, http: OAuthHTTP = .live()
-    ) -> (any TaskoidBearerAuthorizer)? {
-        guard connection.authorization == .oauth else { return nil }
-        do {
-            return try restore(origin: connection.origin, store: store, http: http) ?? MissingOAuthGrant()
-        } catch {
-            logger.error("OAuth grant could not be read from the Keychain")
-            return MissingOAuthGrant()
         }
     }
 }

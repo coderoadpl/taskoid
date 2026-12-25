@@ -137,6 +137,7 @@ package actor InMemoryNotificationCenterClient: NotificationCenterClient {
     package private(set) var authorizationRequests = 0
     package private(set) var additions: [ScheduledReminder] = []
     package private(set) var removals: [[String]] = []
+    package private(set) var delivered: [String] = []
     package private(set) var deliveredPurges = 0
 
     package init(status: UNAuthorizationStatus = .notDetermined, grantsAuthorization: Bool = true,
@@ -165,7 +166,15 @@ package actor InMemoryNotificationCenterClient: NotificationCenterClient {
         pending[reminder.identifier] = .init(identifier: reminder.identifier, metadata: reminder.metadata)
     }
 
-    package func removeDeliveredReminders(withPrefixes prefixes: [String]) { deliveredPurges += 1 }
+    package func deliver(_ reminder: ScheduledReminder) {
+        pending.removeValue(forKey: reminder.identifier)
+        delivered.append(reminder.identifier)
+    }
+
+    package func removeDeliveredReminders(withPrefixes prefixes: [String]) {
+        deliveredPurges += 1
+        delivered.removeAll { identifier in prefixes.contains(where: identifier.hasPrefix) }
+    }
 
     package func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {
         removals.append(identifiers)
