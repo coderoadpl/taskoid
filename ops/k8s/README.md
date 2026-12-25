@@ -381,11 +381,14 @@ convergent, sends the passwords to `psql` on stdin and prints none of them.
    It renders the `prod-1` overlay with that digest for the app, the migrate Job
    and the drill, refuses an unset placeholder or a rendered Secret, makes one
    signed commit and pushes it. It always prints the full production commit id.
-   `--no-push` stops before the push. After a network error run the same command
-   again: it pushes the commit that is still local. When the push is rejected or
-   the script refuses the clone (another branch, other local commits, behind
-   `origin`), make a fresh clone of `main` and run the command there; an app that
-   is stopped stays stopped until then. The script never force-pushes.
+   `--no-push` stops before the push. A failed push is reported as not confirmed,
+   because the remote may have accepted the commit before the connection broke:
+   read `main` of the production repository and the live state before you assume
+   that the app is stopped. After a network error run the same command again: it
+   pushes the commit only if `main` does not have it yet and its signature
+   verifies in the clone. When the push is rejected or the script refuses the
+   clone (another branch, other local commits, behind `origin`), make a fresh
+   clone of `main` and run the command there. The script never force-pushes.
    `--auth-stage` is required and names the app and migrate overlays:
    `baseline` renders `app` (web stopped, `OAUTH_SERVER` off) and `migrate`
    (migrations only), `cutover` renders `app-cutover` (web running,
@@ -626,7 +629,9 @@ kubectl --context <context> -n taskoid scale deployment taskoid-web --replicas=0
 ```
 
 If the first command fails, the second does not run and the public app may still
-serve: fix the access and run both again.
+serve: fix the access and run both again. Suspending does not cancel a
+reconciliation that is already in progress, so check the replicas again after it
+settles before you treat writes as frozen.
 
 Then make it durable and prove it, inside a clean clone of `main` of the
 production repository. Run no other promotion while a rollback is running. Run
@@ -647,14 +652,14 @@ The script scales `taskoid-web` to zero, promotes the baseline and keeps
 `taskoid-app` suspended until `taskoid-data` and `taskoid-migrate` are ready at
 the pushed commit, which Flux applies only after it has verified the signature.
 It then resumes `taskoid-app`, waits for that commit and zero web replicas, and
-probes `https://<TASKOID_HOST>` from outside. If `main` moves after the resume, it suspends the app and scales
-web to zero again. The first failure stops the script and prints the state of the
-app:
+probes `https://<TASKOID_HOST>` from outside. On the first failure, a moved `main`
+included, it suspends the app and scales web to zero again, then prints the state
+that it has just read:
 
-- still suspended, after a network error or a timeout: run the same command
-  again;
-- suspended, after a rejected push, a refused clone or a moved `main`: leave the
-  app stopped, make a fresh clone of `main` and run the command there;
+- suspended with zero replicas, after a network error, a timeout or a failed
+  probe: run the same command again;
+- suspended with zero replicas, after a rejected push, a refused clone or a moved
+  `main`: make a fresh clone of `main` and run the command there;
 - unverified: run the instant rollback again first, then the same command.
 
 Never resume `taskoid-app` by hand here: Flux would restore the public app. The

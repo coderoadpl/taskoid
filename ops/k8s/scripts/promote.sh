@@ -10,8 +10,8 @@ Usage: promote.sh --digest sha256:<64 hex> --sha <40 hex commit> --params <file>
 Run it inside a clone of the production repository, on main and level with
 origin. It renders the prod-1 overlay of this checkout into
 clusters/prod-1/taskoid/{data,migrate,app,drill}, makes one signed commit and
-pushes it. The only local commit it accepts is the same promotion, left by a
-failed push; it pushes that one. The parameter file holds non-secret values
+pushes it. The only local commit it accepts is the same promotion, signed and
+left by a failed push; it pushes that one. The parameter file holds non-secret values
 only (see overlays/prod-1/params.example.env). --auth-stage picks the
 app and migrate overlays: baseline renders overlays/prod-1/app (public web
 stopped) and overlays/prod-1/migrate (migrations only); cutover renders
@@ -134,15 +134,15 @@ if [ -n "$push" ]; then
   if [ "$head" != "$remote_main" ]; then
     pending=1
     [ -n "$head" ] &&
-      [ "$(git -C "$target_root" rev-list --parents --max-count 1 HEAD)" = "${head}${remote_main:+ ${remote_main}}" ] &&
-      [ -z "$(git -C "$target_root" diff-tree --root --no-commit-id --name-only -r HEAD -- ':(exclude)clusters/prod-1/taskoid')" ] ||
+      [ "$(git -C "$target_root" rev-list --parents --max-count 1 "$head")" = "${head}${remote_main:+ ${remote_main}}" ] &&
+      [ "$(git -C "$target_root" diff-tree --root --no-commit-id --name-only -r "$head" | cut -d / -f 1-3 | sort -u)" = clusters/prod-1/taskoid ] ||
       die "main of the production clone is neither level with origin nor exactly one pending promotion ahead of it; ${fresh_clone}"
   fi
 fi
 
 push_head() {
-  git -C "$target_root" push --quiet origin HEAD:refs/heads/main ||
-    die "commit ${head} is not pushed. After a network error run the same command again; if the push was rejected, ${fresh_clone}"
+  git -C "$target_root" push --quiet origin "${head}:refs/heads/main" ||
+    die "the push of ${head} is not confirmed; the remote may have accepted it. Read main of the production repository and the live state before you assume that the app is stopped. After a network error run the same command again; if the push was rejected, ${fresh_clone}"
   printf 'promote: pushed %s, Flux picks the commit up after it verifies the signature\n' "$head"
 }
 
@@ -179,9 +179,11 @@ if grep -rqE '^kind: Secret$' "$staging"; then
 fi
 
 if [ -n "$pending" ]; then
-  git -C "$target_root" archive HEAD clusters/prod-1/taskoid | tar -xf - -C "$pending_copy" &&
+  git -C "$target_root" archive "$head" clusters/prod-1/taskoid | tar -xf - -C "$pending_copy" &&
     diff -r "$staging" "${pending_copy}/clusters/prod-1/taskoid" >/dev/null ||
     die "the local commit ${head} is not this promotion; ${fresh_clone}"
+  git -C "$target_root" verify-commit "$head" ||
+    die "the signature of the local commit ${head} cannot be verified here; ${fresh_clone}"
   printf 'promote: commit %s already holds this promotion and is not pushed yet\n' "$head"
   push_head
   exit 0

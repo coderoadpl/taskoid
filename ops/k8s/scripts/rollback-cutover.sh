@@ -10,7 +10,8 @@ production repository while the Kustomization taskoid-app is suspended, and
 promote nothing else until it ends. It scales taskoid-web to zero, promotes the
 baseline stage, waits until Flux has applied that commit to taskoid-data and
 taskoid-migrate, resumes taskoid-app, waits for zero web replicas and runs the
-outside probe. The first failure stops it and prints what to do before a retry.
+outside probe. The first failure ends it: it suspends taskoid-app and scales
+taskoid-web to zero again, and prints whether that is confirmed.
 Pass --with-tailnet when the tailnet listener is in use, otherwise Flux deletes
 it.
 USAGE
@@ -52,11 +53,12 @@ kustomization() {
   kubectl --context "$context" --namespace taskoid-gitops get kustomizations.kustomize.toolkit.fluxcd.io "$1" --output "jsonpath=$2"
 }
 
+attempts=120
 wait_until() {
   attempt=0
   until "$@"; do
     attempt=$((attempt + 1))
-    [ "$attempt" -lt 120 ] || return 1
+    [ "$attempt" -lt "$attempts" ] || return 1
     sleep 5
   done
 }
@@ -72,50 +74,64 @@ web_is_stopped() {
   esac
 }
 
-stop_web() {
-  kubectl --context "$context" --namespace taskoid scale deployment taskoid-web --replicas=0 || die 'cannot scale taskoid-web to zero'
-  wait_until web_is_stopped || die 'taskoid-web still has replicas'
+stop_app() {
+  flux --context "$context" suspend kustomization taskoid-app --namespace taskoid-gitops &&
+    kubectl --context "$context" --namespace taskoid scale deployment taskoid-web --replicas=0 &&
+    wait_until web_is_stopped
 }
 
-main_is_at_commit() {
-  [ "$(git ls-remote origin refs/heads/main | cut -f 1)" = "$commit" ]
+on_exit() {
+  status=$?
+  trap - EXIT HUP INT TERM
+  set +e
+  [ "$status" -ne 0 ] || exit 0
+  printf 'rollback-cutover: failed, stopping the public app again; its state is unverified until that succeeds\n' >&2
+  attempts=24
+  if stop_app; then
+    printf 'rollback-cutover: stopped, taskoid-app is suspended and taskoid-web has zero replicas\n' >&2
+  else
+    cat >&2 <<STATE
+rollback-cutover: stopped, the state of taskoid-app is unverified. Before you retry, run both instant rollback commands again:
+  flux --context ${context} suspend kustomization taskoid-app -n taskoid-gitops &&
+  kubectl --context ${context} -n taskoid scale deployment taskoid-web --replicas=0
+STATE
+  fi
+  exit "$status"
+}
+
+require_main() {
+  [ "$(git ls-remote origin refs/heads/main | cut -f 1)" = "$commit" ] ||
+    die "main of the production repository is not confirmed at ${commit}"
 }
 
 while_main_is_unchanged() {
-  if ! main_is_at_commit; then
-    flux --context "$context" suspend kustomization taskoid-app --namespace taskoid-gitops || die 'cannot suspend taskoid-app'
-    stop_web
-    app_state='taskoid-app is suspended again and taskoid-web has zero replicas'
-    die "main of the production repository is no longer confirmed at ${commit}"
-  fi
+  require_main
   "$@"
 }
 
 suspended="$(kustomization taskoid-app '{.spec.suspend}')"
 [ "$suspended" = true ] || die 'the Kustomization taskoid-app is not suspended; run the instant rollback first'
-app_state='taskoid-app is still suspended, but taskoid-web is not confirmed at zero replicas'
-trap 'status=$?; [ "$status" -eq 0 ] || printf "rollback-cutover: stopped, %s\n" "$app_state" >&2' EXIT
+trap on_exit EXIT
 trap 'exit 1' HUP INT TERM
 
-stop_web
-app_state='taskoid-app is still suspended and taskoid-web has zero replicas'
+stop_app || die 'taskoid-web is not confirmed at zero replicas'
 
 "${scripts}/promote.sh" --digest "$digest" --sha "$release_sha" --params "$params" --auth-stage baseline ${with_tailnet:+--with-tailnet}
 commit="$(git rev-parse HEAD)"
-main_is_at_commit || die "main of the production repository is not at ${commit}, so Flux cannot apply it"
+require_main
 
 for name in taskoid-data taskoid-migrate; do
   printf 'rollback-cutover: waiting for %s at %s\n' "$name" "$commit"
   wait_until applied "$name" || die "${name} is not ready at ${commit}; read ops/k8s/scripts/readback.sh --context ${context}"
 done
 
-main_is_at_commit || die "main of the production repository is no longer confirmed at ${commit}"
-app_state="the state of taskoid-app is unverified. Before you retry, run both instant rollback commands again:
-  flux --context ${context} suspend kustomization taskoid-app -n taskoid-gitops &&
-  kubectl --context ${context} -n taskoid scale deployment taskoid-web --replicas=0"
-flux --context "$context" resume kustomization taskoid-app --namespace taskoid-gitops
+require_main
+flux --context "$context" resume kustomization taskoid-app --namespace taskoid-gitops || die 'the resume of taskoid-app is not confirmed'
 wait_until while_main_is_unchanged applied taskoid-app || die "taskoid-app is not ready at ${commit}"
 wait_until while_main_is_unchanged web_is_stopped || die 'taskoid-web still has replicas'
 printf 'rollback-cutover: taskoid-app is ready at %s with zero web replicas\n' "$commit"
-pnpm --dir "$taskoid_root" run k8s:rollback-drill -- --probe "https://${host}"
-while_main_is_unchanged printf 'rollback-cutover: done, main is still at %s\n' "$commit"
+probe_status=0
+pnpm --dir "$taskoid_root" run k8s:rollback-drill -- --probe "https://${host}" || probe_status=$?
+require_main
+[ "$probe_status" -eq 0 ] || die 'the outside probe failed'
+printf 'rollback-cutover: done, main is still at %s\n' "$commit"
