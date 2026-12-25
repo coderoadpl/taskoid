@@ -87,6 +87,21 @@ struct ConnectionCredentialsTests {
         #expect(server.requests.count == 1)
     }
 
+    @Test func aRefreshedGrantStillBelongsToItsConnection() async throws {
+        let server = FakeOAuthServer { _, _ in (200, OAuthFixture.tokenBody(2)) }
+        let keychain = MemoryTokenStore()
+        let credentials = ConnectionCredentials.staged(keychain: keychain, http: server.http)
+        try credentials.save(OAuthFixture.grant(1, expiresIn: -3_600 * 24 * 365 * 10))
+        _ = try credentials.commit()
+        let connection = Self.connection(grantID: credentials.grantID)
+        _ = try await #require(credentials.authorizer(for: connection)).accessToken()
+
+        let relaunched = try #require(ConnectionCredentials.live(keychain: keychain, http: server.http).authorizer(for: connection))
+
+        #expect(try await relaunched.accessToken() == OAuthFixture.token("tkat", 2))
+        #expect(keychain.stored?.id == credentials.grantID)
+    }
+
     @Test func aGrantFromAnotherSignInIsNeitherUsedNorRevoked() async throws {
         let server = FakeOAuthServer { _, _ in (200, "{}") }
         var foreign = OAuthFixture.grant(1)

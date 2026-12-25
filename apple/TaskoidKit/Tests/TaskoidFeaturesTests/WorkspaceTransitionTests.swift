@@ -228,6 +228,8 @@ struct WorkspaceTransitionTests {
 
         #expect(session.workspace.startup == .ready)
         #expect(try session.savedConnection()?.storeInstallID == fixture.store.installID)
+        #expect(await session.workspace.disconnect() == .dataLeftOnDevice)
+        #expect(session.workspace.canFinishCleanup)
     }
 
     @Test(arguments: [true, false])
@@ -306,8 +308,10 @@ struct WorkspaceTransitionTests {
         let pin = Task { await session.workspace.pinWorkspace() }
         try await eventually { purging.isAwaited }
         #expect(session.workspace.onboarding.committing)
+        let attempt = try #require(session.workspace.onboarding.verifiedAttempt)
         session.workspace.endOnboarding()
         await session.workspace.onboarding.verify()
+        #expect(session.workspace.onboarding.verifiedAttempt == attempt)
         purging.open()
         _ = await pin.value
 
