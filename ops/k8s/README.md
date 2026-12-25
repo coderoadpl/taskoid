@@ -510,7 +510,8 @@ throwaway signed production repository, and two images built from `57bd08c`
 | The script killed with `SIGKILL` during the resume | 0 web replicas and `503`; started again, it refuses to run until the instant rollback is repeated, then finishes |
 | `flux resume` right after a push | reported success for the previous commit; the new one was fetched about 45 s later (§12) |
 | `taskoid-migrate` made to fail | the Job stays failed after its cause is gone: a repeated `promote.sh`, `flux reconcile` and `rollback-cutover.sh` do not run it again. 29 s after `kubectl delete job` the new Job was finished, and the waiting rollback went on (§12) |
-| Pod with the labels of `taskoid-tailnet` to the cluster's API server | blocked at `36d86ef`; `tailnet-egress` now has a rule for it (§6) |
+| Pod with the labels of `taskoid-tailnet` to the cluster's API server | blocked at `36d86ef`; open after a promotion with the new rule of `tailnet-egress` (§6), while another address stays blocked |
+| `flux resume` of a migration that takes longer than 5 minutes | exit 1 with `context deadline exceeded` while the Job still ran, hence `--timeout=12m` (§12) |
 
 Not proved there, because the machine had no internet access: the pull of the
 private image through `taskoid-registry` (images were imported by digest), the
