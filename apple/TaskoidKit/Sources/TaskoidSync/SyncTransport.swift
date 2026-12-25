@@ -94,11 +94,25 @@ package enum SyncCredential: Sendable {
     }
 }
 
+package struct TransferLimits: Equatable, Sendable {
+    package static let request = Self(idle: 30, total: 30)
+    package static let snapshot = Self(idle: 30, total: 300)
+
+    package let idle: TimeInterval
+    package let total: TimeInterval
+
+    package init(idle: TimeInterval, total: TimeInterval) {
+        self.idle = idle
+        self.total = total
+    }
+}
+
 package struct HTTPSyncTransport: SyncTransport {
     package let scope: StoreIdentity
     package let receiptBinding: String
     private let workspaceSlug: String
     private let client: TaskoidClient
+    private let snapshotClient: TaskoidClient
 
     package init(
         scope: StoreIdentity,
@@ -108,6 +122,8 @@ package struct HTTPSyncTransport: SyncTransport {
         credential: SyncCredential? = nil,
         receiptBinding: String = UUID().uuidString.lowercased(),
         session: URLSession? = nil,
+        requestLimits: TransferLimits = .request,
+        snapshotLimits: TransferLimits = .snapshot,
         authorizer: (any TaskoidBearerAuthorizer)? = nil
     ) throws {
         let origin = try Self.origin(scope.origin)
@@ -117,10 +133,14 @@ package struct HTTPSyncTransport: SyncTransport {
         self.scope = StoreIdentity(origin: origin.absoluteString, principalId: scope.principalId, workspaceId: scope.workspaceId)
         self.receiptBinding = binding.uuidString.lowercased()
         self.workspaceSlug = workspaceSlug
-        client = TaskoidClient(
-            serverURL: origin, workspaceSlug: workspaceSlug, sessionID: sessionID, host: host,
-            session: session ?? Self.session(credential: credential), authorizer: authorizer
-        )
+        let client = { (limits: TransferLimits) in
+            TaskoidClient(
+                serverURL: origin, workspaceSlug: workspaceSlug, sessionID: sessionID, host: host,
+                session: session ?? Self.session(credential: credential, limits: limits), authorizer: authorizer
+            )
+        }
+        self.client = client(requestLimits)
+        snapshotClient = client(snapshotLimits)
     }
 
     package static func origin(_ value: String) throws -> URL {
@@ -149,14 +169,14 @@ package struct HTTPSyncTransport: SyncTransport {
         return origin
     }
 
-    package static func session(credential: SyncCredential? = nil) -> URLSession {
+    package static func session(credential: SyncCredential? = nil, limits: TransferLimits = .request) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
-        configuration.timeoutIntervalForRequest = 30
-        configuration.timeoutIntervalForResource = 30
+        configuration.timeoutIntervalForRequest = limits.idle
+        configuration.timeoutIntervalForResource = limits.total
         configuration.httpAdditionalHeaders = credential?.headers
         return URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
     }
@@ -177,7 +197,7 @@ package struct HTTPSyncTransport: SyncTransport {
     }
 
     package func snapshot() async throws -> SyncSnapshot {
-        try await request { try await client.syncSnapshot().data }
+        try await request { try await snapshotClient.syncSnapshot().data }
     }
 
     package func overview() async throws -> SyncOverview {
