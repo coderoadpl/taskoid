@@ -206,6 +206,11 @@ const stage1 = bootstrapFile('stage-1-namespaces.yaml');
 const stage2 = bootstrapFile('stage-2-rbac-network.yaml');
 const stage3 = bootstrapFile('stage-3-gitops.yaml');
 
+const bootstrapInventory = (manifests: Manifest[]): string[] => manifests.map(({ object }) => {
+  expect(object['items'], `${object.kind}/${object.metadata.name}`).toBeUndefined();
+  return `${object.apiVersion} ${object.kind} ${object.metadata.namespace ?? '-'}/${object.metadata.name}`;
+}).sort();
+
 interface Pod {
   owner: string;
   kind: string;
@@ -742,7 +747,67 @@ describe('ops/k8s manifests', () => {
     expect(testManifests.kind === 'ok' ? ownerLinkProblems(testManifests.manifests) : [testManifests.message]).toEqual([]);
   }, 60_000);
 
-  it('lets the reconciler manage exactly the named objects and nothing sensitive', () => {
+  it('pins the complete stage 2 inventory and raw RBAC and covers every object applied by Flux', () => {
+    expect(bootstrapInventory(stage2)).toStrictEqual([
+      'v1 ServiceAccount taskoid-gitops/taskoid-reconciler',
+      'v1 ServiceAccount taskoid/taskoid-tailnet',
+      'rbac.authorization.k8s.io/v1 Role taskoid/taskoid-reconciler',
+      'rbac.authorization.k8s.io/v1 Role taskoid-drill/taskoid-reconciler',
+      'rbac.authorization.k8s.io/v1 Role taskoid/taskoid-tailnet',
+      'rbac.authorization.k8s.io/v1 RoleBinding taskoid/taskoid-reconciler',
+      'rbac.authorization.k8s.io/v1 RoleBinding taskoid-drill/taskoid-reconciler',
+      'rbac.authorization.k8s.io/v1 RoleBinding taskoid/taskoid-tailnet',
+      'networking.k8s.io/v1 NetworkPolicy taskoid/default-deny',
+      'networking.k8s.io/v1 NetworkPolicy taskoid-drill/default-deny',
+    ].sort());
+    const rbac = stage2.filter(({ object }) => ['Role', 'RoleBinding'].includes(object.kind)).map(({ object, namespace, raw }) => {
+      if (typeof raw !== 'object' || raw === null) throw new Error('RBAC document is not an object');
+      return [`${object.kind} ${namespace}/${object.metadata.name}`, object.kind === 'Role'
+        ? { rules: 'rules' in raw ? raw.rules : undefined }
+        : { roleRef: 'roleRef' in raw ? raw.roleRef : undefined, subjects: 'subjects' in raw ? raw.subjects : undefined }];
+    }).sort();
+    expect(rbac).toStrictEqual(Object.entries({
+      'Role taskoid/taskoid-reconciler': { rules: [
+        { apiGroups: ['apps'], resources: ['deployments', 'statefulsets'], verbs: ['create'] },
+        { apiGroups: ['apps'], resources: ['deployments'], resourceNames: ['taskoid-web', 'taskoid-tailnet'], verbs: ['get', 'update', 'patch', 'delete'] },
+        { apiGroups: ['apps'], resources: ['statefulsets'], resourceNames: ['taskoid-postgres'], verbs: ['get', 'update', 'patch'] },
+        { apiGroups: ['apps'], resources: ['replicasets'], verbs: ['list'] },
+        { apiGroups: [''], resources: ['pods'], verbs: ['list'] },
+        { apiGroups: ['batch'], resources: ['jobs', 'cronjobs'], verbs: ['create'] },
+        { apiGroups: ['batch'], resources: ['jobs'], resourceNames: ['taskoid-migrate'], verbs: ['get', 'update', 'patch', 'delete'] },
+        { apiGroups: ['batch'], resources: ['cronjobs'], resourceNames: ['taskoid-postgres-backup'], verbs: ['get', 'update', 'patch', 'delete'] },
+        { apiGroups: [''], resources: ['services', 'configmaps', 'persistentvolumeclaims'], verbs: ['create'] },
+        { apiGroups: [''], resources: ['services'], resourceNames: ['taskoid-web', 'taskoid-postgres'], verbs: ['get', 'update', 'patch', 'delete'] },
+        { apiGroups: [''], resources: ['configmaps'], resourceNames: ['taskoid-web-config', 'taskoid-migrate-config', 'taskoid-tailnet-config', 'taskoid-backup-scripts'], verbs: ['get', 'update', 'patch', 'delete'] },
+        { apiGroups: [''], resources: ['persistentvolumeclaims'], resourceNames: ['taskoid-postgres-data', 'taskoid-backups'], verbs: ['get', 'update', 'patch'] },
+        { apiGroups: ['networking.k8s.io'], resources: ['ingresses', 'networkpolicies'], verbs: ['create'] },
+        { apiGroups: ['networking.k8s.io'], resources: ['ingresses'], resourceNames: ['taskoid-web'], verbs: ['get', 'update', 'patch', 'delete'] },
+        { apiGroups: ['networking.k8s.io'], resources: ['networkpolicies'], resourceNames: ['default-deny', 'allow-dns', 'web-ingress', 'web-egress', 'postgres-ingress', 'db-clients-egress', 'backup-egress', 'tailnet-egress', 'acme-solver-ingress'], verbs: ['get', 'update', 'patch', 'delete'] },
+      ] },
+      'Role taskoid-drill/taskoid-reconciler': { rules: [
+        { apiGroups: ['batch'], resources: ['cronjobs'], verbs: ['create'] },
+        { apiGroups: ['batch'], resources: ['cronjobs'], resourceNames: ['taskoid-restore-verify'], verbs: ['get', 'update', 'patch', 'delete'] },
+        { apiGroups: [''], resources: ['configmaps'], verbs: ['create'] },
+        { apiGroups: [''], resources: ['configmaps'], resourceNames: ['taskoid-drill-scripts'], verbs: ['get', 'update', 'patch', 'delete'] },
+        { apiGroups: ['networking.k8s.io'], resources: ['networkpolicies'], verbs: ['create'] },
+        { apiGroups: ['networking.k8s.io'], resources: ['networkpolicies'], resourceNames: ['default-deny', 'allow-dns', 'restore-verify-egress'], verbs: ['get', 'update', 'patch', 'delete'] },
+      ] },
+      'Role taskoid/taskoid-tailnet': { rules: [
+        { apiGroups: [''], resources: ['secrets'], resourceNames: ['taskoid-tailscale-state'], verbs: ['get', 'update', 'patch'] },
+      ] },
+      'RoleBinding taskoid/taskoid-reconciler': {
+        roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'taskoid-reconciler' },
+        subjects: [{ kind: 'ServiceAccount', name: 'taskoid-reconciler', namespace: 'taskoid-gitops' }],
+      },
+      'RoleBinding taskoid-drill/taskoid-reconciler': {
+        roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'taskoid-reconciler' },
+        subjects: [{ kind: 'ServiceAccount', name: 'taskoid-reconciler', namespace: 'taskoid-gitops' }],
+      },
+      'RoleBinding taskoid/taskoid-tailnet': {
+        roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'taskoid-tailnet' },
+        subjects: [{ kind: 'ServiceAccount', name: 'taskoid-tailnet', namespace: 'taskoid' }],
+      },
+    }).sort());
     const RESOURCE_BY_KIND: Record<string, readonly [string, string]> = {
       Deployment: ['apps', 'deployments'],
       StatefulSet: ['apps', 'statefulsets'],
@@ -762,11 +827,6 @@ describe('ops/k8s manifests', () => {
     const missing: string[] = [];
     for (const [namespace, parts] of [['taskoid', ['data', 'migrate', 'app', 'tailnet']], ['taskoid-drill', ['drill']]] as const) {
       const rules = roleFor(namespace);
-      const healthRules = rules.filter((rule) => rule.resources.some((resource) => ['pods', 'replicasets'].includes(resource)));
-      expect(healthRules, namespace).toStrictEqual(namespace === 'taskoid' ? [
-        { apiGroups: ['apps'], resources: ['replicasets'], verbs: ['list'] },
-        { apiGroups: [''], resources: ['pods'], verbs: ['list'] },
-      ] : []);
       for (const { object } of parts.flatMap(partManifests)) {
         const target = RESOURCE_BY_KIND[object.kind];
         const id = `${namespace} ${object.kind}/${object.metadata.name}`;
@@ -779,60 +839,37 @@ describe('ops/k8s manifests', () => {
         if (!matching.some((rule) => (rule.resourceNames?.length ?? 0) === 0 && rule.verbs.includes('create'))) missing.push(`${id}: no create rule`);
         if (!matching.some((rule) => rule.resourceNames?.includes(object.metadata.name) === true && ['get', 'update', 'patch'].every((verb) => rule.verbs.includes(verb)))) missing.push(`${id}: not named in the Role`);
       }
-      for (const rule of rules) {
-        if (!healthRules.includes(rule)) {
-          for (const group of rule.apiGroups) {
-            expect(Object.values(RESOURCE_BY_KIND), namespace).toEqual(expect.arrayContaining(rule.resources.map((resource) => [group, resource])));
-          }
-          if ((rule.resourceNames?.length ?? 0) === 0) expect(rule.verbs, namespace).toEqual(['create']);
-          else expect(['get', 'update', 'patch', 'delete'], namespace).toEqual(expect.arrayContaining(rule.verbs));
-        }
-        if (rule.resources.some((resource) => ['statefulsets', 'persistentvolumeclaims'].includes(resource))) expect(rule.verbs, namespace).not.toContain('delete');
-      }
     }
     expect(missing).toEqual([]);
-    const rbac = stage2.filter(({ object }) => ['Role', 'RoleBinding'].includes(object.kind)).map(({ object, namespace }) => ({
-      kind: object.kind,
-      namespace,
-      name: object.metadata.name,
-      ...(object.kind === 'RoleBinding' ? { roleRef: object['roleRef'], subjects: object['subjects'] } : {}),
-    }));
-    expect(rbac).toEqual([
-      ['taskoid', 'taskoid-reconciler', 'taskoid-gitops'],
-      ['taskoid-drill', 'taskoid-reconciler', 'taskoid-gitops'],
-      ['taskoid', 'taskoid-tailnet', 'taskoid'],
-    ].flatMap(([namespace, name, subjectNamespace]) => [
-      { kind: 'Role', namespace, name },
-      {
-        kind: 'RoleBinding', namespace, name,
-        roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name },
-        subjects: [{ kind: 'ServiceAccount', name, namespace: subjectNamespace }],
-      },
-    ]));
-    expect([...stage1, ...stage3].filter(({ object }) => ['Role', 'RoleBinding', 'ClusterRole', 'ClusterRoleBinding'].includes(object.kind))).toEqual([]);
-    expect(stage2.filter(({ object }) => object.kind.startsWith('Cluster'))).toEqual([]);
   });
 
   it('creates three namespaces under the restricted Pod Security standard', () => {
-    expect(stage1.map(({ object }) => `${object.kind}/${object.metadata.name}`).sort()).toEqual(['Namespace/taskoid', 'Namespace/taskoid-drill', 'Namespace/taskoid-gitops']);
+    expect(bootstrapInventory(stage1)).toStrictEqual(['v1 Namespace -/taskoid', 'v1 Namespace -/taskoid-drill', 'v1 Namespace -/taskoid-gitops']);
     for (const { object } of stage1) {
       for (const mode of ['enforce', 'audit', 'warn']) expect(object.metadata.labels[`pod-security.kubernetes.io/${mode}`], object.metadata.name).toBe('restricted');
     }
   });
 
   it('wires Flux as a verified source and suspended, ordered Kustomizations', () => {
+    expect(bootstrapInventory(stage3)).toStrictEqual([
+      'source.toolkit.fluxcd.io/v1 GitRepository taskoid-gitops/taskoid-production',
+      'kustomize.toolkit.fluxcd.io/v1 Kustomization taskoid-gitops/taskoid-data',
+      'kustomize.toolkit.fluxcd.io/v1 Kustomization taskoid-gitops/taskoid-migrate',
+      'kustomize.toolkit.fluxcd.io/v1 Kustomization taskoid-gitops/taskoid-app',
+      'kustomize.toolkit.fluxcd.io/v1 Kustomization taskoid-gitops/taskoid-drill',
+    ].sort());
     const source = stage3.find(({ object }) => object.kind === 'GitRepository');
     const sourceSpec = z.looseObject({
       spec: z.looseObject({ url: z.string(), secretRef: z.object({ name: z.string() }), verify: z.object({ mode: z.string(), secretRef: z.object({ name: z.string() }) }) }),
     }).parse(source?.raw).spec;
     expect(sourceSpec.url).toBe('<PRODUCTION_REPO_SSH_URL>');
     expect(sourceSpec.verify).toEqual({ mode: 'HEAD', secretRef: { name: 'taskoid-release-signers' } });
-    expect(fluxKustomizations.map(({ name, spec }) => [name, spec.path, spec.targetNamespace, spec.dependsOn.map((dependency) => dependency.name)])).toEqual([
+    expect(fluxKustomizations.map(({ name, spec }) => [name, spec.path, spec.targetNamespace, spec.dependsOn.map((dependency) => dependency.name)]).sort()).toEqual([
       ['taskoid-data', './clusters/prod-1/taskoid/data', 'taskoid', []],
       ['taskoid-migrate', './clusters/prod-1/taskoid/migrate', 'taskoid', ['taskoid-data']],
       ['taskoid-app', './clusters/prod-1/taskoid/app', 'taskoid', ['taskoid-migrate']],
       ['taskoid-drill', './clusters/prod-1/taskoid/drill', 'taskoid-drill', ['taskoid-app']],
-    ]);
+    ].sort());
     for (const { name, namespace, spec } of fluxKustomizations) {
       expect(namespace, name).toBe('taskoid-gitops');
       expect([spec.suspend, spec.prune], name).toEqual([true, true]);

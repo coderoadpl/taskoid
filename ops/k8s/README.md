@@ -165,18 +165,18 @@ StatefulSet or either PVC, and both PVCs carry `kustomize.toolkit.fluxcd.io/prun
 every object: on `local-path` the volume `taskoid-backups` stays `Pending` until
 the first backup Job uses it. The other three wait for everything they apply.
 
-Applying `stage-3-gitops.yaml` again sets `suspend: true` on all four. Apply a
-freshly filled copy ([§12, step 6](#12-cutover-owner-only-steps-are-marked)),
-because the repository file still holds `<PRODUCTION_REPO_SSH_URL>`. Before
-applying, record which are suspended; afterwards resume only those that were
-running, in table order. Never resume `taskoid-app` while a rollback is unfinished
-([§12](#12-cutover-owner-only-steps-are-marked)). Read the state with:
+Applying `stage-3-gitops.yaml` again sets `suspend: true` on all four. Before
+applying, record which are suspended. Read the state with:
 
 ```sh
 kubectl --context <context> -n taskoid-gitops get kustomizations.kustomize.toolkit.fluxcd.io -o custom-columns=NAME:.metadata.name,SUSPENDED:.spec.suspend
 ```
 
-`true` means suspended; `<none>` or `false` means running.
+`true` means suspended; `<none>` or `false` means running. Then apply a freshly
+filled copy ([§12, step 6](#12-cutover-owner-only-steps-are-marked)), because the
+repository file still holds `<PRODUCTION_REPO_SSH_URL>`. Afterwards resume only
+those that were running, in table order. Never resume `taskoid-app` while a
+rollback is unfinished ([§12](#12-cutover-owner-only-steps-are-marked)).
 
 ## 6. Workloads
 

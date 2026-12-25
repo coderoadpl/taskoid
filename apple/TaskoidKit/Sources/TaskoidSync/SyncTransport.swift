@@ -80,6 +80,7 @@ package enum SyncError: Error, Equatable {
     case invalidClock
     case invalidReceiptBinding
     case signInRequired
+    case credentialsUnavailable
 }
 
 package enum SyncCredential: Sendable {

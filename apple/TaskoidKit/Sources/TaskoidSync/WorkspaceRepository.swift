@@ -9,7 +9,7 @@ package struct WorkspaceRepository: Sendable {
     package let reads: WorkspaceReads
     private let clock: SyncClock
     private let timezone: String
-    private let effects: SyncEffects
+    let effects: SyncEffects
     private let activeStore: ActiveStoreKey?
     private var widgetBinding: WidgetStoreBinding?
 

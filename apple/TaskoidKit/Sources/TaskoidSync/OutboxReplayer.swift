@@ -106,7 +106,7 @@ struct OutboxReplayer: Sendable {
                 try await access.purgeIfAccessLost(error, phase: .replay, expectedEpoch: accessEpoch)
                 return try await postpone(claim, code: Self.safeCode(error))
             }
-            if error == .network || error == .signInRequired {
+            if error == .network || error == .signInRequired || error == .credentialsUnavailable {
                 _ = try await outbox.release(id: claim.id, claim: claim.token, lastErrorCode: Self.safeCode(error))
                 throw error
             }
@@ -164,6 +164,7 @@ struct OutboxReplayer: Sendable {
         case .problem(let problem): problem.code
         case .invalidCommand: "validation"
         case .signInRequired: "auth_required"
+        case .credentialsUnavailable: "credentials_unavailable"
         case .network: "network"
         default: "internal"
         }
