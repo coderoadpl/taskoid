@@ -64,11 +64,13 @@ wait_until() {
 }
 
 applied() {
-  [ "$(kustomization "$1" '{.status.lastAppliedRevision} {.status.conditions[?(@.type=="Ready")].status}')" = "main@sha1:${commit} True" ]
+  revision="$(kustomization "$1" '{.status.lastAppliedRevision} {.status.conditions[?(@.type=="Ready")].status}')" || return 1
+  [ "$revision" = "main@sha1:${commit} True" ]
 }
 
 web_is_stopped() {
-  case "$(kubectl --context "$context" --namespace taskoid get deployment taskoid-web --output 'jsonpath={.spec.replicas} {.status.replicas}')" in
+  replicas="$(kubectl --context "$context" --namespace taskoid get deployment taskoid-web --output 'jsonpath={.spec.replicas} {.status.replicas}')" || return 1
+  case "$replicas" in
     '0 ' | '0 0') ;;
     *) return 1 ;;
   esac
@@ -100,7 +102,9 @@ STATE
 }
 
 require_main() {
-  [ "$(git ls-remote origin refs/heads/main | cut -f 1)" = "$commit" ] ||
+  remote_main="$(git ls-remote origin refs/heads/main)" ||
+    die "main of the production repository is not confirmed at ${commit}"
+  [ "$(printf '%s\n' "$remote_main" | cut -f 1)" = "$commit" ] ||
     die "main of the production repository is not confirmed at ${commit}"
 }
 

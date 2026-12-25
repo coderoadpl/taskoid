@@ -152,13 +152,31 @@ four **suspended** `Kustomization` objects, ordered by `dependsOn`:
 
 All four run as the ServiceAccount `taskoid-reconciler`. Its Roles
 (`stage-2-rbac-network.yaml`) grant `create` on the kinds it manages and
-`get/update/patch/delete` only on **named** resources; a new object therefore
-needs a new name in the Role, and `config-regression/k8s-manifests.test.ts`
-fails until it is there. The same test fails when a ConfigMap or Secret is
+`get/update/patch/delete` only on **named** resources. The one exception is
+`list` on pods and ReplicaSets in `taskoid`, which Flux needs to judge whether a
+workload is healthy. A new object therefore needs a new name in the Role, and
+`config-regression/k8s-manifests.test.ts` fails until it is there. The same test fails when a ConfigMap or Secret is
 applied by more than one Kustomization, or when a pod reads one that only a
 later Kustomization in the `dependsOn` chain applies. The reconciler has no
 rights on Secrets, ServiceAccounts or RBAC, cannot delete the database
 StatefulSet or either PVC, and both PVCs carry `kustomize.toolkit.fluxcd.io/prune: disabled`.
+
+`taskoid-data` is ready when the database StatefulSet is. It does not wait for
+every object: on `local-path` the volume `taskoid-backups` stays `Pending` until
+the first backup Job uses it. The other three wait for everything they apply.
+
+Applying `stage-3-gitops.yaml` again sets `suspend: true` on all four. Before
+applying, record which are suspended. Read the state with:
+
+```sh
+kubectl --context <context> -n taskoid-gitops get kustomizations.kustomize.toolkit.fluxcd.io -o custom-columns=NAME:.metadata.name,SUSPENDED:.spec.suspend
+```
+
+`true` means suspended; `<none>` or `false` means running. Then apply a freshly
+filled copy ([§12, step 6](#12-cutover-owner-only-steps-are-marked)), because the
+repository file still holds `<PRODUCTION_REPO_SSH_URL>`. Afterwards resume only
+those that were running, in table order. Never resume `taskoid-app` while a
+rollback is unfinished ([§12](#12-cutover-owner-only-steps-are-marked)).
 
 ## 6. Workloads
 
@@ -321,7 +339,11 @@ variables, and `TASKOID_OP_ITEM_PREFIX` if you use it, hold for one command
 only: repeat them on every run, or the optional key is dropped.
 `TOKEN_PEPPERS` is required because `OAUTH_SERVER=on` refuses to boot without
 it, and the migrate Job reads the client secret from `taskoid-app-env` through a
-single key reference, so a rotation touches one Secret.
+single key reference, so a rotation touches one Secret. `TOKEN_PEPPERS` is a
+comma-separated list of `<version>:<secret>` entries: unique decimal versions
+1–9999 without leading zeros, and secrets of 32–512 printable ASCII characters
+without spaces or commas. The highest version is current; the server refuses an
+invalid list.
 
 **Option B, SOPS with age:** ciphertext lives in the production repository and
 each Kustomization gains `decryption: { provider: sops, secretRef: { name: sops-age } }`.
@@ -442,8 +464,25 @@ tests only. The namespaces are removed.
 
 Not proved, and waiting for the published release image: its attestation and the
 pull through `taskoid-registry`. Not proved for other reasons: Flux reconciling
-these manifests (§14), the off-site upload and `taskoid-restore-verify` (no
+anything beyond `taskoid-data` (below), the off-site upload and `taskoid-restore-verify` (no
 throwaway bucket), the real `tailscaled` sidecar, and sign-in in a browser.
+
+**Flux rehearsal, stopped early on 2026-12-25** with commit `05355fe`, Flux
+v2.10.0 and a throwaway production repository on the same cluster:
+
+| Step | Result |
+| --- | --- |
+| `create-secrets.sh`, the three bootstrap stages, `promote.sh --auth-stage baseline` | run as written |
+| Flux verifies the signed promotion commit | yes, with the key from `taskoid-release-signers` |
+| `taskoid-data` | failed at first: the reconciler could not list pods, and the unused backup volume blocked readiness. Ready with both fixed (§5) |
+| `bootstrap-roles.sh` | roles and grants in place |
+| `taskoid-migrate` | the Job was created; the API server stopped answering before it finished |
+| `first-account.sh` during that outage | exit 1 with the `kubectl` connection error, nothing created |
+
+The node stalled under memory pressure, so the rehearsal ended there. Still not
+proved under Flux: a finished `taskoid-migrate`, `taskoid-app`, `taskoid-drill`,
+a second promotion, `rollback-cutover.sh` and an interrupted rollback. Run them
+on a cluster that has room for Flux (§14).
 
 On 2026-12-24 the web Deployment of `overlays/test-1/stack` ran with the mock
 issuer and a stand-in for the app process. The product's OIDC adapter, run inside
@@ -479,10 +518,15 @@ reaches the same issuer through its own Ingress. The issuer signs in whoever
 opens it as the configured owner, so the namespace holds throwaway data only.
 
 The control listener is bound to the pod's loopback and is reachable only with
-`kubectl port-forward`. Each write replaces the previous state, and `{}` resets it:
+`kubectl port-forward`, which stays in the foreground:
 
 ```bash
-kubectl -n taskoid-rehearsal port-forward deploy/taskoid-web 8081:8081
+kubectl --context <context> -n taskoid-rehearsal port-forward deploy/taskoid-web 8081:8081
+```
+
+In a second terminal, each write replaces the previous state, and `{}` resets it:
+
+```bash
 curl -X PUT http://127.0.0.1:8081/state -d '{"subject":"someone-else"}'
 curl -X PUT http://127.0.0.1:8081/state -d '{"faults":{"tokenError":"invalid_grant"}}'
 curl -X PUT http://127.0.0.1:8081/state -d '{"claims":{"aud":"another-client"}}'
@@ -702,7 +746,7 @@ cluster has them before `stage-3-gitops.yaml`.
 | Component | Needed for | Tested version |
 | --- | --- | --- |
 | Kubernetes 1.29 or newer | native sidecar in the drill | k3s v1.37.2+k3s1, with these manifests |
-| Flux: `source-controller` and `kustomize-controller`, API `source.toolkit.fluxcd.io/v1` and `kustomize.toolkit.fluxcd.io/v1` | the `GitRepository` and the four `Kustomization` objects in `taskoid-gitops` | v2.10.0: installs on k3s v1.37.2+k3s1 and accepts `stage-3-gitops.yaml`. **Reconciling these manifests is not tested.** Its `flux check --pre` requires Kubernetes 1.35 or newer |
+| Flux: `source-controller` and `kustomize-controller`, API `source.toolkit.fluxcd.io/v1` and `kustomize.toolkit.fluxcd.io/v1` | the `GitRepository` and the four `Kustomization` objects in `taskoid-gitops` | v2.10.0: installs on k3s v1.37.2+k3s1, verifies the signed commit and reconciles `taskoid-data`. **The other three `Kustomization` objects are not tested to the end** (§11). Its `flux check --pre` requires Kubernetes 1.35 or newer |
 | cert-manager with a ready `ClusterIssuer` named in `CLUSTER_ISSUER` | `taskoid-web-tls` for the public Ingress; not used by the tailnet listener | v1.21.3: a Let's Encrypt `ClusterIssuer` with HTTP-01 through Traefik issued the certificate of a public Taskoid staging host |
 | Traefik as the ingress controller | the public Ingress | the one bundled with k3s v1.37.2+k3s1 |
 
@@ -711,9 +755,10 @@ flux --context <context> check --components=source-controller,kustomize-controll
 kubectl --context <context> get clusterissuer <CLUSTER_ISSUER> -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}'
 ```
 
-The first command must pass and the second must print `True`. The Flux controllers
-and the test's git server did not fit next to other workloads on a 4 GiB node, so
-check the free memory of the cluster before installing Flux.
+The first command must pass and the second must print `True`. Flux did not fit
+next to other workloads on a 4 GiB node without swap: in two trials the API
+server stopped answering, the second time for about 8 minutes although the node
+had reported about 780 MiB as available. Do not install Flux on such a node.
 
 ### P1: registration is open by default
 
@@ -801,8 +846,9 @@ Still open:
 - The bundled Traefik answers `503` for the public host while `taskoid-web` has
   no endpoints (the chart's `allowEmptyServices` default), which the rollback
   drill's probe expects.
-- The reconciler's named-resource Roles are enough for `wait: true` (a read-only
-  `list`/`watch` may have to be added).
+- The reconciler's Roles are enough for the health checks of `taskoid-migrate`,
+  `taskoid-app` and `taskoid-drill`. For `taskoid-data` they are, with `list` on
+  pods and ReplicaSets (§11).
 - `tailscaled` in userspace mode satisfies Pod Security `restricted` and serves
   LocalAPI to another container of the pod.
 - `tailscaled` keeps its node state in the Secret `taskoid-tailscale-state`

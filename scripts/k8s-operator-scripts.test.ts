@@ -477,10 +477,10 @@ describe('promote.sh', () => {
         '      printf \'main@sha1:%s %s\' "$(git -C "$STUB_REMOTE" rev-parse refs/heads/main)" "${STUB_READY:-True}"',
         '      [ "$name" != "${STUB_MOVE_AFTER:-}" ] || move-main',
         '    fi',
-        '    exit 0 ;;',
+        '    exit "${STUB_APPLIED_STATUS:-0}" ;;',
         '  *" get deployment taskoid-web "*)',
         '    if [ -s "$STUB_STDIN.web" ]; then cat "$STUB_STDIN.web"; elif [ -e "$STUB_STDIN.resumed" ]; then printf \'%s\' "${STUB_WEB_RESUMED-0 }"; else printf \'%s\' "${STUB_WEB-0 }"; fi',
-        '    exit 0 ;;',
+        '    exit "${STUB_WEB_STATUS:-0}" ;;',
         '  *" scale "*) [ -n "${STUB_WEB_STAYS:-}" ] || rm -f "$STUB_STDIN.web"; exit "${STUB_SCALE_STATUS:-0}" ;;',
         'esac',
         KUBECTL_STUB,
@@ -547,6 +547,7 @@ describe('promote.sh', () => {
       ['Flux never applies the commit to taskoid-data', { STUB_STUCK: 'taskoid-data' }, 'taskoid-data is not ready at'],
       ['Flux never applies the commit to taskoid-migrate', { STUB_STUCK: 'taskoid-migrate' }, 'taskoid-migrate is not ready at'],
       ['the commit is applied but not ready', { STUB_READY: 'False' }, 'taskoid-data is not ready at'],
+      ['kubectl prints the ready revision but fails', { STUB_APPLIED_STATUS: '1' }, 'taskoid-data is not ready at'],
     ])('never resumes the app when %s', (_name, extra, message) => {
       stub('sleep', 'exit 0');
       const result = rollback([], extra);
@@ -569,6 +570,7 @@ describe('promote.sh', () => {
       ['the scale is refused', { STUB_SCALE_STATUS: '1' }],
       ['web pods keep running', { STUB_WEB: '0 1' }],
       ['the web replica count cannot be read', { STUB_WEB: '' }],
+      ['kubectl prints zero replicas but fails', { STUB_WEB: '0 0', STUB_WEB_STATUS: '1' }],
     ])('promotes nothing when %s', (_name, extra) => {
       stub('sleep', 'exit 0');
       const result = rollback([], extra);
@@ -584,6 +586,36 @@ describe('promote.sh', () => {
       expect(result.stderr).toContain('is not confirmed at');
       expect(result.stderr).toContain(STOPPED);
       expect(sequence()).not.toContain(RESUME);
+    });
+
+    it.each([
+      ['before the resume', 'taskoid-migrate', false],
+      ['inside the wait loop', 'resumed', true],
+    ] as const)('rejects a failed main read that prints the expected SHA %s', (_name, marker, resumed) => {
+      const realGit = which('git');
+      stub('git', [
+        'case "$1" in',
+        '  ls-remote)',
+        `    "${realGit}" "$@" || exit $?`,
+        `    [ ! -e "$STUB_STDIN.${marker}" ] || exit 1`,
+        '    exit 0 ;;',
+        'esac',
+        `exec "${realGit}" "$@"`,
+      ].join('\n'));
+      const result = rollback();
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('main of the production repository is not confirmed at');
+      expect(result.stderr).toContain(STOPPED);
+      expect(result.stdout).not.toContain('rollback-cutover: done');
+      expect(sequence()).toEqual([
+        ...STOP,
+        'read taskoid-data',
+        'read taskoid-data',
+        'read taskoid-migrate',
+        'read taskoid-migrate',
+        ...(resumed ? [RESUME] : []),
+        ...STOP,
+      ]);
     });
 
     it.each<readonly [string, Record<string, string>, string, boolean]>([
