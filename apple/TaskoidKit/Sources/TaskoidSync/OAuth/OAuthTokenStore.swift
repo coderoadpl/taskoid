@@ -42,25 +42,43 @@ package struct KeychainBackend: Sendable {
 
 package struct KeychainOAuthTokenStore: OAuthTokenStore {
     package static let service = "pl.coderoad.taskoid.oauth"
-    private static let access = Mutex(())
+    static let access = Mutex(())
     private static let logger = Logger(subsystem: "pl.coderoad.taskoid", category: "oauth")
 
+    enum AccessEvent { case waiting, acquired, released }
+
     private let backend: KeychainBackend
+    private let observeAccess: (@Sendable (AccessEvent) -> Void)?
 
     package init(backend: KeychainBackend = .system) {
         self.backend = backend
+        observeAccess = nil
+    }
+
+    init(backend: KeychainBackend, observeAccess: @escaping @Sendable (AccessEvent) -> Void) {
+        self.backend = backend
+        self.observeAccess = observeAccess
+    }
+
+    private func withAccess<T>(_ body: () throws -> T) rethrows -> T {
+        observeAccess?(.waiting)
+        defer { observeAccess?(.released) }
+        return try Self.access.withLock { _ in
+            observeAccess?(.acquired)
+            return try body()
+        }
     }
 
     package func load(issuer: URL) throws -> OAuthGrant? {
-        try Self.access.withLock { _ in try loadGrant(issuer: issuer) }
+        try withAccess { try loadGrant(issuer: issuer) }
     }
 
     package func save(_ grant: OAuthGrant) throws {
-        try Self.access.withLock { _ in try write(grant, allowingInsert: true) }
+        try withAccess { try write(grant, allowingInsert: true) }
     }
 
     package func updateExisting(_ grant: OAuthGrant) throws {
-        try Self.access.withLock { _ in
+        try withAccess {
             guard let saved = try loadGrant(issuer: grant.endpoints.issuer), saved.id == grant.id else {
                 throw OAuthFailure.signInRequired
             }
@@ -69,7 +87,7 @@ package struct KeychainOAuthTokenStore: OAuthTokenStore {
     }
 
     package func delete(issuer: URL) throws {
-        try Self.access.withLock { _ in try remove(issuer: issuer) }
+        try withAccess { try remove(issuer: issuer) }
     }
 
     private func loadGrant(issuer: URL) throws -> OAuthGrant? {
