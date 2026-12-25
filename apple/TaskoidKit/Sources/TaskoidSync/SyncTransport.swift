@@ -274,11 +274,10 @@ package struct HTTPSyncTransport: SyncTransport {
                details["reason"] as? String == "quick_add_unresolved" {
                 throw SyncError.quickAddUnresolved
             }
-            if [401, 403].contains(status), error.kind != .signInDenied, !AccessGuard.deniesAccess(.problem(error.kind)) {
-                throw SyncError.httpDenial(status: status)
-            }
             if error.kind == .cursorExpired && status != 410 { throw SyncError.invalidResponse }
-            if case .unknown = error.kind { throw SyncError.unknownProblem }
+            if case .unknown = error.kind {
+                throw [401, 403].contains(status) ? SyncError.httpDenial(status: status) : .unknownProblem
+            }
             throw SyncError.problem(error.kind)
         } catch let error as SyncError {
             throw error

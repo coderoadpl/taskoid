@@ -190,7 +190,7 @@ struct WidgetProjectionFlowTests {
         #expect(reloads.withLock { $0 } == [.today, .nextTask, .project] && existingCalls.withLock { $0 } == 2)
         reloads.withLock { $0.removeAll() }
 
-        await fixture.transport.setVerification(.httpDenial(status: 403))
+        await fixture.transport.setVerification(.problem(.forbidden))
         await #expect(throws: SyncError.accessLost) { try await engine.refreshInBackground() }
         #expect(reloads.withLock { $0 } == TaskoidWidgetKind.allCases)
         reloads.withLock { $0.removeAll() }

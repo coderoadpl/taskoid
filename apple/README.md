@@ -432,6 +432,14 @@ follows the same rules:
 - **Outbox.** A sender claims a row with one compare-and-set `UPDATE`. Only the
   matching lease owner and attempt can acknowledge, release or block it, even
   when the same owner claims an expired lease again.
+- **Replay.** Edits go out in order, and a failing edit never stops the pull. A
+  server error, an unreadable reply or a denial that is not a Taskoid access
+  error postpones the edit with a growing delay; the eighth failure blocks it so
+  later edits can go. A row leased by another sender holds the rows behind it
+  until the lease ends.
+- **Access loss.** Only a well-formed Taskoid access error, or a confirmed
+  change of owner or workspace, purges local data. A bare 401 or 403, such as a
+  proxy or captive-portal page, fails that sync and keeps the cache and edits.
 - **Widgets.** A full projection replacement clears the `widget_*` rows. Callers
   that repopulate them do so in the same transaction as the new cursor. Widget
   callers open a `WidgetProjectionReader` for each snapshot and close it as soon

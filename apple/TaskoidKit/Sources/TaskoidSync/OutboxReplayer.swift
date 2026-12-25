@@ -34,20 +34,26 @@ struct OutboxReplayer: Sendable {
 
     static func due(_ candidates: [OutboxRecord], now: Date) -> [OutboxRecord] {
         let now = now.storeMilliseconds
-        return Array(candidates.prefix { ($0.retryAt ?? now) <= now })
+        return Array(candidates.prefix { ($0.retryAt ?? now) <= now && !isLeased($0, now: now) })
+    }
+
+    private static func isLeased(_ entry: OutboxRecord, now: Int64) -> Bool {
+        guard entry.state == .attempted, let leaseUntil = entry.leaseUntil else { return false }
+        return leaseUntil >= now
     }
 
     func replay(_ candidates: [OutboxRecord], binding: String, accessEpoch: String?) async throws -> [String: SyncReceipt] {
         var receipts: [String: SyncReceipt] = [:]
         for candidate in Self.due(candidates, now: try clock.now()) {
             try Task.checkCancellation()
-            guard let id = candidate.id,
-                  let leaseClaim = try await outbox.claim(id: id, lease: lease, now: clock.now(), accessEpoch: accessEpoch,
-                                                        checkOpen: access.checkOpen) else {
-                throw SyncError.superseded
+            guard let id = candidate.id else { throw SyncError.superseded }
+            guard let leaseClaim = try await outbox.claim(id: id, lease: lease, now: clock.now(), accessEpoch: accessEpoch,
+                                                         checkOpen: access.checkOpen) else {
+                guard try await access.store.meta()[.accessEpoch] == accessEpoch else { throw SyncError.superseded }
+                return receipts
             }
             let claim = ClaimedEntry(id: id, token: leaseClaim, outbox: outbox)
-            switch try await replay(claim, binding: binding) {
+            switch try await replay(claim, binding: binding, accessEpoch: accessEpoch) {
             case .sent(let receipt): receipts[candidate.clientMutationId] = receipt
             case .settled: continue
             case .postponed: return receipts
@@ -56,7 +62,7 @@ struct OutboxReplayer: Sendable {
         return receipts
     }
 
-    private func replay(_ claim: ClaimedEntry, binding: String) async throws -> Outcome {
+    private func replay(_ claim: ClaimedEntry, binding: String, accessEpoch: String?) async throws -> Outcome {
         var sendStarted = false
         do {
             let entry = try await claim.current()
@@ -96,10 +102,11 @@ struct OutboxReplayer: Sendable {
             case .busy, .superseded, .invalidClock: throw error
             default: break
             }
-            if let code = Self.serverFailureCode(error) {
-                return try await postpone(claim, code: code)
+            if Self.isServerFailure(error) {
+                try await access.purgeIfAccessLost(error, phase: .replay, expectedEpoch: accessEpoch)
+                return try await postpone(claim, code: Self.safeCode(error))
             }
-            if Self.retryable(error) {
+            if error == .network || error == .signInRequired {
                 _ = try await outbox.release(id: claim.id, claim: claim.token, lastErrorCode: Self.safeCode(error))
                 throw error
             }
@@ -127,10 +134,12 @@ struct OutboxReplayer: Sendable {
         min(30 * pow(2, Double(failures - 1)), 1_800)
     }
 
-    private static func serverFailureCode(_ error: SyncError) -> String? {
-        guard case .problem(let problem) = error, SyncCodes.retryable.contains(problem.code),
-              !SyncCodes.accessLost.contains(problem.code) else { return nil }
-        return problem.code
+    private static func isServerFailure(_ error: SyncError) -> Bool {
+        switch error {
+        case .invalidResponse, .httpDenial: true
+        case .problem(let problem): SyncCodes.retryable.contains(problem.code)
+        default: false
+        }
     }
 
     private func canReplay(_ entry: OutboxRecord, claim: ClaimedEntry, binding: String) async throws -> Bool {
@@ -149,22 +158,12 @@ struct OutboxReplayer: Sendable {
         return true
     }
 
-    private static func retryable(_ error: SyncError) -> Bool {
-        switch error {
-        case .network, .httpDenial(status: 401), .invalidResponse, .signInRequired: true
-        case .problem(let problem): SyncCodes.retryable.contains(problem.code)
-        default: false
-        }
-    }
-
     private static func safeCode(_ error: SyncError) -> String {
         switch error {
         case .problem(.unknown): "internal"
         case .problem(let problem): problem.code
         case .invalidCommand: "validation"
-        case .httpDenial(status: 401): "unauthorized"
         case .signInRequired: "auth_required"
-        case .httpDenial(status: 403): "forbidden"
         case .network: "network"
         default: "internal"
         }

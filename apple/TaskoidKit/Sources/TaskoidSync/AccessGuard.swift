@@ -73,7 +73,7 @@ final class AccessGuard: Sendable {
             if phase == .verification { return true }
             if phase == .read {
                 switch error {
-                case .problem(.forbidden), .problem(.insufficientScope), .httpDenial(status: 403): return true
+                case .problem(.forbidden), .problem(.insufficientScope): return true
                 default: break
                 }
             }
@@ -119,15 +119,8 @@ final class AccessGuard: Sendable {
     }
 
     static func deniesAccess(_ error: SyncError) -> Bool {
-        switch error {
-        case .httpDenial(status: 401), .httpDenial(status: 403): true
-        case .problem(let problem): accessCode(problem.code)
-        default: false
-        }
-    }
-
-    private static func accessCode(_ code: String) -> Bool {
-        SyncCodes.accessLost.contains(code) || SyncCodes.ambiguousDenial.contains(code)
+        guard case .problem(let problem) = error else { return false }
+        return SyncCodes.accessLost.contains(problem.code) || SyncCodes.ambiguousDenial.contains(problem.code)
     }
 }
 

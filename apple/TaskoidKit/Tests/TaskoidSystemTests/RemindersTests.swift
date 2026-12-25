@@ -142,7 +142,7 @@ struct RemindersTests {
         #expect(await fixture.center.removals.isEmpty)
         #expect(await fixture.center.authorizationRequests == 0)
 
-        await transport.setVerificationFailure(.httpDenial(status: 401))
+        await transport.setVerificationFailure(.problem(.unauthorized))
         await #expect(throws: SyncError.accessLost) { try await engine.sync() }
         #expect(try await fixture.store.tasks().isEmpty)
         #expect(await fixture.center.pendingNotificationRequests() == [unrelated])
@@ -297,7 +297,7 @@ struct RemindersTests {
                 [ownReminder, otherReminder, ownSnooze.identifier, otherSnooze.identifier, unrelated.identifier])
 
         let transport = Transport(scope: fixture.store.identity)
-        await transport.setVerificationFailure(.httpDenial(status: 401))
+        await transport.setVerificationFailure(.problem(.unauthorized))
         let engine = try SyncEngine(store: fixture.store, transport: transport, clock: .init { Self.now },
                                     effects: fixture.scheduler.syncEffects())
         await #expect(throws: SyncError.accessLost) { try await engine.sync() }

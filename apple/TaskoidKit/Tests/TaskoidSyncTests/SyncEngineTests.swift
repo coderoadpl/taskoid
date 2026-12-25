@@ -256,7 +256,7 @@ import Testing
         try await fixture.engine.sync()
         await effects.reset()
         active.activate(fixture.store.identity.key)
-        await fixture.transport.setVerificationError(.httpDenial(status: 401))
+        await fixture.transport.setVerificationError(.problem(.unauthorized))
 
         var connection: OpaquePointer?
         let opened = sqlite3_open_v2(fixture.store.databaseURL.path, &connection, SQLITE_OPEN_READWRITE, nil)
@@ -336,7 +336,7 @@ import Testing
         await pause.waitUntilPaused()
         await #expect(throws: SyncError.busy) { try await fixture.engine.sync() }
         let denied = FakeSyncTransport(scope: fixture.store.identity, snapshot: try SyncFixture.snapshot())
-        await denied.setVerificationError(.httpDenial(status: 403))
+        await denied.setVerificationError(.problem(.forbidden))
         let second = try SyncEngine(store: fixture.store, transport: denied, clock: fixture.clock.clock)
         await #expect(throws: SyncError.accessLost) { try await second.sync() }
         await pause.resume()
@@ -358,7 +358,7 @@ import Testing
         let pause = SuspensionPoint()
         await fixture.transport.onSnapshot {
             await pause.pause()
-            throw SyncError.httpDenial(status: 401)
+            throw SyncError.problem(.unauthorized)
         }
         let oldSync = Task { try await fixture.engine.sync() }
         await pause.waitUntilPaused()
@@ -375,7 +375,7 @@ import Testing
         #expect(newEpoch != oldEpoch)
         active.activate(fixture.store.identity.key)
         let draft = try await engine.enqueue(SyncFixture.create(title: "Draft for the current session"))
-        await fixture.transport.setVerificationError(.httpDenial(status: 401))
+        await fixture.transport.setVerificationError(.problem(.unauthorized))
         await pause.resume()
         await #expect(throws: SyncError.superseded) { try await oldSync.value }
 
