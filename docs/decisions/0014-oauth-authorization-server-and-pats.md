@@ -41,7 +41,7 @@ recent re-authentication (FR-125).
 3. OAuth access tokens are opaque, live 10 minutes and are checked against their
    grant on every request; refresh tokens rotate on every use, with a bounded
    [retry grace](#refresh-retry-grace) for a lost reply; grants end after
-   30 days idle or 180 days absolute.
+   30 days idle or 90 days absolute.
 4. ADR-0002's separation holds: the providers supply identity and tokens;
    workspaces, actors, grants' project lists and every relationship live in
    Taskoid tables, and `userId` stays opaque.
@@ -55,7 +55,8 @@ recent re-authentication (FR-125).
 A client whose refresh reply is lost holds only the used token. Its honest retry
 looked like a replay and revoked the grant, which signed the person out.
 
-A used refresh token is accepted again only while all of this holds:
+With `OAUTH_REFRESH_RETRY_GRACE=on`, a used refresh token is accepted again only
+while all of this holds:
 
 - fewer than 180 seconds have passed since its first use
   (`OAUTH_REFRESH_RETRY_GRACE_SECONDS`); retries do not extend that time;
@@ -82,7 +83,23 @@ grace is a deliberate, bounded relaxation. DPoP is the stronger long-term answer
 
 **What it costs.** Someone who holds a stolen used token can, inside the grace and
 before the client uses its pair, get a pair instead of revoking the grant. That
-pair replaces the client's pair, so the client's next refresh revokes the grant.
+pair replaces the client's pair. If the client comes back while the server still
+has its replaced refresh token, its next refresh revokes the grant. If it never
+comes back, or the maintenance job has purged that token, the other holder keeps
+the grant until its 90-day limit or a manual revocation.
+
+**Turning it on.** The setting is `off` by default. A version without this change
+accepts an access token but does not record its first use, so a used pair looks
+unused, and a replayed token would get a live pair instead of revoking the grant.
+
+- Every version with this change records the first use, whatever the setting.
+- With `off`, a second use revokes the grant and a rotation does not link its
+  pair, so that pair stays outside the grace after a switch to `on`.
+- Switch to `on` only when every running instance records the first use: finish
+  the rollout of the version first, then change the setting. A fresh installation
+  has no older instance and can start with `on`.
+- Before a rollback to a version without this change, switch to `off` on every
+  instance and wait 180 seconds. The wait also keeps a later upgrade safe.
 
 **No foreign key.** `rotated_from_id` has none: tokens of a grant are deleted with
 the grant, an id of a purged row matches nothing, and a key would need another

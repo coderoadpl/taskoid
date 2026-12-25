@@ -30,6 +30,7 @@ type App = ReturnType<typeof buildApp>;
 interface Account { session: string; slug: string; userId: string }
 
 let app: App | undefined;
+let graceOffApp: App | undefined;
 let alice: Account | undefined;
 let databaseCreated = false;
 let closing = false;
@@ -117,6 +118,23 @@ const rotate = async (refreshToken: string, overrides: Record<string, string> = 
 
 const selectorOf = (raw: string): string => required(raw.split('_')[1], 'selector');
 
+const withGraceOff = async <T>(action: () => T): Promise<Awaited<T>> => {
+  const graceOnApp = app;
+  app = graceOffApp;
+  try {
+    return await action();
+  } finally {
+    app = graceOnApp;
+  }
+};
+
+const successorLinks = async (pair: { access_token: string; refresh_token: string }) => {
+  const result = await pool.query(`SELECT a.rotated_from_id AS access, r.rotated_from_id AS refresh, a.first_used_at
+    FROM oauth_access_tokens a, oauth_refresh_tokens r WHERE a.selector = $1 AND r.selector = $2`,
+  [selectorOf(pair.access_token), selectorOf(pair.refresh_token)]);
+  return z.object({ access: z.string().nullable(), refresh: z.string().nullable(), first_used_at: z.date().nullable() }).parse(result.rows[0]);
+};
+
 const liveSuccessors = async (refreshToken: string) => {
   const result = await pool.query(`SELECT
       (SELECT count(*)::int FROM oauth_access_tokens a WHERE a.rotated_from_id = p.id AND a.revoked_at IS NULL) AS access,
@@ -177,7 +195,11 @@ beforeAll(async () => {
     OAUTH_SERVER: 'on',
   });
   if (!parsed.success) throw parsed.error;
-  app = buildApp(createDeps({ ...parsed.data, APP_BASE_URL: APP }, { db, email: { sendMail: async () => {} } }));
+  const appWith = (grace: 'off' | 'on') => buildApp(createDeps(
+    { ...parsed.data, APP_BASE_URL: APP, OAUTH_REFRESH_RETRY_GRACE: grace }, { db, email: { sendMail: async () => {} } },
+  ));
+  app = appWith('on');
+  graceOffApp = appWith('off');
   alice = await signUp('Alice');
 }, 60_000);
 
@@ -377,6 +399,42 @@ describe('OAuth token endpoint', () => {
     expect(await oauthError(await refresh(issued.refresh_token))).toBe('invalid_grant');
     expect(await grantOf(issued.access_token)).toMatchObject({ revoked_reason: 'refresh_reuse' });
     expect((await projects(next.access_token)).status).toBe(401);
+  });
+
+  it('revokes on the second use and links no pair while the grace is off, but records the first use', async () => {
+    const issued = await tokens();
+    const next = await withGraceOff(() => rotate(issued.refresh_token));
+    expect(await successorLinks(next)).toEqual({ access: null, refresh: null, first_used_at: null });
+    expect((await withGraceOff(() => projects(next.access_token))).status).toBe(200);
+    expect(await successorLinks(next)).toEqual({ access: null, refresh: null, first_used_at: expect.any(Date) });
+    expect(await oauthError(await withGraceOff(() => refresh(issued.refresh_token)))).toBe('invalid_grant');
+    expect(await grantOf(issued.access_token)).toMatchObject({ revoked_reason: 'refresh_reuse' });
+  });
+
+  it('keeps a pair issued while the grace was off outside it after the switch to on', async () => {
+    const issued = await tokens();
+    const next = await withGraceOff(() => rotate(issued.refresh_token));
+    expect(await oauthError(await refresh(issued.refresh_token))).toBe('invalid_grant');
+    expect((await projects(next.access_token)).status).toBe(401);
+  });
+
+  it('revokes a linked pair on the second use after the switch to off', async () => {
+    const issued = await tokens();
+    await rotate(issued.refresh_token);
+    expect(await oauthError(await withGraceOff(() => refresh(issued.refresh_token)))).toBe('invalid_grant');
+    expect(await grantOf(issued.access_token)).toMatchObject({ revoked_reason: 'refresh_reuse' });
+  });
+
+  it.each([
+    ['takes a pair used on a version that records no first use for an unused one while the grace is on', 'on', 200],
+    ['revokes that replay while the grace is off, as a mixed rollout needs', 'off', 400],
+  ] as const)('%s', async (_what, grace, status) => {
+    const run = grace === 'on' ? <T>(action: () => T) => action() : withGraceOff;
+    const issued = await tokens();
+    const next = await run(() => rotate(issued.refresh_token));
+    expect((await projects(next.access_token)).status).toBe(200);
+    await pool.query('UPDATE oauth_access_tokens SET first_used_at = NULL WHERE selector = $1', [selectorOf(next.access_token)]);
+    expect((await run(() => refresh(issued.refresh_token))).status).toBe(status);
   });
 
   it('gives no grace to a pair that the previous server version rotated', async () => {

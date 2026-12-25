@@ -127,11 +127,11 @@ export const createOAuthFixture = (start = '2026-12-19T10:00:00.000Z') => {
       row.usedAt = at;
       return Promise.resolve(true);
     },
-    rotateRefreshToken: (id, successor, at) => {
+    rotateRefreshToken: (id, successor, at, retryable) => {
       const row = refreshTokens.get(id);
       if (row === undefined || row.usedAt !== null || grantOf(successor.grantId).revokedAt !== null) return Promise.resolve(false);
       row.usedAt = at;
-      insertPair(successor, id);
+      insertPair(successor, retryable ? id : null);
       return Promise.resolve(true);
     },
     replaceUnusedSuccessor: (id, unused, successor, at) => {
@@ -219,7 +219,7 @@ export const createOAuthFixture = (start = '2026-12-19T10:00:00.000Z') => {
     },
   };
 
-  const settings: OAuthSettings = { issuer: OAUTH_TEST_ISSUER, crypto: fakeOAuthCrypto() };
+  const settings: OAuthSettings = { issuer: OAUTH_TEST_ISSUER, crypto: fakeOAuthCrypto(), refreshRetryGrace: true };
   const deps: OAuthDeps = {
     oauth: repository,
     oauthSettings: settings,

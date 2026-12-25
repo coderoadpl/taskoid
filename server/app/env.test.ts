@@ -429,6 +429,15 @@ describe('config subsets', () => {
   });
 });
 
+describe('OAUTH_REFRESH_RETRY_GRACE', () => {
+  it('is off by default and accepts only on and off', () => {
+    const parsed = parseEnv(localDev());
+    expect(parsed.success && parsed.data.OAUTH_REFRESH_RETRY_GRACE).toBe('off');
+    expect(parseEnv({ ...localDev(), OAUTH_REFRESH_RETRY_GRACE: 'on' }).success).toBe(true);
+    expect(parseEnv({ ...localDev(), OAUTH_REFRESH_RETRY_GRACE: 'yes' }).success).toBe(false);
+  });
+});
+
 describe('OAUTH_SERVER', () => {
   const peppers = { TOKEN_PEPPERS: `1:${'p'.repeat(32)}` };
 

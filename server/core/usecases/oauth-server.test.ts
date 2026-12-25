@@ -326,6 +326,16 @@ describe('exchangeOAuthToken: refresh_token', () => {
     expect(revokedAt(result)).not.toBeNull();
   });
 
+  it('revokes on the second use while the grace is off and still records the first use', async () => {
+    const result = await exchanged();
+    const off = { ...result, deps: { ...result.deps, oauthSettings: { ...result.settings, refreshRetryGrace: false } } };
+    const rotated = await refreshed(off, result.tokens.refresh_token);
+    expect(await authenticateOAuthAccessToken(rotated.access_token, off.deps)).not.toBeNull();
+    expect([...result.accessTokens.values()].at(-1)).toMatchObject({ rotatedFromId: null, firstUsedAt: new Date('2026-12-19T10:00:00.000Z') });
+    expect(await refreshError(off, result.tokens.refresh_token)).toBe('invalid_grant');
+    expect(revokedAt(result)).not.toBeNull();
+  });
+
   it('keeps one valid pair after two parallel refreshes', async () => {
     const result = await exchanged();
     const pairs = await Promise.all([refreshed(result, result.tokens.refresh_token), refreshed(result, result.tokens.refresh_token)]);

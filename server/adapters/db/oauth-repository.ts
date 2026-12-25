@@ -83,13 +83,13 @@ const pendingDevice = (now: Date) => and(
 
 const textArray = (values: readonly string[]) => sql`ARRAY[${sql.join(values.map((value) => sql`${value}`), sql`, `)}]::text[]`;
 
-const insertSuccessor = (parentId: string, { access, refresh }: OAuthSuccessorPair, claimed: SQL) => sql`
+const insertSuccessor = (rotatedFromId: string | null, { access, refresh }: OAuthSuccessorPair, claimed: SQL) => sql`
   access AS (
     INSERT INTO oauth_access_tokens (id, selector, secret_digest, pepper_version, created_at, expires_at, scopes, rotated_from_id, grant_id)
-    SELECT ${secretValues(access)}, ${textArray(access.scopes)}, ${parentId}::uuid, claimed.grant_id FROM ${claimed} AS claimed
+    SELECT ${secretValues(access)}, ${textArray(access.scopes)}, ${rotatedFromId}::uuid, claimed.grant_id FROM ${claimed} AS claimed
   )
   INSERT INTO oauth_refresh_tokens (id, selector, secret_digest, pepper_version, created_at, expires_at, scopes, rotated_from_id, grant_id)
-  SELECT ${secretValues(refresh)}, ${textArray(refresh.scopes)}, ${parentId}::uuid, claimed.grant_id FROM ${claimed} AS claimed
+  SELECT ${secretValues(refresh)}, ${textArray(refresh.scopes)}, ${rotatedFromId}::uuid, claimed.grant_id FROM ${claimed} AS claimed
   RETURNING id`;
 
 export const createOAuthRepository = (db: Db): OAuthRepository => ({
@@ -144,14 +144,14 @@ export const createOAuthRepository = (db: Db): OAuthRepository => ({
       .where(and(eq(oauthRefreshTokens.id, id), isNull(oauthRefreshTokens.usedAt))).returning({ id: oauthRefreshTokens.id });
     return rows.length === 1;
   },
-  rotateRefreshToken: async (id, successor, now) => {
+  rotateRefreshToken: async (id, successor, now, retryable) => {
     const result = await db.execute(sql`
       WITH used AS (
         UPDATE oauth_refresh_tokens SET used_at = ${now.toISOString()}::timestamptz FROM oauth_grants
         WHERE oauth_refresh_tokens.id = ${id}::uuid AND oauth_refresh_tokens.used_at IS NULL
           AND oauth_grants.id = oauth_refresh_tokens.grant_id AND oauth_grants.id = ${successor.grantId}::uuid AND oauth_grants.revoked_at IS NULL
         RETURNING oauth_refresh_tokens.grant_id
-      ), ${insertSuccessor(id, successor, sql`used`)}`);
+      ), ${insertSuccessor(retryable ? id : null, successor, sql`used`)}`);
     return rowCount(result) === 1;
   },
   replaceUnusedSuccessor: async (id, unused, successor, now) => {

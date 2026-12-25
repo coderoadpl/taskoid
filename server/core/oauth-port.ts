@@ -126,7 +126,7 @@ export interface OAuthRepository {
   consumeCode(id: string, now: Date): Promise<boolean>;
   findRefreshToken(selector: string): Promise<OAuthRefreshRecord | null>;
   useRefreshToken(id: string, now: Date): Promise<boolean>;
-  rotateRefreshToken(id: string, successor: OAuthSuccessorPair, now: Date): Promise<boolean>;
+  rotateRefreshToken(id: string, successor: OAuthSuccessorPair, now: Date, retryable: boolean): Promise<boolean>;
   replaceUnusedSuccessor(id: string, unused: OAuthUnusedSuccessor, successor: OAuthSuccessorPair, now: Date): Promise<boolean>;
   findAccessPrincipal(selector: string): Promise<OAuthAccessPrincipal | null>;
   useAccessToken(id: string, now: Date): Promise<boolean>;
@@ -166,4 +166,5 @@ export interface RateLimiter {
 export interface OAuthSettings {
   issuer: string;
   crypto: OAuthCrypto;
+  refreshRetryGrace: boolean;
 }

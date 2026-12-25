@@ -512,7 +512,7 @@ describe('buildApp routes', () => {
       const crypto = fakeOAuthCrypto();
       const actorId = '018f1234-5678-7000-8000-000000000001';
       const grant = { id: '018f1234-5678-7000-8000-00000000f001', clientId: 'client', tenantId: acme.id, userId: user.userId, actorId, scopes: ['tasks:read' as const, 'pat:issue' as const], resource: 'api' as const, createdAt: new Date('2026-07-01T00:00:00.000Z'), revokedAt: null };
-      deps.oauthSettings = { issuer: 'http://localhost', crypto };
+      deps.oauthSettings = { issuer: 'http://localhost', crypto, refreshRetryGrace: false };
       deps.oauth = {
         ...deps.oauth,
         findAccessPrincipal: async () => ({

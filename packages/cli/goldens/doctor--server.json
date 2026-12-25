@@ -48,7 +48,7 @@
         {
           "id": "migrations",
           "status": "pass",
-          "message": "36 of 36 migrations applied",
+          "message": "37 of 37 migrations applied",
           "fix": null,
           "code": null,
           "httpStatus": null

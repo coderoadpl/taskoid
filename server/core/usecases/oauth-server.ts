@@ -341,9 +341,9 @@ const exchangeRefresh = async (
       const scopes = refreshableScopes(params, client, token, token.scopes, now, settings.issuer);
       if (!scopes.ok) return (await deps.oauth.useRefreshToken(token.id, now)) ? scopes : revokeReused(token.grant.id);
       const { pair, response } = mintPair(token.grant, scopes.value, now, settings, deps);
-      if (await deps.oauth.rotateRefreshToken(token.id, pair, now)) return ok(response);
+      if (await deps.oauth.rotateRefreshToken(token.id, pair, now, settings.refreshRetryGrace)) return ok(response);
     } else {
-      const unused = retryableSuccessor(token, token.usedAt, now);
+      const unused = settings.refreshRetryGrace ? retryableSuccessor(token, token.usedAt, now) : null;
       if (unused === null) return revokeReused(token.grant.id);
       const scopes = refreshableScopes(params, client, token, unused.scopes, now, settings.issuer);
       if (!scopes.ok) return revokeReused(token.grant.id);

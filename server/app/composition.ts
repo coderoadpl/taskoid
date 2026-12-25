@@ -347,7 +347,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort; pe
   const oauth = createOAuthRepository(db);
   const oauthSettings = tokenKeys === null || env.OAUTH_SERVER === 'off'
     ? null
-    : { issuer: new URL(env.APP_BASE_URL).origin, crypto: createOAuthCrypto(tokenKeys) };
+    : { issuer: new URL(env.APP_BASE_URL).origin, crypto: createOAuthCrypto(tokenKeys), refreshRetryGrace: env.OAUTH_REFRESH_RETRY_GRACE === 'on' };
 
   return {
     auth, workspaces, catalog: createProjectCatalog(db), trash: createTrashRepository(db), maintenance, jobs: jobQueue, worker,
