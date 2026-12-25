@@ -104,12 +104,12 @@ package struct OutboxLease: Hashable, Sendable {
 
 package struct OutboxLeaseClaim: Sendable {
     struct Fence: Sendable {
-        let receiptBinding: String
+        let sessionEpoch: String?
         let checkOpen: @Sendable () throws -> Void
 
         func allows(_ db: Database) throws -> Bool {
             try checkOpen()
-            return try StoreTransaction(db: db).meta(.receiptBinding) == receiptBinding
+            return try StoreTransaction(db: db).meta(.sessionEpoch) == sessionEpoch
         }
     }
 
@@ -144,10 +144,10 @@ package struct OutboxRepository: Sendable {
     }
 
     package func claim(
-        id: Int64, lease: OutboxLease, now: Date, receiptBinding: String,
+        id: Int64, lease: OutboxLease, now: Date, sessionEpoch: String?,
         checkOpen: @escaping @Sendable () throws -> Void
     ) async throws -> OutboxLeaseClaim? {
-        let fence = OutboxLeaseClaim.Fence(receiptBinding: receiptBinding, checkOpen: checkOpen)
+        let fence = OutboxLeaseClaim.Fence(sessionEpoch: sessionEpoch, checkOpen: checkOpen)
         return try await writer.write { db in
             guard try fence.allows(db) else { return nil }
             return try Self.claim(id: id, lease: lease, now: now, binding: nil, fence: fence, in: db)

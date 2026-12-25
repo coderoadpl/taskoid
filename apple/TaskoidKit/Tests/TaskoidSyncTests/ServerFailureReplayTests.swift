@@ -238,6 +238,28 @@ import Testing
         }
     }
 
+    @Test func aSendFromBeforeSignOutStaysStoppedAfterReconnectingWithTheSameBinding() async throws {
+        let fixture = try SyncFixture()
+        defer { fixture.clean() }
+        try await fixture.engine.sync()
+        try await fixture.engine.enqueue(SyncFixture.create(title: "First"))
+        try await fixture.engine.enqueue(SyncFixture.create(title: "Second"))
+        let reconnected = FakeSyncTransport(scope: fixture.store.identity, snapshot: try SyncFixture.snapshot(seq: "9"),
+                                            receiptBinding: fixture.transport.receiptBinding)
+        let signedOut = try WorkspaceRepository(store: fixture.store, transport: reconnected, timezone: "UTC")
+        let newEngine = try SyncEngine(store: fixture.store, transport: reconnected, clock: fixture.clock.clock)
+        await fixture.transport.onSend {
+            try await signedOut.purgeForSignOut()
+            try await newEngine.sync()
+        }
+
+        await #expect(throws: SyncError.superseded) { try await fixture.engine.sync() }
+
+        #expect(await fixture.transport.sent.count == 1)
+        #expect(try await fixture.store.outbox.entries().map(\.state) == [.attempted, .queued])
+        #expect(try await fixture.store.meta()[.receiptBinding] == fixture.transport.receiptBinding)
+    }
+
     @Test func aNewSessionDuringTheReplayStillStopsTheOldOne() async throws {
         let fixture = try SyncFixture()
         defer { fixture.clean() }
@@ -245,12 +267,7 @@ import Testing
         try await fixture.engine.enqueue(SyncFixture.create(title: "First"))
         try await fixture.engine.enqueue(SyncFixture.create(title: "Second"))
         let store = fixture.store
-        await fixture.transport.onSend {
-            try await store.write {
-                try $0.setMeta(.accessEpoch, "another-session")
-                try $0.setMeta(.receiptBinding, "another-binding")
-            }
-        }
+        await fixture.transport.onSend { try await store.write { try $0.startSession() } }
 
         await #expect(throws: SyncError.superseded) { try await fixture.engine.sync() }
 

@@ -554,8 +554,7 @@ import Testing
         await pause.waitUntilPaused()
         try await fixture.store.write {
             try $0.purgeCachedContent()
-            try $0.setMeta(.accessEpoch, UUID().uuidString)
-            try $0.setMeta(.receiptBinding, nil)
+            try $0.startSession()
         }
         await pause.resume()
         await #expect(throws: SyncError.superseded) { try await refresh.value }

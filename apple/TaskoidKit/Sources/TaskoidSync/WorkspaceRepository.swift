@@ -97,7 +97,7 @@ package struct WorkspaceRepository: Sendable {
                 try transaction.setMeta(.workspaceSlug, nil)
                 try transaction.setMeta(.workspaceTimezone, nil)
                 try transaction.setMeta(.actorId, nil)
-                try transaction.setMeta(.accessEpoch, UUID().uuidString)
+                try transaction.startSession()
                 try transaction.setMeta(.projectionRevision, UUID().uuidString)
             }
         } catch {

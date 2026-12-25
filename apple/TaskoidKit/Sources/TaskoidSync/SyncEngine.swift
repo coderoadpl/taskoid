@@ -222,7 +222,8 @@ package actor SyncEngine {
             var receipts: [String: SyncReceipt] = [:]
             if mode != .linkRefresh {
                 let binding = transport.receiptBinding
-                accessEpoch = try await access.acceptVerifiedBinding(binding, previous: meta)
+                let epochs = try await access.acceptVerifiedBinding(binding, previous: meta)
+                accessEpoch = epochs.access
                 let candidates = try await OutboxReplayer.due(store.outbox.replayCandidates(), now: clock.now())
                 let canCheckBackgroundChanges = mode == .backgroundRefresh && revision != nil
                     && accessEpoch == meta[.accessEpoch] && meta[.accessRevoked] == nil
@@ -245,7 +246,7 @@ package actor SyncEngine {
                 try access.checkOpen()
                 needsSnapshot = true
                 phase = .replay
-                receipts = try await replay.replay(candidates, binding: binding, accessEpoch: accessEpoch)
+                receipts = try await replay.replay(candidates, binding: binding, epochs: epochs)
                 phase = .read
             }
             if feedAvailable, let feed = transport as? any ChangeFeedTransport, let base = meta[.cursorSeq],

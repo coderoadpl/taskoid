@@ -437,7 +437,8 @@ follows the same rules:
   error postpones the edit with a growing delay; the eighth failure blocks it so
   later edits can go. A row leased by another sender holds the rows behind it
   until the lease ends. A pull by one sender leaves another sender's lease
-  valid; a sign-out, revocation or new receipt binding ends it.
+  valid; a sign-out, a revocation or a new session ends it, even after
+  reconnecting to the same workspace.
 - **Access loss.** Only a well-formed Taskoid access error, or a confirmed
   change of owner or workspace, purges local data. A bare 401 or 403, such as a
   proxy or captive-portal page, fails that sync and keeps the cache and edits.

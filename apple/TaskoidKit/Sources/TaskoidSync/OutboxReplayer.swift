@@ -42,18 +42,18 @@ struct OutboxReplayer: Sendable {
         return leaseUntil >= now
     }
 
-    func replay(_ candidates: [OutboxRecord], binding: String, accessEpoch: String?) async throws -> [String: SyncReceipt] {
+    func replay(_ candidates: [OutboxRecord], binding: String, epochs: SessionEpochs) async throws -> [String: SyncReceipt] {
         var receipts: [String: SyncReceipt] = [:]
         for candidate in Self.due(candidates, now: try clock.now()) {
             try Task.checkCancellation()
             guard let id = candidate.id else { throw SyncError.superseded }
-            guard let leaseClaim = try await outbox.claim(id: id, lease: lease, now: clock.now(), receiptBinding: binding,
+            guard let leaseClaim = try await outbox.claim(id: id, lease: lease, now: clock.now(), sessionEpoch: epochs.session,
                                                          checkOpen: access.checkOpen) else {
-                guard try await access.store.meta()[.receiptBinding] == binding else { throw SyncError.superseded }
+                guard try await access.store.meta()[.sessionEpoch] == epochs.session else { throw SyncError.superseded }
                 return receipts
             }
             let claim = ClaimedEntry(id: id, token: leaseClaim, outbox: outbox)
-            switch try await replay(claim, binding: binding, accessEpoch: accessEpoch) {
+            switch try await replay(claim, binding: binding, accessEpoch: epochs.access) {
             case .sent(let receipt): receipts[candidate.clientMutationId] = receipt
             case .settled: continue
             case .postponed: return receipts
