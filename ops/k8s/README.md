@@ -495,7 +495,8 @@ The node stalled under memory pressure, so the rehearsal ended there.
 node, 3 vCPU, 5 GiB without swap, Ubuntu 26.04 with kernel `7.0.0-28-generic`,
 k3s v1.37.2+k3s1 and Flux v2.10.0. Scripts and manifests at `36d86ef`, a
 throwaway signed production repository, and two images built from `57bd08c`
-(36 migrations) and `05355fe` (37 migrations):
+(36 migrations) and `05355fe` (37 migrations). The images were assembled with
+the build steps of the `Dockerfile` but without Docker:
 
 | Step | Result |
 | --- | --- |
