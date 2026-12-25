@@ -27,31 +27,35 @@ final class TransientTokenStore: OAuthTokenStore {
     func failSaves(_ count: Int) { state.withLock { $0.saveFailures = count } }
 
     func load(issuer: URL) throws -> OAuthGrant? {
+        try state.withLock { state in try Self.load(issuer: issuer, in: &state) }
+    }
+
+    private static func load(issuer: URL, in state: inout State) throws -> OAuthGrant? {
+        state.reads += 1
+        if state.readFailures > 0 {
+            state.readFailures -= 1
+            throw OAuthFailure.keychain(-25_308)
+        }
+        return state.grant?.endpoints.issuer == issuer ? state.grant : nil
+    }
+
+    @discardableResult
+    func save(_ grant: OAuthGrant) throws -> OAuthGrant? {
         try state.withLock { state in
-            state.reads += 1
-            if state.readFailures > 0 {
-                state.readFailures -= 1
-                throw OAuthFailure.keychain(-25_308)
-            }
-            return state.grant?.endpoints.issuer == issuer ? state.grant : nil
+            let previous = try Self.load(issuer: grant.endpoints.issuer, in: &state)
+            try Self.save(grant, in: &state)
+            return previous
         }
     }
 
-    func save(_ grant: OAuthGrant) throws {
-        try state.withLock { state in try Self.save(grant, in: &state) }
-    }
-
-    func updateExisting(_ grant: OAuthGrant) throws {
+    @discardableResult
+    func updateExisting(_ grant: OAuthGrant) throws -> OAuthGrant? {
         try state.withLock { state in
-            state.reads += 1
-            if state.readFailures > 0 {
-                state.readFailures -= 1
-                throw OAuthFailure.keychain(-25_308)
-            }
-            guard let saved = state.grant, saved.endpoints.issuer == grant.endpoints.issuer, saved.id == grant.id else {
+            guard let saved = try Self.load(issuer: grant.endpoints.issuer, in: &state), saved.id == grant.id else {
                 throw OAuthFailure.signInRequired
             }
             try Self.save(grant, in: &state)
+            return saved
         }
     }
 
