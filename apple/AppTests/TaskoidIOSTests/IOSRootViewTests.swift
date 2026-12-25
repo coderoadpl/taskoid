@@ -1,11 +1,14 @@
 import Foundation
-import TaskoidFeatures
+@testable import TaskoidFeatures
 import Testing
+import UIKit
 @testable import Taskoid
 @testable import TaskoidSystem
 
 @MainActor
 struct IOSRootViewTests {
+    private static let appDataTypes = ["UserID", "DeviceID", "OtherUserContent"].map { "NSPrivacyCollectedDataType\($0)" }
+
     @Test func appRegistersTaskoidURLScheme() throws {
         let types = try #require(Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]])
         #expect(types.contains { ($0["CFBundleURLSchemes"] as? [String]) == ["taskoid"] })
@@ -49,10 +52,23 @@ struct IOSRootViewTests {
             let manifest = try #require(bundle.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"), "\(url.lastPathComponent)")
             let contents = try #require(PropertyListSerialization.propertyList(from: Data(contentsOf: manifest), format: nil) as? [String: Any])
             #expect(contents["NSPrivacyTracking"] as? Bool == false)
+            let collected = try #require(contents["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
+            #expect(collected.compactMap { $0["NSPrivacyCollectedDataType"] as? String } == (url == Bundle.main.bundleURL ? Self.appDataTypes : []))
+            for type in collected {
+                #expect(type["NSPrivacyCollectedDataTypeLinked"] as? Bool == true)
+                #expect(type["NSPrivacyCollectedDataTypeTracking"] as? Bool == false)
+                #expect(type["NSPrivacyCollectedDataTypePurposes"] as? [String] == ["NSPrivacyCollectedDataTypePurposeAppFunctionality"])
+            }
+            let version = try #require(bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
+            #expect(version == Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String && !version.contains("$"))
             let accessed = try #require(contents["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
             #expect(accessed.map { $0["NSPrivacyAccessedAPIType"] as? String } == ["NSPrivacyAccessedAPICategoryUserDefaults"])
             #expect(accessed.first?["NSPrivacyAccessedAPITypeReasons"] as? [String] == reasons)
         }
+    }
+
+    @Test func appDeclaresOnlyExemptEncryption() {
+        #expect(Bundle.main.object(forInfoDictionaryKey: "ITSAppUsesNonExemptEncryption") as? Bool == false)
     }
 
     @Test func appDeclaresItsIcon() throws {
@@ -84,6 +100,36 @@ struct IOSRootViewTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let workspace = MacWorkspaceModel(defaults: defaults)
         #expect(try await !workspace.refreshIfConnected())
+    }
+
+    @Test func refusedBackgroundTimeExpiresTheSyncAtOnceAndReleasesTheStore() {
+        var released: [UIBackgroundTaskIdentifier] = []
+        let activity = IOSStoreActivity(backgroundTime: .init(begin: { _ in .invalid }, end: { released.append($0) }))
+        var expirations = 0
+        let end = activity.syncActivity.begin { expirations += 1 }
+        #expect(expirations == 1)
+        #expect(activity.refreshCount == 0)
+        end()
+        #expect(activity.refreshCount == 0)
+        #expect(released.isEmpty)
+    }
+
+    @Test func grantedBackgroundTimeHoldsTheStoreUntilTheSyncEndsOrExpires() {
+        let granted = UIBackgroundTaskIdentifier(rawValue: 7)
+        var released: [UIBackgroundTaskIdentifier] = []
+        var expire: SyncActivity.End?
+        let activity = IOSStoreActivity(backgroundTime: .init(begin: { expire = $0; return granted }, end: { released.append($0) }))
+        var expirations = 0
+        let finish = activity.syncActivity.begin { expirations += 1 }
+        #expect(activity.refreshCount == 1 && expirations == 0)
+        finish()
+        #expect(activity.refreshCount == 0 && released == [granted])
+        let finishExpired = activity.syncActivity.begin { expirations += 1 }
+        expire?()
+        #expect(expirations == 1 && activity.refreshCount == 0)
+        finishExpired()
+        #expect(activity.refreshCount == 0)
+        #expect(released == [granted, granted])
     }
 
     @Test func quickCaptureIntentRoutesDirectlyToTheAppDraft() async throws {

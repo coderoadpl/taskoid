@@ -4,9 +4,25 @@ import TaskoidSystem
 import UIKit
 
 @MainActor
+struct IOSBackgroundTime {
+    let begin: (_ expired: @escaping SyncActivity.End) -> UIBackgroundTaskIdentifier
+    let end: (UIBackgroundTaskIdentifier) -> Void
+
+    static let system = Self(
+        begin: { expired in
+            UIApplication.shared.beginBackgroundTask(withName: "Taskoid sync") { MainActor.assumeIsolated { expired() } }
+        },
+        end: { UIApplication.shared.endBackgroundTask($0) }
+    )
+}
+
+@MainActor
 final class IOSStoreActivity {
+    private let backgroundTime: IOSBackgroundTime
     private var inBackground = UIApplication.shared.applicationState == .background
-    private var refreshCount = 0
+    private(set) var refreshCount = 0
+
+    init(backgroundTime: IOSBackgroundTime = .system) { self.backgroundTime = backgroundTime }
 
     func updateScene(inBackground: Bool) {
         self.inBackground = inBackground
@@ -29,7 +45,7 @@ final class IOSStoreActivity {
 
     var syncActivity: SyncActivity {
         SyncActivity { [self] expired in
-            let task = IOSBackgroundSyncTask(activity: self)
+            let task = IOSBackgroundSyncTask(activity: self, backgroundTime: backgroundTime)
             task.start(expired: expired)
             return { task.end() }
         }
@@ -39,20 +55,24 @@ final class IOSStoreActivity {
 @MainActor
 private final class IOSBackgroundSyncTask {
     private let activity: IOSStoreActivity
+    private let backgroundTime: IOSBackgroundTime
     private var identifier = UIBackgroundTaskIdentifier.invalid
     private var ended = false
 
-    init(activity: IOSStoreActivity) {
+    init(activity: IOSStoreActivity, backgroundTime: IOSBackgroundTime) {
         self.activity = activity
+        self.backgroundTime = backgroundTime
         activity.beginRefresh()
     }
 
     func start(expired: @escaping SyncActivity.End) {
-        identifier = UIApplication.shared.beginBackgroundTask(withName: "Taskoid sync") { [weak self] in
-            MainActor.assumeIsolated {
-                expired()
-                self?.end()
-            }
+        identifier = backgroundTime.begin { [weak self] in
+            expired()
+            self?.end()
+        }
+        if identifier == .invalid {
+            expired()
+            end()
         }
     }
 
@@ -60,7 +80,7 @@ private final class IOSBackgroundSyncTask {
         guard !ended else { return }
         ended = true
         activity.endRefresh()
-        if identifier != .invalid { UIApplication.shared.endBackgroundTask(identifier) }
+        if identifier != .invalid { backgroundTime.end(identifier) }
     }
 }
 

@@ -1,8 +1,10 @@
-import { and, desc, eq, gt, isNull, max, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, isNull, max, sql, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import { actorSchema, oauthScopeSchema } from '@taskoid/domain';
 import {
   OAUTH_RESOURCES, type NewOAuthSecret, type OAuthClient, type OAuthDeviceRecord, type OAuthGrantRecord, type OAuthGrantView, type OAuthRepository,
+  type OAuthSuccessorPair,
 } from '#core/oauth-port.js';
 import type { Db } from './client.js';
 import {
@@ -81,6 +83,15 @@ const pendingDevice = (now: Date) => and(
 
 const textArray = (values: readonly string[]) => sql`ARRAY[${sql.join(values.map((value) => sql`${value}`), sql`, `)}]::text[]`;
 
+const insertSuccessor = (rotatedFromId: string | null, { access, refresh }: OAuthSuccessorPair, claimed: SQL) => sql`
+  access AS (
+    INSERT INTO oauth_access_tokens (id, selector, secret_digest, pepper_version, created_at, expires_at, scopes, rotated_from_id, grant_id)
+    SELECT ${secretValues(access)}, ${textArray(access.scopes)}, ${rotatedFromId}::uuid, claimed.grant_id FROM ${claimed} AS claimed
+  )
+  INSERT INTO oauth_refresh_tokens (id, selector, secret_digest, pepper_version, created_at, expires_at, scopes, rotated_from_id, grant_id)
+  SELECT ${secretValues(refresh)}, ${textArray(refresh.scopes)}, ${rotatedFromId}::uuid, claimed.grant_id FROM ${claimed} AS claimed
+  RETURNING id`;
+
 export const createOAuthRepository = (db: Db): OAuthRepository => ({
   findClient: async (clientId) => {
     const [row] = await db.select().from(oauthClients).where(eq(oauthClients.clientId, clientId)).limit(1);
@@ -109,15 +120,56 @@ export const createOAuthRepository = (db: Db): OAuthRepository => ({
     return rows.length === 1;
   },
   findRefreshToken: async (selector) => {
-    const [row] = await db.select({ token: oauthRefreshTokens, grant: oauthGrants }).from(oauthRefreshTokens)
+    const successor = alias(oauthRefreshTokens, 'successor');
+    const [row] = await db.select({
+      token: oauthRefreshTokens, grant: oauthGrants, refreshId: successor.id, successorScopes: successor.scopes, accessId: oauthAccessTokens.id,
+    }).from(oauthRefreshTokens)
       .innerJoin(oauthGrants, eq(oauthGrants.id, oauthRefreshTokens.grantId))
+      .leftJoin(successor, and(eq(successor.rotatedFromId, oauthRefreshTokens.id), isNull(successor.usedAt)))
+      .leftJoin(oauthAccessTokens, and(
+        eq(oauthAccessTokens.rotatedFromId, oauthRefreshTokens.id), isNull(oauthAccessTokens.revokedAt), isNull(oauthAccessTokens.firstUsedAt),
+      ))
       .where(eq(oauthRefreshTokens.selector, selector)).limit(1);
-    return row ? { ...secretOf(row.token), grant: toGrant(row.grant), scopes: scopesSchema.parse(row.token.scopes) } : null;
+    return row ? {
+      ...secretOf(row.token),
+      grant: toGrant(row.grant),
+      scopes: scopesSchema.parse(row.token.scopes),
+      usedAt: row.token.usedAt,
+      unusedSuccessor: row.refreshId === null || row.accessId === null
+        ? null : { refreshId: row.refreshId, accessId: row.accessId, scopes: scopesSchema.parse(row.successorScopes) },
+    } : null;
   },
   useRefreshToken: async (id, now) => {
     const rows = await db.update(oauthRefreshTokens).set({ usedAt: now })
       .where(and(eq(oauthRefreshTokens.id, id), isNull(oauthRefreshTokens.usedAt))).returning({ id: oauthRefreshTokens.id });
     return rows.length === 1;
+  },
+  rotateRefreshToken: async (id, successor, now, retryable) => {
+    const result = await db.execute(sql`
+      WITH used AS (
+        UPDATE oauth_refresh_tokens SET used_at = ${now.toISOString()}::timestamptz FROM oauth_grants
+        WHERE oauth_refresh_tokens.id = ${id}::uuid AND oauth_refresh_tokens.used_at IS NULL
+          AND oauth_grants.id = oauth_refresh_tokens.grant_id AND oauth_grants.id = ${successor.grantId}::uuid AND oauth_grants.revoked_at IS NULL
+        RETURNING oauth_refresh_tokens.grant_id
+      ), ${insertSuccessor(retryable ? id : null, successor, sql`used`)}`);
+    return rowCount(result) === 1;
+  },
+  replaceUnusedSuccessor: async (id, unused, successor, now) => {
+    const at = sql`${now.toISOString()}::timestamptz`;
+    const result = await db.execute(sql`
+      WITH dropped_access AS (
+        UPDATE oauth_access_tokens SET revoked_at = ${at} FROM oauth_grants
+        WHERE oauth_access_tokens.id = ${unused.accessId}::uuid AND oauth_access_tokens.rotated_from_id = ${id}::uuid
+          AND oauth_access_tokens.first_used_at IS NULL AND oauth_access_tokens.revoked_at IS NULL
+          AND oauth_grants.id = oauth_access_tokens.grant_id AND oauth_grants.id = ${successor.grantId}::uuid AND oauth_grants.revoked_at IS NULL
+        RETURNING oauth_access_tokens.grant_id
+      ), dropped AS (
+        UPDATE oauth_refresh_tokens SET used_at = ${at} FROM dropped_access
+        WHERE oauth_refresh_tokens.id = ${unused.refreshId}::uuid AND oauth_refresh_tokens.rotated_from_id = ${id}::uuid
+          AND oauth_refresh_tokens.used_at IS NULL
+        RETURNING oauth_refresh_tokens.grant_id
+      ), ${insertSuccessor(id, successor, sql`dropped`)}`);
+    return rowCount(result) === 1;
   },
   findAccessPrincipal: async (selector) => {
     const [row] = await db.select({
@@ -133,9 +185,16 @@ export const createOAuthRepository = (db: Db): OAuthRepository => ({
       grant: toGrant(row.grant),
       scopes: scopesSchema.parse(row.token.scopes),
       revokedAt: row.token.revokedAt,
+      firstUsedAt: row.token.firstUsedAt,
       actor: actorSchema.parse({ ...row.actor, disabledAt: row.actor.disabledAt?.toISOString() ?? null }),
       user: row.user,
     } : null;
+  },
+  useAccessToken: async (id, now) => {
+    const rows = await db.update(oauthAccessTokens)
+      .set({ firstUsedAt: sql`COALESCE(${oauthAccessTokens.firstUsedAt}, ${now.toISOString()}::timestamptz)` })
+      .where(and(eq(oauthAccessTokens.id, id), isNull(oauthAccessTokens.revokedAt))).returning({ id: oauthAccessTokens.id });
+    return rows.length === 1;
   },
   issueTokens: async ({ grantId, access, refresh }) => {
     if (refresh === null) {

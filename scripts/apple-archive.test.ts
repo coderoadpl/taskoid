@@ -114,6 +114,23 @@ describe('archive.sh', () => {
     expect(existsSync(installedApp)).toBe(true);
   });
 
+  it('passes the build number to every archive only when it is set', () => {
+    const archives = (env: NodeJS.ProcessEnv) =>
+      run(['--dry-run', 'all'], env).stdout.split('\n').filter((line) => line.endsWith('.xcarchive archive'));
+    const numbered = archives({ TASKOID_BUILD_NUMBER: '42.1' });
+    expect(numbered).toHaveLength(2);
+    for (const line of numbered) expect(line).toContain(' CURRENT_PROJECT_VERSION=42.1 ');
+    expect(archives({}).join()).not.toContain('CURRENT_PROJECT_VERSION');
+  });
+
+  it.each(['0', '1.2.3.4', '7 PRODUCT_NAME=x', 'beta'])('rejects the build number "%s"', (value) => {
+    const result = run(['--dry-run', 'ios-archive'], { TASKOID_BUILD_NUMBER: value });
+    expect(result.status, result.stderr).toBe(2);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toBe('TASKOID_BUILD_NUMBER must be a build number such as 42 or 42.1.\n');
+    expectNoEffects();
+  });
+
   it.each([false, true])('keeps only Taskoid.app in Applications (install failure: %s)', (fails) => {
     writeTeamConfig();
     stubMacBuild();

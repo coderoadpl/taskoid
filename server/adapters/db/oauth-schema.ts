@@ -69,8 +69,10 @@ export const oauthRefreshTokens = pgTable('oauth_refresh_tokens', {
   ...secretColumns,
   scopes: text('scopes').array().notNull(),
   usedAt: timestamp('used_at', { withTimezone: true }),
+  rotatedFromId: uuid('rotated_from_id'),
 }, (t) => [
   uniqueIndex('oauth_refresh_tokens_selector_uidx').on(t.selector),
+  uniqueIndex('oauth_refresh_tokens_live_successor_uidx').on(t.rotatedFromId).where(sql`${t.usedAt} IS NULL`),
   index('oauth_refresh_tokens_grant_idx').on(t.grantId),
   check('oauth_refresh_tokens_selector_check', sql`${t.selector} ~ '^[0-9a-f]{24}$'`),
   check('oauth_refresh_tokens_digest_check', sql`${t.secretDigest} ~ '^[0-9a-f]{64}$'`),
@@ -83,8 +85,11 @@ export const oauthAccessTokens = pgTable('oauth_access_tokens', {
   ...secretColumns,
   scopes: text('scopes').array().notNull(),
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  firstUsedAt: timestamp('first_used_at', { withTimezone: true }),
+  rotatedFromId: uuid('rotated_from_id'),
 }, (t) => [
   uniqueIndex('oauth_access_tokens_selector_uidx').on(t.selector),
+  uniqueIndex('oauth_access_tokens_live_successor_uidx').on(t.rotatedFromId).where(sql`${t.revokedAt} IS NULL`),
   index('oauth_access_tokens_grant_idx').on(t.grantId),
   check('oauth_access_tokens_selector_check', sql`${t.selector} ~ '^[0-9a-f]{24}$'`),
   check('oauth_access_tokens_digest_check', sql`${t.secretDigest} ~ '^[0-9a-f]{64}$'`),

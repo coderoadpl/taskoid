@@ -1,7 +1,7 @@
 import { OAUTH_SCOPES, type Actor } from '@taskoid/domain';
 import type {
   OAuthAccessPrincipal, OAuthClient, OAuthCodeRecord, OAuthCrypto, OAuthDevicePoll, OAuthDeviceRecord, OAuthGrantRecord, OAuthGrantView, OAuthRefreshRecord,
-  OAuthRepository, OAuthSettings,
+  OAuthRepository, OAuthSettings, OAuthUnusedSuccessor,
 } from '../oauth-port.js';
 import type { OAuthDeps } from '../usecases/oauth-server.js';
 
@@ -54,8 +54,8 @@ const disabledClient: OAuthClient = { ...oauthTestClient, id: '00000000-0000-400
 export const createOAuthFixture = (start = '2026-12-19T10:00:00.000Z') => {
   const grants = new Map<string, OAuthGrantRecord>();
   const codes = new Map<string, Omit<OAuthCodeRecord, 'grant'> & { grantId: string; consumedAt: Date | null }>();
-  const refreshTokens = new Map<string, Omit<OAuthRefreshRecord, 'grant'> & { grantId: string; usedAt: Date | null }>();
-  const accessTokens = new Map<string, Omit<OAuthAccessPrincipal, 'grant' | 'actor' | 'user'> & { grantId: string }>();
+  const refreshTokens = new Map<string, Omit<OAuthRefreshRecord, 'grant' | 'unusedSuccessor'> & { grantId: string; rotatedFromId: string | null }>();
+  const accessTokens = new Map<string, Omit<OAuthAccessPrincipal, 'grant' | 'actor' | 'user'> & { grantId: string; rotatedFromId: string | null }>();
   const deviceCodes = new Map<string, Omit<OAuthDeviceRecord, 'grant' | 'client'> & {
     clientId: string; userCodeDigest: string; grantId: string | null; lastPolledAt: Date | null;
   }>();
@@ -90,6 +90,15 @@ export const createOAuthFixture = (start = '2026-12-19T10:00:00.000Z') => {
     const client = clients.find((candidate) => candidate.id === row?.clientId);
     return row === null || client === undefined ? null : { ...row, client, grant: row.grantId === null ? null : grantOf(row.grantId) };
   };
+  const unusedSuccessorOf = (id: string): OAuthUnusedSuccessor | null => {
+    const refresh = [...refreshTokens.values()].find((row) => row.rotatedFromId === id && row.usedAt === null);
+    const access = [...accessTokens.values()].find((row) => row.rotatedFromId === id && row.revokedAt === null && row.firstUsedAt === null);
+    return refresh === undefined || access === undefined ? null : { refreshId: refresh.id, accessId: access.id, scopes: refresh.scopes };
+  };
+  const insertPair = ({ grantId, access, refresh }: Parameters<OAuthRepository['issueTokens']>[0], rotatedFromId: string | null): void => {
+    accessTokens.set(access.id, { ...access, grantId, revokedAt: null, firstUsedAt: null, rotatedFromId });
+    if (refresh !== null) refreshTokens.set(refresh.id, { ...refresh, grantId, usedAt: null, rotatedFromId });
+  };
 
   const repository: OAuthRepository = {
     findClient: (clientId) => Promise.resolve(clients.find((client) => client.clientId === clientId) ?? null),
@@ -110,12 +119,29 @@ export const createOAuthFixture = (start = '2026-12-19T10:00:00.000Z') => {
     },
     findRefreshToken: (selector) => {
       const row = bySelector(refreshTokens, selector);
-      return Promise.resolve(row === null ? null : { ...row, grant: grantOf(row.grantId) });
+      return Promise.resolve(row === null ? null : { ...row, grant: grantOf(row.grantId), unusedSuccessor: unusedSuccessorOf(row.id) });
     },
     useRefreshToken: (id, at) => {
       const row = refreshTokens.get(id);
       if (row === undefined || row.usedAt !== null) return Promise.resolve(false);
       row.usedAt = at;
+      return Promise.resolve(true);
+    },
+    rotateRefreshToken: (id, successor, at, retryable) => {
+      const row = refreshTokens.get(id);
+      if (row === undefined || row.usedAt !== null || grantOf(successor.grantId).revokedAt !== null) return Promise.resolve(false);
+      row.usedAt = at;
+      insertPair(successor, retryable ? id : null);
+      return Promise.resolve(true);
+    },
+    replaceUnusedSuccessor: (id, unused, successor, at) => {
+      const access = accessTokens.get(unused.accessId);
+      const refresh = refreshTokens.get(unused.refreshId);
+      if (access === undefined || refresh === undefined || unusedSuccessorOf(id)?.refreshId !== unused.refreshId) return Promise.resolve(false);
+      if (grantOf(successor.grantId).revokedAt !== null) return Promise.resolve(false);
+      access.revokedAt = at;
+      refresh.usedAt = at;
+      insertPair(successor, id);
       return Promise.resolve(true);
     },
     findAccessPrincipal: (selector) => {
@@ -124,10 +150,15 @@ export const createOAuthFixture = (start = '2026-12-19T10:00:00.000Z') => {
         ...row, grant: grantOf(row.grantId), actor, user: { id: OAUTH_TEST_USER, email: 'ada@example.test', name: 'Ada', emailVerified: true },
       });
     },
-    issueTokens: ({ grantId, access, refresh }) => {
-      if (grantOf(grantId).revokedAt !== null) return Promise.resolve(false);
-      accessTokens.set(access.id, { ...access, grantId, revokedAt: null });
-      if (refresh !== null) refreshTokens.set(refresh.id, { ...refresh, grantId, usedAt: null });
+    useAccessToken: (id, at) => {
+      const row = accessTokens.get(id);
+      if (row === undefined || row.revokedAt !== null) return Promise.resolve(false);
+      row.firstUsedAt ??= at;
+      return Promise.resolve(true);
+    },
+    issueTokens: (pair) => {
+      if (grantOf(pair.grantId).revokedAt !== null) return Promise.resolve(false);
+      insertPair(pair, null);
       return Promise.resolve(true);
     },
     revokeGrant: (grantId, at) => {
@@ -188,7 +219,7 @@ export const createOAuthFixture = (start = '2026-12-19T10:00:00.000Z') => {
     },
   };
 
-  const settings: OAuthSettings = { issuer: OAUTH_TEST_ISSUER, crypto: fakeOAuthCrypto() };
+  const settings: OAuthSettings = { issuer: OAUTH_TEST_ISSUER, crypto: fakeOAuthCrypto(), refreshRetryGrace: true };
   const deps: OAuthDeps = {
     oauth: repository,
     oauthSettings: settings,

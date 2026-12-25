@@ -117,6 +117,7 @@ public struct TaskoidWidgetEntry: TimelineEntry, Sendable {
     var storeKey: StoreKey?
     var projectName: String?
     var projectURL: URL?
+    var refusal: WidgetCompletionRefusal?
 
     func visibleRows(for family: WidgetFamily) -> ArraySlice<Row> {
         switch family {
@@ -144,6 +145,12 @@ public struct TaskoidWidgetEntry: TimelineEntry, Sendable {
         guard kind.supportsCompletion, let storeKey else { return nil }
         return CompleteTaskIntent(task: TaskEntity(key: storeKey, taskID: row.id, title: row.title))
     }
+
+    func refusalMessage(for row: Row) -> String? {
+        guard kind.supportsCompletion, let storeKey, let refusal,
+              refusal.isShown(for: ScopedEntityID(key: storeKey, resource: row.id), at: date) else { return nil }
+        return TaskIntentFailure.openSubtasks.errorDescription
+    }
 }
 
 struct WidgetTimelineSource: Sendable {
@@ -154,6 +161,7 @@ struct WidgetTimelineSource: Sendable {
         let projectName: String?
         let projectURL: URL?
         let projectRevision: String?
+        var refusal: WidgetCompletionRefusal?
     }
 
     private let load: @Sendable (TaskoidWidgetKind?, ScopedEntityID?) -> Content?
@@ -168,7 +176,8 @@ struct WidgetTimelineSource: Sendable {
         load = { kind, project in
             guard let store, store.location.widgetsAvailable, let key = store.activeStore.current,
                   project.map({ $0.key == key }) ?? true else { return nil }
-            let content = Self.read(at: store.location.databaseURL(for: key), key: key, kind: kind, project: project)
+            var content = Self.read(at: store.location.databaseURL(for: key), key: key, kind: kind, project: project)
+            content?.refusal = WidgetCompletionRefusal.read(in: store.location.storesDirectory)
             return store.activeStore.current == key ? content : nil
         }
     }
@@ -236,10 +245,10 @@ public struct TaskoidWidgetProvider: TimelineProvider {
     func timeline(project: String? = nil) -> Timeline<TaskoidWidgetEntry> {
         let date = now()
         let content = content(project: project)
-        var entries = [entry(at: date, content: content)]
-        if kind == .today, let content, let midnight = WidgetDay(timezone: content.timezone).end(of: date) {
-            entries.append(entry(at: midnight, content: content))
-        }
+        var dates = [date]
+        if let expiry = content?.refusal?.expiresAt, expiry > date { dates.append(expiry) }
+        if kind == .today, let content, let midnight = WidgetDay(timezone: content.timezone).end(of: date) { dates.append(midnight) }
+        let entries = dates.sorted().map { entry(at: $0, content: content) }
         return Timeline(entries: entries, policy: .after(date.addingTimeInterval(15 * 60)))
     }
 
@@ -256,7 +265,7 @@ public struct TaskoidWidgetProvider: TimelineProvider {
             rows = rows.filter { row in row.subtitle.map { $0 <= day } ?? false }
         }
         return .init(date: date, kind: kind, rows: rows, storeKey: content?.key,
-                     projectName: content?.projectName, projectURL: content?.projectURL)
+                     projectName: content?.projectName, projectURL: content?.projectURL, refusal: content?.refusal)
     }
 }
 

@@ -59,6 +59,22 @@ struct WidgetProjectionFlowTests {
         }
     }
 
+    @Test func refusedCompletionReplacesTheTitleInTheRenderedRow() throws {
+        let key = StoreIdentity(origin: "https://example.test", principalId: "owner", workspaceId: "workspace").key
+        let url = try #require(URL(string: "taskoid://today"))
+        let rows = (0..<8).map { TaskoidWidgetEntry.Row(id: "task-\($0)", title: "Weekly report \($0)", subtitle: "2026-01-02", url: url) }
+        let refusal = WidgetCompletionRefusal(task: .init(key: key, resource: "task-0"), at: WorkspaceFixture.now)
+        for family in TaskoidWidgetKind.today.families {
+            let size = Self.size(for: family)
+            let images = try [nil, refusal].map { refusal in
+                let entry = TaskoidWidgetEntry(date: WorkspaceFixture.now, kind: .today, rows: rows, storeKey: key, refusal: refusal)
+                let renderer = ImageRenderer(content: WidgetRowsView(entry: entry, family: family).frame(width: size.width, height: size.height))
+                return try #require(renderer.cgImage)
+            }
+            #expect(images[0].dataProvider?.data != images[1].dataProvider?.data)
+        }
+    }
+
     @Test func newerOverviewCannotExposeTaskOrAgentTextFromUnverifiedProjects() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }

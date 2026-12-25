@@ -50,6 +50,11 @@ read_team() {
   printf '%s\n' "$team"
 }
 
+build_number="${TASKOID_BUILD_NUMBER:-}"
+if [[ -n "$build_number" && ! "$build_number" =~ ^[1-9][0-9]*(\.[0-9]+){0,2}$ ]]; then
+  fail 'TASKOID_BUILD_NUMBER must be a build number such as 42 or 42.1.'
+fi
+
 team='YOUR_TEAM_ID'
 if [[ "$dry_run" == 0 ]]; then
   team="$(read_team)"
@@ -70,12 +75,14 @@ run() {
 
 archive() {
   local scheme="$1" destination="$2"
+  local -a settings=("DEVELOPMENT_TEAM=$team")
+  [[ -z "$build_number" ]] || settings+=("CURRENT_PROJECT_VERSION=$build_number")
   run mkdir -p "$build_dir"
   run "$apple_dir/scripts/bootstrap.sh"
   run xcodebuild -project "$apple_dir/Taskoid.xcodeproj" -scheme "$scheme" -configuration Release \
     -destination "$destination" -skipPackagePluginValidation -onlyUsePackageVersionsFromResolvedFile \
     -derivedDataPath "$build_dir/dd-$scheme" -allowProvisioningUpdates \
-    "DEVELOPMENT_TEAM=$team" -archivePath "$build_dir/$scheme.xcarchive" archive
+    "${settings[@]}" -archivePath "$build_dir/$scheme.xcarchive" archive
 }
 
 export_archive() {
