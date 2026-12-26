@@ -1,4 +1,8 @@
+import { X509Certificate } from 'node:crypto';
+
 import { z } from 'zod';
+
+import { DATABASE_ROLE } from '../server/core/config.js';
 
 import { type Check, describeProbe, fail, type Fetch, ok, parseJson, probe, problems, skip } from './prod1-checks.js';
 import {
@@ -57,13 +61,9 @@ export const BASELINE_OVERLAY = 'app';
 const MIGRATE_CUTOVER_OVERLAY = 'migrate-cutover';
 const MIGRATE_BASELINE_OVERLAY = 'migrate';
 
-const OFFSITE_KEYS = ['S3_PROVIDER', 'S3_ENDPOINT', 'S3_REGION', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY', 'S3_BUCKET', 'S3_PREFIX'] as const;
-
 export const REQUIRED_SECRET_KEYS = {
   [`${APP_NAMESPACE}/${APP_ENV_SECRET}`]: ['BETTER_AUTH_SECRET', 'DATABASE_URL', 'TOGETHER_OIDC_CLIENT_SECRET', 'TOKEN_PEPPERS'],
   [`${APP_NAMESPACE}/taskoid-migrate-env`]: ['DATABASE_URL'],
-  [`${APP_NAMESPACE}/taskoid-backup-secrets`]: ['PGPASSWORD', 'backup-passphrase', ...OFFSITE_KEYS],
-  'taskoid-drill/taskoid-drill-secrets': ['backup-passphrase', ...OFFSITE_KEYS],
 } as const satisfies Record<string, readonly string[]>;
 
 const PROMOTE_VALUE = /^[A-Za-z0-9._:/@=,+-]+$/;
@@ -78,10 +78,28 @@ const issuerProblem = (value: string): string | undefined => {
   return undefined;
 };
 
+const CANONICAL_ADDRESS = 'must be one canonical IPv4 address other than 0.0.0.0, without a port or CIDR suffix (ops/k8s/README.md §6)';
+const addressProblem = (value: string): string | undefined => (z.ipv4().safeParse(value).success && value !== '0.0.0.0' ? undefined : CANONICAL_ADDRESS);
+const roleProblem = (value: string): string | undefined => (DATABASE_ROLE.test(value) ? undefined : 'is not a PostgreSQL role name of letters, digits, _ and -');
+
+const certificateProblem = (value: string): string | undefined => {
+  const pem = Buffer.from(value, 'base64').toString('utf8');
+  try {
+    return pem.startsWith('-----BEGIN CERTIFICATE-----') && new X509Certificate(pem).subject !== '' ? undefined : 'is not a PEM certificate in base64';
+  } catch {
+    return 'is not a PEM certificate in base64';
+  }
+};
+
 const PARAM_RULES = {
-  KUBE_API_ADDRESS: (value: string) => (z.ipv4().safeParse(value).success && value !== '0.0.0.0'
-    ? undefined
-    : 'must be one canonical IPv4 address other than 0.0.0.0, without a port or CIDR suffix (ops/k8s/README.md §6)'),
+  KUBE_API_ADDRESS: addressProblem,
+  DATABASE_HOST: (value: string) => (/^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/.test(value) ? undefined : 'is not one lowercase DNS label'),
+  DATABASE_ENDPOINT: (value: string) => (HOSTNAME.test(value) ? undefined : 'is not a lowercase DNS name'),
+  DATABASE_ADDRESS: addressProblem,
+  DATABASE_PORT: (value: string) => (/^[1-9][0-9]{0,4}$/.test(value) && Number(value) <= 65_535 ? undefined : 'is not a port number from 1 to 65535'),
+  DATABASE_CA_BASE64: certificateProblem,
+  DATABASE_APP_ROLE: roleProblem,
+  DATABASE_BACKUP_ROLE: roleProblem,
   TASKOID_HOST: (value: string) => (HOSTNAME.test(value) ? undefined : 'is not a lowercase DNS name'),
   TOGETHER_ISSUER_URL: issuerProblem,
   TOGETHER_CLIENT_ID: (value: string) => (/^[\x21-\x7e]{1,255}$/.test(value) ? undefined : 'is not 1-255 visible ASCII characters'),
@@ -97,6 +115,7 @@ const PARAM_RULES = {
 
 type ParamKey = keyof typeof PARAM_RULES;
 const PARAM_KEYS = Object.keys(PARAM_RULES).filter((key): key is ParamKey => key in PARAM_RULES);
+const EXAMPLE_MAY_BE_REAL = new Set<ParamKey>(['DATABASE_PORT']);
 const SHOWN_PARAMS = new Set<ParamKey>(['TASKOID_HOST', 'TOGETHER_ISSUER_URL']);
 
 export const paramChecks = (params: ReadonlyMap<string, string>, example: ReadonlyMap<string, string>): Check[] =>
@@ -107,7 +126,8 @@ export const paramChecks = (params: ReadonlyMap<string, string>, example: Readon
     if (!PROMOTE_VALUE.test(value)) return fail(name, 'holds a character promote.sh refuses');
     const problem = PARAM_RULES[key](value);
     if (problem !== undefined) return fail(name, problem);
-    if (example.get(key) === value) return fail(name, 'still holds the params.example.env value');
+    if (example.get(key) === value && !EXAMPLE_MAY_BE_REAL.has(key)) return fail(name, 'still holds the params.example.env value');
+    if (key === 'DATABASE_BACKUP_ROLE' && value === params.get('DATABASE_APP_ROLE')) return fail(name, 'must differ from DATABASE_APP_ROLE: the backup role would receive write access');
     return ok(name, SHOWN_PARAMS.has(key) ? value : 'set, format accepted by the server');
   });
 
@@ -354,12 +374,13 @@ const clusterSecretChecks = (context: string | undefined, secretKeys: PreflightD
   return problems('secrets.cluster', [...unreadable, ...missing], `every required key exists in context ${context} (names only, values never read)`);
 };
 
-const BACKUP_NAME = /^[A-Za-z0-9_-]+-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-[A-Za-z0-9]+\.dump\.gpg$/;
+/** `<prefix>-<stamp>-<random>` from ops/backup/backup.sh, `<database>--<stamp>` from the operator's shared job (ops/k8s/README.md §7). */
+const BACKUP_NAME = /^[A-Za-z0-9_-]+-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z(?:-[A-Za-z0-9]+)?\.dump\.gpg$/;
 
 export const backupProblems = (backup: BackupInspection, maxAgeMinutes: number, now: Date): string[] => {
   if (backup.kind === 'missing') return [backup.message];
   const match = BACKUP_NAME.exec(backup.name);
-  if (match === null) return [`${backup.name} is not a backup.sh artifact name`];
+  if (match === null) return [`${backup.name} is not a backup artifact name`];
   const [, year, month, day, hour, minute, second] = match.map(Number);
   const takenAt = Date.UTC(year ?? 0, (month ?? 1) - 1, day ?? 0, hour ?? 0, minute ?? 0, second ?? 0);
   const ageMinutes = (now.getTime() - takenAt) / 60_000;

@@ -245,10 +245,10 @@ describe('promote.sh', () => {
   it('renders the four parts, makes one signed commit and pushes it', () => {
     const result = promoteWith(standard());
     expect(result.status, result.stderr).toBe(0);
-    expect(readdirSync(join(target, 'clusters/prod-1/taskoid')).sort()).toEqual(['app', 'data', 'drill', 'migrate']);
+    expect(readdirSync(join(target, 'clusters/prod-1/taskoid')).sort()).toEqual(['app', 'data', 'migrate']);
     expect(readdirSync(join(target, 'clusters/prod-1/taskoid/app'))).toEqual(['manifests.yaml']);
     const revisions = new Set<string>();
-    for (const part of ['data', 'migrate', 'app', 'drill']) {
+    for (const part of ['data', 'migrate', 'app']) {
       const manifest = rendered(part);
       expect(manifest).toContain(`name: ${part}\n`);
       expect(manifest).toContain(`image: ghcr.io/coderoadpl/taskoid@${DIGEST}\n`);
@@ -268,7 +268,7 @@ describe('promote.sh', () => {
     expect(message).toContain('Auth stage: baseline');
     expect(message).toContain(`Manifests from: ${git(source, 'rev-parse', 'HEAD')}`);
     expect(git(remote, 'rev-parse', 'refs/heads/main')).toBe(head);
-    expect(kustomized()).toEqual(['data', 'migrate', 'app', 'drill']);
+    expect(kustomized()).toEqual(['data', 'migrate', 'app']);
     expect(readdirSync(box.root).filter((name) => name.startsWith('taskoid-promote.'))).toEqual([]);
 
     expect(result.stdout).toContain(`pushed ${head}`);
@@ -417,8 +417,8 @@ describe('promote.sh', () => {
     writeFileSync(params, 'TASKOID_HOST=taskoid.example.test\nOWNER_SUBJECT=248289761001\n');
     const cutover = promoteWith([...required(), '--auth-stage', 'cutover', '--no-push']);
     expect(cutover.status, cutover.stderr).toBe(0);
-    expect(kustomized()).toEqual(['data', 'migrate-cutover', 'app-cutover', 'drill']);
-    expect(readdirSync(join(target, 'clusters/prod-1/taskoid')).sort()).toEqual(['app', 'data', 'drill', 'migrate']);
+    expect(kustomized()).toEqual(['data', 'migrate-cutover', 'app-cutover']);
+    expect(readdirSync(join(target, 'clusters/prod-1/taskoid')).sort()).toEqual(['app', 'data', 'migrate']);
     expect(rendered('app')).toContain('name: app-cutover\n');
     expect(rendered('migrate')).toContain('name: migrate-cutover\n');
     expect(git(target, 'log', '-1', '--format=%B')).toContain('Auth stage: cutover');
@@ -476,7 +476,7 @@ describe('promote.sh', () => {
     writeFileSync(params, 'TASKOID_HOST=taskoid.example.test\nOWNER_SUBJECT=example-owner-subject\n');
     const result = promoteWith([...standard(), '--no-push']);
     expect(result.status, result.stderr).toBe(0);
-    expect(kustomized()).toEqual(['data', 'migrate', 'app', 'drill']);
+    expect(kustomized()).toEqual(['data', 'migrate', 'app']);
   });
 
   it('replaces a part instead of leaving stale files behind', () => {
@@ -631,7 +631,7 @@ describe('promote.sh', () => {
         });
         expect(result.status, result.stderr).toBe(0);
         expect(rendered('app')).toContain('host: taskoid.example.test\n');
-        expect(kustomized()).toEqual(['data', 'migrate', 'app', 'drill']);
+        expect(kustomized()).toEqual(['data', 'migrate', 'app']);
         expect(remoteMain()).toBe(git(target, 'rev-parse', 'HEAD'));
         expect(result.stdout).toContain('pushed');
         expect(readdirSync(tmp)).toEqual([]);
@@ -655,18 +655,32 @@ describe('promote.sh', () => {
       expect(git(remote, 'rev-list', '--all')).toBe('');
     });
 
-    it('refuses the example KUBE_API_ADDRESS before rendering, committing or pushing', () => {
-      writeFileSync(params, 'TASKOID_HOST=taskoid.example.test\nKUBE_API_ADDRESS=192.0.2.10\n');
+    it.each([['KUBE_API_ADDRESS', '192.0.2.10'], ['DATABASE_ADDRESS', '192.0.2.20']])('refuses the example %s before rendering, committing or pushing', (key, example) => {
+      writeFileSync(params, `TASKOID_HOST=taskoid.example.test\n${key}=${example}\n`);
       stub('git', `exec "${which('git')}" "$@"`);
       const result = promoteWith(standard(), {}, target, shell);
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain('KUBE_API_ADDRESS still holds the params.example.env value');
+      expect(result.stderr).toContain(`${key} still holds the params.example.env value`);
       expect(result.stderr).toContain('ops/k8s/README.md §6');
-      expect(`${result.stdout}${result.stderr}`).not.toContain('192.0.2.10');
+      expect(`${result.stdout}${result.stderr}`).not.toContain(example);
       expect(calls()).toEqual([]);
       expect(existsSync(join(target, 'clusters'))).toBe(false);
       expect(git(target, 'rev-list', '--all')).toBe('');
       expect(git(remote, 'rev-list', '--all')).toBe('');
+    });
+
+    it.each([
+      ['DATABASE_PORT', 'postgres'], ['DATABASE_PORT', '0'], ['DATABASE_PORT', '65536'], ['DATABASE_PORT', '99999999999999999999'],
+      ['DATABASE_HOST', 'db.example.test'], ['DATABASE_HOST', 'Db'], ['DATABASE_HOST', 'db-'], ['DATABASE_CA_BASE64', 'QQ=='],
+      ['DATABASE_CA_BASE64', 'MIIBijCCATGgAwIBAgIUXPonCRvM4uUNZ/KCWuLY/LT+gDwwCgYIKoZIzj0EAwIwGzEZMBcGA1UEAwwQZXhhbXBsZS1kYXRhYmFzZTAeFw0yNjEyMjYxODUyNDRaFw0zNjEyMjMxODUyNDRaMBsxGTAXBgNVBAMMEGV4YW1wbGUtZGF0YWJhc2UwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATCA76ak5rRK+GGTtmwA1bB4c+eu1dE/kJh62m52ueab4Y+WdSGdKlXLOKDbAohRYdnMDeRHK9nxybOm4MyP4tbo1MwUTAdBgNVHQ4EFgQUFnkAPrVfyCbQb1+kz0s4tNFkTYkwHwYDVR0jBBgwFoAUFnkAPrVfyCbQb1+kz0s4tNFkTYkwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiA154HNX7zk9ERiZvutK6/PH+/CxN6OabkeLzCRkwEmFwIgOG90owj8PNn/s5gQYZBV4fNkcoYgKxyL0OSlgiA0+cY='],
+      ['DATABASE_CA_BASE64', Buffer.from('-----BEGIN CERTIFICATE-----\nQQ==\n-----END CERTIFICATE-----\n').toString('base64')],
+    ])('refuses %s=%s before rendering anything', (key, value) => {
+      writeFileSync(params, `TASKOID_HOST=taskoid.example.test\n${key}=${value}\n`);
+      stub('git', `exec "${which('git')}" "$@"`);
+      const result = promoteWith(standard(), {}, target, shell);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`${key} must be`);
+      expect(calls()).toEqual([]);
     });
 
     it.each(['\n', ''])('promotes one canonical IPv4 address as a /32 with final newline %j', (newline) => {
@@ -930,7 +944,7 @@ describe('promote.sh', () => {
     it('resumes the app only after Flux applied the pushed baseline, then probes', () => {
       const result = rollback(['--with-tailnet']);
       expect(result.status, result.stderr).toBe(0);
-      expect(kustomized()).toEqual(['data', 'migrate', 'app', 'drill', 'tailnet']);
+      expect(kustomized()).toEqual(['data', 'migrate', 'app', 'tailnet']);
       expect(git(target, 'log', '-1', '--format=%B')).toContain('Auth stage: baseline');
       expect(git(remote, 'rev-parse', 'refs/heads/main')).toBe(git(target, 'rev-parse', 'HEAD'));
       expect(sequence()).toEqual([
@@ -949,7 +963,7 @@ describe('promote.sh', () => {
 
     it('renders no tailnet listener without the flag', () => {
       expect(rollback().status).toBe(0);
-      expect(kustomized()).toEqual(['data', 'migrate', 'app', 'drill']);
+      expect(kustomized()).toEqual(['data', 'migrate', 'app']);
     });
 
     it('keeps the app suspended after a failed push and finishes on a retry', () => {
@@ -1109,7 +1123,6 @@ describe('runbook command blocks', () => {
 
   it.each([
     ['a refused suspend does not reach the scale', 'flux --context <context> suspend', 'flux --context example suspend'],
-    ['a refused backup Job is not waited for', 'backup_job=', 'kubectl --context example -n taskoid create job'],
     ['a failed Flux check does not reach the issuer', 'flux --context <context> check', 'flux --context example check'],
   ])('%s', (_name, first, failing) => {
     const script = join(box.root, 'block.sh');
@@ -1128,6 +1141,22 @@ describe('runbook command blocks', () => {
   });
 });
 
+describe('restore into a managed database (runbook §7)', () => {
+  it.each(['', 'sha256sum', 'gpg', 'kubectl'])('fails when %j fails and leaves no decrypted dump behind', (broken) => {
+    const block = /^```bash\n(\([\s\S]*?pg_restore[\s\S]*?^\)\n)```$/m.exec(readFileSync(join(repoRoot, 'ops/k8s/README.md'), 'utf8'))?.[1] ?? '';
+    const script = join(box.root, 'restore.sh');
+    writeFileSync(script, block.replaceAll('<file>', 'dump.gpg').replace('<context>', 'ctx'));
+    for (const name of ['sha256sum', 'gpg', 'kubectl']) stub(name, name === broken ? 'exit 7' : '');
+    const work = join(box.root, 'work');
+    stub('mktemp', `mkdir -p '${work}'; printf '%s\\n' '${work}'`);
+    if (broken !== 'gpg') stub('gpg', 'printf plain >"$2"');
+    const result = run(script, [], {}, repoRoot);
+    expect(result.status === 0).toBe(broken === '');
+    expect(existsSync(work)).toBe(false);
+    if (broken === 'sha256sum' || broken === 'gpg') expect(calls().some((line) => line.startsWith('kubectl'))).toBe(false);
+  });
+});
+
 describe('create-secrets.sh', () => {
   const script = k8sScript('create-secrets.sh');
   const VAULT = { TASKOID_OP_VAULT: 'Vault' };
@@ -1140,7 +1169,7 @@ describe('create-secrets.sh', () => {
     const plain = run(script, ['--list']);
     const tailnet = run(script, ['--list', '--with-tailnet'], { TASKOID_APP_ENV_OPTIONAL_KEYS: 'SENTRY_DSN' });
     expect(plain.status).toBe(0);
-    expect(plain.stdout.split('\n')).toContain('taskoid/taskoid-backup-secrets backup-passphrase');
+    expect(plain.stdout.split('\n')).toContain('taskoid/taskoid-migrate-env DATABASE_URL');
     expect(plain.stdout.split('\n').filter((line) => line.startsWith('taskoid/taskoid-app-env '))).toEqual([
       'taskoid/taskoid-app-env BETTER_AUTH_SECRET', 'taskoid/taskoid-app-env DATABASE_URL',
       'taskoid/taskoid-app-env TOGETHER_OIDC_CLIENT_SECRET', 'taskoid/taskoid-app-env TOKEN_PEPPERS',
@@ -1170,20 +1199,20 @@ describe('create-secrets.sh', () => {
     expect(result.status, result.stderr).toBe(0);
     const secrets = appliedSecrets();
     expect(secrets.map((secret) => `${secret.metadata.namespace}/${secret.metadata.name}`)).toEqual([
-      'taskoid/taskoid-app-env', 'taskoid/taskoid-migrate-env', 'taskoid/taskoid-postgres', 'taskoid/taskoid-backup-secrets', 'taskoid/taskoid-registry',
-      'taskoid-drill/taskoid-registry', 'taskoid-drill/taskoid-drill-secrets', 'taskoid-gitops/taskoid-git', 'taskoid-gitops/taskoid-release-signers',
+      'taskoid/taskoid-app-env', 'taskoid/taskoid-migrate-env', 'taskoid/taskoid-registry',
+      'taskoid-gitops/taskoid-git', 'taskoid-gitops/taskoid-release-signers',
       'taskoid/taskoid-tailscale-auth', 'taskoid/taskoid-tailscale-state',
     ]);
     expect(secrets.filter((secret) => secret.metadata.name === 'taskoid-registry').map((secret) => [secret.type, Object.keys(secret.data)]))
-      .toEqual([['kubernetes.io/dockerconfigjson', ['.dockerconfigjson']], ['kubernetes.io/dockerconfigjson', ['.dockerconfigjson']]]);
+      .toEqual([['kubernetes.io/dockerconfigjson', ['.dockerconfigjson']]]);
     expect(secrets.at(-1)?.data).toEqual({});
-    expect(calls()).toContain('op read --no-newline op://Vault/rehearsal.taskoid-drill.taskoid-drill-secrets/backup-passphrase');
+    expect(calls()).toContain('op read --no-newline op://Vault/rehearsal.taskoid.taskoid-migrate-env/DATABASE_URL');
     expect(calls().at(-1)).toBe('kubectl --context ctx create -f -');
     expect(calls().filter((line) => line.startsWith('kubectl')).every((line) => line.startsWith('kubectl --context ctx '))).toBe(true);
   });
 
   it.each([
-    ['an empty or unreadable value', ['--context', 'ctx', '--only', 'taskoid/taskoid-postgres'], { ...VAULT, STUB_EMPTY_READ: '1' }, 1, 'cannot read op://Vault/prod-1.taskoid.taskoid-postgres/POSTGRES_PASSWORD'],
+    ['an empty or unreadable value', ['--context', 'ctx', '--only', 'taskoid/taskoid-migrate-env'], { ...VAULT, STUB_EMPTY_READ: '1' }, 1, 'cannot read op://Vault/prod-1.taskoid.taskoid-migrate-env/DATABASE_URL'],
     ['a missing vault name', ['--context', 'ctx'], {}, 1, 'TASKOID_OP_VAULT is required'],
     ['a secret outside the contract', ['--context', 'ctx', '--only', 'taskoid/other'], VAULT, 1, 'no secret in the contract is named taskoid/other'],
     ['an unknown optional key', ['--context', 'ctx'], { ...VAULT, TASKOID_APP_ENV_OPTIONAL_KEYS: 'AWS_SECRET' }, 1, 'names an unknown key: AWS_SECRET'],
@@ -1233,6 +1262,57 @@ describe('bootstrap-roles.sh', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(message);
     expect(calls().filter((line) => line.includes(' exec '))).toEqual([]);
+  });
+});
+
+describe('database-shell.sh', () => {
+  const script = k8sScript('database-shell.sh');
+  const POD = 'pod/taskoid-database-shell-x1';
+
+  beforeEach(() => {
+    stub('kubectl', [
+      'case " $* " in',
+      `  *" create "*) cat >"$STUB_STDIN.pod"; [ -z "\${STUB_CREATE_FAILS:-}" ] || exit 1; printf '%s\\n' '${POD}' ;;`,
+      '  *" wait "*) exit "${STUB_WAIT_STATUS:-0}" ;;',
+      '  *" exec "*) cat >"$STUB_STDIN"; exit "${STUB_EXEC_STATUS:-0}" ;;',
+      'esac',
+    ].join('\n'));
+  });
+
+  it('feeds standard input to psql in a pinned throwaway pod and deletes the pod', () => {
+    const result = spawnSync('sh', ['-c', `printf 'SELECT 1;' | "${script}" --context ctx`], { encoding: 'utf8', env: env() });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(box.stdin, 'utf8')).toBe('SELECT 1;');
+    const manifest = readFileSync(`${box.stdin}.pod`, 'utf8');
+    expect(manifest).toMatch(/image: docker\.io\/library\/postgres@sha256:[0-9a-f]{64}\n/);
+    expect(manifest).toContain('taskoid/db-client: "true"');
+    expect(calls().find((line) => line.includes(' exec '))).toContain(`exec --stdin ${POD} --container client -- sh -c exec psql --no-psqlrc --set ON_ERROR_STOP=1 --dbname "$DATABASE_URL"`);
+    expect(calls().at(-1)).toContain(`delete ${POD}`);
+  });
+
+  it('passes a command through and keeps its exit code', () => {
+    const result = run(script, ['--context', 'ctx', '--', 'pg_isready', '--timeout=3'], { STUB_EXEC_STATUS: '7' });
+
+    expect(result.status).toBe(7);
+    expect(calls().find((line) => line.includes(' exec '))).toMatch(/-- pg_isready --timeout=3$/);
+    expect(calls().at(-1)).toContain(`delete ${POD}`);
+  });
+
+  it('deletes a pod that does not start and runs nothing', () => {
+    const result = run(script, ['--context', 'ctx'], { STUB_WAIT_STATUS: '1' });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('did not start');
+    expect(calls().some((line) => line.includes(' exec '))).toBe(false);
+    expect(calls().at(-1)).toContain(`delete ${POD}`);
+  });
+
+  it('deletes nothing when no pod was created', () => {
+    const result = run(script, ['--context', 'ctx'], { STUB_CREATE_FAILS: '1' });
+
+    expect(result.status).toBe(1);
+    expect(calls().some((line) => line.includes(' delete '))).toBe(false);
   });
 });
 

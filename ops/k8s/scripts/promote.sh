@@ -9,7 +9,7 @@ Usage: promote.sh --digest sha256:<64 hex> --sha <40 hex commit> --params <file>
 
 Run it inside a clone of the production repository, on main and level with
 origin. It renders the prod-1 overlay of this checkout into
-clusters/prod-1/taskoid/{data,migrate,app,drill}, makes one signed commit and
+clusters/prod-1/taskoid/{data,migrate,app}, makes one signed commit and
 pushes it. The only local commit it accepts is the same promotion, signed and
 left by a failed push; it pushes that one. The parameter file holds non-secret values
 only (see overlays/prod-1/params.example.env). --auth-stage picks the
@@ -92,6 +92,8 @@ placeholder_subject() {
 }
 
 owner_subject=''
+app_role=''
+backup_role=''
 seen_keys=' '
 line_number=0
 while IFS= read -r line || [ -n "$line" ]; do
@@ -111,16 +113,35 @@ while IFS= read -r line || [ -n "$line" ]; do
   case "$value" in
     '' | *[!A-Za-z0-9._:/@=,+-]*) die "the value of ${key} is empty or holds a character outside A-Za-z0-9._:/@=,+-" ;;
   esac
-  if [ "$key" = KUBE_API_ADDRESS ]; then
-    [ "$value" != 192.0.2.10 ] || die 'KUBE_API_ADDRESS still holds the params.example.env value; set it first (ops/k8s/README.md §6)'
-    ipv4_octet='(0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])'
-    if [ "$value" = 0.0.0.0 ] || ! printf '%s\n' "$value" | grep -qxE "${ipv4_octet}(\.${ipv4_octet}){3}"; then
-      die 'KUBE_API_ADDRESS must be one canonical IPv4 address other than 0.0.0.0, without a port or CIDR suffix (ops/k8s/README.md §6)'
-    fi
-  fi
+  case "$key" in
+    KUBE_API_ADDRESS | DATABASE_ADDRESS)
+      example=192.0.2.10
+      [ "$key" = KUBE_API_ADDRESS ] || example=192.0.2.20
+      [ "$value" != "$example" ] || die "${key} still holds the params.example.env value; set it first (ops/k8s/README.md §6)"
+      ipv4_octet='(0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])'
+      if [ "$value" = 0.0.0.0 ] || ! printf '%s\n' "$value" | grep -qxE "${ipv4_octet}(\.${ipv4_octet}){3}"; then
+        die "${key} must be one canonical IPv4 address other than 0.0.0.0, without a port or CIDR suffix (ops/k8s/README.md §6)"
+      fi
+      ;;
+    DATABASE_PORT)
+      case "$value" in 0* | *[!0-9]* | ??????*) die 'DATABASE_PORT must be a port number from 1 to 65535' ;; esac
+      [ "$value" -le 65535 ] || die 'DATABASE_PORT must be a port number from 1 to 65535'
+      ;;
+    DATABASE_HOST)
+      case "$value" in [!a-z]* | *[!a-z0-9-]* | *-) die 'DATABASE_HOST must be one lowercase DNS label (ops/k8s/README.md §6)' ;; esac
+      ;;
+    DATABASE_CA_BASE64)
+      command -v openssl >/dev/null 2>&1 || die 'openssl is missing'
+      printf '%s\n' "$value" | openssl base64 -d -A 2>/dev/null | openssl x509 -inform PEM -noout 2>/dev/null ||
+        die 'DATABASE_CA_BASE64 must be a PEM certificate in base64 on one line (ops/k8s/README.md §6)'
+      ;;
+  esac
   [ "$key" != OWNER_SUBJECT ] || owner_subject="$value"
+  [ "$key" != DATABASE_APP_ROLE ] || app_role="$value"
+  [ "$key" != DATABASE_BACKUP_ROLE ] || backup_role="$value"
   printf 's|<%s>|%s|g\n' "$key" "$value" >>"$substitutions"
 done <"$params"
+[ -z "$app_role" ] || [ "$app_role" != "$backup_role" ] || die 'DATABASE_BACKUP_ROLE must differ from DATABASE_APP_ROLE: the backup role would receive write access'
 if [ "$auth_stage" = cutover ]; then
   [ -n "$owner_subject" ] || die '--auth-stage cutover runs db:link-owner and needs OWNER_SUBJECT in the parameter file'
   if placeholder_subject "$owner_subject"; then
@@ -168,7 +189,7 @@ render() {
   sed -f "$substitutions" "$rendered_raw" >"${staging}/$2"
 }
 
-parts='data migrate app drill'
+parts='data migrate app'
 for part in $parts; do
   mkdir -p "${staging}/${part}"
   overlay="$part"

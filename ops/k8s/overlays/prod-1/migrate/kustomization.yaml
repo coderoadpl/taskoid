@@ -6,3 +6,5 @@ labels:
   - pairs:
       app.kubernetes.io/part-of: taskoid
       taskoid/environment: prod-1
+patches:
+  - path: managed-database.yaml

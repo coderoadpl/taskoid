@@ -80,7 +80,14 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: database-ca
+              mountPath: /database-ca
+              readOnly: true
       volumes:
+        - name: database-ca
+          configMap:
+            name: taskoid-database-ca
+            optional: true
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
