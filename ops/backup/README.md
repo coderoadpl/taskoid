@@ -37,6 +37,11 @@ repeatable-read transaction supplies both the counts and the exported snapshot
 used by `pg_dump --snapshot`. Count readiness waits at most
 `BACKUP_COUNTS_TIMEOUT_SECONDS` (default `60`; a positive whole number without
 leading zeros). Set it in the backup process environment for larger databases.
+The same duration is set as PostgreSQL `SET LOCAL statement_timeout` immediately
+after `BEGIN`: it bounds each counting statement's execution, including lock
+waits, and aborts the transaction and releases its locks even if the `psql`
+client has already exited. The readiness deadline also bounds the total wait
+for all counts; terminating the client alone is not backend cancellation.
 The snapshot-importing dump uses `--lock-wait-timeout=10s`: a queued schema
 change must fail the backup promptly rather than keep application reads queued
 behind it. A timeout publishes nothing and releases the counting transaction.

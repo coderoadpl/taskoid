@@ -101,11 +101,14 @@ run_once() {
       --set counts_sql="$counts_sql" --set ready_file="${work}/snapshot-ready" <"${work}/snapshot-input" &
     snapshot_pid="$!"
     exec 3>"${work}/snapshot-input"
-    printf '%s\n' \
+    if ! (trap '' PIPE; printf '%s\n' \
       'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;' \
+      "SET LOCAL statement_timeout = '${counts_timeout_seconds}s';" \
       '\o :snapshot_file' 'SELECT pg_export_snapshot();' \
       '\o :counts_file' '\i :counts_sql' \
-      '\o :ready_file' '\qecho ready' '\o' >&3
+      '\o :ready_file' '\qecho ready' '\o' >&3) 2>/dev/null; then
+      die 'the source snapshot session ended before initialization; nothing was published'
+    fi
     waited=0
     while [ ! -s "${work}/snapshot-ready" ]; do
       kill -0 "$snapshot_pid" 2>/dev/null || die 'the source snapshot or row counts failed; nothing was published'

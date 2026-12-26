@@ -48,6 +48,7 @@
         "**/*.test.ts"
       ],
       "project": ["**/*.ts"],
+      "ignoreBinaries": ["psql"],
       "ignoreDependencies": [
         // Peer of the @opentelemetry/sdk-trace-* packages, pinned in devDependencies
         // for version alignment across the OTel graph; never imported directly.

@@ -78,8 +78,8 @@ const baseEnv = (): NodeJS.ProcessEnv => ({
   STUB_ENV_LOG: box.envLog,
 });
 
-const runBackup = (env: NodeJS.ProcessEnv = {}) =>
-  spawnSync('sh', [backupScript, 'once'], {
+const runBackup = (env: NodeJS.ProcessEnv = {}, script = backupScript) =>
+  spawnSync('sh', [script, 'once'], {
     encoding: 'utf8',
     env: { ...baseEnv(), BACKUP_DIR: box.backups, BACKUP_PASSPHRASE_FILE: box.passphraseFile, ...env },
   });
@@ -244,6 +244,23 @@ describe('backup.sh', GPG_TESTS, () => {
     expect(result.stderr).toContain('BACKUP_COUNTS_TIMEOUT_SECONDS');
     expect(readFileSync(box.log, 'utf8')).toBe('');
     expect(published()).toEqual([]);
+  });
+
+  it('reports a snapshot client lost before the initial transaction write and cleans its work directory', () => {
+    const countsEnv = withSourceCounts();
+    const closed = join(box.root, 'psql-closed');
+    stub(box.bin, 'psql', 'exec 0<&-; : >"$STUB_PSQL_CLOSED"');
+    const synchronized = join(box.root, 'synchronized-backup.sh');
+    const source = readFileSync(backupScript, 'utf8');
+    const anchor = '    exec 3>"${work}/snapshot-input"';
+    expect(source).toContain(anchor);
+    writeFileSync(synchronized, source.replace(anchor, `${anchor}\n    waits=0; until [ -e "$STUB_PSQL_CLOSED" ]; do waits=$((waits + 1)); [ "$waits" -lt 5000 ] || exit 1; "${which('sleep')}" 0.001; done`));
+    const result = runBackup({ ...countsEnv, STUB_PSQL_CLOSED: closed }, synchronized);
+    expect(result.status).toBe(1);
+    expect(result.signal).toBeNull();
+    expect(result.stderr).toContain('the source snapshot session ended before initialization; nothing was published');
+    expect(published()).toEqual([]);
+    expect(readdirSync(box.root).filter((name) => name.startsWith('taskoid-backup.'))).toEqual([]);
   });
 
   it('reports a lost snapshot session and removes temporary files after the dump', () => {

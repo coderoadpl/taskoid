@@ -262,6 +262,14 @@ and row counts, never row content. A second, separate non-root container uploads
 the counts, checksum and finally the encrypted dump with `rclone copyto --immutable`,
 so a new off-site dump is not visible before its metadata.
 
+Count readiness and each server-side counting statement default to 60 seconds.
+For a larger database, set `BACKUP_COUNTS_TIMEOUT_SECONDS` to a positive whole
+number without leading zeros in the backup container's `env` under
+`CronJob/taskoid-postgres-backup` (the committed manifest uses the script's
+default). This is not a bucket credential or an application setting. PostgreSQL
+`statement_timeout` also bounds count lock waits; the dump itself has a separate
+10-second lock-acquisition limit. See the [backup timeout contract](../backup/README.md).
+
 | Field | `ops/backup/cronjob.yaml` | Here |
 | --- | --- | --- |
 | Namespace | `taskoid-backup` | `taskoid` (same quota, simple policy to the database) |
@@ -306,7 +314,10 @@ the job. One pod, in order:
    also requires every workspace to have an existing user with an `owner` grant
    and an enabled human actor matching both that user and workspace. An empty
    instance fails. A freshly bootstrapped owner needs no member row or password
-   account to satisfy this check.
+   account to satisfy this check. The demo seed is deliberately not a passing
+   recovery fixture: `globex` has only an `admin` grant and therefore fails this
+   check. The drill does not promote that grant automatically; demo data must
+   not stand in for proof that every production workspace's owner is recoverable.
 4. `app-check` (main, the **current production app digest**): boots the app
    against the scratch database and requires `/api/health/ready` to answer 200,
    which proves the dump matches the schema the running release expects.
