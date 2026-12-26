@@ -29,6 +29,7 @@ const PARAMS: Record<string, string> = {
   OWNER_SUBJECT: 'together:owner-42',
   OWNER_USER_ID: 'usr_owner42',
   OWNER_WORKSPACE_ID: 'wsp_01kc000000e008000000000099',
+  KUBE_API_ADDRESS: '192.0.2.11',
 };
 
 const paramsText = (overrides: Record<string, string | undefined> = {}): string =>
@@ -213,6 +214,7 @@ describe('preflight-cutover', () => {
     expect(checks.filter((check) => check.status === 'skip').map((check) => check.name)).toEqual(['owner-link.callback', 'owner-link.enrolment']);
     expect(checks.map((check) => check.name)).toEqual([
       'params.file',
+      'params.KUBE_API_ADDRESS',
       'params.TASKOID_HOST',
       'params.TOGETHER_ISSUER_URL',
       'params.TOGETHER_CLIENT_ID',
@@ -237,6 +239,42 @@ describe('preflight-cutover', () => {
     ]);
     expect(fetchImpl.calls).toEqual([`${ISSUER}/.well-known/openid-configuration`, DISCOVERY.jwks_uri]);
     expect(find(checks, 'params.OWNER_SUBJECT').detail).toBe('set, format accepted by the server');
+  });
+
+  it.each([
+    '2001:db8::',
+    '192.0.2.0/24',
+    '0.0.0.0/0',
+    '0.0.0.0',
+    '192.0.2.10,192.0.2.11',
+    'api.example.test',
+    '192.0.2.10:6443',
+    '999.0.0.1',
+    '192.0.2',
+    '192.0.2.10.1',
+    '192.0.02.10',
+  ])('refuses the malformed KUBE_API_ADDRESS %s without printing its value', async (address) => {
+    const checks = await preflight({ params: paramsText({ KUBE_API_ADDRESS: address }) });
+    expect(failing(checks)).toEqual(['params.KUBE_API_ADDRESS']);
+    expect(find(checks, 'params.KUBE_API_ADDRESS')).toEqual({
+      name: 'params.KUBE_API_ADDRESS',
+      status: 'fail',
+      detail: 'must be one canonical IPv4 address other than 0.0.0.0, without a port or CIDR suffix (ops/k8s/README.md §6)',
+    });
+  });
+
+  it.each([undefined, ''])('refuses a missing or empty KUBE_API_ADDRESS (%s)', async (address) => {
+    const checks = await preflight({ params: paramsText({ KUBE_API_ADDRESS: address }) });
+    expect(failing(checks)).toEqual(['params.KUBE_API_ADDRESS']);
+    expect(find(checks, 'params.KUBE_API_ADDRESS').detail).toBe('missing from the parameter file');
+  });
+
+  it('refuses the example KUBE_API_ADDRESS and accepts a canonical replacement without printing it', async () => {
+    const example = await preflight({ params: paramsText({ KUBE_API_ADDRESS: '192.0.2.10' }) });
+    expect(failing(example)).toEqual(['params.KUBE_API_ADDRESS']);
+    expect(find(example, 'params.KUBE_API_ADDRESS').detail).toBe('still holds the params.example.env value');
+    const accepted = await preflight();
+    expect(find(accepted, 'params.KUBE_API_ADDRESS')).toEqual({ name: 'params.KUBE_API_ADDRESS', status: 'ok', detail: 'set, format accepted by the server' });
   });
 
   it('fails closed on an http issuer and never fetches it', async () => {
@@ -396,7 +434,7 @@ describe('preflight-cutover', () => {
     const render = vi.fn(depsWith().render);
     const fetchImpl = issuerFetch();
     const checks = await preflight({ params: `${paramsText({ OWNER_SUBJECT: 'example-owner-subject' })}\nOWNER_SUBJECT=together:owner-42` }, { render, fetch: fetchImpl });
-    expect(checks).toEqual([{ name: 'params.file', status: 'fail', detail: 'OWNER_SUBJECT is set more than once (again on line 7); keep exactly one value' }]);
+    expect(checks).toEqual([{ name: 'params.file', status: 'fail', detail: 'OWNER_SUBJECT is set more than once (again on line 8); keep exactly one value' }]);
     expect(failed(checks)).toBe(true);
     expect(render).not.toHaveBeenCalled();
     expect(fetchImpl.calls).toEqual([]);
@@ -407,7 +445,7 @@ describe('preflight-cutover', () => {
     expect(failing(example)).toEqual(expect.arrayContaining(['params.TASKOID_HOST', 'params.TOGETHER_CLIENT_ID', 'params.OWNER_WORKSPACE_ID']));
     expect(find(example, 'params.TOGETHER_CLIENT_ID').detail).toBe('still holds the params.example.env value');
     const malformed = await preflight({ params: `${paramsText({ OWNER_USER_ID: undefined, OWNER_SUBJECT: 'owner subject', OWNER_WORKSPACE_ID: 'wsp_x', TASKOID_HOST: 'Taskoid.Owner' })}\nnot a pair` });
-    expect(find(malformed, 'params.file').detail).toBe('line 6 is not KEY=value');
+    expect(find(malformed, 'params.file').detail).toBe('line 7 is not KEY=value');
     expect(find(malformed, 'params.OWNER_USER_ID').detail).toBe('missing from the parameter file');
     expect(find(malformed, 'params.OWNER_SUBJECT').detail).toBe('holds a character promote.sh refuses');
     expect(find(malformed, 'params.OWNER_WORKSPACE_ID').detail).toBe('is not a wsp_ public id');

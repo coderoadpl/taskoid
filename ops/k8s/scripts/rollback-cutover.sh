@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+umask 077
 
 usage() {
   cat >&2 <<'USAGE'
@@ -42,7 +43,17 @@ done
 for tool in flux git kubectl pnpm; do
   command -v "$tool" >/dev/null 2>&1 || die "${tool} is missing"
 done
-[ -r "$params" ] || die "cannot read the parameter file ${params}"
+case "$params" in -*) params="./${params}" ;; esac
+[ -f "$params" ] && [ -r "$params" ] || die "cannot read the parameter file ${params}; it must be a regular file"
+params_copy=''
+trap 'trap "" HUP INT TERM; rm -f -- "$params_copy"' EXIT
+trap 'exit 1' HUP INT TERM
+params_copy="$(trap '' HUP INT TERM; mktemp "${TMPDIR:-/tmp}/taskoid-rollback.XXXXXX")"
+cat <"$params" >"$params_copy" || die "cannot read the parameter file ${params}"
+params="$params_copy"
+params_text="$(LC_ALL=C tr -d '\000' <"$params" && printf 'x')" &&
+  printf '%s' "${params_text%x}" | cmp -s - "$params" ||
+  die 'the parameter file contains a NUL byte or cannot be checked'
 host="$(sed -n 's/^TASKOID_HOST=//p' "$params")"
 [ -n "$host" ] || die 'the parameter file has no TASKOID_HOST'
 
@@ -84,8 +95,11 @@ stop_app() {
 
 on_exit() {
   status=$?
-  trap - EXIT HUP INT TERM
+  trap '' HUP INT TERM
+  trap - EXIT
   set +e
+  rm -f -- "$params_copy"
+  trap - HUP INT TERM
   [ "$status" -ne 0 ] || exit 0
   printf 'rollback-cutover: failed, stopping the public app again; its state is unverified until that succeeds\n' >&2
   attempts=24

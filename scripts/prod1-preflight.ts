@@ -79,6 +79,9 @@ const issuerProblem = (value: string): string | undefined => {
 };
 
 const PARAM_RULES = {
+  KUBE_API_ADDRESS: (value: string) => (z.ipv4().safeParse(value).success && value !== '0.0.0.0'
+    ? undefined
+    : 'must be one canonical IPv4 address other than 0.0.0.0, without a port or CIDR suffix (ops/k8s/README.md §6)'),
   TASKOID_HOST: (value: string) => (HOSTNAME.test(value) ? undefined : 'is not a lowercase DNS name'),
   TOGETHER_ISSUER_URL: issuerProblem,
   TOGETHER_CLIENT_ID: (value: string) => (/^[\x21-\x7e]{1,255}$/.test(value) ? undefined : 'is not 1-255 visible ASCII characters'),

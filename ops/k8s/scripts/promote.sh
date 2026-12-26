@@ -69,14 +69,22 @@ case "$release_sha" in
   *[!0-9a-f]* | '') die '--sha must be a full 40-character commit id' ;;
 esac
 [ "${#release_sha}" -eq 40 ] || die '--sha must be a full 40-character commit id'
-[ -r "$params" ] || die "cannot read the parameter file ${params}"
+case "$params" in -*) params="./${params}" ;; esac
+[ -f "$params" ] && [ -r "$params" ] || die "cannot read the parameter file ${params}; it must be a regular file"
 
-substitutions="$(mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
-rendered_raw="$(mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
-staging="$(mktemp -d "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
-pending_copy="$(mktemp -d "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
-trap 'rm -rf -- "$substitutions" "$rendered_raw" "$staging" "$pending_copy"' EXIT
+substitutions='' rendered_raw='' staging='' pending_copy='' params_copy=''
+trap 'trap "" HUP INT TERM; rm -rf -- "$substitutions" "$rendered_raw" "$staging" "$pending_copy" "$params_copy"' EXIT
 trap 'exit 1' HUP INT TERM
+substitutions="$(trap '' HUP INT TERM; mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
+rendered_raw="$(trap '' HUP INT TERM; mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
+staging="$(trap '' HUP INT TERM; mktemp -d "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
+pending_copy="$(trap '' HUP INT TERM; mktemp -d "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
+params_copy="$(trap '' HUP INT TERM; mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
+cat <"$params" >"$params_copy" || die "cannot read the parameter file ${params}"
+params="$params_copy"
+params_text="$(LC_ALL=C tr -d '\000' <"$params" && printf 'x')" &&
+  printf '%s' "${params_text%x}" | cmp -s - "$params" ||
+  die 'the parameter file contains a NUL byte or cannot be checked'
 
 placeholder_subject() {
   printf '%s\n' "$1" | tr 'A-Z' 'a-z' | tr -cs 'a-z0-9\n' '\n' |
@@ -103,6 +111,13 @@ while IFS= read -r line || [ -n "$line" ]; do
   case "$value" in
     '' | *[!A-Za-z0-9._:/@=,+-]*) die "the value of ${key} is empty or holds a character outside A-Za-z0-9._:/@=,+-" ;;
   esac
+  if [ "$key" = KUBE_API_ADDRESS ]; then
+    [ "$value" != 192.0.2.10 ] || die 'KUBE_API_ADDRESS still holds the params.example.env value; set it first (ops/k8s/README.md §6)'
+    ipv4_octet='(0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])'
+    if [ "$value" = 0.0.0.0 ] || ! printf '%s\n' "$value" | grep -qxE "${ipv4_octet}(\.${ipv4_octet}){3}"; then
+      die 'KUBE_API_ADDRESS must be one canonical IPv4 address other than 0.0.0.0, without a port or CIDR suffix (ops/k8s/README.md §6)'
+    fi
+  fi
   [ "$key" != OWNER_SUBJECT ] || owner_subject="$value"
   printf 's|<%s>|%s|g\n' "$key" "$value" >>"$substitutions"
 done <"$params"

@@ -27,6 +27,8 @@
         "gpg",
         "sha256sum",
         "dpkg-deb",
+        // System binary for FIFO fixtures in operator-script tests; not a package dependency.
+        "mkfifo",
         // System binary that issues the throwaway certificate of the mock issuer test.
         "openssl"
       ]
