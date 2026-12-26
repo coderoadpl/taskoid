@@ -72,13 +72,14 @@ esac
 case "$params" in -*) params="./${params}" ;; esac
 [ -f "$params" ] && [ -r "$params" ] || die "cannot read the parameter file ${params}; it must be a regular file"
 
-substitutions="$(mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
-rendered_raw="$(mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
-staging="$(mktemp -d "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
-pending_copy="$(mktemp -d "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
-params_copy="$(mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
-trap 'rm -rf -- "$substitutions" "$rendered_raw" "$staging" "$pending_copy" "$params_copy"' EXIT
+substitutions='' rendered_raw='' staging='' pending_copy='' params_copy=''
+trap 'trap "" HUP INT TERM; rm -rf -- "$substitutions" "$rendered_raw" "$staging" "$pending_copy" "$params_copy"' EXIT
 trap 'exit 1' HUP INT TERM
+substitutions="$(trap '' HUP INT TERM; mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
+rendered_raw="$(trap '' HUP INT TERM; mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
+staging="$(trap '' HUP INT TERM; mktemp -d "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
+pending_copy="$(trap '' HUP INT TERM; mktemp -d "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
+params_copy="$(trap '' HUP INT TERM; mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
 cat <"$params" >"$params_copy" || die "cannot read the parameter file ${params}"
 params="$params_copy"
 params_text="$(LC_ALL=C tr -d '\000' <"$params" && printf 'x')" &&
