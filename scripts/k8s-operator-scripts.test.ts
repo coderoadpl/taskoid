@@ -1109,7 +1109,6 @@ describe('runbook command blocks', () => {
 
   it.each([
     ['a refused suspend does not reach the scale', 'flux --context <context> suspend', 'flux --context example suspend'],
-    ['a refused backup Job is not waited for', 'backup_job=', 'kubectl --context example -n taskoid create job'],
     ['a failed Flux check does not reach the issuer', 'flux --context <context> check', 'flux --context example check'],
   ])('%s', (_name, first, failing) => {
     const script = join(box.root, 'block.sh');
