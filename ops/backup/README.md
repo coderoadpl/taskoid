@@ -31,6 +31,16 @@ docker compose -f docker-compose.prod.yml --profile backup logs backup
 
 The `backup` service (the stack's own `postgres:16` image, so `pg_dump` matches the server) takes one backup at start and then starts one every `BACKUP_INTERVAL_SECONDS` (default 3600), measured from the start of the previous run, so snapshots stay an interval apart whatever a dump takes; a run that outlasts the interval is followed by the next one a second later. Snapshots are therefore one interval apart (the RPO ≤ 1 h of NFR-9); the honest worst-case data loss is the interval plus the time one run needs to publish, so lower the interval if that margin matters for a large database. Each run is a separate `backup.sh once` process, so any failing step aborts that run. Each run streams `pg_dump --format=custom` into `gpg --symmetric --cipher-algo AES256`, writes `.taskoid-<UTC>-<random>.dump.gpg.partial`, decrypts it into the container's private tmpfs, reads the catalog with `pg_restore --list`, deletes the plaintext, writes the sidecar and renames it into place first and the artifact last, so a visible `.dump.gpg` always has its `.sha256`; a stop signal that arrives during the two renames, whether it reaches the script alone or its whole process group (a Ctrl-C or a timeout), is held until both are done, then the run exits without rotating. If any step fails the partial file is removed and nothing is published; the loop logs the failure and tries again on the next interval. A successful run also writes `.last-success` (UTC time) for monitoring.
 
+Direct callers can set `BACKUP_TABLE_COUNTS_SQL` to the absolute path of
+[`table-counts.sql`](table-counts.sql). This opt-in requires `psql`: a read-only
+repeatable-read transaction supplies both the counts and the exported snapshot
+used by `pg_dump --snapshot`. The backup publishes `<dump>.counts` (table names
+and counts only, mode 600) before the checksum and dump, cleans it on a failed
+publish, and rotates it with the artifact. Without the option the format and
+requirements stay unchanged. The [prod-1 backup wrapper](../k8s/README.md#7-backup-off-site-copy-and-restore-verification)
+enables it and uploads the metadata before exposing the off-site dump; other
+callers must arrange that upload themselves.
+
 Settings, all from `.env` (compose interpolation) except the bucket credentials:
 
 | Variable | Default | Meaning |

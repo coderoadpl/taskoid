@@ -36,6 +36,20 @@ retention_days="${BACKUP_RETENTION_DAYS:-14}"
 interval_seconds="${BACKUP_INTERVAL_SECONDS:-3600}"
 work_root="${BACKUP_TMPDIR:-${TMPDIR:-/tmp}}"
 pg_major="${BACKUP_PG_MAJOR:-16}"
+counts_sql="${BACKUP_TABLE_COUNTS_SQL:-}"
+
+cleanup_run() {
+  exec 3>&-
+  if [ -n "$snapshot_pid" ]; then
+    kill "$snapshot_pid" 2>/dev/null || true
+    wait "$snapshot_pid" 2>/dev/null || true
+  fi
+  gpgconf --kill gpg-agent >/dev/null 2>&1 || true
+  rm -rf -- "$work"
+  rm -f -- "$partial" "$sidecar_partial" "$counts_partial"
+  [ -z "$unpaired_sidecar" ] || rm -f -- "$unpaired_sidecar"
+  [ -z "$unpaired_counts" ] || rm -f -- "$unpaired_counts"
+}
 
 case "$prefix" in
   '' | *[!A-Za-z0-9_-]*) die "BACKUP_PREFIX may contain only letters, digits, '_' and '-'" ;;
@@ -61,20 +75,51 @@ run_once() {
   final="${backup_dir}/${artifact}"
   partial="${backup_dir}/.${artifact}.partial"
   sidecar_partial="${backup_dir}/.${artifact}.sha256.partial"
+  counts_partial="${backup_dir}/.${artifact}.counts.partial"
+  snapshot_pid=''
+  unpaired_counts=''
   GNUPGHOME="${work}/gnupg"
   export GNUPGHOME
   mkdir -m 700 -- "$GNUPGHOME"
   unpaired_sidecar=''
-  trap 'gpgconf --kill gpg-agent >/dev/null 2>&1 || true; rm -rf -- "$work"; rm -f -- "$partial" "$sidecar_partial"; [ -z "$unpaired_sidecar" ] || rm -f -- "$unpaired_sidecar"' EXIT
+  trap cleanup_run EXIT
   trap 'exit 1' HUP INT TERM
 
-  if [ -e "$final" ] || [ -e "${final}.sha256" ]; then
-    die "refusing to overwrite an existing artifact or checksum: $artifact"
+  if [ -e "$final" ] || [ -e "${final}.sha256" ] || [ -e "${final}.counts" ]; then
+    die "refusing to overwrite an existing artifact or sidecar: $artifact"
+  fi
+
+  set --
+  if [ -n "$counts_sql" ]; then
+    command -v psql >/dev/null 2>&1 || die 'required command is missing: psql'
+    [ -r "$counts_sql" ] || die 'the table-counts SQL file is unreadable'
+    mkfifo "${work}/snapshot-input"
+    psql --no-psqlrc --quiet --tuples-only --no-align --field-separator ' ' --set ON_ERROR_STOP=1 \
+      --set snapshot_file="${work}/snapshot" --set counts_file="$counts_partial" \
+      --set counts_sql="$counts_sql" --set ready_file="${work}/snapshot-ready" <"${work}/snapshot-input" &
+    snapshot_pid="$!"
+    exec 3>"${work}/snapshot-input"
+    printf '%s\n' \
+      'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;' \
+      '\o :snapshot_file' 'SELECT pg_export_snapshot();' \
+      '\o :counts_file' '\i :counts_sql' \
+      '\o :ready_file' '\qecho ready' '\o' >&3
+    waited=0
+    while [ ! -s "${work}/snapshot-ready" ]; do
+      kill -0 "$snapshot_pid" 2>/dev/null || die 'the source snapshot or row counts failed; nothing was published'
+      [ "$waited" -lt 60 ] || die 'timed out taking the source snapshot and row counts; nothing was published'
+      waited=$((waited + 1))
+      sleep 1
+    done
+    [ -s "$counts_partial" ] || die 'the source row counts are empty; nothing was published'
+    snapshot="$(cat "${work}/snapshot")"
+    [ -n "$snapshot" ] || die 'the source snapshot is empty; nothing was published'
+    set -- --snapshot "$snapshot"
   fi
 
   dump_failed="${work}/pg_dump.failed"
   {
-    if ! pg_dump --format=custom --no-owner --no-privileges; then
+    if ! pg_dump --format=custom --no-owner --no-privileges "$@"; then
       : >"$dump_failed"
     fi
   } | gpg \
@@ -89,6 +134,12 @@ run_once() {
     --compress-algo none \
     --output "$partial"
   [ ! -e "$dump_failed" ] || die 'pg_dump failed; nothing was published'
+  if [ -n "$snapshot_pid" ]; then
+    printf '%s\n' 'COMMIT;' >&3
+    exec 3>&-
+    wait "$snapshot_pid" || die 'the source snapshot transaction failed; nothing was published'
+    snapshot_pid=''
+  fi
 
   plain="${work}/verify.dump"
   if ! gpg \
@@ -112,19 +163,22 @@ run_once() {
   stop_requested=''
   trap 'stop_requested=1' HUP INT TERM
   unpaired_sidecar="${final}.sha256"
+  if [ -n "$counts_sql" ]; then unpaired_counts="${final}.counts"; fi
   # A stop signal sent to the whole process group must not kill a rename that already committed.
   if ! (
     trap '' HUP INT TERM
+    if [ -n "$counts_sql" ]; then mv -- "$counts_partial" "${final}.counts" || exit 1; fi
     mv -- "$sidecar_partial" "${final}.sha256" && mv -- "$partial" "$final"
   ); then
     [ -e "$final" ] || die 'publishing the artifact failed; nothing was published'
   fi
   unpaired_sidecar=''
+  unpaired_counts=''
   trap 'exit 1' HUP INT TERM
   [ -z "$stop_requested" ] || die "stopped after publishing ${artifact}; retention was skipped"
 
   find "$backup_dir" -maxdepth 1 -type f \
-    \( -name "${prefix}-*.dump.gpg" -o -name "${prefix}-*.dump.gpg.sha256" \) \
+    \( -name "${prefix}-*.dump.gpg" -o -name "${prefix}-*.dump.gpg.sha256" -o -name "${prefix}-*.dump.gpg.counts" \) \
     -mmin "+$((retention_days * 1440))" \
     -exec rm -f -- {} +
   find "$backup_dir" -maxdepth 1 -type f -name ".${prefix}-*.partial" -mmin +1440 -exec rm -f -- {} +

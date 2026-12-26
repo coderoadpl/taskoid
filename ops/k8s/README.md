@@ -251,11 +251,16 @@ forge a forwarded address.
 
 ## 7. Backup, off-site copy and restore verification
 
-`CronJob/taskoid-postgres-backup` reuses [`ops/backup/backup.sh`](../backup/backup.sh)
-unchanged: a custom-format dump with compression, symmetric encryption with the
-passphrase mounted as a file, verification by decrypting and listing the
-archive, and a SHA-256 sidecar. A second, separate non-root container uploads
-the two files with `rclone copyto --immutable`.
+`CronJob/taskoid-postgres-backup` reuses [`ops/backup/backup.sh`](../backup/backup.sh):
+a custom-format dump with compression, symmetric encryption with the passphrase
+mounted as a file, verification by decrypting and listing the archive, and a
+SHA-256 sidecar. Its wrapper enables `BACKUP_TABLE_COUNTS_SQL` with
+[`table-counts.sql`](../backup/table-counts.sql): a read-only repeatable-read
+transaction exports one PostgreSQL snapshot for both the source row counts and
+`pg_dump --snapshot`. The `.dump.gpg.counts` sidecar contains only table names
+and row counts, never row content. A second, separate non-root container uploads
+the counts, checksum and finally the encrypted dump with `rclone copyto --immutable`,
+so a new off-site dump is not visible before its metadata.
 
 | Field | `ops/backup/cronjob.yaml` | Here |
 | --- | --- | --- |
@@ -278,8 +283,10 @@ retention is a lifecycle rule on the bucket, not something this job deletes.
 **`activeDeadlineSeconds: 1800`**: a restore slower than the NFR-9 limit fails
 the job. One pod, in order:
 
-1. `fetch` (init, `rclone`): copies the newest off-site object and its checksum
-   into an `emptyDir` with a read-only bucket key.
+1. `fetch` (init, `rclone`): copies the newest off-site object, its checksum
+   and its source row-count sidecar when present into an `emptyDir` with a read-only
+   bucket key. A failed metadata lookup or download fails the job; only a confirmed
+   absence selects the legacy checks.
 2. `postgres` (native sidecar, digest-pinned PostgreSQL 16): an empty scratch
    database on `emptyDir`, listening on `127.0.0.1` only.
 3. `restore` (init, PostgreSQL 16 client): [`restore.sh`](../backup/restore.sh)
@@ -289,13 +296,19 @@ the job. One pod, in order:
    empty core table (`tenants`, `user`, `tenant_admins`, `projects`, `tasks`,
    `audit_events`), on a missing `members` table (it may be empty: a single
    owner has no members), on a dump older than 2 hours, or on a newest audit row more
-   than the RPO window (1 hour) older than the dump.
+   than the RPO window (1 hour) older than the dump. With a `.counts` sidecar,
+   every restored table count must match the source snapshot, including `members`:
+   a source with members cannot restore as empty. Missing, extra or mismatched
+   tables and empty or malformed metadata fail. A backup from before this feature
+   has no sidecar; the drill states that clearly and keeps the existing table and
+   freshness checks rather than failing solely for the missing expectation.
 4. `app-check` (main, the **current production app digest**): boots the app
    against the scratch database and requires `/api/health/ready` to answer 200,
    which proves the dump matches the schema the running release expects.
 
 The job proves the real production artefact decrypts, restores and boots inside
-the time budget. Exact row parity is proven by `pnpm run dr:drill` on a static
+the time budget and, for new backups, exact row-count parity with the source
+snapshot. `pnpm run dr:drill` additionally compares CLI responses on a static
 source. Move the scratch database to a PVC when a dump exceeds about 500 MB.
 
 The **rehearsed** restore that SIL-2 asks for is the owner running

@@ -2,6 +2,15 @@
 
 Repo bootstrapped 2026-11-10 from the PRD topic (claude-tmp/taskoid-prd). Service integrity class: SIL-0 while there is no hosted production (private repo coderoadpl/taskoid until the owner opens it); the hosted plan becomes a separate SIL-3 system per PRD §13.6.
 
+## Luki prób odtworzenia — #159, #160, #162 (2026-12-26)
+
+- `fix/drill-gaps-159-160-162` z `ccd06bd1b`: opt-in `--expect-tailnet <katalog app>` sprawdza czytelny, niepusty `tailnet.yaml`; bez opcji dotychczasowe zachowanie. Dwa wyścigi pierwszego konta mają barierę wymuszającą oba początkowe puste odczyty, bez zmian kodu wykonawczego aplikacji.
+- Kopia klastrowa zapisuje `.counts` zawierający wyłącznie nazwy tabel i liczby wierszy z tego samego eksportowanego snapshotu co `pg_dump`; metadane i checksum publikowane przed dumpem. Odtworzenie porównuje wszystkie liczby, także `members`; brak metadanych w starej kopii daje jawny komunikat i pozostawia wcześniejsze kontrole. Błąd pobrania istniejących metadanych nie jest traktowany jak ich brak.
+- Zielone: 369 testów pięciu zmienionych/powiązanych zestawów, pełna integracja pierwszego konta 7/7, `sh -n` i `dash -n` zmienionych skryptów. Usunięcie strażnika zapisu pierwszego konta odrzucone przez oba testy wyścigu; kod przywrócony, oba ponownie zielone. Rzeczywisty `dr:drill` z metadanymi: 138,7 s, 42 tabele, 145 wierszy, 20 zdarzeń audytu; wynik w `test-results/dr-drill.json`.
+- Rzeczywista próba PostgreSQL/GPG: zapis trzeciego członka po eksporcie snapshotu nie zmienia oczekiwania ani odtworzonej liczby dwóch; skasowanie wszystkich odtworzonych członków kończy się błędem. Bez sidecara stara kopia przechodzi z jawnym komunikatem, ale utrata zadań nadal jest odrzucana. Tymczasowe bazy i dane próby usunięte.
+- Pełny `check` zielony: 6020 testów i 194 próby; pokrycie 90,64 / 91,57 / 87,37 / 90,64%. Użyto `NODE_OPTIONS=--max-old-space-size=4096` po wyczerpaniu domyślnej sterty przez pierwszy osobny typecheck, bez zmiany konfiguracji. `smoke` zielony (429,1 s), binarne CLI: mediana 327 ms dla `--version`, 425 ms dla `task list --json`; izolowana baza próby usunięta. Własny skrypt eksperymentu usunięty z `/tmp`. Bez kontaktu z klastrem, bucketem offsite i produkcją. Bez zmian chronionych skryptów, bootstrapu ani kodu wykonawczego aplikacji; zero nowych komentarzy w kodzie. Niezależny przegląd i scalenie należą do wątku nadrzędnego; bez obserwowania CI.
+- Decyzje podjęte za Ciebie: bariera tylko w dekoratorze testowym (`cofnij testową barierę odczytów`); oczekiwania jako osobny, prywatny plik `.counts` ze wspólnego snapshotu (`cofnij sidecar counts`); metadane oraz checksum przesyłane przed dumpem (`cofnij publikację dumpu na końcu`).
+
 ## Apple — atomowy commit grantu, #175 (2026-12-25)
 
 - `fix/apple-commit-staged-one-step` z `07aa9d5`: istniejący `save` zwraca poprzedni grant dopiero po udanym odczycie i zapisie pod jedną blokadą. `commitStaged` nie wykonuje już osobnego odczytu. Brak wpisu i błędy odczytu/zapisu zachowują dotychczasowe skutki; nieudany commit nie kończy wychodzących poświadczeń i można go ponowić.

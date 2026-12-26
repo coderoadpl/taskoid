@@ -1430,22 +1430,24 @@ describe('backup hand-off between the dump and the uploader', () => {
     mkdirSync(scripts);
     mkdirSync(handoff);
     for (const name of ['run-backup.sh', 'upload.sh']) cpSync(join(repoRoot, 'ops/k8s/base/data/scripts', name), join(scripts, name));
-    writeFileSync(join(scripts, 'backup.sh'), `[ -z "\${STUB_BACKUP_FAIL:-}" ] || exit 3\nprintf '/backups/%s\\n' '${ARTIFACT}'\n`);
+    writeFileSync(join(scripts, 'backup.sh'), `printf 'counts-sql=%s\\n' "$BACKUP_TABLE_COUNTS_SQL" >>"$STUB_LOG"\n[ -z "\${STUB_BACKUP_FAIL:-}" ] || exit 3\nprintf '/backups/%s\\n' '${ARTIFACT}'\n`);
     stub('rclone', '[ -z "${STUB_RCLONE_FAIL:-}" ] || exit 5');
   });
 
   const handoffEnv = (extra: Record<string, string> = {}): Record<string, string> =>
     ({ BACKUP_HANDOFF_DIR: handoff, BACKUP_DIR: '/backups', S3_BUCKET: 'bucket', S3_PREFIX: 'taskoid/prod/', ...extra });
 
-  it('uploads the dump and its checksum once, without overwriting, and both sides finish', async () => {
+  it('uploads source counts and the checksum before the dump, without overwriting, and both sides finish', async () => {
     const backup = spawn('sh', [join(scripts, 'run-backup.sh')], { env: env(handoffEnv()), stdio: 'ignore' });
     const finished = once(backup, 'exit');
     const upload = run(join(scripts, 'upload.sh'), [], handoffEnv());
     expect(upload.status, upload.stderr).toBe(0);
     expect(await finished).toEqual([0, null]);
+    expect(calls()).toContain(`counts-sql=${scripts}/table-counts.sql`);
     expect(calls().filter((line) => line.startsWith('rclone'))).toEqual([
-      `rclone copyto /backups/${ARTIFACT} offsite:bucket/taskoid/prod/${ARTIFACT} --immutable --s3-no-check-bucket --transfers 1`,
+      `rclone copyto /backups/${ARTIFACT}.counts offsite:bucket/taskoid/prod/${ARTIFACT}.counts --immutable --s3-no-check-bucket --transfers 1`,
       `rclone copyto /backups/${ARTIFACT}.sha256 offsite:bucket/taskoid/prod/${ARTIFACT}.sha256 --immutable --s3-no-check-bucket --transfers 1`,
+      `rclone copyto /backups/${ARTIFACT} offsite:bucket/taskoid/prod/${ARTIFACT} --immutable --s3-no-check-bucket --transfers 1`,
     ]);
     expect(readdirSync(handoff).sort()).toEqual(['artifact', 'ready', 'uploaded']);
   });
@@ -1478,7 +1480,13 @@ describe('restore drill steps', () => {
     mkdirSync(scripts);
     cpSync(drillScript('verify-restore.sh'), join(scripts, 'verify-restore.sh'));
     writeFileSync(join(scripts, 'restore.sh'), 'printf \'inner-restore %s\\n\' "$1" >>"$STUB_LOG"\n');
-    stub('rclone', 'if [ "$1" = lsf ]; then printf \'%s\' "${STUB_LISTING:-}"; fi');
+    stub('rclone', [
+      'case "$*" in *.counts*)',
+      '  [ -z "${STUB_METADATA_FAIL:-}" ] || exit 5',
+      '  if [ "$1" = lsf ]; then printf \'%s\' "${STUB_METADATA_LISTING:-}"; fi ;;',
+      '*) if [ "$1" = lsf ]; then printf \'%s\' "${STUB_LISTING:-}"; fi ;;',
+      'esac',
+    ].join('\n'));
     stub('psql', 'case "$*" in *table-counts.sql) printf \'%s\\n\' "$STUB_COUNTS" ;; *freshness.sql) printf \'%s\\n\' "$STUB_VERDICT" ;; esac');
   });
 
@@ -1502,7 +1510,34 @@ describe('restore drill steps', () => {
       'rclone lsf offsite:bucket/taskoid/prod --files-only --include /taskoid-*.dump.gpg',
       `rclone copyto offsite:bucket/taskoid/prod/${ARTIFACT} ${restoreDir}/${ARTIFACT} --transfers 1`,
       `rclone copyto offsite:bucket/taskoid/prod/${ARTIFACT}.sha256 ${restoreDir}/${ARTIFACT}.sha256 --transfers 1`,
+      `rclone lsf offsite:bucket/taskoid/prod --files-only --include /${ARTIFACT}.counts`,
     ]);
+  });
+
+  it('fetches the source expectation when listed next to the selected dump', () => {
+    const result = run(drillScript('fetch.sh'), [], {
+      DRILL_RESTORE_DIR: restoreDir, S3_BUCKET: 'bucket', STUB_LISTING: `${ARTIFACT}\n`, STUB_METADATA_LISTING: `${ARTIFACT}.counts\n`,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(calls().at(-1)).toBe(`rclone copyto offsite:bucket/${ARTIFACT}.counts ${restoreDir}/${ARTIFACT}.counts --transfers 1`);
+  });
+
+  it('fails rather than treating a metadata lookup failure as a legacy backup', () => {
+    const result = run(drillScript('fetch.sh'), [], {
+      DRILL_RESTORE_DIR: restoreDir, S3_BUCKET: 'bucket', STUB_LISTING: `${ARTIFACT}\n`, STUB_METADATA_FAIL: '1',
+    });
+    expect(result.status).toBe(5);
+    expect(existsSync(join(restoreDir, 'artifact'))).toBe(false);
+  });
+
+  it('fails rather than ignoring an existing expectation that cannot be downloaded', () => {
+    stub('rclone', [
+      `if [ "$1" = lsf ]; then case "$*" in *.counts*) printf '%s\\n' '${ARTIFACT}.counts' ;; *) printf '%s\\n' '${ARTIFACT}' ;; esac`,
+      'else case "$*" in *.counts*) exit 5 ;; esac; fi',
+    ].join('\n'));
+    const result = run(drillScript('fetch.sh'), [], { DRILL_RESTORE_DIR: restoreDir, S3_BUCKET: 'bucket' });
+    expect(result.status).toBe(5);
+    expect(existsSync(join(restoreDir, 'artifact'))).toBe(false);
   });
 
   it('fails the fetch when the off-site prefix holds no dump', () => {
@@ -1520,6 +1555,36 @@ describe('restore drill steps', () => {
     const freshness = calls().find((line) => line.endsWith('freshness.sql')) ?? '';
     expect(freshness).toContain('--set dump_stamp=20261219T030000 --set max_dump_age_seconds=7200 --set audit_window_seconds=900');
     expect(result.stdout).toContain('passed the row and freshness checks');
+    expect(result.stdout).toContain('no source row-count expectation for this legacy backup');
+  });
+
+  it.each([0, 2])('passes when all counts match the source snapshot, including %s members', (members) => {
+    const source = COUNTS.replace('public.members 0', `public.members ${members}`);
+    writeFileSync(join(restoreDir, 'artifact'), `${ARTIFACT}\n`);
+    writeFileSync(join(restoreDir, `${ARTIFACT}.counts`), `${source}\n`);
+    const result = run(join(scripts, 'verify-restore.sh'), [], verifyEnv({ STUB_COUNTS: source.split('\n').reverse().join('\n') }));
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('row counts match the source snapshot');
+    expect(result.stdout).not.toContain('legacy backup');
+  });
+
+  it.each([
+    ['all members lost', COUNTS.replace('public.members 0', 'public.members 2'), COUNTS],
+    ['some task rows lost', COUNTS.replace('public.tasks 3', 'public.tasks 4'), COUNTS],
+    ['an expected empty table missing', `${COUNTS}\npublic.projects 0`, COUNTS],
+    ['an unexpected table', COUNTS, `${COUNTS}\npublic.projects 0`],
+    ['empty metadata', '', COUNTS],
+    ['malformed metadata', 'row content must not be logged', COUNTS],
+    ['duplicate metadata entries', `${COUNTS}\npublic.members 0`, COUNTS],
+    ['a nonnumeric source count', COUNTS.replace('public.members 0', 'public.members nope'), COUNTS],
+  ])('fails the source expectation check on %s', (_name, expected, actual) => {
+    writeFileSync(join(restoreDir, 'artifact'), `${ARTIFACT}\n`);
+    writeFileSync(join(restoreDir, `${ARTIFACT}.counts`), expected);
+    const result = run(join(scripts, 'verify-restore.sh'), [], verifyEnv({ STUB_COUNTS: actual }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('row counts differ from the source expectation');
+    expect(`${result.stdout}${result.stderr}`).not.toContain('row content must not be logged');
+    expect(calls().some((call) => call.endsWith('freshness.sql'))).toBe(false);
   });
 
   it.each([
