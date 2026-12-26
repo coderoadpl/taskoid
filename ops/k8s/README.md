@@ -432,7 +432,10 @@ convergent, sends the passwords to `psql` on stdin and prints none of them.
    refuses a missing or placeholder `OWNER_SUBJECT`, because `db:link-owner`
    pins the subject for good. Both stages refuse a parameter file that sets
    any key twice, before anything is rendered. The commit message records the
-   stage.
+   stage. When the listener is in use, run
+   `pnpm --dir <taskoid checkout> run k8s:rollback-drill -- --expect-tailnet <production clone>/clusters/prod-1/taskoid/app`
+   after promotion; it fails if the promoted directory has no readable, non-empty
+   `tailnet.yaml`. Without this option the drill compares only the web stages.
 4. Flux verifies the signature and reconciles data, migrate, app, drill.
 5. Verification without cluster access: `/api/health` shows the promoted SHA,
    `/api/health/ready` answers 200.
@@ -613,10 +616,13 @@ Three read-only commands frame the cutover; none of them changes the cluster:
   `resource_metadata` from `/mcp`, a `401` from `GET /api/v1/me` (its challenge,
   when present, must name the same metadata), a `401` for requests carrying
   spoofed Tailscale and proxy headers, and a `404` from password sign-in.
-- `pnpm run k8s:rollback-drill -- [--probe https://<TASKOID_HOST>]` renders
+- `pnpm run k8s:rollback-drill -- [--expect-tailnet <production clone>/clusters/prod-1/taskoid/app] [--probe https://<TASKOID_HOST>]` renders
   both stages, proves they differ only in the web replica count,
   `OAUTH_SERVER` and the stage annotation, prints the rollback commands and,
-  with `--probe`, confirms the web app no longer serves. The probe passes only
+  with `--expect-tailnet`, requires a readable, non-empty `tailnet.yaml` in the
+  promoted app directory. Use it whenever the listener is in use, including
+  after a durable rollback; without it the drill does not inspect that directory.
+  With `--probe`, it confirms the web app no longer serves. The probe passes only
   on the ingress's own no-backend answer: Traefik's `503` (its
   `allowEmptyServices` default) or a `502`, without the app's `X-Request-Id`
   header and not JSON. A DNS, TLS, connection or timeout error, a redirect,
