@@ -18,6 +18,7 @@ const {
 } = databaseEnvSchema.parse(process.env);
 
 if (driver === 'neon-http') {
+  if (appRole !== undefined || backupRole !== undefined) throw new Error('DATABASE_APP_ROLE and DATABASE_BACKUP_ROLE need DB_DRIVER=node-postgres');
   await migrateNeonHttp(drizzleNeonHttp(neon(connectionString)), { migrationsFolder: 'server/drizzle', migrationsSchema });
 } else {
   const session = new pg.Client({ connectionString });
@@ -25,7 +26,15 @@ if (driver === 'neon-http') {
   try {
     await withMigrationLock(session, async () => {
       await applyMigrations(session, { migrationsFolder: 'server/drizzle', migrationsSchema });
-      for (const statement of grantStatements({ migrationsSchema, appRole, backupRole })) await session.query(statement);
+      const grants = grantStatements({ migrationsSchema, appRole, backupRole });
+      await session.query('BEGIN');
+      try {
+        for (const statement of grants) await session.query(statement);
+        await session.query('COMMIT');
+      } catch (error) {
+        await session.query('ROLLBACK').catch(() => undefined);
+        throw error;
+      }
     });
   } finally {
     await session.end();

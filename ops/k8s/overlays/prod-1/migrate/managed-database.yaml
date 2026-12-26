@@ -3,5 +3,6 @@ kind: ConfigMap
 metadata:
   name: taskoid-migrate-config
 data:
+  DATABASE_MIGRATIONS_SCHEMA: public
   DATABASE_APP_ROLE: <DATABASE_APP_ROLE>
   DATABASE_BACKUP_ROLE: <DATABASE_BACKUP_ROLE>

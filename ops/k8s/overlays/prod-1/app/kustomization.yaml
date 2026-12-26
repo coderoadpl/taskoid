@@ -10,3 +10,4 @@ commonAnnotations:
   taskoid/auth-stage: baseline
 patches:
   - path: web-stopped.yaml
+  - path: migrations-schema.yaml

@@ -121,6 +121,16 @@ while IFS= read -r line || [ -n "$line" ]; do
         die "${key} must be one canonical IPv4 address other than 0.0.0.0, without a port or CIDR suffix (ops/k8s/README.md §6)"
       fi
       ;;
+    DATABASE_PORT)
+      case "$value" in 0* | *[!0-9]* | ??????*) die 'DATABASE_PORT must be a port number from 1 to 65535' ;; esac
+      [ "$value" -le 65535 ] || die 'DATABASE_PORT must be a port number from 1 to 65535'
+      ;;
+    DATABASE_HOST)
+      case "$value" in [!a-z]* | *[!a-z0-9-]* | *-) die 'DATABASE_HOST must be one lowercase DNS label (ops/k8s/README.md §6)' ;; esac
+      ;;
+    DATABASE_CA_BASE64)
+      case "$value" in LS0tLS1CRUdJTiBDRVJUSUZJQ0FU*) ;; *) die 'DATABASE_CA_BASE64 must be a PEM certificate in base64 on one line (ops/k8s/README.md §6)' ;; esac
+      ;;
   esac
   [ "$key" != OWNER_SUBJECT ] || owner_subject="$value"
   printf 's|<%s>|%s|g\n' "$key" "$value" >>"$substitutions"

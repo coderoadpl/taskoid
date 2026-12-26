@@ -735,7 +735,7 @@ describe('ops/k8s manifests', () => {
     const baseline = readKustomization(overlay(BASELINE_OVERLAY));
     const cutover = readKustomization(overlay(CUTOVER_OVERLAY));
     expect(cutover.resources).toEqual(baseline.resources);
-    expect([baseline.patches.map((patch) => patch.path), cutover.patches.map((patch) => patch.path)]).toEqual([['web-stopped.yaml'], ['oauth-server.yaml']]);
+    expect([baseline.patches.map((patch) => patch.path), cutover.patches.map((patch) => patch.path)]).toEqual([['web-stopped.yaml', 'migrations-schema.yaml'], ['oauth-server.yaml', '../app/migrations-schema.yaml']]);
     const dataOf = (raw: unknown): Record<string, string> => z.looseObject({ data: z.record(z.string(), z.string()) }).parse(raw).data;
     const patch = dataOf(parseYaml(readFileSync(join(overlay(CUTOVER_OVERLAY), 'oauth-server.yaml'), 'utf8'))[0]);
     expect(patch).toEqual({ TASKOID_AUTH_MODE: 'better-auth', SIGN_IN_POLICY: 'together-only', OAUTH_SERVER: 'on' });
@@ -915,7 +915,7 @@ describe('ops/k8s manifests', () => {
     const migrate = dataOf('migrate', 'taskoid-migrate-config');
     const web = dataOf('app', 'taskoid-web-config');
     expect(Object.keys(migrate).sort()).toEqual([
-      'APP_BASE_URL', 'DATABASE_MIGRATIONS_SCHEMA', 'DB_DRIVER', 'TOGETHER_OIDC_CLIENT_ID', 'TOGETHER_OIDC_ISSUER', 'TOGETHER_OIDC_OWNER_SUBJECT', 'TOGETHER_OIDC_OWNER_USER_ID', 'TOGETHER_OIDC_OWNER_WORKSPACE_ID',
+      'APP_BASE_URL', 'DB_DRIVER', 'TOGETHER_OIDC_CLIENT_ID', 'TOGETHER_OIDC_ISSUER', 'TOGETHER_OIDC_OWNER_SUBJECT', 'TOGETHER_OIDC_OWNER_USER_ID', 'TOGETHER_OIDC_OWNER_WORKSPACE_ID',
     ]);
     expect(Object.fromEntries(Object.keys(migrate).map((key) => [key, web[key]]))).toEqual(migrate);
   });
@@ -928,9 +928,16 @@ describe('ops/k8s manifests', () => {
       for (const container of clients) expect(container.volumeMounts, pod.owner).toContainEqual({ name: 'database-ca', mountPath: '/database-ca', readOnly: true });
     }
     expect(readFileSync(join(k8sRoot, 'scripts/first-account.sh'), 'utf8')).toContain('mountPath: /database-ca');
-    for (const overlay of ['migrate', 'migrate-cutover']) expect(readKustomization(join(k8sRoot, 'overlays/prod-1', overlay)).patches.map((patch) => patch.path.split('/').at(-1))).toContain('database-roles.yaml');
+    for (const overlay of ['migrate', 'migrate-cutover']) expect(readKustomization(join(k8sRoot, 'overlays/prod-1', overlay)).patches.map((patch) => patch.path.split('/').at(-1))).toContain('managed-database.yaml');
     expect(readKustomization(join(k8sRoot, 'overlays/prod-1/data')).resources).toEqual(['../../../base/managed-data']);
   });
+
+  it('keeps the migration ledger in public for every prod-1 part and in the default schema on test-1', () => {
+    if (which('kubectl') === '') return;
+    const ledgers = (overlay: string): string[] => [...render(join(k8sRoot, 'overlays', overlay)).stdout.matchAll(/^  DATABASE_MIGRATIONS_SCHEMA: (.*)$/gm)].map((match) => match[1] ?? '');
+    for (const part of ['app', 'app-cutover', 'migrate', 'migrate-cutover', 'tailnet']) expect(ledgers(`prod-1/${part}`), part).toEqual(['public']);
+    expect(ledgers('test-1/stack')).toEqual([]);
+  }, 60_000);
 
   it('keeps the hourly encrypted backup with a separate uploader', () => {
     const spec = cronJob('data', 'taskoid-postgres-backup');

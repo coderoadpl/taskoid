@@ -669,6 +669,18 @@ describe('promote.sh', () => {
       expect(git(remote, 'rev-list', '--all')).toBe('');
     });
 
+    it.each([
+      ['DATABASE_PORT', 'postgres'], ['DATABASE_PORT', '0'], ['DATABASE_PORT', '65536'], ['DATABASE_PORT', '99999999999999999999'],
+      ['DATABASE_HOST', 'db.example.test'], ['DATABASE_HOST', 'Db'], ['DATABASE_HOST', 'db-'], ['DATABASE_CA_BASE64', 'QQ=='],
+    ])('refuses %s=%s before rendering anything', (key, value) => {
+      writeFileSync(params, `TASKOID_HOST=taskoid.example.test\n${key}=${value}\n`);
+      stub('git', `exec "${which('git')}" "$@"`);
+      const result = promoteWith(standard(), {}, target, shell);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`${key} must be`);
+      expect(calls()).toEqual([]);
+    });
+
     it.each(['\n', ''])('promotes one canonical IPv4 address as a /32 with final newline %j', (newline) => {
       writeFileSync(params, `TASKOID_HOST=taskoid.example.test\nKUBE_API_ADDRESS=192.0.2.11${newline}`);
       const result = promoteWith(standard(), { STUB_RENDER_EXTRA: '  kube-api: <KUBE_API_ADDRESS>/32\n' }, target, shell);

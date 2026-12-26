@@ -30,6 +30,13 @@ const PARAMS: Record<string, string> = {
   OWNER_USER_ID: 'usr_owner42',
   OWNER_WORKSPACE_ID: 'wsp_01kc000000e008000000000099',
   KUBE_API_ADDRESS: '192.0.2.11',
+  DATABASE_HOST: 'managed-database',
+  DATABASE_ENDPOINT: 'managed-database.owner.test',
+  DATABASE_ADDRESS: '192.0.2.21',
+  DATABASE_PORT: '5432',
+  DATABASE_CA_BASE64: Buffer.from('-----BEGIN CERTIFICATE-----\nQQ==\n-----END CERTIFICATE-----\n').toString('base64'),
+  DATABASE_APP_ROLE: 'app__rw',
+  DATABASE_BACKUP_ROLE: 'backup__ro',
 };
 
 const paramsText = (overrides: Record<string, string | undefined> = {}): string =>
@@ -215,6 +222,13 @@ describe('preflight-cutover', () => {
     expect(checks.map((check) => check.name)).toEqual([
       'params.file',
       'params.KUBE_API_ADDRESS',
+      'params.DATABASE_HOST',
+      'params.DATABASE_ENDPOINT',
+      'params.DATABASE_ADDRESS',
+      'params.DATABASE_PORT',
+      'params.DATABASE_CA_BASE64',
+      'params.DATABASE_APP_ROLE',
+      'params.DATABASE_BACKUP_ROLE',
       'params.TASKOID_HOST',
       'params.TOGETHER_ISSUER_URL',
       'params.TOGETHER_CLIENT_ID',
@@ -434,7 +448,7 @@ describe('preflight-cutover', () => {
     const render = vi.fn(depsWith().render);
     const fetchImpl = issuerFetch();
     const checks = await preflight({ params: `${paramsText({ OWNER_SUBJECT: 'example-owner-subject' })}\nOWNER_SUBJECT=together:owner-42` }, { render, fetch: fetchImpl });
-    expect(checks).toEqual([{ name: 'params.file', status: 'fail', detail: 'OWNER_SUBJECT is set more than once (again on line 8); keep exactly one value' }]);
+    expect(checks).toEqual([{ name: 'params.file', status: 'fail', detail: 'OWNER_SUBJECT is set more than once (again on line 15); keep exactly one value' }]);
     expect(failed(checks)).toBe(true);
     expect(render).not.toHaveBeenCalled();
     expect(fetchImpl.calls).toEqual([]);
@@ -445,7 +459,7 @@ describe('preflight-cutover', () => {
     expect(failing(example)).toEqual(expect.arrayContaining(['params.TASKOID_HOST', 'params.TOGETHER_CLIENT_ID', 'params.OWNER_WORKSPACE_ID']));
     expect(find(example, 'params.TOGETHER_CLIENT_ID').detail).toBe('still holds the params.example.env value');
     const malformed = await preflight({ params: `${paramsText({ OWNER_USER_ID: undefined, OWNER_SUBJECT: 'owner subject', OWNER_WORKSPACE_ID: 'wsp_x', TASKOID_HOST: 'Taskoid.Owner' })}\nnot a pair` });
-    expect(find(malformed, 'params.file').detail).toBe('line 7 is not KEY=value');
+    expect(find(malformed, 'params.file').detail).toBe('line 14 is not KEY=value');
     expect(find(malformed, 'params.OWNER_USER_ID').detail).toBe('missing from the parameter file');
     expect(find(malformed, 'params.OWNER_SUBJECT').detail).toBe('holds a character promote.sh refuses');
     expect(find(malformed, 'params.OWNER_WORKSPACE_ID').detail).toBe('is not a wsp_ public id');
@@ -459,12 +473,25 @@ describe('preflight-cutover', () => {
     ['an empty artifact', backup({ size: 0 }), `${ARTIFACT} is empty`],
     ['a missing checksum', backup({ sidecar: undefined }), `${ARTIFACT}.sha256 is missing`],
     ['a checksum of another file', backup({ sidecar: `${'cd'.repeat(32)}  ${ARTIFACT}\n` }), `${ARTIFACT}.sha256 does not match the artifact`],
-    ['a foreign file name', backup({ name: 'dump.sql' }), 'dump.sql is not a backup.sh artifact name'],
+    ['a foreign file name', backup({ name: 'dump.sql' }), 'dump.sql is not a backup artifact name'],
     ['an unreadable artifact', { kind: 'missing', message: 'cannot read the backup artifact /tmp/x' } as const, 'cannot read the backup artifact /tmp/x'],
   ])('fails the backup gate on %s', async (_label, inspection, problem) => {
     const checks = await preflight({}, { inspectBackup: async () => Promise.resolve(inspection) });
     expect(failing(checks)).toEqual(['backup.fresh']);
     expect(find(checks, 'backup.fresh').detail).toBe(problem);
+  });
+
+  it('accepts an artifact of the shared backup job', async () => {
+    const name = 'taskoid--20261219T100700Z.dump.gpg';
+    const checks = await preflight({}, { inspectBackup: async () => Promise.resolve(backup({ name, sidecar: `${DIGEST}  ${name}\n` })) });
+    expect(find(checks, 'backup.fresh').status).toBe('ok');
+  });
+
+  it.each([
+    ['DATABASE_HOST', 'db.example.test'], ['DATABASE_ENDPOINT', 'database'], ['DATABASE_ADDRESS', '192.0.2.21/32'], ['DATABASE_PORT', 'postgres'],
+    ['DATABASE_PORT', '65536'], ['DATABASE_CA_BASE64', 'QQ=='], ['DATABASE_APP_ROLE', 'app@rw'], ['DATABASE_BACKUP_ROLE', '-ro'],
+  ])('refuses %s=%s', async (key, value) => {
+    expect(failing(await preflight({ params: paramsText({ [key]: value }) }))).toEqual([`params.${key}`]);
   });
 
   it('fails the backup gate when no artifact is given', async () => {

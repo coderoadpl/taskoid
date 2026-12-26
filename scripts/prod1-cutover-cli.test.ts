@@ -153,6 +153,13 @@ const OWNER_PARAMS = [
   'OWNER_USER_ID=usr_owner42',
   'OWNER_WORKSPACE_ID=wsp_01kc000000e008000000000099',
   'KUBE_API_ADDRESS=192.0.2.11',
+  'DATABASE_HOST=managed-database',
+  'DATABASE_ENDPOINT=managed-database.owner.test',
+  'DATABASE_ADDRESS=192.0.2.21',
+  'DATABASE_PORT=5432',
+  `DATABASE_CA_BASE64=${Buffer.from('-----BEGIN CERTIFICATE-----\nQQ==\n').toString('base64')}`,
+  'DATABASE_APP_ROLE=app__rw',
+  'DATABASE_BACKUP_ROLE=backup__ro',
 ].join('\n');
 
 const MUTATING_VERBS = /\b(apply|create|delete|edit|patch|replace|scale|annotate|label|rollout|exec|cp|drain|cordon|suspend|resume)\b/;

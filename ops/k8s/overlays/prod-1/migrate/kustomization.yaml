@@ -7,4 +7,4 @@ labels:
       app.kubernetes.io/part-of: taskoid
       taskoid/environment: prod-1
 patches:
-  - path: database-roles.yaml
+  - path: managed-database.yaml

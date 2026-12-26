@@ -200,8 +200,8 @@ also rolls the pods and re-runs the migrate Job.
 
 ### Database
 
-The managed server gives no superuser and no right to create a schema, so
-`DATABASE_MIGRATIONS_SCHEMA=public` keeps the migration ledger next to the
+The managed server gives no superuser and no right to create a schema, so the
+`prod-1` overlays set `DATABASE_MIGRATIONS_SCHEMA=public`, which keeps the migration ledger next to the
 tables. Never change it on a database that holds data: the migrations would run
 again from the start.
 
@@ -292,8 +292,13 @@ Secrets (§8), then:
 
 ```bash
 sha256sum --check <file.dump.gpg>.sha256 &&
-gpg --decrypt <file.dump.gpg> | ops/k8s/scripts/database-shell.sh --context <context> -- sh -c 'pg_restore --no-owner --no-privileges --exit-on-error --single-transaction --dbname "$DATABASE_URL"'
+(umask 077 && gpg --output <file.dump> --decrypt <file.dump.gpg>) &&
+ops/k8s/scripts/database-shell.sh --context <context> -- sh -c 'pg_restore --no-owner --no-privileges --exit-on-error --single-transaction --dbname "$DATABASE_URL"' < <file.dump>
+rm -f <file.dump>
 ```
+
+Decrypting first matters: in a pipe a dump that GnuPG finds damaged at its end
+would already be restored.
 
 Then delete the finished Job `taskoid-migrate` with the command of §12. Flux
 creates it again, and it checks the schema and grants the rights that the dump
@@ -760,8 +765,8 @@ and then the same rollback command again, not a manual resume of `taskoid-app`.
 | 6 | **Owner** | Copy `ops/k8s/bootstrap/prod-1/stage-3-gitops.yaml` to a file outside the Taskoid checkout and fill `<PRODUCTION_REPO_SSH_URL>` in the copy; do the same with `stage-2-rbac-network.yaml` and `<DATABASE_HOST>`: `promote.sh` refuses a checkout with an edited file. Then `kubectl --context <context> apply -f <filled stage-2 copy>` and `kubectl --context <context> apply -f <filled stage-3 copy>` (GitOps objects, suspended) |
 | 7 | Agent | Post the release candidate: commit SHA, image digest, green checks, migration list |
 | 8 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage baseline`; resume `taskoid-data` |
-| 9 | **Owner** | Freeze writes: stop the current listener. Take a final encrypted backup with `ops/backup/backup.sh` and keep it with its `.sha256` |
-| 10 | **Owner** | Restore that backup with the restore command of §7 and compare `ops/backup/table-counts.sql` with the source. A source that keeps its ledger in the schema `drizzle` first needs a dump with the ledger in `public`; that conversion is not written or tested yet, so this step is open for such a source |
+| 9 | **Owner** | Before anything stops, run `SELECT to_regclass('drizzle.__drizzle_migrations')` in the source database. If it prints a name, stop here: its ledger must first move to the schema `public`, and that conversion is not written or tested yet. Otherwise freeze writes: stop the current listener. Take a final encrypted backup with `ops/backup/backup.sh` and keep it with its `.sha256` |
+| 10 | **Owner** | Restore that backup with the restore command of §7 and compare `ops/backup/table-counts.sql` with the source. |
 | 11 | **Owner** | Enrolment, only when `OWNER_SUBJECT` is still a placeholder: resume `taskoid-migrate` and `taskoid-app` (baseline, migrations only, nothing linked). When `ops/k8s/scripts/readback.sh --context <context>` shows `taskoid-app` ready at the commit that `promote.sh` printed, run `flux --context <context> suspend kustomization taskoid-app -n taskoid-gitops` and `kubectl --context <context> -n taskoid scale deployment taskoid-web --replicas=1`. Sign in once and copy the subject from the denial page. Run `kubectl --context <context> -n taskoid scale deployment taskoid-web --replicas=0`, resume `taskoid-app`, and set the copied value as `OWNER_SUBJECT` |
 | 12 | **Owner** | `pnpm run k8s:preflight-cutover -- --params <file> --backup <step-9 dump> --context <context>`; continue only on `PASS` |
 | 13 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage cutover`, with `--with-tailnet` when the tailnet listener already runs; resume `taskoid-migrate` and `taskoid-app` in that order and compare the commit with `readback.sh` as described above. The migrate Job runs the migrations, then `db:link-owner` with the real subject |
