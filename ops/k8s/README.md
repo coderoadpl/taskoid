@@ -302,6 +302,11 @@ the job. One pod, in order:
    tables and empty or malformed metadata fail. A backup from before this feature
    has no sidecar; the drill states that clearly and keeps the existing table and
    freshness checks rather than failing solely for the missing expectation.
+   For both current and legacy backups, [`owner.sql`](base/drill/scripts/owner.sql)
+   also requires every workspace to have an existing user with an `owner` grant
+   and an enabled human actor matching both that user and workspace. An empty
+   instance fails. A freshly bootstrapped owner needs no member row or password
+   account to satisfy this check.
 4. `app-check` (main, the **current production app digest**): boots the app
    against the scratch database and requires `/api/health/ready` to answer 200,
    which proves the dump matches the schema the running release expects.

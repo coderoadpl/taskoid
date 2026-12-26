@@ -34,7 +34,13 @@ The `backup` service (the stack's own `postgres:16` image, so `pg_dump` matches 
 Direct callers can set `BACKUP_TABLE_COUNTS_SQL` to the absolute path of
 [`table-counts.sql`](table-counts.sql). This opt-in requires `psql`: a read-only
 repeatable-read transaction supplies both the counts and the exported snapshot
-used by `pg_dump --snapshot`. The backup publishes `<dump>.counts` (table names
+used by `pg_dump --snapshot`. Count readiness waits at most
+`BACKUP_COUNTS_TIMEOUT_SECONDS` (default `60`; a positive whole number without
+leading zeros). Set it in the backup process environment for larger databases.
+The snapshot-importing dump uses `--lock-wait-timeout=10s`: a queued schema
+change must fail the backup promptly rather than keep application reads queued
+behind it. A timeout publishes nothing and releases the counting transaction.
+The backup publishes `<dump>.counts` (table names
 and counts only, mode 600) before the checksum and dump, cleans it on a failed
 publish, and rotates it with the artifact. Without the option the format and
 requirements stay unchanged. The [prod-1 backup wrapper](../k8s/README.md#7-backup-off-site-copy-and-restore-verification)

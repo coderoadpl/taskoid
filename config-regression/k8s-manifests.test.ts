@@ -944,7 +944,7 @@ describe('ops/k8s manifests', () => {
     expect(upload?.volumeMounts.map((mount) => mount.name)).not.toContain('secrets');
     expect(job.template.metadata.labels).toMatchObject({ 'app.kubernetes.io/component': 'backup', 'taskoid/db-client': 'true' });
     const generator = readKustomization(join(k8sRoot, 'base/data')).configMapGenerator.find(({ name }) => name === 'taskoid-backup-scripts');
-    expect(generator?.files).toContain('backup.sh=../../../backup/backup.sh');
+    expect(generator?.files).toEqual(expect.arrayContaining(['backup.sh=../../../backup/backup.sh', 'table-counts.sql=../../../backup/table-counts.sql']));
     const uploader = readFileSync(join(k8sRoot, 'base/data/scripts/upload.sh'), 'utf8');
     expect(uploader).toContain('--immutable');
     expect(uploader).toContain('.sha256');
@@ -976,9 +976,9 @@ describe('ops/k8s manifests', () => {
     expect([...coreTables, ...presentTables].filter((table) => !createdTables.has(table))).toEqual([]);
 
     const files = readKustomization(join(k8sRoot, 'base/drill')).configMapGenerator.flatMap((generator) => generator.files);
-    expect(files).toEqual(expect.arrayContaining(['restore.sh=../../../backup/restore.sh', 'table-counts.sql=../../../backup/table-counts.sql']));
+    expect(files).toEqual(expect.arrayContaining(['restore.sh=../../../backup/restore.sh', 'table-counts.sql=../../../backup/table-counts.sql', 'owner.sql=scripts/owner.sql']));
     const verify = readFileSync(join(k8sRoot, 'base/drill/scripts/verify-restore.sh'), 'utf8');
-    for (const step of ['restore.sh', 'table-counts.sql', 'freshness.sql']) expect(verify).toContain(step);
+    for (const step of ['restore.sh', 'table-counts.sql', 'owner.sql', 'freshness.sql']) expect(verify).toContain(step);
     expect(readFileSync(join(k8sRoot, 'base/drill/scripts/app-check.sh'), 'utf8')).toContain('/api/health/ready');
   });
 

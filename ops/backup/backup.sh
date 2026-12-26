@@ -37,6 +37,7 @@ interval_seconds="${BACKUP_INTERVAL_SECONDS:-3600}"
 work_root="${BACKUP_TMPDIR:-${TMPDIR:-/tmp}}"
 pg_major="${BACKUP_PG_MAJOR:-16}"
 counts_sql="${BACKUP_TABLE_COUNTS_SQL:-}"
+counts_timeout_seconds="${BACKUP_COUNTS_TIMEOUT_SECONDS:-60}"
 
 cleanup_run() {
   exec 3>&-
@@ -56,6 +57,7 @@ case "$prefix" in
 esac
 is_count "$retention_days" || die 'BACKUP_RETENTION_DAYS must be a whole number of days, at least 1, without leading zeros'
 is_count "$interval_seconds" || die 'BACKUP_INTERVAL_SECONDS must be a whole number of seconds, at least 1, without leading zeros'
+is_count "$counts_timeout_seconds" || die 'BACKUP_COUNTS_TIMEOUT_SECONDS must be a whole number of seconds, at least 1, without leading zeros'
 
 run_once() {
   if [ ! -r "$passphrase_file" ] || [ ! -s "$passphrase_file" ]; then
@@ -107,14 +109,14 @@ run_once() {
     waited=0
     while [ ! -s "${work}/snapshot-ready" ]; do
       kill -0 "$snapshot_pid" 2>/dev/null || die 'the source snapshot or row counts failed; nothing was published'
-      [ "$waited" -lt 60 ] || die 'timed out taking the source snapshot and row counts; nothing was published'
+      [ "$waited" -lt "$counts_timeout_seconds" ] || die 'timed out taking the source snapshot and row counts; nothing was published'
       waited=$((waited + 1))
       sleep 1
     done
     [ -s "$counts_partial" ] || die 'the source row counts are empty; nothing was published'
     snapshot="$(cat "${work}/snapshot")"
     [ -n "$snapshot" ] || die 'the source snapshot is empty; nothing was published'
-    set -- --snapshot "$snapshot"
+    set -- --snapshot "$snapshot" --lock-wait-timeout=10s
   fi
 
   dump_failed="${work}/pg_dump.failed"
@@ -135,7 +137,9 @@ run_once() {
     --output "$partial"
   [ ! -e "$dump_failed" ] || die 'pg_dump failed; nothing was published'
   if [ -n "$snapshot_pid" ]; then
-    printf '%s\n' 'COMMIT;' >&3
+    if ! (trap '' PIPE; printf '%s\n' 'COMMIT;' >&3) 2>/dev/null; then
+      die 'the source snapshot session ended; nothing was published'
+    fi
     exec 3>&-
     wait "$snapshot_pid" || die 'the source snapshot transaction failed; nothing was published'
     snapshot_pid=''

@@ -115,11 +115,13 @@ const withSourceCounts = (): NodeJS.ProcessEnv => {
     'for arg in "$@"; do case "$arg" in',
     '  snapshot_file=*) snapshot="${arg#*=}" ;; counts_file=*) counts="${arg#*=}" ;; ready_file=*) ready="${arg#*=}" ;;',
     'esac; done',
+    '[ -z "${STUB_PSQL_CLOSED:-}" ] || trap \'exec 0<&-; : >"$STUB_PSQL_CLOSED"; exit 0\' TERM',
+    '[ -z "${STUB_PSQL_PID:-}" ] || printf "%s\\n" "$$" >"$STUB_PSQL_PID"',
     'while IFS= read -r line; do',
     '  case "$line" in',
     '    "SELECT pg_export_snapshot();") printf "00000001-00000001-1\\n" >"$snapshot" ;;',
-    '    "\\i :counts_sql") [ -z "${STUB_COUNTS_FAIL:-}" ] || exit 3; printf "%s" "$STUB_SOURCE_COUNTS" >"$counts" ;;',
-    '    "\\qecho ready") printf "ready\\n" >"$ready" ;;',
+    `    "\\i :counts_sql") [ -z "\${STUB_COUNTS_FAIL:-}" ] || exit 3; if [ -n "\${STUB_COUNT_GATE:-}" ]; then until [ -e "$STUB_COUNT_GATE" ]; do "${which('sleep')}" 0.001; done; fi; printf "%s" "$STUB_SOURCE_COUNTS" >"$counts" ;;`,
+    '    "\\qecho ready") printf "ready\\n" >"$ready"; [ -z "${STUB_COUNTS_READY:-}" ] || : >"$STUB_COUNTS_READY" ;;',
     '    "COMMIT;") exit "${STUB_COMMIT_FAIL:-0}" ;;',
     '  esac',
     'done',
@@ -186,6 +188,77 @@ describe('backup.sh', GPG_TESTS, () => {
     expect(calls).toContain('pg_dump --format=custom --no-owner --no-privileges --snapshot 00000001-00000001-1');
     expect(`${result.stdout}${result.stderr}`).not.toContain('public.members');
     expect(published().filter((file) => !file.startsWith('.'))).toHaveLength(3);
+  });
+
+  it('bounds pg_dump lock acquisition when importing the counting snapshot', () => {
+    stub(box.bin, 'pg_dump', [
+      versionLine('pg_dump'),
+      'case " $* " in *" --lock-wait-timeout=10s "*) ;; *) exit 3 ;; esac',
+      'printf PGDMP-stub-payload',
+    ].join('\n'));
+    const result = runBackup(withSourceCounts());
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(box.log, 'utf8')).toContain('--snapshot 00000001-00000001-1 --lock-wait-timeout=10s');
+  });
+
+  it('fails and cleans up when the dump cannot acquire its locks', () => {
+    stub(box.bin, 'pg_dump', [
+      versionLine('pg_dump'),
+      'case " $* " in *" --lock-wait-timeout=10s "*) exit 3 ;; esac',
+      'printf PGDMP-stub-payload',
+    ].join('\n'));
+    const result = runBackup(withSourceCounts());
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('pg_dump failed; nothing was published');
+    expect(published()).toEqual([]);
+    expect(readdirSync(box.root).filter((name) => name.startsWith('taskoid-backup.'))).toEqual([]);
+  });
+
+  it.each([
+    ['the default 60 seconds', undefined, 1],
+    ['a configured 70 seconds', '70', 0],
+  ])('uses %s for the count snapshot readiness deadline', (_name, timeout, status) => {
+    const countsEnv = withSourceCounts();
+    const ticks = join(box.root, 'ticks');
+    const gate = join(box.root, 'counts-ready');
+    writeFileSync(ticks, '0');
+    stub(box.bin, 'sleep', [
+      'n=$(cat "$STUB_WAIT_TICKS"); n=$((n + 1)); printf "%s" "$n" >"$STUB_WAIT_TICKS"',
+      `if [ "$n" -ge 66 ]; then : >"$STUB_COUNT_GATE"; waits=0; until [ -e "$STUB_COUNTS_READY" ]; do waits=$((waits + 1)); [ "$waits" -lt 5000 ] || exit 1; "${which('sleep')}" 0.001; done; fi`,
+      `exec "${which('sleep')}" 0.01`,
+    ].join('\n'));
+    const result = runBackup({ ...countsEnv, STUB_WAIT_TICKS: ticks, STUB_COUNT_GATE: gate, STUB_COUNTS_READY: join(box.root, 'counts-acknowledged'),
+      ...(timeout === undefined ? {} : { BACKUP_COUNTS_TIMEOUT_SECONDS: timeout }) });
+    expect(result.status, result.stderr).toBe(status);
+    if (status === 0) {
+      expect(readFileSync(`${result.stdout.trim()}.counts`, 'utf8')).toBe(SOURCE_COUNTS);
+    } else {
+      expect(result.stderr).toContain('timed out taking the source snapshot and row counts');
+      expect(published()).toEqual([]);
+    }
+  });
+
+  it.each(['0', '-1', '1.5', '060', 'soon'])('rejects invalid counts timeout %s before starting a database client', (timeout) => {
+    const result = runBackup({ ...withSourceCounts(), BACKUP_COUNTS_TIMEOUT_SECONDS: timeout });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('BACKUP_COUNTS_TIMEOUT_SECONDS');
+    expect(readFileSync(box.log, 'utf8')).toBe('');
+    expect(published()).toEqual([]);
+  });
+
+  it('reports a lost snapshot session and removes temporary files after the dump', () => {
+    const countsEnv = withSourceCounts();
+    stub(box.bin, 'pg_dump', [
+      versionLine('pg_dump'),
+      'kill "$(cat "$STUB_PSQL_PID")"',
+      `waits=0; until [ -e "$STUB_PSQL_CLOSED" ]; do waits=$((waits + 1)); [ "$waits" -lt 5000 ] || exit 1; "${which('sleep')}" 0.001; done`,
+      'printf PGDMP-stub-payload',
+    ].join('\n'));
+    const result = runBackup({ ...countsEnv, STUB_PSQL_PID: join(box.root, 'psql.pid'), STUB_PSQL_CLOSED: join(box.root, 'psql-closed') });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('the source snapshot session ended; nothing was published');
+    expect(published()).toEqual([]);
+    expect(readdirSync(box.root).filter((name) => name.startsWith('taskoid-backup.'))).toEqual([]);
   });
 
   it.each([

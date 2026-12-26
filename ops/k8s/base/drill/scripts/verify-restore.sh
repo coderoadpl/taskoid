@@ -64,6 +64,11 @@ else
   printf 'drill: no source row-count expectation for this legacy backup; keeping the table and freshness checks\n'
 fi
 
+owner="$(psql --dbname "$database" --no-psqlrc --quiet --tuples-only --no-align \
+  --set ON_ERROR_STOP=1 --file "${scripts}/owner.sql")"
+[ "$owner" = 'owner-usable' ] || fail 'a restored workspace has no usable owner'
+printf 'drill: every restored workspace has a usable owner\n'
+
 verdict="$(psql --dbname "$database" --no-psqlrc --quiet --tuples-only --no-align --field-separator ' ' \
   --set ON_ERROR_STOP=1 \
   --set dump_stamp="$dump_stamp" \

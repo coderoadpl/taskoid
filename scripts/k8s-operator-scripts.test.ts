@@ -1487,7 +1487,7 @@ describe('restore drill steps', () => {
       '*) if [ "$1" = lsf ]; then printf \'%s\' "${STUB_LISTING:-}"; fi ;;',
       'esac',
     ].join('\n'));
-    stub('psql', 'case "$*" in *table-counts.sql) printf \'%s\\n\' "$STUB_COUNTS" ;; *freshness.sql) printf \'%s\\n\' "$STUB_VERDICT" ;; esac');
+    stub('psql', 'case "$*" in *table-counts.sql) printf \'%s\\n\' "$STUB_COUNTS" ;; *owner.sql) printf \'%s\\n\' "$STUB_OWNER_STATUS" ;; *freshness.sql) printf \'%s\\n\' "$STUB_VERDICT" ;; esac');
   });
 
   const COUNTS = 'public.tasks 3\npublic.audit_events 29\npublic.labels 0\npublic.members 0';
@@ -1498,6 +1498,7 @@ describe('restore drill steps', () => {
     DRILL_PRESENT_TABLES: 'members',
     STUB_COUNTS: COUNTS,
     STUB_VERDICT: 'dump-fresh audit-fresh',
+    STUB_OWNER_STATUS: 'owner-usable',
     ...extra,
   });
 
@@ -1556,6 +1557,16 @@ describe('restore drill steps', () => {
     expect(freshness).toContain('--set dump_stamp=20261219T030000 --set max_dump_age_seconds=7200 --set audit_window_seconds=900');
     expect(result.stdout).toContain('passed the row and freshness checks');
     expect(result.stdout).toContain('no source row-count expectation for this legacy backup');
+    expect(calls().some((call) => call.endsWith('owner.sql'))).toBe(true);
+    expect(result.stdout).toContain('every restored workspace has a usable owner');
+  });
+
+  it.each(['owner-unusable', ''])('rejects a restored instance without a usable owner (%s)', (owner) => {
+    writeFileSync(join(restoreDir, 'artifact'), `${ARTIFACT}\n`);
+    const result = run(join(scripts, 'verify-restore.sh'), [], verifyEnv({ STUB_OWNER_STATUS: owner }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('a restored workspace has no usable owner');
+    expect(calls().some((call) => call.endsWith('freshness.sql'))).toBe(false);
   });
 
   it.each([0, 2])('passes when all counts match the source snapshot, including %s members', (members) => {
