@@ -65,7 +65,9 @@ const databaseUrlField = z.string().default(DEFAULT_DATABASE_URL);
 
 const migrationsSchemaField = z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/).default('drizzle');
 
-const databaseRoleField = z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]{0,62}$/).optional();
+export const DATABASE_ROLE = /^[A-Za-z_][A-Za-z0-9_-]{0,62}$/;
+
+const databaseRoleField = z.string().regex(DATABASE_ROLE).optional();
 
 export const resolveDatabaseUrl = (env: Readonly<Record<string, string | undefined>>): string =>
   databaseUrlField.parse(env['DATABASE_URL']);
@@ -281,6 +283,9 @@ export const databaseEnvSchema = z.object({
   DATABASE_MIGRATIONS_SCHEMA: migrationsSchemaField,
   DATABASE_APP_ROLE: databaseRoleField,
   DATABASE_BACKUP_ROLE: databaseRoleField,
+}).refine((env) => env.DATABASE_APP_ROLE === undefined || env.DATABASE_APP_ROLE !== env.DATABASE_BACKUP_ROLE, {
+  path: ['DATABASE_BACKUP_ROLE'],
+  message: 'must differ from DATABASE_APP_ROLE: the backup role would receive write access',
 });
 
 /** Seed subset: connection string, driver selection, and the auth secret the seeder signs up with. */

@@ -291,13 +291,18 @@ database at the provider, put its name into both `DATABASE_URL`s, apply the
 Secrets (§8), then:
 
 ```bash
-sha256sum --check <file.dump.gpg>.sha256 &&
-(umask 077 && gpg --output <file.dump> --decrypt <file.dump.gpg>) &&
-ops/k8s/scripts/database-shell.sh --context <context> -- sh -c 'pg_restore --no-owner --no-privileges --exit-on-error --single-transaction --dbname "$DATABASE_URL"' < <file.dump>
-rm -f <file.dump>
+(
+  set -eu
+  umask 077
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  sha256sum --check <file>.sha256
+  gpg --output "$work/dump" --decrypt <file>
+  ops/k8s/scripts/database-shell.sh --context <context> -- sh -c 'pg_restore --no-owner --no-privileges --exit-on-error --single-transaction --dbname "$DATABASE_URL"' < "$work/dump"
+)
 ```
 
-Decrypting first matters: in a pipe a dump that GnuPG finds damaged at its end
+`<file>` is the `.dump.gpg` file, in the current directory. Decrypting first matters: in a pipe a dump that GnuPG finds damaged at its end
 would already be restored.
 
 Then delete the finished Job `taskoid-migrate` with the command of §12. Flux
@@ -765,7 +770,7 @@ and then the same rollback command again, not a manual resume of `taskoid-app`.
 | 6 | **Owner** | Copy `ops/k8s/bootstrap/prod-1/stage-3-gitops.yaml` to a file outside the Taskoid checkout and fill `<PRODUCTION_REPO_SSH_URL>` in the copy; do the same with `stage-2-rbac-network.yaml` and `<DATABASE_HOST>`: `promote.sh` refuses a checkout with an edited file. Then `kubectl --context <context> apply -f <filled stage-2 copy>` and `kubectl --context <context> apply -f <filled stage-3 copy>` (GitOps objects, suspended) |
 | 7 | Agent | Post the release candidate: commit SHA, image digest, green checks, migration list |
 | 8 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage baseline`; resume `taskoid-data` |
-| 9 | **Owner** | Before anything stops, run `SELECT to_regclass('drizzle.__drizzle_migrations')` in the source database. If it prints a name, stop here: its ledger must first move to the schema `public`, and that conversion is not written or tested yet. Otherwise freeze writes: stop the current listener. Take a final encrypted backup with `ops/backup/backup.sh` and keep it with its `.sha256` |
+| 9 | **Owner** | Before anything stops, run `SELECT to_regclass('public.__drizzle_migrations'), array(SELECT nspname FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN ('public', 'information_schema'))` in the source database. Continue only when it prints `__drizzle_migrations` and an empty list `{}`. Anything else means that the ledger is not in `public` or that the restore would have to create a schema, and that conversion is not written or tested yet: stop here. Then freeze writes: stop the current listener. Take a final encrypted backup with `ops/backup/backup.sh` and keep it with its `.sha256` |
 | 10 | **Owner** | Restore that backup with the restore command of §7 and compare `ops/backup/table-counts.sql` with the source. |
 | 11 | **Owner** | Enrolment, only when `OWNER_SUBJECT` is still a placeholder: resume `taskoid-migrate` and `taskoid-app` (baseline, migrations only, nothing linked). When `ops/k8s/scripts/readback.sh --context <context>` shows `taskoid-app` ready at the commit that `promote.sh` printed, run `flux --context <context> suspend kustomization taskoid-app -n taskoid-gitops` and `kubectl --context <context> -n taskoid scale deployment taskoid-web --replicas=1`. Sign in once and copy the subject from the denial page. Run `kubectl --context <context> -n taskoid scale deployment taskoid-web --replicas=0`, resume `taskoid-app`, and set the copied value as `OWNER_SUBJECT` |
 | 12 | **Owner** | `pnpm run k8s:preflight-cutover -- --params <file> --backup <step-9 dump> --context <context>`; continue only on `PASS` |

@@ -92,6 +92,8 @@ placeholder_subject() {
 }
 
 owner_subject=''
+app_role=''
+backup_role=''
 seen_keys=' '
 line_number=0
 while IFS= read -r line || [ -n "$line" ]; do
@@ -129,12 +131,17 @@ while IFS= read -r line || [ -n "$line" ]; do
       case "$value" in [!a-z]* | *[!a-z0-9-]* | *-) die 'DATABASE_HOST must be one lowercase DNS label (ops/k8s/README.md §6)' ;; esac
       ;;
     DATABASE_CA_BASE64)
-      case "$value" in LS0tLS1CRUdJTiBDRVJUSUZJQ0FU*) ;; *) die 'DATABASE_CA_BASE64 must be a PEM certificate in base64 on one line (ops/k8s/README.md §6)' ;; esac
+      command -v openssl >/dev/null 2>&1 || die 'openssl is missing'
+      printf '%s\n' "$value" | openssl base64 -d -A 2>/dev/null | openssl x509 -noout 2>/dev/null ||
+        die 'DATABASE_CA_BASE64 must be a PEM certificate in base64 on one line (ops/k8s/README.md §6)'
       ;;
   esac
   [ "$key" != OWNER_SUBJECT ] || owner_subject="$value"
+  [ "$key" != DATABASE_APP_ROLE ] || app_role="$value"
+  [ "$key" != DATABASE_BACKUP_ROLE ] || backup_role="$value"
   printf 's|<%s>|%s|g\n' "$key" "$value" >>"$substitutions"
 done <"$params"
+[ -z "$app_role" ] || [ "$app_role" != "$backup_role" ] || die 'DATABASE_BACKUP_ROLE must differ from DATABASE_APP_ROLE: the backup role would receive write access'
 if [ "$auth_stage" = cutover ]; then
   [ -n "$owner_subject" ] || die '--auth-stage cutover runs db:link-owner and needs OWNER_SUBJECT in the parameter file'
   if placeholder_subject "$owner_subject"; then

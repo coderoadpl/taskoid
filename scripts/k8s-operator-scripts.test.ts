@@ -672,6 +672,7 @@ describe('promote.sh', () => {
     it.each([
       ['DATABASE_PORT', 'postgres'], ['DATABASE_PORT', '0'], ['DATABASE_PORT', '65536'], ['DATABASE_PORT', '99999999999999999999'],
       ['DATABASE_HOST', 'db.example.test'], ['DATABASE_HOST', 'Db'], ['DATABASE_HOST', 'db-'], ['DATABASE_CA_BASE64', 'QQ=='],
+      ['DATABASE_CA_BASE64', Buffer.from('-----BEGIN CERTIFICATE-----\nQQ==\n-----END CERTIFICATE-----\n').toString('base64')],
     ])('refuses %s=%s before rendering anything', (key, value) => {
       writeFileSync(params, `TASKOID_HOST=taskoid.example.test\n${key}=${value}\n`);
       stub('git', `exec "${which('git')}" "$@"`);
@@ -1136,6 +1137,22 @@ describe('runbook command blocks', () => {
     expect(run(script, []).status).toBe(1);
     expect(calls()).toHaveLength(1);
     expect(calls()[0]).toContain(failing);
+  });
+});
+
+describe('restore into a managed database (runbook §7)', () => {
+  it.each(['', 'sha256sum', 'gpg', 'kubectl'])('fails when %j fails and leaves no decrypted dump behind', (broken) => {
+    const block = /^```bash\n(\([\s\S]*?pg_restore[\s\S]*?^\)\n)```$/m.exec(readFileSync(join(repoRoot, 'ops/k8s/README.md'), 'utf8'))?.[1] ?? '';
+    const script = join(box.root, 'restore.sh');
+    writeFileSync(script, block.replaceAll('<file>', 'dump.gpg').replace('<context>', 'ctx'));
+    for (const name of ['sha256sum', 'gpg', 'kubectl']) stub(name, name === broken ? 'exit 7' : '');
+    const work = join(box.root, 'work');
+    stub('mktemp', `mkdir -p '${work}'; printf '%s\\n' '${work}'`);
+    if (broken !== 'gpg') stub('gpg', 'printf plain >"$2"');
+    const result = run(script, [], {}, repoRoot);
+    expect(result.status === 0).toBe(broken === '');
+    expect(existsSync(work)).toBe(false);
+    if (broken === 'sha256sum' || broken === 'gpg') expect(calls().some((line) => line.startsWith('kubectl'))).toBe(false);
   });
 });
 

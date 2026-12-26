@@ -1,4 +1,8 @@
+import { X509Certificate } from 'node:crypto';
+
 import { z } from 'zod';
+
+import { DATABASE_ROLE } from '../server/core/config.js';
 
 import { type Check, describeProbe, fail, type Fetch, ok, parseJson, probe, problems, skip } from './prod1-checks.js';
 import {
@@ -76,7 +80,16 @@ const issuerProblem = (value: string): string | undefined => {
 
 const CANONICAL_ADDRESS = 'must be one canonical IPv4 address other than 0.0.0.0, without a port or CIDR suffix (ops/k8s/README.md §6)';
 const addressProblem = (value: string): string | undefined => (z.ipv4().safeParse(value).success && value !== '0.0.0.0' ? undefined : CANONICAL_ADDRESS);
-const roleProblem = (value: string): string | undefined => (/^[A-Za-z0-9_][A-Za-z0-9_-]{0,62}$/.test(value) ? undefined : 'is not a PostgreSQL role name of letters, digits, _ and -');
+const roleProblem = (value: string): string | undefined => (DATABASE_ROLE.test(value) ? undefined : 'is not a PostgreSQL role name of letters, digits, _ and -');
+
+const certificateProblem = (value: string): string | undefined => {
+  const pem = Buffer.from(value, 'base64').toString('utf8');
+  try {
+    return pem.startsWith('-----BEGIN CERTIFICATE-----') && new X509Certificate(pem).subject !== '' ? undefined : 'is not a PEM certificate in base64';
+  } catch {
+    return 'is not a PEM certificate in base64';
+  }
+};
 
 const PARAM_RULES = {
   KUBE_API_ADDRESS: addressProblem,
@@ -84,7 +97,7 @@ const PARAM_RULES = {
   DATABASE_ENDPOINT: (value: string) => (HOSTNAME.test(value) ? undefined : 'is not a lowercase DNS name'),
   DATABASE_ADDRESS: addressProblem,
   DATABASE_PORT: (value: string) => (/^[1-9][0-9]{0,4}$/.test(value) && Number(value) <= 65_535 ? undefined : 'is not a port number from 1 to 65535'),
-  DATABASE_CA_BASE64: (value: string) => (Buffer.from(value, 'base64').toString('utf8').startsWith('-----BEGIN CERTIFICATE-----\n') ? undefined : 'is not a PEM certificate in base64'),
+  DATABASE_CA_BASE64: certificateProblem,
   DATABASE_APP_ROLE: roleProblem,
   DATABASE_BACKUP_ROLE: roleProblem,
   TASKOID_HOST: (value: string) => (HOSTNAME.test(value) ? undefined : 'is not a lowercase DNS name'),
@@ -114,6 +127,7 @@ export const paramChecks = (params: ReadonlyMap<string, string>, example: Readon
     const problem = PARAM_RULES[key](value);
     if (problem !== undefined) return fail(name, problem);
     if (example.get(key) === value && !EXAMPLE_MAY_BE_REAL.has(key)) return fail(name, 'still holds the params.example.env value');
+    if (key === 'DATABASE_BACKUP_ROLE' && value === params.get('DATABASE_APP_ROLE')) return fail(name, 'must differ from DATABASE_APP_ROLE: the backup role would receive write access');
     return ok(name, SHOWN_PARAMS.has(key) ? value : 'set, format accepted by the server');
   });
 
