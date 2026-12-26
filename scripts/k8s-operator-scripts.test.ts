@@ -672,6 +672,7 @@ describe('promote.sh', () => {
     it.each([
       ['DATABASE_PORT', 'postgres'], ['DATABASE_PORT', '0'], ['DATABASE_PORT', '65536'], ['DATABASE_PORT', '99999999999999999999'],
       ['DATABASE_HOST', 'db.example.test'], ['DATABASE_HOST', 'Db'], ['DATABASE_HOST', 'db-'], ['DATABASE_CA_BASE64', 'QQ=='],
+      ['DATABASE_CA_BASE64', 'MIIBijCCATGgAwIBAgIUXPonCRvM4uUNZ/KCWuLY/LT+gDwwCgYIKoZIzj0EAwIwGzEZMBcGA1UEAwwQZXhhbXBsZS1kYXRhYmFzZTAeFw0yNjEyMjYxODUyNDRaFw0zNjEyMjMxODUyNDRaMBsxGTAXBgNVBAMMEGV4YW1wbGUtZGF0YWJhc2UwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATCA76ak5rRK+GGTtmwA1bB4c+eu1dE/kJh62m52ueab4Y+WdSGdKlXLOKDbAohRYdnMDeRHK9nxybOm4MyP4tbo1MwUTAdBgNVHQ4EFgQUFnkAPrVfyCbQb1+kz0s4tNFkTYkwHwYDVR0jBBgwFoAUFnkAPrVfyCbQb1+kz0s4tNFkTYkwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiA154HNX7zk9ERiZvutK6/PH+/CxN6OabkeLzCRkwEmFwIgOG90owj8PNn/s5gQYZBV4fNkcoYgKxyL0OSlgiA0+cY='],
       ['DATABASE_CA_BASE64', Buffer.from('-----BEGIN CERTIFICATE-----\nQQ==\n-----END CERTIFICATE-----\n').toString('base64')],
     ])('refuses %s=%s before rendering anything', (key, value) => {
       writeFileSync(params, `TASKOID_HOST=taskoid.example.test\n${key}=${value}\n`);

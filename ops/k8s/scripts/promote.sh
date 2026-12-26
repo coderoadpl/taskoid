@@ -132,7 +132,7 @@ while IFS= read -r line || [ -n "$line" ]; do
       ;;
     DATABASE_CA_BASE64)
       command -v openssl >/dev/null 2>&1 || die 'openssl is missing'
-      printf '%s\n' "$value" | openssl base64 -d -A 2>/dev/null | openssl x509 -noout 2>/dev/null ||
+      printf '%s\n' "$value" | openssl base64 -d -A 2>/dev/null | openssl x509 -inform PEM -noout 2>/dev/null ||
         die 'DATABASE_CA_BASE64 must be a PEM certificate in base64 on one line (ops/k8s/README.md §6)'
       ;;
   esac
