@@ -296,8 +296,8 @@ collisions with Linux's ephemeral ports ([#75](https://github.com/coderoadpl/tas
 The test harnesses receive those endpoints through the environment; local defaults are unchanged.
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->475<!--/count--> integration tests against a real
-Postgres and <!--count:e2e-tests-->55<!--/count--> Playwright tests across
+<!--count:integration-tests-->479<!--/count--> integration tests against a real
+Postgres (the backup-snapshot integration also requires `psql` on `PATH`) and <!--count:e2e-tests-->55<!--/count--> Playwright tests across
 <!--count:e2e-specs-->21<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and
 board, and verifies that unlinking clears relation-only blocking without

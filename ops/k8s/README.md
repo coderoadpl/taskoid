@@ -251,11 +251,24 @@ forge a forwarded address.
 
 ## 7. Backup, off-site copy and restore verification
 
-`CronJob/taskoid-postgres-backup` reuses [`ops/backup/backup.sh`](../backup/backup.sh)
-unchanged: a custom-format dump with compression, symmetric encryption with the
-passphrase mounted as a file, verification by decrypting and listing the
-archive, and a SHA-256 sidecar. A second, separate non-root container uploads
-the two files with `rclone copyto --immutable`.
+`CronJob/taskoid-postgres-backup` reuses [`ops/backup/backup.sh`](../backup/backup.sh):
+a custom-format dump with compression, symmetric encryption with the passphrase
+mounted as a file, verification by decrypting and listing the archive, and a
+SHA-256 sidecar. Its wrapper enables `BACKUP_TABLE_COUNTS_SQL` with
+[`table-counts.sql`](../backup/table-counts.sql): a read-only repeatable-read
+transaction exports one PostgreSQL snapshot for both the source row counts and
+`pg_dump --snapshot`. The `.dump.gpg.counts` sidecar contains only table names
+and row counts, never row content. A second, separate non-root container uploads
+the counts, checksum and finally the encrypted dump with `rclone copyto --immutable`,
+so a new off-site dump is not visible before its metadata.
+
+Count readiness and each server-side counting statement default to 60 seconds.
+For a larger database, set `BACKUP_COUNTS_TIMEOUT_SECONDS` to a positive whole
+number without leading zeros in the backup container's `env` under
+`CronJob/taskoid-postgres-backup` (the committed manifest uses the script's
+default). This is not a bucket credential or an application setting. PostgreSQL
+`statement_timeout` also bounds count lock waits; the dump itself has a separate
+10-second lock-acquisition limit. See the [backup timeout contract](../backup/README.md).
 
 | Field | `ops/backup/cronjob.yaml` | Here |
 | --- | --- | --- |
@@ -278,8 +291,10 @@ retention is a lifecycle rule on the bucket, not something this job deletes.
 **`activeDeadlineSeconds: 1800`**: a restore slower than the NFR-9 limit fails
 the job. One pod, in order:
 
-1. `fetch` (init, `rclone`): copies the newest off-site object and its checksum
-   into an `emptyDir` with a read-only bucket key.
+1. `fetch` (init, `rclone`): copies the newest off-site object, its checksum
+   and its source row-count sidecar when present into an `emptyDir` with a read-only
+   bucket key. A failed metadata lookup or download fails the job; only a confirmed
+   absence selects the legacy checks.
 2. `postgres` (native sidecar, digest-pinned PostgreSQL 16): an empty scratch
    database on `emptyDir`, listening on `127.0.0.1` only.
 3. `restore` (init, PostgreSQL 16 client): [`restore.sh`](../backup/restore.sh)
@@ -289,13 +304,27 @@ the job. One pod, in order:
    empty core table (`tenants`, `user`, `tenant_admins`, `projects`, `tasks`,
    `audit_events`), on a missing `members` table (it may be empty: a single
    owner has no members), on a dump older than 2 hours, or on a newest audit row more
-   than the RPO window (1 hour) older than the dump.
+   than the RPO window (1 hour) older than the dump. With a `.counts` sidecar,
+   every restored table count must match the source snapshot, including `members`:
+   a source with members cannot restore as empty. Missing, extra or mismatched
+   tables and empty or malformed metadata fail. A backup from before this feature
+   has no sidecar; the drill states that clearly and keeps the existing table and
+   freshness checks rather than failing solely for the missing expectation.
+   For both current and legacy backups, [`owner.sql`](base/drill/scripts/owner.sql)
+   also requires every workspace to have an existing user with an `owner` grant
+   and an enabled human actor matching both that user and workspace. An empty
+   instance fails. A freshly bootstrapped owner needs no member row or password
+   account to satisfy this check. The demo seed is deliberately not a passing
+   recovery fixture: `globex` has only an `admin` grant and therefore fails this
+   check. The drill does not promote that grant automatically; demo data must
+   not stand in for proof that every production workspace's owner is recoverable.
 4. `app-check` (main, the **current production app digest**): boots the app
    against the scratch database and requires `/api/health/ready` to answer 200,
    which proves the dump matches the schema the running release expects.
 
 The job proves the real production artefact decrypts, restores and boots inside
-the time budget. Exact row parity is proven by `pnpm run dr:drill` on a static
+the time budget and, for new backups, exact row-count parity with the source
+snapshot. `pnpm run dr:drill` additionally compares CLI responses on a static
 source. Move the scratch database to a PVC when a dump exceeds about 500 MB.
 
 The **rehearsed** restore that SIL-2 asks for is the owner running
@@ -432,7 +461,10 @@ convergent, sends the passwords to `psql` on stdin and prints none of them.
    refuses a missing or placeholder `OWNER_SUBJECT`, because `db:link-owner`
    pins the subject for good. Both stages refuse a parameter file that sets
    any key twice, before anything is rendered. The commit message records the
-   stage.
+   stage. When the listener is in use, run
+   `pnpm --dir <taskoid checkout> run k8s:rollback-drill -- --expect-tailnet <production clone>/clusters/prod-1/taskoid/app`
+   after promotion; it fails if the promoted directory has no readable, non-empty
+   `tailnet.yaml`. Without this option the drill compares only the web stages.
 4. Flux verifies the signature and reconciles data, migrate, app, drill.
 5. Verification without cluster access: `/api/health` shows the promoted SHA,
    `/api/health/ready` answers 200.
@@ -613,10 +645,13 @@ Three read-only commands frame the cutover; none of them changes the cluster:
   `resource_metadata` from `/mcp`, a `401` from `GET /api/v1/me` (its challenge,
   when present, must name the same metadata), a `401` for requests carrying
   spoofed Tailscale and proxy headers, and a `404` from password sign-in.
-- `pnpm run k8s:rollback-drill -- [--probe https://<TASKOID_HOST>]` renders
+- `pnpm run k8s:rollback-drill -- [--expect-tailnet <production clone>/clusters/prod-1/taskoid/app] [--probe https://<TASKOID_HOST>]` renders
   both stages, proves they differ only in the web replica count,
   `OAUTH_SERVER` and the stage annotation, prints the rollback commands and,
-  with `--probe`, confirms the web app no longer serves. The probe passes only
+  with `--expect-tailnet`, requires a readable, non-empty `tailnet.yaml` in the
+  promoted app directory. Use it whenever the listener is in use, including
+  after a durable rollback; without it the drill does not inspect that directory.
+  With `--probe`, it confirms the web app no longer serves. The probe passes only
   on the ingress's own no-backend answer: Traefik's `503` (its
   `allowEmptyServices` default) or a `502`, without the app's `X-Request-Id`
   header and not JSON. A DNS, TLS, connection or timeout error, a redirect,

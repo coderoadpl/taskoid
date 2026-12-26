@@ -4,7 +4,7 @@ set -eu
 handoff="${BACKUP_HANDOFF_DIR:-/work}"
 scripts="$(dirname -- "$0")"
 
-if ! published="$(sh "$scripts/backup.sh" once)"; then
+if ! published="$(BACKUP_TABLE_COUNTS_SQL="$scripts/table-counts.sql" sh "$scripts/backup.sh" once)"; then
   : >"$handoff/backup-failed"
   exit 1
 fi

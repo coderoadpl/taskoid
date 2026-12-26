@@ -229,6 +229,22 @@ describe('prod1 cutover CLI', () => {
     expect(kubectlCalls().every((call) => call.startsWith('kustomize '))).toBe(true);
   });
 
+  it('checks the promoted app directory relative to the operator and fails without its tailnet manifest', async () => {
+    const app = join(box.cwd, 'clusters/prod-1/taskoid/app');
+    mkdirSync(app, { recursive: true });
+    const args = ['rollback-drill', '--expect-tailnet', 'clusters/prod-1/taskoid/app', '--json'];
+    const missing = await runCli(args, box.deps);
+    expect(missing.code).toBe(1);
+    expect(reportSchema.parse(JSON.parse(missing.stdout)).checks.filter((check) => check.status === 'fail')).toEqual([
+      { name: 'drill.tailnet', status: 'fail', detail: expect.stringContaining('tailnet.yaml is missing') },
+    ]);
+    writeFileSync(join(app, 'tailnet.yaml'), 'kind: Deployment\n');
+    const present = await runCli(args, box.deps);
+    expect(present.code).toBe(0);
+    expect(reportSchema.parse(JSON.parse(present.stdout)).checks).toHaveLength(6);
+    expect(kubectlCalls().every((call) => call.startsWith('kustomize '))).toBe(true);
+  });
+
   it('fails verify with exit 1 when the target does not answer', async () => {
     const offline: Fetch = async () => Promise.reject(new Error('connect ECONNREFUSED'));
     const result = await runCli(['verify', '--base-url', 'https://taskoid.owner.test'], {

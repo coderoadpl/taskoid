@@ -25,7 +25,7 @@ export const DEFAULT_MAX_BACKUP_AGE_MINUTES = 90;
 export const USAGE = [
   'Usage: pnpm run k8s:preflight-cutover -- --params <file> --backup <file.dump.gpg> [--max-backup-age-minutes <n>] [--context <kube context>] [--json]',
   '       pnpm run k8s:verify-cutover -- --base-url https://<host> [--expect-sha <commit>] [--json]',
-  '       pnpm run k8s:rollback-drill -- [--probe https://<host>] [--json]',
+  '       pnpm run k8s:rollback-drill -- [--probe https://<host>] [--expect-tailnet <promoted app directory>] [--json]',
   'Every check reads; none of them changes the cluster.',
 ].join('\n');
 
@@ -44,6 +44,7 @@ const OPTIONS = {
   },
   'rollback-drill': {
     probe: { type: 'string' },
+    'expect-tailnet': { type: 'string' },
     json: { type: 'boolean' },
   },
 } as const satisfies Record<string, ParseArgsOptionsConfig>;
@@ -89,7 +90,7 @@ const verify = async (args: readonly string[], deps: CliDeps): Promise<CliResult
 
 const rollbackDrill = async (args: readonly string[], deps: CliDeps): Promise<CliResult> => {
   const { values } = parseArgs({ args: [...args], options: OPTIONS['rollback-drill'], strict: true, allowPositionals: false });
-  const checks = await runRollbackDrill({ probeUrl: values.probe }, deps);
+  const checks = await runRollbackDrill({ probeUrl: values.probe, ...(values['expect-tailnet'] === undefined ? {} : { expectTailnet: values['expect-tailnet'] }) }, deps);
   return report('rollback-drill', checks, values.json === true, ROLLBACK_STEPS);
 };
 
