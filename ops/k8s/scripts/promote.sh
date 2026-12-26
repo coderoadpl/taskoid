@@ -9,7 +9,7 @@ Usage: promote.sh --digest sha256:<64 hex> --sha <40 hex commit> --params <file>
 
 Run it inside a clone of the production repository, on main and level with
 origin. It renders the prod-1 overlay of this checkout into
-clusters/prod-1/taskoid/{data,migrate,app,drill}, makes one signed commit and
+clusters/prod-1/taskoid/{data,migrate,app}, makes one signed commit and
 pushes it. The only local commit it accepts is the same promotion, signed and
 left by a failed push; it pushes that one. The parameter file holds non-secret values
 only (see overlays/prod-1/params.example.env). --auth-stage picks the
@@ -111,13 +111,17 @@ while IFS= read -r line || [ -n "$line" ]; do
   case "$value" in
     '' | *[!A-Za-z0-9._:/@=,+-]*) die "the value of ${key} is empty or holds a character outside A-Za-z0-9._:/@=,+-" ;;
   esac
-  if [ "$key" = KUBE_API_ADDRESS ]; then
-    [ "$value" != 192.0.2.10 ] || die 'KUBE_API_ADDRESS still holds the params.example.env value; set it first (ops/k8s/README.md §6)'
-    ipv4_octet='(0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])'
-    if [ "$value" = 0.0.0.0 ] || ! printf '%s\n' "$value" | grep -qxE "${ipv4_octet}(\.${ipv4_octet}){3}"; then
-      die 'KUBE_API_ADDRESS must be one canonical IPv4 address other than 0.0.0.0, without a port or CIDR suffix (ops/k8s/README.md §6)'
-    fi
-  fi
+  case "$key" in
+    KUBE_API_ADDRESS | DATABASE_ADDRESS)
+      example=192.0.2.10
+      [ "$key" = KUBE_API_ADDRESS ] || example=192.0.2.20
+      [ "$value" != "$example" ] || die "${key} still holds the params.example.env value; set it first (ops/k8s/README.md §6)"
+      ipv4_octet='(0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])'
+      if [ "$value" = 0.0.0.0 ] || ! printf '%s\n' "$value" | grep -qxE "${ipv4_octet}(\.${ipv4_octet}){3}"; then
+        die "${key} must be one canonical IPv4 address other than 0.0.0.0, without a port or CIDR suffix (ops/k8s/README.md §6)"
+      fi
+      ;;
+  esac
   [ "$key" != OWNER_SUBJECT ] || owner_subject="$value"
   printf 's|<%s>|%s|g\n' "$key" "$value" >>"$substitutions"
 done <"$params"
@@ -168,7 +172,7 @@ render() {
   sed -f "$substitutions" "$rendered_raw" >"${staging}/$2"
 }
 
-parts='data migrate app drill'
+parts='data migrate app'
 for part in $parts; do
   mkdir -p "${staging}/${part}"
   overlay="$part"

@@ -25,12 +25,7 @@ spec:
   interval: 1m
   timeout: 3m
   prune: true
-  # The first backup binds taskoid-backups on a WaitForFirstConsumer storage class, so waiting for every object would block the first deploy.
-  healthChecks:
-    - apiVersion: apps/v1
-      kind: StatefulSet
-      name: taskoid-postgres
-      namespace: taskoid
+  wait: true
   path: ./clusters/prod-1/taskoid/data
   targetNamespace: taskoid
   serviceAccountName: taskoid-reconciler
@@ -74,26 +69,6 @@ spec:
   wait: true
   path: ./clusters/prod-1/taskoid/app
   targetNamespace: taskoid
-  serviceAccountName: taskoid-reconciler
-  sourceRef:
-    kind: GitRepository
-    name: taskoid-production
----
-apiVersion: kustomize.toolkit.fluxcd.io/v1
-kind: Kustomization
-metadata:
-  name: taskoid-drill
-  namespace: taskoid-gitops
-spec:
-  suspend: true
-  dependsOn:
-    - name: taskoid-app
-  interval: 1m
-  timeout: 3m
-  prune: true
-  wait: true
-  path: ./clusters/prod-1/taskoid/drill
-  targetNamespace: taskoid-drill
   serviceAccountName: taskoid-reconciler
   sourceRef:
     kind: GitRepository

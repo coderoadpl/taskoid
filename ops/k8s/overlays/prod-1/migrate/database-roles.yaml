@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: taskoid-migrate-config
+data:
+  DATABASE_APP_ROLE: <DATABASE_APP_ROLE>
+  DATABASE_BACKUP_ROLE: <DATABASE_BACKUP_ROLE>

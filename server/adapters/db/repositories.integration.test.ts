@@ -182,11 +182,11 @@ afterAll(async () => {
 
 describe('HealthPort', () => {
   it('pings a reachable database', async () => {
-    expect(await createHealthPort(db).pingDatabase()).toBe(true);
+    expect(await createHealthPort(db, 'drizzle').pingDatabase()).toBe(true);
   });
 
   it('reads the applied migrations as current against the compiled journal', async () => {
-    const status = await createHealthPort(db).migrationStatus();
+    const status = await createHealthPort(db, 'drizzle').migrationStatus();
     expect(status).toMatchObject({ state: 'current' });
     expect(status.applied).toBe(status.expected);
   });
@@ -197,7 +197,7 @@ describe('HealthPort', () => {
     });
     brokenPool.on('error', () => {});
     try {
-      const health = createHealthPort(drizzleNodePg(brokenPool, { schema }));
+      const health = createHealthPort(drizzleNodePg(brokenPool, { schema }), 'drizzle');
       expect(await health.pingDatabase()).toBe(false);
       expect(await health.migrationStatus()).toMatchObject({ state: 'unknown', applied: 0 });
     } finally {

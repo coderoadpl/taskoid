@@ -63,6 +63,10 @@ const dbDriverSchema = z.enum(['node-postgres', 'neon-http']);
 
 const databaseUrlField = z.string().default(DEFAULT_DATABASE_URL);
 
+const migrationsSchemaField = z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/).default('drizzle');
+
+const databaseRoleField = z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]{0,62}$/).optional();
+
 export const resolveDatabaseUrl = (env: Readonly<Record<string, string | undefined>>): string =>
   databaseUrlField.parse(env['DATABASE_URL']);
 
@@ -102,6 +106,7 @@ export const serverEnvSchema = z.object({
   VERCEL_TEAM_ID: z.string().optional(),
   DATABASE_URL: databaseUrlField,
   DB_DRIVER: dbDriverField,
+  DATABASE_MIGRATIONS_SCHEMA: migrationsSchemaField,
   APP_BASE_DOMAIN: z.string().default('localhost'),
   APP_BASE_URL: z.url().optional(),
   TASKOID_AUTH_MODE: z.enum(['better-auth', 'tailscale-single-owner']).default('better-auth'),
@@ -269,10 +274,13 @@ export const parseTogetherOidcBlock = (source: TogetherOidcSource) =>
     TOGETHER_OIDC_REQUIRED_CLAIMS: unset(source.TOGETHER_OIDC_REQUIRED_CLAIMS) ? undefined : source.TOGETHER_OIDC_REQUIRED_CLAIMS,
   });
 
-/** Migration subset: connection string + driver selection only. */
+/** Migration subset: connection string, driver selection, journal schema and the roles that receive grants. */
 export const databaseEnvSchema = z.object({
   DATABASE_URL: databaseUrlField,
   DB_DRIVER: dbDriverField,
+  DATABASE_MIGRATIONS_SCHEMA: migrationsSchemaField,
+  DATABASE_APP_ROLE: databaseRoleField,
+  DATABASE_BACKUP_ROLE: databaseRoleField,
 });
 
 /** Seed subset: connection string, driver selection, and the auth secret the seeder signs up with. */

@@ -57,13 +57,9 @@ export const BASELINE_OVERLAY = 'app';
 const MIGRATE_CUTOVER_OVERLAY = 'migrate-cutover';
 const MIGRATE_BASELINE_OVERLAY = 'migrate';
 
-const OFFSITE_KEYS = ['S3_PROVIDER', 'S3_ENDPOINT', 'S3_REGION', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY', 'S3_BUCKET', 'S3_PREFIX'] as const;
-
 export const REQUIRED_SECRET_KEYS = {
   [`${APP_NAMESPACE}/${APP_ENV_SECRET}`]: ['BETTER_AUTH_SECRET', 'DATABASE_URL', 'TOGETHER_OIDC_CLIENT_SECRET', 'TOKEN_PEPPERS'],
   [`${APP_NAMESPACE}/taskoid-migrate-env`]: ['DATABASE_URL'],
-  [`${APP_NAMESPACE}/taskoid-backup-secrets`]: ['PGPASSWORD', 'backup-passphrase', ...OFFSITE_KEYS],
-  'taskoid-drill/taskoid-drill-secrets': ['backup-passphrase', ...OFFSITE_KEYS],
 } as const satisfies Record<string, readonly string[]>;
 
 const PROMOTE_VALUE = /^[A-Za-z0-9._:/@=,+-]+$/;

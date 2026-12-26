@@ -21,14 +21,9 @@ die() {
 }
 
 contract() {
-  storage='S3_PROVIDER S3_ENDPOINT S3_REGION S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY S3_BUCKET S3_PREFIX'
   printf 'taskoid taskoid-app-env Opaque BETTER_AUTH_SECRET DATABASE_URL TOGETHER_OIDC_CLIENT_SECRET TOKEN_PEPPERS%s\n' "$optional_app_keys"
   printf 'taskoid taskoid-migrate-env Opaque DATABASE_URL\n'
-  printf 'taskoid taskoid-postgres Opaque POSTGRES_PASSWORD APP_ROLE_PASSWORD MIGRATOR_ROLE_PASSWORD BACKUP_ROLE_PASSWORD\n'
-  printf 'taskoid taskoid-backup-secrets Opaque PGPASSWORD backup-passphrase %s\n' "$storage"
   printf 'taskoid taskoid-registry kubernetes.io/dockerconfigjson .dockerconfigjson\n'
-  printf 'taskoid-drill taskoid-registry kubernetes.io/dockerconfigjson .dockerconfigjson\n'
-  printf 'taskoid-drill taskoid-drill-secrets Opaque backup-passphrase %s\n' "$storage"
   printf 'taskoid-gitops taskoid-git Opaque identity identity.pub known_hosts\n'
   printf 'taskoid-gitops taskoid-release-signers Opaque owner.asc\n'
   if [ -n "$with_tailnet" ]; then

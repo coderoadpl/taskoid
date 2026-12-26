@@ -8,3 +8,4 @@ labels:
       taskoid/environment: prod-1
 patches:
   - path: owner-link.yaml
+  - path: ../migrate/database-roles.yaml
