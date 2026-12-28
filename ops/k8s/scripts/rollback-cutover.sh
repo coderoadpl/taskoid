@@ -4,7 +4,7 @@ umask 077
 
 usage() {
   cat >&2 <<'USAGE'
-Usage: rollback-cutover.sh --context <kube context> --digest sha256:<digest> --sha <commit> --params <file> [--with-tailnet]
+Usage: rollback-cutover.sh --context <kube context> --digest sha256:<digest> --sha <commit> --params <file> [--with-tailnet | --own-accounts]
 
 Makes the instant rollback durable. Run it inside a clean clone of the
 production repository while the Kustomization taskoid-app is suspended, and
@@ -14,7 +14,8 @@ taskoid-migrate, resumes taskoid-app, waits for zero web replicas and runs the
 outside probe. The first failure ends it: it suspends taskoid-app and scales
 taskoid-web to zero again, and prints whether that is confirmed.
 Pass --with-tailnet when the tailnet listener is in use, otherwise Flux deletes
-it.
+it. Pass --own-accounts when the instance runs --auth-stage own-accounts: it
+promotes that stage stopped instead of the baseline.
 USAGE
   exit 2
 }
@@ -29,6 +30,7 @@ digest=''
 release_sha=''
 params=''
 with_tailnet=''
+own_accounts=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --context) [ $# -ge 2 ] || usage; context="$2"; shift 2 ;;
@@ -36,10 +38,12 @@ while [ $# -gt 0 ]; do
     --sha) [ $# -ge 2 ] || usage; release_sha="$2"; shift 2 ;;
     --params) [ $# -ge 2 ] || usage; params="$2"; shift 2 ;;
     --with-tailnet) with_tailnet=1; shift ;;
+    --own-accounts) own_accounts=1; shift ;;
     *) usage ;;
   esac
 done
 [ -n "$context" ] && [ -n "$digest" ] && [ -n "$release_sha" ] && [ -n "$params" ] || usage
+[ -z "$with_tailnet" ] || [ -z "$own_accounts" ] || usage
 for tool in flux git kubectl pnpm; do
   command -v "$tool" >/dev/null 2>&1 || die "${tool} is missing"
 done
@@ -134,7 +138,9 @@ trap 'exit 1' HUP INT TERM
 
 stop_app || die 'taskoid-web is not confirmed at zero replicas'
 
-"${scripts}/promote.sh" --digest "$digest" --sha "$release_sha" --params "$params" --auth-stage baseline ${with_tailnet:+--with-tailnet}
+stage='baseline'
+[ -z "$own_accounts" ] || stage='own-accounts'
+"${scripts}/promote.sh" --digest "$digest" --sha "$release_sha" --params "$params" --auth-stage "$stage" ${own_accounts:+--stopped} ${with_tailnet:+--with-tailnet}
 commit="$(git rev-parse HEAD)"
 require_main
 
@@ -149,7 +155,7 @@ wait_until while_main_is_unchanged applied taskoid-app || die "taskoid-app is no
 wait_until while_main_is_unchanged web_is_stopped || die 'taskoid-web still has replicas'
 printf 'rollback-cutover: taskoid-app is ready at %s with zero web replicas\n' "$commit"
 probe_status=0
-pnpm --dir "$taskoid_root" run k8s:rollback-drill -- --probe "https://${host}" || probe_status=$?
+pnpm --dir "$taskoid_root" run k8s:rollback-drill -- ${own_accounts:+--auth-stage own-accounts} --probe "https://${host}" || probe_status=$?
 require_main
 [ "$probe_status" -eq 0 ] || die 'the outside probe failed'
 printf 'rollback-cutover: done, main is still at %s\n' "$commit"

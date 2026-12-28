@@ -1,7 +1,7 @@
 import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
 import { Alert, Button } from '@mui/material';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 
 import { actions } from '../../api.js';
 import { FinePrint } from '../../theme.js';
@@ -26,7 +26,9 @@ export const EmailVerificationBanner = ({ account }: { account: Account | null }
   const { t, f } = useI18n();
   const resend = useMutation(actions.sendVerificationEmail);
 
-  if (account === null || account.emailVerified) return null;
+  const emailOffered = useQuery(actions.config).data?.emailEnabled !== false;
+
+  if (account === null || account.emailVerified || !emailOffered) return null;
 
   return (
     <Alert

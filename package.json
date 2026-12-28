@@ -35,6 +35,7 @@
     "db:seed": "tsx server/adapters/db/seed.ts",
     "db:first-account": "tsx server/adapters/db/first-account.ts",
     "db:link-owner": "tsx server/adapters/db/link-owner.ts",
+    "db:password-link": "tsx server/adapters/db/password-link.ts",
     "cli": "tsx packages/cli/src/main.ts",
     "build:cli": "tsx scripts/build-cli.ts bundle",
     "build:cli-binary": "tsx scripts/build-cli.ts binary",
