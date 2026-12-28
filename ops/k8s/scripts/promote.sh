@@ -161,6 +161,7 @@ source_root="$(git -C "$script_dir" rev-parse --show-toplevel)"
 target_root="$(git rev-parse --show-toplevel 2>/dev/null)" || die 'run promote.sh inside a clone of the production repository'
 [ "$target_root" != "$source_root" ] || die 'run promote.sh inside a clone of the production repository, not inside the Taskoid checkout'
 [ -z "$(git -C "$source_root" status --porcelain -- ops/k8s ops/backup)" ] || die 'the Taskoid checkout has uncommitted changes under ops/k8s or ops/backup'
+[ -z "$(git -C "$target_root" status --porcelain -- clusters/prod-1/taskoid)" ] || die 'production manifests have uncommitted changes; use a clean production clone before promoting'
 source_commit="$(git -C "$source_root" rev-parse HEAD)"
 [ "$source_commit" = "$release_sha" ] || die 'source HEAD must equal --sha; check out the requested release before promoting'
 [ -z "$(git -C "$source_root" status --porcelain -- scripts/promote-render.ts)" ] || die 'the YAML renderer has uncommitted changes'

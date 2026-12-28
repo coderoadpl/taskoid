@@ -275,6 +275,14 @@ describe('promote.sh', { timeout: 20_000 }, () => {
     expect(rendered('app')).toMatch(/owner: ["']123456["']/);
   });
 
+  it('refuses a dirty production tree that hides a tracked tailnet listener (F-03)', () => {
+    expect(promoteWith([...standard(), '--with-tailnet']).status).toBe(0);
+    rmSync(join(target, 'clusters/prod-1/taskoid/app/tailnet.yaml'));
+    const result = promoteWith(standard());
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('production manifests have uncommitted changes');
+  });
+
   it('refuses implicit removal of an existing tailnet listener (F-03)', () => {
     expect(promoteWith([...standard(), '--with-tailnet']).status).toBe(0);
     const result = promoteWith(standard());
