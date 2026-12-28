@@ -106,6 +106,13 @@ package actor SyncEngine {
         return record
     }
 
+    func retryUnsent(_ record: OutboxRecord) async throws {
+        guard record.canRetryUnsent else { throw SyncError.invalidCommand }
+        // Replacing and enqueueing are one transaction; a stale selection cannot
+        // replace a row that was claimed or sent in the meantime.
+        try await enqueue(SyncCommand(record), replacing: record)
+    }
+
     package func submit(
         for entityID: String? = nil, replacing reviewed: OutboxRecord? = nil,
         command: @escaping @Sendable (StoreTransaction) throws -> SyncCommand?
@@ -401,6 +408,10 @@ private extension StoreTransaction {
 }
 
 extension OutboxRecord {
+    var canRetryUnsent: Bool {
+        state == .blocked && blockReason == "retry_exhausted" && receiptBinding == nil
+    }
+
     var isReplaceable: Bool {
         switch state {
         case .needsReview: true

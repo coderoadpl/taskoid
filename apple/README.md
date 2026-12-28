@@ -116,7 +116,13 @@ Connections saved by older versions keep working.
 
 Both actions warn about unsynced edits first and never delete them. Unsynced outbox
 entries stay bound to the original workspace. Reconnect to that workspace to replay
-queued edits; other workspaces cannot replay them. Attempts older than 24 hours are
+queued edits; other workspaces cannot replay them. A change exhausted while being
+prepared, with no first-send receipt binding, offers **Retry** and quick-add
+editing. Retry replaces it atomically with a fresh queued attempt and keeps the
+original quick-add date context. A change that may have been sent keeps the
+server-check warning and cannot take that path. **Copy local change** formats
+task, project and epic update fields as readable text in the app language.
+Attempts older than 24 hours are
 not replayed; they appear under **Unsynced**.
 
 ## iOS Quick Capture and sharing
