@@ -21,7 +21,8 @@ struct WorkspaceStartupTests {
         await workspace.waitUntilStarted()
         // Decision: a readable saved connection may restore. An unknown cleanup
         // target cannot justify guessing which store to purge or blocking it.
-        // Known, decodable cleanup records still block their covered store.
+        // This also permits reopening after interrupted sign-out if the unknown
+        // record covered this store. Known records still block their store.
         #expect(workspace.tasks != nil && workspace.startup == .ready)
         #expect(workspace.offlineDataNotice?.contains("could not read the pending cleanup record") == true)
         #expect(workspace.offlineDataNotice?.contains("which workspace was connected") == false)
@@ -29,6 +30,24 @@ struct WorkspaceStartupTests {
         await workspace.finishPendingCleanup()?.value
         #expect(defaults.data(forKey: "taskoid.workspace.pending-cleanup.v1") == corrupt)
         #expect(defaults.data(forKey: MacWorkspaceModel.key) != nil)
+    }
+
+    @Test func signingOutStillDiscardsAnUnreadableCleanupRecordUntilFollowUp200() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        let (defaults, suite) = try Self.defaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(Data("not a cleanup record".utf8), forKey: "taskoid.workspace.pending-cleanup.v1")
+        let workspace = try Self.workspace(fixture, defaults: defaults) {}
+        await workspace.waitUntilStarted()
+        #expect(await workspace.disconnect() == .signedOut)
+        // Existing limitation, tracked in #200: this PR changes the notice,
+        // not cleanup storage. An upgrade cannot recover bytes after sign-out.
+        #expect(defaults.data(forKey: "taskoid.workspace.pending-cleanup.v1") == nil)
+        #expect(workspace.offlineDataNotice?.contains("pending cleanup record") == true)
+        let relaunched = MacWorkspaceModel(defaults: defaults, onboarding: OnboardingModel(), monitorQuickAdd: false,
+                                           assemble: { _, _ in throw OpenFailure() })
+        #expect(relaunched.offlineDataNotice == nil)
     }
 
     @Test func deepLinkAndSyncArrivingWhileTheStoreOpensRunOnceItIsReady() async throws {
