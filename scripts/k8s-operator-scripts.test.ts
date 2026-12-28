@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setImmediate as letVitestReport } from 'node:timers/promises';
 
@@ -15,7 +15,8 @@ const realRm = which('rm');
 const lifecycleShells = ['sh', ...['dash', '/bin/bash'].filter((shell) => which(shell) !== '')];
 const lifecycleSignals = ['HUP', 'INT', 'TERM'];
 const DIGEST = `sha256:${'ab12'.repeat(16)}`;
-const RELEASE_SHA = '0123456789abcdef0123456789abcdef01234567';
+const INITIAL_SHA = '0123456789abcdef0123456789abcdef01234567';
+let RELEASE_SHA = INITIAL_SHA;
 const ARTIFACT = 'taskoid-20261219T030000Z-a1b2c3.dump.gpg';
 
 interface Sandbox {
@@ -51,7 +52,7 @@ const KUBECTL_STUB = [
 ].join('\n');
 
 beforeEach(() => {
-  const root = mkdtempSync('/tmp/taskoid-k8s-');
+  const root = realpathSync(mkdtempSync('/tmp/taskoid-k8s-'));
   const bin = join(root, 'bin');
   mkdirSync(bin);
   box = { root, bin, log: join(root, 'calls.log'), stdin: join(root, 'stdin.log') };
@@ -132,7 +133,7 @@ const decoded = (secret: z.infer<typeof secretSchema> | undefined, key: string):
 
 const k8sScript = (name: string): string => join(repoRoot, 'ops/k8s/scripts', name);
 
-describe('promote.sh', () => {
+describe('promote.sh', { timeout: 20_000 }, () => {
   const GIT_ENV = {
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_NOSYSTEM: '1',
@@ -158,7 +159,7 @@ describe('promote.sh', () => {
     return result.stdout.trim();
   };
   const promoteWith = (args: string[], extra: Record<string, string> = {}, cwd = target, shell = 'sh'): Outcome =>
-    run(promote, args, { ...gitEnv(), ...extra }, cwd, shell);
+    run(promote, args.map((arg) => arg === INITIAL_SHA ? RELEASE_SHA : arg), { ...gitEnv(), ...extra }, cwd, shell);
   const required = (): string[] => ['--digest', DIGEST, '--sha', RELEASE_SHA, '--params', params];
   const standard = (): string[] => [...required(), '--auth-stage', 'baseline'];
   const rejectPushes = (before = ''): void => {
@@ -186,10 +187,15 @@ describe('promote.sh', () => {
     remote = join(box.root, 'remote.git');
     params = join(box.root, 'params.env');
     for (const dir of ['ops/k8s', 'ops/backup']) cpSync(join(repoRoot, dir), join(source, dir), { recursive: true });
+    mkdirSync(join(source, 'scripts'));
+    cpSync(join(repoRoot, 'scripts/promote-render.ts'), join(source, 'scripts/promote-render.ts'));
+    symlinkSync(join(repoRoot, 'node_modules'), join(source, 'node_modules'), 'dir');
+    stub('gh', 'exit 0');
     promote = join(source, 'ops/k8s/scripts/promote.sh');
     git(source, 'init', '--quiet', '--initial-branch', 'main');
     git(source, 'add', '--all');
     git(source, 'commit', '--quiet', '--no-gpg-sign', '--message', 'source');
+    RELEASE_SHA = git(source, 'rev-parse', 'HEAD');
     git(box.root, 'init', '--quiet', '--bare', '--initial-branch', 'main', remote);
     mkdirSync(target);
     git(target, 'init', '--quiet', '--initial-branch', 'main');
@@ -205,7 +211,7 @@ describe('promote.sh', () => {
       mkdirSync(tmp);
     });
 
-    it.each(lifecycleSignals.flatMap((signal) => [1, 5].map((creation) => [signal, creation] as const)))('cleans up after %s at creation %i', async (signal, creation) => {
+    it.each(lifecycleSignals.flatMap((signal) => [1, 4].map((creation) => [signal, creation] as const)))('cleans up after %s at creation %i', async (signal, creation) => {
       interruptCreation(creation, signal);
       const result = await runInProcessGroup(promote, standard(), { ...gitEnv(), TMPDIR: tmp }, target, shell);
       expect(readdirSync(tmp)).toEqual([]);
@@ -231,15 +237,57 @@ describe('promote.sh', () => {
         '[ ! -f "$STUB_STDIN.mktemp" ] || read -r count <"$STUB_STDIN.mktemp"',
         'count=$((count + 1))',
         'printf \'%s\\n\' "$count" >"$STUB_STDIN.mktemp"',
-        '[ "$count" -ne 5 ] || exit 9',
+        '[ "$count" -ne 4 ] || exit 9',
         `exec "${realMktemp}" "$@"`,
       ].join('\n'));
       const result = await runInProcessGroup(promote, standard(), { ...gitEnv(), TMPDIR: tmp }, target, shell);
       expect(readdirSync(tmp)).toEqual([]);
       expect(result.status, result.stderr).toBe(9);
-      expect(readFileSync(`${box.stdin}.mktemp`, 'utf8')).toBe('5\n');
+      expect(readFileSync(`${box.stdin}.mktemp`, 'utf8')).toBe('4\n');
       expect(existsSync(join(target, 'clusters'))).toBe(false);
     });
+  });
+
+  it('refuses a source HEAD different from --sha (F-03)', () => {
+    const result = promoteWith([...standard(), '--sha', 'f'.repeat(40)]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('source HEAD must equal --sha');
+    expect(existsSync(join(target, 'clusters'))).toBe(false);
+  });
+
+  it('refuses an unverified image digest (F-03)', () => {
+    stub('gh', 'exit 1');
+    const result = promoteWith(standard());
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('attestation');
+  });
+
+  it('refuses malformed rendered YAML before signing (F-03)', () => {
+    const result = promoteWith(standard(), { STUB_RENDER_EXTRA: 'broken: [\n' });
+    expect(result.status).toBe(1);
+    expect(existsSync(join(target, 'clusters'))).toBe(false);
+  });
+
+  it('keeps YAML-looking subjects as strings (F-03)', () => {
+    writeFileSync(params, 'TASKOID_HOST=taskoid.example.test\nOWNER_SUBJECT=123456\n');
+    const result = promoteWith(standard(), { STUB_RENDER_EXTRA: '  owner: <OWNER_SUBJECT>\n' });
+    expect(result.status, result.stderr).toBe(0);
+    expect(rendered('app')).toMatch(/owner: ["']123456["']/);
+  });
+
+  it('refuses a dirty production tree that hides a tracked tailnet listener (F-03)', () => {
+    expect(promoteWith([...standard(), '--with-tailnet']).status).toBe(0);
+    rmSync(join(target, 'clusters/prod-1/taskoid/app/tailnet.yaml'));
+    const result = promoteWith(standard());
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('production manifests have uncommitted changes');
+  });
+
+  it('refuses implicit removal of an existing tailnet listener (F-03)', () => {
+    expect(promoteWith([...standard(), '--with-tailnet']).status).toBe(0);
+    const result = promoteWith(standard());
+    expect(result.status).toBe(1);
+    expect(existsSync(join(target, 'clusters/prod-1/taskoid/app/tailnet.yaml'))).toBe(true);
   });
 
   it('renders the four parts, makes one signed commit and pushes it', () => {
@@ -268,6 +316,7 @@ describe('promote.sh', () => {
     expect(message).toContain('Auth stage: baseline');
     expect(message).toContain(`Manifests from: ${git(source, 'rev-parse', 'HEAD')}`);
     expect(git(remote, 'rev-parse', 'refs/heads/main')).toBe(head);
+    expect(calls()).toContain(`gh attestation verify oci://ghcr.io/coderoadpl/taskoid@${DIGEST} --repo coderoadpl/taskoid --signer-workflow coderoadpl/taskoid/.github/workflows/release-image.yml --source-digest ${RELEASE_SHA}`);
     expect(kustomized()).toEqual(['data', 'migrate', 'app']);
     expect(readdirSync(box.root).filter((name) => name.startsWith('taskoid-promote.'))).toEqual([]);
 
@@ -371,7 +420,8 @@ describe('promote.sh', () => {
 
     it('refuses a pending promotion with other settings', () => {
       expect(promoteWith([...standard(), '--with-tailnet', '--no-push']).status).toBe(0);
-      refuse([...required(), '--sha', RELEASE_SHA.replace('0', '1'), '--auth-stage', 'baseline'], 'is not this promotion');
+      writeFileSync(params, 'TASKOID_HOST=other.example.test\n');
+      refuse([...standard(), '--with-tailnet'], 'is not this promotion');
     });
 
     it('refuses two local commits, even when the last one is a promotion', () => {
@@ -481,7 +531,7 @@ describe('promote.sh', () => {
 
   it('replaces a part instead of leaving stale files behind', () => {
     expect(promoteWith([...standard(), '--with-tailnet', '--no-push']).status).toBe(0);
-    expect(promoteWith([...standard(), '--no-push']).status).toBe(0);
+    expect(promoteWith([...standard(), '--without-tailnet', '--no-push']).status).toBe(0);
     expect(readdirSync(join(target, 'clusters/prod-1/taskoid/app'))).toEqual(['manifests.yaml']);
     expect(git(target, 'status', '--porcelain')).toBe('');
   });

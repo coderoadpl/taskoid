@@ -207,7 +207,7 @@ describe('rollback-drill', () => {
       'flux --context <context> suspend kustomization taskoid-app -n taskoid-gitops &&',
       'kubectl --context <context> -n taskoid scale deployment taskoid-web --replicas=0',
       `${durable} --with-tailnet`,
-      durable,
+      `${durable} --without-tailnet`,
     ]);
     const runbook = readFileSync(join(import.meta.dirname, '../ops/k8s/README.md'), 'utf8').split('\n');
     expect(commands.filter((command) => !runbook.includes(command))).toEqual([]);
