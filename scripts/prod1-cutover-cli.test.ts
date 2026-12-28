@@ -174,6 +174,9 @@ describe('prod1 cutover CLI', () => {
       [['preflight'], 'preflight: --params is required'],
       [['preflight', '--params', 'params.env', '--max-backup-age-minutes', '0'], 'preflight: --max-backup-age-minutes must be a whole number of minutes'],
       [['preflight', '--params', 'missing.env'], 'preflight: cannot read missing.env'],
+      [['preflight', '--auth-stage', 'baseline'], 'preflight: --auth-stage must be cutover or own-accounts'],
+      [['verify', '--auth-stage', 'baseline'], 'verify: --auth-stage must be cutover or own-accounts'],
+      [['rollback-drill', '--auth-stage', 'baseline'], 'rollback-drill: --auth-stage must be cutover or own-accounts'],
     ] as const) {
       const result = await runCli(argv, box.deps);
       expect(result.code, argv.join(' ')).toBe(2);
@@ -247,6 +250,22 @@ describe('prod1 cutover CLI', () => {
     expect(result.stdout).toContain('verify: FAIL (12 of 13 checks failed)');
   });
 
+  it('hands the own-accounts stage to verify, preflight and the drill', async () => {
+    const unreachable = { kind: 'error', message: 'connect ECONNREFUSED' } as const;
+    const verified = await runCli(['verify', '--base-url', 'https://taskoid.owner.test', '--auth-stage', 'own-accounts'], {
+      ...box.deps,
+      fetch: async () => Promise.reject(new Error('connect ECONNREFUSED')),
+      probeAuthRoute: async () => Promise.resolve(unreachable),
+    });
+    expect(verified.stdout).toContain('auth.rate-limit');
+    writeFileSync(join(box.cwd, 'params.env'), OWNER_PARAMS);
+    await runCli(['preflight', '--params', 'params.env', '--auth-stage', 'own-accounts'], box.deps);
+    await runCli(['rollback-drill', '--auth-stage', 'own-accounts'], box.deps);
+    expect(kubectlCalls().map((call) => call.split('/').at(-1))).toEqual([
+      'app-own-accounts', 'migrate-own-accounts', 'app-own-accounts-stopped', 'app-own-accounts',
+    ]);
+  });
+
   it('hashes a backup artifact and reads its sidecar', async () => {
     const withSidecar = writeBackup(box.cwd, 'taskoid-20261219T100700Z-a1b2c3.dump.gpg', 'payload', true);
     expect(await inspectBackupFile(withSidecar)).toEqual({
@@ -266,6 +285,8 @@ describe('prod1 cutover CLI', () => {
     expect(box.deps.readText('params.env')).toBe(OWNER_PARAMS);
     expect(box.deps.readText(EXAMPLE_PARAMS)).toBe(readFileSync(join(repoRoot, EXAMPLE_PARAMS), 'utf8'));
     expect(box.deps.readText('absent.env')).toBeUndefined();
-    expect(box.deps.listContract().stdout).toContain('taskoid/taskoid-app-env TOKEN_PEPPERS');
+    expect(box.deps.listContract('cutover').stdout).toContain('taskoid/taskoid-app-env TOGETHER_OIDC_CLIENT_SECRET');
+    expect(box.deps.listContract('own-accounts').stdout).toContain('taskoid/taskoid-app-env TOKEN_PEPPERS');
+    expect(box.deps.listContract('own-accounts').stdout).not.toContain('TOGETHER');
   });
 });

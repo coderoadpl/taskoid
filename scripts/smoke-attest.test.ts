@@ -71,12 +71,14 @@ describe('smokeMode', () => {
 
   it('attests with whichever expectations are set', () => {
     expect(smokeMode({ SMOKE_MODE: 'attest', EXPECTED_SHA: SHA, EXPECTED_VERSION: VERSION }))
-      .toEqual({ kind: 'attest', expected: { expectSha: SHA, expectVersion: VERSION } });
+      .toEqual({ kind: 'attest', expected: { expectSha: SHA, expectVersion: VERSION }, policy: 'together-only' });
     expect(smokeMode({ SMOKE_MODE: 'attest', EXPECTED_SHA: '', EXPECTED_VERSION: '' }))
-      .toEqual({ kind: 'attest', expected: { expectSha: undefined, expectVersion: undefined } });
+      .toEqual({ kind: 'attest', expected: { expectSha: undefined, expectVersion: undefined }, policy: 'together-only' });
+    expect(smokeMode({ SMOKE_MODE: 'attest', EXPECTED_SIGN_IN_POLICY: 'closed-registration' })).toMatchObject({ policy: 'closed-registration' });
   });
 
-  it.each([{ SMOKE_MODE: 'attest-only' }, { SMOKE_MODE: 'ATTEST' }, { EXPECTED_VERSION: VERSION }])('refuses settings it would otherwise ignore (%j)', (env) => {
+  it.each([{ SMOKE_MODE: 'attest-only' }, { SMOKE_MODE: 'ATTEST' }, { EXPECTED_VERSION: VERSION },
+    { EXPECTED_SIGN_IN_POLICY: 'closed-registration' }, { SMOKE_MODE: 'attest', EXPECTED_SIGN_IN_POLICY: 'open' }, { SMOKE_MODE: 'attest', EXPECTED_SIGN_IN_POLICY: 'closed' }])('refuses settings it would otherwise ignore (%j)', (env) => {
     expect(smokeMode(env).kind).toBe('error');
   });
 });
@@ -89,6 +91,13 @@ describe('runAttest', () => {
     expect(withOAuth.checks.map((check) => check.name)).toEqual([
       'target', 'health.live', 'health.ready', 'health.release', 'config.sign-in', 'api.unauthenticated', 'mcp.unauthenticated', 'spoof.api', 'spoof.mcp',
     ]);
+  });
+
+  it('attests the closed-registration policy only when it is the expected one', async () => {
+    const closed = instance({ signIn: { policy: 'closed-registration', together: false } });
+    expect(failed(await runAttest(ORIGIN, { expectSha: SHA }, closed.fetch, 'closed-registration'))).toBe(false);
+    expect(failed(await runAttest(ORIGIN, { expectSha: SHA }, closed.fetch))).toBe(true);
+    expect(failed(await runAttest(ORIGIN, { expectSha: SHA }, instance().fetch, 'closed-registration'))).toBe(true);
   });
 
   it('sends no sign-in request, cookie or bearer token', async () => {
