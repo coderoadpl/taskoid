@@ -69,6 +69,26 @@ package actor SyncEngine {
                                 lease: .init(owner: UUID().uuidString, duration: 90), access: access)
     }
 
+    private var bareVerificationDenials = 0
+    package var accessUnconfirmed: Bool { bareVerificationDenials >= 3 }
+
+    private func verifyAccess() async throws -> VerifiedScope {
+        do {
+            let scope = try await access.verify()
+            bareVerificationDenials = 0
+            return scope
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            if let error = error as? SyncError, case .httpDenial(let status) = error, status == 401 || status == 403 {
+                bareVerificationDenials = min(3, bareVerificationDenials + 1)
+            } else {
+                bareVerificationDenials = 0
+            }
+            throw error
+        }
+    }
+
     nonisolated func endSession() { access.close() }
 
     @discardableResult
@@ -137,7 +157,7 @@ package actor SyncEngine {
         let epoch = meta[.accessEpoch]
         var phase = AccessGuard.Phase.verification
         do {
-            _ = try await access.verify()
+            _ = try await verifyAccess()
             try Task.checkCancellation()
             phase = .replay
             let result = try await transport.previewQuick(capture.request(.preview))
@@ -215,7 +235,7 @@ package actor SyncEngine {
         var phase = AccessGuard.Phase.verification
         var feedAvailable = !needsSnapshot && mode != .linkRefresh
         do {
-            let scope = try await access.verify()
+            let scope = try await verifyAccess()
             try Task.checkCancellation()
             try await rememberActor(scope.actorID, known: meta[.actorId])
             phase = .read

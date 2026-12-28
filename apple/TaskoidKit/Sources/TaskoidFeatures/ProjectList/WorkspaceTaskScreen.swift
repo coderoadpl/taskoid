@@ -15,7 +15,7 @@ public struct WorkspaceTaskScreen: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            if let message = model.connectionMessage {
+            if let message = model.connectionMessage, !model.accessUnconfirmed {
                 Label(message, systemImage: "wifi.slash")
                     .font(.callout).foregroundStyle(.secondary)
                     .padding(10).frame(maxWidth: .infinity, alignment: .leading)

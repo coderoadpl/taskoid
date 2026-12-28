@@ -6,6 +6,67 @@ import Testing
 
 @Suite
 struct SyncLifecycleTests {
+    @Test(arguments: [401, 403]) @MainActor
+    func repeatedBareDenialsKeepOfflineEditsAndExplainUnconfirmedAccess(status: Int) async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        try await fixture.repository.synchronize(poll: false)
+        let model = MacTasksModel(repository: fixture.repository, timezone: "Europe/Warsaw")
+        await model.reload()
+        let task = try #require(model.task("a"))
+        #expect(await model.mutate(sync: false) { try await fixture.repository.toggle(task) })
+        await fixture.transport.setVerification(.httpDenial(status: status))
+        for _ in 0..<2 { await model.synchronize(waitForCurrent: true) }
+        #expect(!model.accessUnconfirmed)
+        await model.synchronize(waitForCurrent: true)
+        #expect(model.accessUnconfirmed)
+        #expect(model.connectionMessage?.contains("Access could not be confirmed") == true)
+        #expect(model.connectionMessage?.contains("offline copy") == true)
+        #expect(model.connectionMessage?.contains("Last synced:") == true)
+        #expect(model.contents?.accessRevoked == false)
+        #expect(model.task("a") != nil && model.pendings.count == 1)
+        #expect(await fixture.transport.attempts.isEmpty)
+
+        await fixture.transport.setVerification(nil)
+        await model.synchronize(waitForCurrent: true)
+        #expect(model.connectionMessage == nil)
+        #expect(!model.accessUnconfirmed)
+        #expect(model.contents?.accessRevoked == false)
+    }
+
+    @Test @MainActor func successfulMeClearsUncertaintyEvenWhenTheSnapshotFails() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        try await fixture.repository.synchronize(poll: false)
+        let model = MacTasksModel(repository: fixture.repository, timezone: "UTC")
+        await model.reload()
+        await fixture.transport.setVerification(.httpDenial(status: 401))
+        for _ in 0..<3 { await model.synchronize(waitForCurrent: true) }
+        #expect(model.accessUnconfirmed)
+        await fixture.transport.setVerification(nil)
+        await fixture.transport.setSnapshotError(.network)
+        await model.synchronize(waitForCurrent: true)
+        #expect(!model.accessUnconfirmed)
+        #expect(model.accessConfirmationMessage == nil)
+        #expect(model.connectionMessage?.contains("unreachable") == true)
+        #expect(model.task("a") != nil)
+    }
+
+    @Test @MainActor func realDenialAfterBareDenialsStillPurgesTheOfflineCopy() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        try await fixture.repository.synchronize(poll: false)
+        let model = MacTasksModel(repository: fixture.repository, timezone: "Europe/Warsaw")
+        await model.reload()
+        await fixture.transport.setVerification(.httpDenial(status: 403))
+        for _ in 0..<3 { await model.synchronize(waitForCurrent: true) }
+        await fixture.transport.setVerification(.problem(.forbidden))
+        await model.synchronize(waitForCurrent: true)
+        #expect(model.contents?.accessRevoked == true)
+        #expect(model.contents?.tasks.isEmpty == true)
+        #expect(model.connectionMessage?.contains("did not grant access") == true)
+    }
+
     @Test @MainActor func busyEngineKeepsTheMutationSyncUntilTheOtherSyncFinishes() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }

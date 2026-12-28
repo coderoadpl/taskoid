@@ -844,7 +844,8 @@ enum ConnectionFeedback {
         case .problem(.tailnetIdentityUnavailable): return String(localized: "The server could not verify your Tailscale identity. Try again when the service is available.")
         case .problem(.signInDenied): return String(localized: "This Together account is not the owner of this Taskoid server. Sign in with the owner's account.")
         case .problem(.signInUnavailable): return String(localized: "Together sign-in is unavailable on this server. Its operator has to restore it before anyone can sign in.")
-        case .accessLost, .scopeMismatch, .httpDenial, .problem(.unauthorized), .problem(.authRequired), .problem(.forbidden),
+        case .httpDenial: return String(localized: "The server response could not confirm workspace access. Try again or check the connection settings.")
+        case .accessLost, .scopeMismatch, .problem(.unauthorized), .problem(.authRequired), .problem(.forbidden),
              .problem(.insufficientScope), .problem(.workspaceNotFound):
             return String(localized: "The server did not grant access to this workspace. Check the Tailscale owner and pinned connection.")
         case .credentialsUnavailable: return String(localized: "Taskoid cannot read your sign-in from the Keychain right now. Unlock your device or Keychain, then try again. Your offline data and unsent changes are kept.")

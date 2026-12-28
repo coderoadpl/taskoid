@@ -55,6 +55,14 @@ struct MacRootView: View {
                 split
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let tasks = workspace.tasks {
+                WorkspaceAccessNotice(tasks: tasks) {
+                    workspace.prepareOnboarding()
+                    onboardingPresented = true
+                }
+            }
+        }
         .frame(minWidth: 850, minHeight: 540)
         .sheet(isPresented: Binding(get: { auxiliaryPresented }, set: { shown in
             if !shown {
