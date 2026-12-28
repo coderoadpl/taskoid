@@ -104,6 +104,15 @@ The owner fills `<DATABASE_HOST>` in `stage-2-rbac-network.yaml` and
 `<PRODUCTION_REPO_SSH_URL>` in `stage-3-gitops.yaml` in copies outside this
 checkout (§12, step 6), and `<REHEARSAL_PATH>` only in the `test-1` overlay.
 
+Before promoting, check out the exact `--sha` in the Taskoid source clone and
+install its frozen dependencies with Node 24. The source `HEAD` must equal that
+SHA. `gh` must be installed and authenticated: promotion verifies the image's
+GitHub build attestation for the digest, source SHA, repository and release
+workflow before rendering. If the release workflow has not published that
+attestation, promotion refuses. YAML is parsed, scalar values are substituted
+as strings, then serialized and parsed again before signing or writing to the
+production clone. These local parser checks require no cluster access.
+
 `overlays/prod-1/app` and `overlays/prod-1/app-cutover` are the two auth stages
 of the app part, `overlays/prod-1/migrate` and `overlays/prod-1/migrate-cutover`
 those of the migrate part (§12). The cutover kit that checks them sits at the
@@ -188,8 +197,9 @@ rollback is unfinished ([§12](#12-cutover-owner-only-steps-are-marked)).
   a userspace `tailscaled` sidecar. `promote.sh --with-tailnet` renders it into
   the `app` directory. Every promotion renders the whole directory and Flux
   prunes what is missing, so while the listener is in use **every**
-  `promote.sh` run needs the flag, in both stages and in a rollback. Without it
-  the listener and the agents' access are removed.
+  `promote.sh` run needs the flag, in both stages and in a rollback. If the production clone already contains `app/tailnet.yaml`, omission is
+  refused. Intentional removal requires `--without-tailnet`; Flux then removes
+  the listener and the agents' access.
 
 Every pod runs non-root with the `RuntimeDefault` seccomp profile, no service
 account token and no service links; every container drops all capabilities,
@@ -479,7 +489,8 @@ does not exist fails the Job.
    <taskoid checkout>/ops/k8s/scripts/promote.sh --digest sha256:<digest> --sha <commit> --params <params file> --auth-stage cutover --with-tailnet
    ```
 
-   Without a tailnet listener (Flux deletes one that runs, §6):
+   Without a tailnet listener (explicitly remove an existing one with
+   `--without-tailnet`, §6):
 
    ```bash
    <taskoid checkout>/ops/k8s/scripts/promote.sh --digest sha256:<digest> --sha <commit> --params <params file> --auth-stage cutover
@@ -803,7 +814,7 @@ history stay.
 | T3 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage baseline --with-tailnet`. The new parameters roll the pods, which then read the new secret |
 | T4 | **Owner** | Wait until `ops/k8s/scripts/readback.sh --context <context>` shows `taskoid-app` with `READY` `True` and `REVISION` `main@sha1:<commit>`, where `<commit>` is the one `promote.sh` printed in T3. Suspending earlier would keep the old client settings. Then step 11 from its `flux … suspend` command, to read the real `OWNER_SUBJECT`: `taskoid-migrate` and `taskoid-app` are already resumed |
 | T5 | **Owner** | Start the shared backup job by hand (§7). When it has finished, download the new dump and its `.sha256` from the off-site bucket and run step 12 with it. The preflight refuses a dump older than 90 minutes |
-| T6 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage cutover --with-tailnet`. Without the flag Flux deletes the tailnet listener. The Kustomizations are already resumed |
+| T6 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage cutover --with-tailnet`. Omitting the flag refuses promotion while a listener exists. The Kustomizations are already resumed |
 | T7 | Agent, **owner** | Steps 14 and 15 |
 
 **Instant rollback, at any step after 13.** Seconds, nothing to render:
@@ -830,7 +841,7 @@ listener, which keeps serving agents:
 <taskoid checkout>/ops/k8s/scripts/rollback-cutover.sh --context <context> --digest sha256:<digest> --sha <commit> --params <params file> --with-tailnet
 ```
 
-Without a tailnet listener (Flux deletes one that runs):
+Without a tailnet listener (use `--without-tailnet` to explicitly remove an existing one):
 
 ```bash
 <taskoid checkout>/ops/k8s/scripts/rollback-cutover.sh --context <context> --digest sha256:<digest> --sha <commit> --params <params file>

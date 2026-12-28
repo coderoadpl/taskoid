@@ -4,7 +4,7 @@ umask 077
 
 usage() {
   cat >&2 <<'USAGE'
-Usage: rollback-cutover.sh --context <kube context> --digest sha256:<digest> --sha <commit> --params <file> [--with-tailnet]
+Usage: rollback-cutover.sh --context <kube context> --digest sha256:<digest> --sha <commit> --params <file> [--with-tailnet | --without-tailnet]
 
 Makes the instant rollback durable. Run it inside a clean clone of the
 production repository while the Kustomization taskoid-app is suspended, and
@@ -13,8 +13,8 @@ baseline stage, waits until Flux has applied that commit to taskoid-data and
 taskoid-migrate, resumes taskoid-app, waits for zero web replicas and runs the
 outside probe. The first failure ends it: it suspends taskoid-app and scales
 taskoid-web to zero again, and prints whether that is confirmed.
-Pass --with-tailnet when the tailnet listener is in use, otherwise Flux deletes
-it.
+Pass --with-tailnet when the tailnet listener is in use. Removing an existing
+listener requires --without-tailnet; omission is refused by promote.sh.
 USAGE
   exit 2
 }
@@ -29,6 +29,7 @@ digest=''
 release_sha=''
 params=''
 with_tailnet=''
+without_tailnet=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --context) [ $# -ge 2 ] || usage; context="$2"; shift 2 ;;
@@ -36,6 +37,7 @@ while [ $# -gt 0 ]; do
     --sha) [ $# -ge 2 ] || usage; release_sha="$2"; shift 2 ;;
     --params) [ $# -ge 2 ] || usage; params="$2"; shift 2 ;;
     --with-tailnet) with_tailnet=1; shift ;;
+    --without-tailnet) without_tailnet=1; shift ;;
     *) usage ;;
   esac
 done
@@ -134,7 +136,7 @@ trap 'exit 1' HUP INT TERM
 
 stop_app || die 'taskoid-web is not confirmed at zero replicas'
 
-"${scripts}/promote.sh" --digest "$digest" --sha "$release_sha" --params "$params" --auth-stage baseline ${with_tailnet:+--with-tailnet}
+"${scripts}/promote.sh" --digest "$digest" --sha "$release_sha" --params "$params" --auth-stage baseline ${with_tailnet:+--with-tailnet} ${without_tailnet:+--without-tailnet}
 commit="$(git rev-parse HEAD)"
 require_main
 
