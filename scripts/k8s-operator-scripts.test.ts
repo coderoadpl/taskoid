@@ -1592,6 +1592,14 @@ describe('restore drill steps', () => {
     expect(existsSync(join(restoreDir, 'artifact'))).toBe(false);
   });
 
+  it('accepts a fresh Sunday dump after an idle Saturday (F-01)', () => {
+    writeFileSync(join(restoreDir, 'artifact'), `${ARTIFACT}\n`);
+    // A Saturday last write and a Sunday dump yield audit-stale even when
+    // the dump contains every write. Inactivity cannot establish data loss.
+    const result = run(join(scripts, 'verify-restore.sh'), [], verifyEnv({ STUB_VERDICT: 'dump-fresh audit-stale' }));
+    expect(result.status, result.stderr).toBe(0);
+  });
+
   it('passes a restored dump with populated core tables, no members and fresh data', () => {
     writeFileSync(join(restoreDir, 'artifact'), `${ARTIFACT}\n`);
     const result = run(join(scripts, 'verify-restore.sh'), [], verifyEnv({ DRILL_AUDIT_WINDOW_SECONDS: '900' }));
@@ -1607,8 +1615,7 @@ describe('restore drill steps', () => {
     ['a missing members table', { STUB_COUNTS: COUNTS.replace('\npublic.members 0', '') }, 'the table members is missing'],
     ['an empty core table', { DRILL_CORE_TABLES: 'tasks labels' }, 'the core table labels is empty'],
     ['a stale off-site dump', { STUB_VERDICT: 'dump-stale audit-fresh' }, 'is older than 7200s'],
-    ['audit rows that stop long before the dump', { STUB_VERDICT: 'dump-fresh audit-stale' }, 'more than 3600s older than the dump'],
-    ['no verdict at all', { STUB_VERDICT: '' }, 'more than 3600s older than the dump'],
+    ['no verdict at all', { STUB_VERDICT: '' }, 'unexpected freshness verdict'],
   ])('fails the drill on %s', (_name, extra, message) => {
     writeFileSync(join(restoreDir, 'artifact'), `${ARTIFACT}\n`);
     const result = run(join(scripts, 'verify-restore.sh'), [], verifyEnv(extra));

@@ -354,8 +354,8 @@ the job. One pod, in order:
    [`table-counts.sql`](../backup/table-counts.sql) and fails on a missing or
    empty core table (`tenants`, `user`, `tenant_admins`, `projects`, `tasks`,
    `audit_events`), on a missing `members` table (it may be empty: a single
-   owner has no members), on a dump older than 2 hours, or on a newest audit row more
-   than the RPO window (1 hour) older than the dump.
+   owner has no members), or on a dump older than 2 hours. A newest audit row
+   more than an hour older than the dump is logged as a quiet history.
 4. `app-check` (main, the **current production app digest**): boots the app
    against the scratch database and requires `/api/health/ready` to answer 200,
    which proves the dump matches the schema the running release expects.
@@ -981,9 +981,10 @@ sign-in of the rehearsal:
 - A fourth Kustomization and a narrow reconciler Role in `taskoid-drill` keep
   the drill on the promoted digest; the managed setup has neither.
 - The drill also fails on a dump older than 2 hours, matching the off-site
-  alert. The audit window follows the 1 hour RPO literally: an hour with no
-  write before the Sunday dump fails the drill, and `DRILL_AUDIT_WINDOW_SECONDS`
-  widens it.
+  alert. Audit age is diagnostic only: a quiet board is valid.
+  `DRILL_AUDIT_WINDOW_SECONDS` controls that diagnostic. The drill proves that
+  a recent off-site dump restores and boots, not that every source write was
+  captured or that the one-hour RPO was met.
 - `bootstrap-roles.sh` and `database-roles.sql` are added: the blueprint names
   the roles but no step that creates them.
 - Pod templates carry release and configuration annotations (§6).
