@@ -257,6 +257,7 @@ package struct WorkspaceContents: Sendable {
     package let pending: [WorkspacePending]
     package let accessEpoch: String?
     package let accessRevoked: Bool
+    package let snapshotAt: Date?
     package let hasSnapshot: Bool
 
     package func normalProject(forTaskID id: String) -> ProjectRecord? {
@@ -320,6 +321,7 @@ package struct WorkspaceContents: Sendable {
         pending = snapshot.outbox.filter { $0.state != .acknowledged }.map(WorkspacePending.init(record:))
         accessEpoch = snapshot.accessEpoch
         accessRevoked = snapshot.accessRevoked
+        snapshotAt = snapshot.snapshotAt.flatMap { try? DateTranscoding().decode($0) }
         hasSnapshot = snapshot.hasSnapshot
         let projects = Set(snapshot.projects.map(\.id))
         let confirmed = try snapshot.tasks.filter { projects.contains($0.projectId) }.map(WorkspaceTask.init)

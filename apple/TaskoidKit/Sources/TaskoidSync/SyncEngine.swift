@@ -69,6 +69,28 @@ package actor SyncEngine {
                                 lease: .init(owner: UUID().uuidString, duration: 90), access: access)
     }
 
+    private var bareVerificationDenials = 0
+    package var accessUnconfirmed: Bool { bareVerificationDenials >= 3 }
+
+    private func verifyAccess() async throws -> VerifiedScope {
+        do {
+            let scope = try await access.verify()
+            bareVerificationDenials = 0
+            return scope
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            if let error = error as? SyncError, case .httpDenial(let status) = error, status == 401 || status == 403 {
+                bareVerificationDenials = min(3, bareVerificationDenials + 1)
+            } else if let error = error as? SyncError, error == .network || error == .problem(.unavailable) {
+                // A failed connection supplies no new evidence about workspace access.
+            } else {
+                bareVerificationDenials = 0
+            }
+            throw error
+        }
+    }
+
     nonisolated func endSession() { access.close() }
 
     @discardableResult
@@ -144,7 +166,7 @@ package actor SyncEngine {
         let epoch = meta[.accessEpoch]
         var phase = AccessGuard.Phase.verification
         do {
-            _ = try await access.verify()
+            _ = try await verifyAccess()
             try Task.checkCancellation()
             phase = .replay
             let result = try await transport.previewQuick(capture.request(.preview))
@@ -222,7 +244,7 @@ package actor SyncEngine {
         var phase = AccessGuard.Phase.verification
         var feedAvailable = !needsSnapshot && mode != .linkRefresh
         do {
-            let scope = try await access.verify()
+            let scope = try await verifyAccess()
             try Task.checkCancellation()
             try await rememberActor(scope.actorID, known: meta[.actorId])
             phase = .read
@@ -242,7 +264,18 @@ package actor SyncEngine {
                         let changed = try await transport.hasChanges(since: cursor)
                         try Task.checkCancellation()
                         try access.checkOpen()
-                        if !changed, canSkipSnapshot, try await !store.outbox.hasAcknowledgedEntries() { return nil }
+                        if !changed, canSkipSnapshot, try await !store.outbox.hasAcknowledgedEntries() {
+                            let checkedAt = try DateTranscoding().encode(clock.now())
+                            try await store.write { [revision, accessEpoch] transaction in
+                                try access.checkOpen()
+                                guard try transaction.meta(.cursorSeq) == cursor,
+                                      try transaction.meta(.projectionRevision) == revision,
+                                      try transaction.meta(.accessEpoch) == accessEpoch,
+                                      try transaction.meta(.accessRevoked) == nil else { throw SyncError.superseded }
+                                try transaction.setMeta(.snapshotAt, checkedAt)
+                            }
+                            return nil
+                        }
                     } catch SyncError.problem(.cursorExpired) {
                         revision = try await resetProjection(expectedCursor: cursor, accessEpoch: accessEpoch, preserveReminders: true)
                     } catch let error as SyncError where ChangeFeed.isUnavailable(error) {
