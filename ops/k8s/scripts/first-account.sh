@@ -62,6 +62,20 @@ case "$image" in
   *) die "the Job ${namespace}/taskoid-migrate does not run an image pinned by digest" ;;
 esac
 
+interrupted() {
+  trap '' HUP INT TERM
+  cat >&2 <<RECOVERY
+first-account: interrupted; Job ${namespace}/${job} is left in place if creation succeeded and may still finish.
+Inspect its log before deleting it or retrying with the same email:
+  kubectl --context ${context} --namespace ${namespace} logs job/${job}
+  kubectl --context ${context} --namespace ${namespace} delete job ${job}
+RECOVERY
+  exit "$1"
+}
+trap 'interrupted 129' HUP
+trap 'interrupted 130' INT
+trap 'interrupted 143' TERM
+
 in_namespace create --filename - >/dev/null <<EOF_JOB || die "cannot create the Job ${namespace}/${job}; if an earlier run left it behind, read its logs and delete it"
 apiVersion: batch/v1
 kind: Job
