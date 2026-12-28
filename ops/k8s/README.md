@@ -374,7 +374,15 @@ PASSPHRASE_FILE=<file> RESTORE_CONFIRM=taskoid_rehearsal ops/k8s/scripts/restore
 ```
 
 A restore into the live database (`--database taskoid`) refuses to start until
-`taskoid-web` and `taskoid-tailnet` are scaled to zero, and is followed by
+`taskoid-app`, `taskoid-migrate` and `taskoid-data` are suspended in
+`taskoid-gitops` with no reconciliation in progress, the
+`taskoid-postgres-backup` CronJob is suspended, all active Jobs have stopped,
+and `taskoid-web` and `taskoid-tailnet` are scaled to zero. It waits at most
+30 checks at 2-second intervals per workload for reported replicas to drain,
+then the same for database-client pods (including terminating pods). Failed
+reads refuse the restore. Do not run promotions, resume controllers or create
+Jobs concurrently with this operation. Keep reconcilers and backups suspended
+through the grants step; the script never resumes them. The restore is followed by
 `bootstrap-roles.sh --grants-only`, which hands the restored objects back to the
 migration role and re-grants the app role.
 

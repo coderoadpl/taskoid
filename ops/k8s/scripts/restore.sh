@@ -49,11 +49,48 @@ k() {
   kubectl --context "$context" --namespace "$namespace" "$@"
 }
 
-if [ "$database" = taskoid ]; then
+# Suspension does not cancel an in-flight reconcile. Refuse until it settles;
+# keep all three reconcilers suspended through the separate grants step.
+live_restore_guard() {
+  for part in app migrate data; do
+    state="$(kubectl --context "$context" --namespace taskoid-gitops get kustomizations.kustomize.toolkit.fluxcd.io "taskoid-${part}" \
+      --output 'jsonpath={.spec.suspend}{" "}{.status.conditions[?(@.type=="Reconciling")].status}')"
+    case "$state" in
+      'true ' | 'true False') ;;
+      *) die "suspend taskoid-${part} in taskoid-gitops and wait for reconciliation to settle before restoring" ;;
+    esac
+  done
+  suspended="$(k get cronjob taskoid-postgres-backup --output 'jsonpath={.spec.suspend}')"
+  [ "$suspended" = true ] || die 'suspend CronJob taskoid-postgres-backup before restoring'
+  active="$(k get jobs --output 'jsonpath={range .items[*]}{.status.active}{" "}{end}')"
+  for count in $active; do
+    [ "$count" = 0 ] || die 'wait for active Jobs to finish or stop them before restoring'
+  done
   for workload in taskoid-web taskoid-tailnet; do
     replicas="$(k get deployment "$workload" --ignore-not-found --output 'jsonpath={.spec.replicas}')"
     [ -z "$replicas" ] || [ "$replicas" = 0 ] || die "scale ${workload} to zero before restoring into the live database"
+    attempt=0
+    while :; do
+      replicas="$(k get deployment "$workload" --ignore-not-found --output 'jsonpath={.status.replicas}')"
+      [ -n "$replicas" ] && [ "$replicas" != 0 ] || break
+      attempt=$((attempt + 1))
+      [ "$attempt" -lt 30 ] || die "${workload} still has running replicas; restore refused"
+      sleep 2
+    done
   done
+  attempt=0
+  while :; do
+    clients="$(k get pods --selector 'taskoid/db-client=true' --field-selector 'status.phase!=Succeeded,status.phase!=Failed' \
+      --output 'jsonpath={range .items[*]}{.metadata.name}{" "}{end}')"
+    [ -n "$clients" ] || break
+    attempt=$((attempt + 1))
+    [ "$attempt" -lt 30 ] || die 'database client pods remain; restore refused'
+    sleep 2
+  done
+}
+
+if [ "$database" = taskoid ]; then
+  live_restore_guard
 fi
 
 script_dir="$(cd "$(dirname -- "$0")" && pwd)"
@@ -83,6 +120,7 @@ done
 
 export PGPASSFILE="${work}/pgpass" PGHOST=127.0.0.1 PGPORT="$local_port" PGUSER=taskoid_admin
 started="$(date +%s)"
+[ "$database" != taskoid ] || live_restore_guard
 RESTORE_MODE=direct RESTORE_DATABASE="$database" RESTORE_MAINTENANCE_DB=postgres sh "${backup_dir}/restore.sh" "$dump"
 psql --dbname "$database" --no-psqlrc --quiet --tuples-only --no-align --field-separator ' ' \
   --set ON_ERROR_STOP=1 --file "${backup_dir}/table-counts.sql"
@@ -90,7 +128,7 @@ elapsed=$(($(date +%s) - started))
 printf 'restore: %s restored into %s/%s in %s s (NFR-9 limit: 1800 s)\n' "$(basename -- "$dump")" "$namespace" "$database" "$elapsed"
 [ "$elapsed" -le 1800 ] || die 'the restore took longer than the NFR-9 limit of 30 minutes'
 if [ "$database" = taskoid ]; then
-  printf 'restore: run bootstrap-roles.sh --grants-only, then scale the workloads back up\n'
+  printf 'restore: keep Flux and backups suspended; run bootstrap-roles.sh --grants-only before resuming reconcilers, workloads and backups\n'
 else
   printf 'restore: drop the scratch database %s when the rehearsal is recorded\n' "$database"
 fi

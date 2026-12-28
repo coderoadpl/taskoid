@@ -1424,6 +1424,14 @@ describe('restore.sh', () => {
     cpSync(k8sScript('restore.sh'), script);
     writeFileSync(join(tree, 'ops/backup/table-counts.sql'), 'SELECT 1;\n');
     writeFileSync(join(tree, 'ops/backup/restore.sh'), 'cat "$PGPASSFILE" >"$STUB_PGPASS"\nprintf \'inner-restore %s %s %s %s %s\\n\' "$RESTORE_MODE" "$RESTORE_DATABASE" "$PGHOST:$PGPORT" "$PGUSER" "$1" >>"$STUB_LOG"\n');
+    stub('kubectl', [
+      'case " $* " in',
+      '  *" get kustomizations."*) printf \'true False\'; exit 0 ;;',
+      '  *" get cronjob "*) printf true; exit 0 ;;',
+      '  *" get jobs "* | *" get pods "*) exit 0 ;;',
+      'esac',
+      KUBECTL_STUB,
+    ].join('\n'));
     for (const tool of ['psql', 'pg_restore', 'pg_isready']) stub(tool, 'exit 0');
   });
 
@@ -1459,10 +1467,33 @@ describe('restore.sh', () => {
     expect(calls().filter((line) => line.startsWith('inner-restore') || line.includes('port-forward'))).toEqual([]);
   });
 
+  it.each([
+    ['Flux is running', { STUB_SUSPENDED: 'false' }, 'suspend taskoid-app'],
+    ['old pods still run', { STUB_STATUS_REPLICAS: '1' }, 'still has running replicas'],
+    ['backup scheduling is enabled', { STUB_CRON_SUSPENDED: 'false' }, 'suspend CronJob'],
+    ['a backup Job is still active', { STUB_ACTIVE_JOBS: '1' }, 'active Jobs'],
+    ['a terminating database client remains', { STUB_CLIENT_PODS: 'terminating-web' }, 'database client pods'],
+  ])('refuses live restore when %s (F-02)', { timeout: 20_000 }, (_name, extra, message) => {
+    stub('kubectl', [
+      'case " $* " in',
+      '  *" get kustomizations."*) printf \'%s False\' "${STUB_SUSPENDED:-true}"; exit 0 ;;',
+      '  *" get cronjob "*) printf \'%s\' "${STUB_CRON_SUSPENDED:-true}"; exit 0 ;;',
+      '  *" get jobs "*) printf \'%s\' "${STUB_ACTIVE_JOBS:-0}"; exit 0 ;;',
+      '  *" get pods "*) printf \'%s\' "${STUB_CLIENT_PODS:-}"; exit 0 ;;',
+      '  *".status.replicas"*) printf \'%s\' "${STUB_STATUS_REPLICAS:-0}"; exit 0 ;;',
+      'esac',
+      KUBECTL_STUB,
+    ].join('\n'));
+    const result = run(script, ['--context', 'ctx', '--dump', dump, '--database', 'taskoid'], restoreEnv({ RESTORE_CONFIRM: 'taskoid', STUB_REPLICAS: '0', ...extra }));
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toContain(message);
+    expect(calls().some((line) => line.startsWith('inner-restore') || line.includes('get secret') || line.includes('port-forward'))).toBe(false);
+  });
+
   it('restores into the live database once both workloads are at zero', () => {
     const result = run(script, ['--context', 'ctx', '--dump', dump, '--database', 'taskoid'], restoreEnv({ RESTORE_CONFIRM: 'taskoid', STUB_REPLICAS: '0' }));
     expect(result.status, result.stderr).toBe(0);
-    expect(calls().filter((line) => line.includes(' get deployment ')).map((line) => line.split(' ')[7])).toEqual(['taskoid-web', 'taskoid-tailnet']);
+    expect(calls().filter((line) => line.includes(' get deployment ') && line.includes('.spec.replicas')).map((line) => line.split(' ')[7])).toEqual(['taskoid-web', 'taskoid-tailnet', 'taskoid-web', 'taskoid-tailnet']);
     expect(result.stdout).toContain('run bootstrap-roles.sh --grants-only');
   });
 });
