@@ -200,6 +200,7 @@ public final class MacWorkspaceModel {
     private var checkingUnsentChanges = false
     private var pendingCleanup: [PendingCleanup] = []
     private var unreadableConnectionLeftData = false
+    private var unreadableCleanupRecord = false
     public var connectionSettingsPresented = false {
         didSet { if oldValue && !connectionSettingsPresented { endOnboarding() } }
     }
@@ -286,7 +287,7 @@ public final class MacWorkspaceModel {
             do {
                 pendingCleanup = try JSONDecoder().decode([PendingCleanup].self, from: pending)
             } catch {
-                unreadableConnectionLeftData = true
+                unreadableCleanupRecord = true
             }
         }
         var interruptedSignOut: WorkspaceConnection?
@@ -321,6 +322,9 @@ public final class MacWorkspaceModel {
 
     public var offlineDataNotice: String? {
         var notices = pendingCleanup.compactMap(\.notice)
+        if unreadableCleanupRecord {
+            notices.append(String(localized: "Taskoid could not read the pending cleanup record, so some offline data may still be on this device. Taskoid cannot identify that data for cleanup. If you recently installed an older version, update Taskoid before signing out or changing connections."))
+        }
         if unreadableConnectionLeftData {
             notices.append(String(localized: "Taskoid could not read which workspace was connected, so its offline data may still be on this device. Reminders and widgets are cleared. To remove the data, connect to that workspace again and sign out. If you signed in to it with Taskoid, also revoke the old sign-in under Connected apps in Taskoid settings on the web."))
         }

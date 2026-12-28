@@ -4118,6 +4118,17 @@
         }
       }
     },
+    "Taskoid could not read the pending cleanup record, so some offline data may still be on this device. Taskoid cannot identify that data for cleanup. If you recently installed an older version, update Taskoid before signing out or changing connections." : {
+      "extractionState" : "manual",
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taskoid nie mógł odczytać zapisu oczekującego czyszczenia, więc część danych offline może nadal znajdować się na tym urządzeniu. Taskoid nie wie, które dane usunąć. Jeśli ostatnio zainstalowano starszą wersję, zaktualizuj Taskoid przed wylogowaniem lub zmianą połączenia."
+          }
+        }
+      }
+    },
     "Taskoid could not read this data from the server. Try again." : {
       "extractionState" : "manual",
       "localizations" : {

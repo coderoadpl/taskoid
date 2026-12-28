@@ -722,7 +722,8 @@ struct WorkspaceTransitionTests {
         session.defaults.set(Data("not a record".utf8), forKey: PendingCleanup.key)
         session.relaunch()
 
-        #expect(session.workspace.offlineDataNotice?.hasPrefix(Self.unreadableNotice) == true)
+        #expect(session.workspace.offlineDataNotice?.hasPrefix("Taskoid could not read the pending cleanup record") == true)
+        #expect(session.workspace.offlineDataNotice?.contains("Your saved connection") == false)
         #expect(!session.workspace.canFinishCleanup)
     }
 

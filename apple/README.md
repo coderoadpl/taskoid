@@ -94,7 +94,7 @@ for example when the App Group container is unavailable, so these rules apply:
   the app shows an error. Try again later, or sign out and connect again to use the
   store that is open now.
 - Sign-out records the store before it clears anything, and drops the record only
-  when the store is cleared and the saved connection is gone. A store with a record
+  when the store is cleared and the saved connection is gone. A store with a readable record
   is never opened as a workspace. If the app is stopped at any point in between, the
   next launch finishes the sign-out instead of restoring the workspace.
 - Widgets, App Intents and the share extension lose access to the workspace just
@@ -102,6 +102,17 @@ for example when the App Group container is unavailable, so these rules apply:
   there. A widget that is already on screen changes when iOS or macOS reloads it.
 - While a sign-out runs, no other cleanup starts. One that is requested in the
   meantime, for example when the app becomes active, runs right after the sign-out.
+
+An unreadable pending cleanup record has its own notice. A readable saved
+connection may still restore, including after an interrupted sign-out if the
+unknown record covered that store. Blocking all workspaces on an unknown record
+could lock the user out indefinitely; Taskoid does not guess which data to delete.
+Known, readable records still block their covered store. Startup and cleanup retry
+preserve unreadable bytes. **Limitation:** a later sign-out overwrites that record,
+and a successful cleanup removes it; after relaunch the notice disappears and an
+upgrade cannot recover the old record. Preserve it across sign-out in follow-up
+[#200](https://github.com/coderoadpl/taskoid/issues/200). If this began after a
+downgrade, update Taskoid before signing out or changing connections.
 
 Switching to another workspace clears the previous one the same way, with one
 difference: if the previous store cannot be cleared, the switch stops and the
