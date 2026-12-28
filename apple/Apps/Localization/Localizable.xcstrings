@@ -1,6 +1,16 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Taskoid could not read the pending cleanup record, so some offline data may still be on this device. Your saved connection can still open. Cleanup is paused because Taskoid cannot identify the data to remove. Update Taskoid before trying cleanup again." : {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taskoid nie może odczytać zapisu oczekującego czyszczenia, więc część danych lokalnych może nadal znajdować się na tym urządzeniu. Zapisane połączenie nadal może się otworzyć. Czyszczenie jest wstrzymane, ponieważ Taskoid nie wie, które dane usunąć. Zaktualizuj Taskoid przed ponowną próbą czyszczenia."
+          }
+        }
+      }
+    },
     "%@" : {
       "extractionState" : "manual",
       "shouldTranslate" : false

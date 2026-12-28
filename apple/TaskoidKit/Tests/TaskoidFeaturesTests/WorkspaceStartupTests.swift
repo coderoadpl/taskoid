@@ -10,6 +10,27 @@ import Testing
 struct WorkspaceStartupTests {
     private struct OpenFailure: Error {}
 
+    @Test func unreadableCleanupRecordNamesItsOwnCauseBesideAReadableConnection() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        let (defaults, suite) = try Self.defaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let corrupt = Data("not a cleanup record".utf8)
+        defaults.set(corrupt, forKey: "taskoid.workspace.pending-cleanup.v1")
+        let workspace = try Self.workspace(fixture, defaults: defaults) {}
+        await workspace.waitUntilStarted()
+        // Decision: a readable saved connection may restore. An unknown cleanup
+        // target cannot justify guessing which store to purge or blocking it.
+        // Known, decodable cleanup records still block their covered store.
+        #expect(workspace.tasks != nil && workspace.startup == .ready)
+        #expect(workspace.offlineDataNotice?.contains("could not read the pending cleanup record") == true)
+        #expect(workspace.offlineDataNotice?.contains("which workspace was connected") == false)
+        #expect(!workspace.canFinishCleanup)
+        await workspace.finishPendingCleanup()?.value
+        #expect(defaults.data(forKey: "taskoid.workspace.pending-cleanup.v1") == corrupt)
+        #expect(defaults.data(forKey: MacWorkspaceModel.key) != nil)
+    }
+
     @Test func deepLinkAndSyncArrivingWhileTheStoreOpensRunOnceItIsReady() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }

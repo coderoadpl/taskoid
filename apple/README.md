@@ -775,3 +775,10 @@ these commands without signing or uploading, run `apple/scripts/archive.sh --dry
 | mac-pro-m1 (2026-12-07) | 27.2 (27B52) | 6.4.2 | macOS 27.2, iOS 27.2, iOS Simulator 27.2 | iOS 26.4 (23E244), iOS 27.0 (24A434), iOS 27.2 (24B8117) | probe only; gates not run there yet |
 | mac-mini-m6 (2026-12-24) | 27.2 (27B52) | 6.4.2 | macOS 27.2, iOS 27.2, iOS Simulator 27.2 | iOS 27.2 (24B8117) | spm, mac, ios |
 | GitHub `macos-26` (arm64), runner image README | 26.6 (default) | as shipped with Xcode 26.6 | iOS Simulator 26.5 | as listed by the image | spm, mac; ios on `workflow_dispatch` |
+
+An unreadable pending cleanup record has its own notice. A readable saved
+connection may still restore: an unknown cleanup target does not identify a store
+that Taskoid can safely delete or refuse to open. Taskoid does not guess or delete
+the unreadable record during startup or a cleanup retry. Known, readable cleanup
+records continue to block the store they cover. Update Taskoid before retrying
+cleanup of an unreadable record.
