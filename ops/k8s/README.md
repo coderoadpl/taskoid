@@ -79,7 +79,7 @@ ops/k8s/
     stage-2-rbac-network.yaml       owner applies
     stage-3-gitops.yaml             owner applies, Kustomizations suspended
   scripts/
-    create-secrets.sh  first-account.sh  database-shell.sh
+    create-secrets.sh  first-account.sh  database-shell.sh  database-client.pl
     promote.sh  readback.sh  rollback-cutover.sh
     bootstrap-roles.sh  database-roles.sql  restore.sh       (in-cluster database only)
 ```

@@ -2,10 +2,14 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
 import { setImmediate as letVitestReport } from 'node:timers/promises';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
+
+const yaml = z.object({ parse: z.custom<(source: string) => unknown>((value) => typeof value === 'function') })
+  .parse(createRequire(createRequire(import.meta.url).resolve('knip'))('yaml'));
 
 const repoRoot = join(import.meta.dirname, '..');
 const which = (name: string): string => spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout.trim();
@@ -1143,7 +1147,8 @@ describe('runbook command blocks', () => {
 
 describe('restore into a managed database (runbook §7)', () => {
   it.each(['', 'sha256sum', 'gpg', 'kubectl'])('fails when %j fails and leaves no decrypted dump behind', (broken) => {
-    const block = /^```bash\n(\([\s\S]*?pg_restore[\s\S]*?^\)\n)```$/m.exec(readFileSync(join(repoRoot, 'ops/k8s/README.md'), 'utf8'))?.[1] ?? '';
+    const block = /^```bash\n(\([\s\S]*?database-shell\.sh[^\n]*--restore[\s\S]*?^\)\n)```$/m.exec(readFileSync(join(repoRoot, 'ops/k8s/README.md'), 'utf8'))?.[1] ?? '';
+    expect(block).not.toBe('');
     const script = join(box.root, 'restore.sh');
     writeFileSync(script, block.replaceAll('<file>', 'dump.gpg').replace('<context>', 'ctx'));
     for (const name of ['sha256sum', 'gpg', 'kubectl']) stub(name, name === broken ? 'exit 7' : '');
@@ -1274,7 +1279,7 @@ describe('database-shell.sh', () => {
       'case " $* " in',
       `  *" create "*) cat >"$STUB_STDIN.pod"; [ -z "\${STUB_CREATE_FAILS:-}" ] || exit 1; printf '%s\\n' '${POD}' ;;`,
       '  *" wait "*) exit "${STUB_WAIT_STATUS:-0}" ;;',
-      '  *" exec "*) cat >"$STUB_STDIN"; exit "${STUB_EXEC_STATUS:-0}" ;;',
+      '  *" exec "*) if [ ! -e "$STUB_STDIN.install" ] && [ -z "${STUB_EXEC_STATUS:-}" ]; then cat >"$STUB_STDIN.install"; else cat >"$STUB_STDIN"; fi; exit "${STUB_EXEC_STATUS:-0}" ;;',
       'esac',
     ].join('\n'));
   });
@@ -1288,15 +1293,27 @@ describe('database-shell.sh', () => {
     expect(manifest).toMatch(/image: docker\.io\/library\/postgres@sha256:[0-9a-f]{64}\n/);
     expect(manifest).toContain('taskoid/db-client: "true"');
     expect(manifest).toContain('value: /database-auth/DATABASE_URL');
-    expect(manifest).toContain('secretName: taskoid-migrate-env');
+    const pod = z.object({ spec: z.object({
+      securityContext: z.object({ fsGroup: z.number() }),
+      containers: z.array(z.object({ volumeMounts: z.array(z.object({ name: z.string(), mountPath: z.string(), readOnly: z.boolean().optional() })) })),
+      volumes: z.array(z.looseObject({ name: z.string() })),
+    }) }).parse(yaml.parse(manifest));
+    expect(pod.spec.securityContext.fsGroup).toBe(999);
+    expect(pod.spec.containers[0]?.volumeMounts).toContainEqual({ name: 'database-auth', mountPath: '/database-auth', readOnly: true });
+    expect(pod.spec.volumes).toContainEqual({ name: 'database-auth', secret: { secretName: 'taskoid-migrate-env', defaultMode: 288, items: [{ key: 'DATABASE_URL', path: 'DATABASE_URL' }] } });
+    expect(readFileSync(`${box.stdin}.install`, 'utf8')).toBe(readFileSync(k8sScript('database-client.pl'), 'utf8'));
+    expect(calls().filter((line) => line.includes(' exec '))[0]).toContain(`-- sh -c umask 077; cat > /tmp/taskoid-database-client.pl`);
     expect(manifest).not.toContain('secretKeyRef:');
     expect(calls().filter((line) => line.includes(' exec ')).at(-1)).toContain(`exec --stdin ${POD} --container client -- perl /tmp/taskoid-database-client.pl psql --no-psqlrc --set ON_ERROR_STOP=1`);
     expect(calls().at(-1)).toContain(`delete ${POD}`);
   });
 
   it('runs pg_restore with the same credential helper', () => {
-    const result = run(script, ['--context', 'ctx', '--restore']);
+    const result = spawnSync('sh', [script, '--context', 'ctx', '--restore'], { encoding: 'utf8', env: env(), input: 'PGDMP synthetic bytes' });
     expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(`${box.stdin}.install`, 'utf8')).toBe(readFileSync(k8sScript('database-client.pl'), 'utf8'));
+    expect(readFileSync(box.stdin, 'utf8')).toBe('PGDMP synthetic bytes');
+    expect(calls().filter((line) => line.includes(' exec '))).toHaveLength(2);
     expect(calls().filter((line) => line.includes(' exec ')).at(-1)).toContain('perl /tmp/taskoid-database-client.pl pg_restore --no-owner --no-privileges --exit-on-error --single-transaction');
   });
 
@@ -1304,6 +1321,8 @@ describe('database-shell.sh', () => {
     const result = run(script, ['--context', 'ctx', '--', 'pg_isready', '--timeout=3'], { STUB_EXEC_STATUS: '7' });
 
     expect(result.status).toBe(7);
+    expect(calls().filter((line) => line.includes(' exec '))).toHaveLength(1);
+    expect(existsSync(`${box.stdin}.install`)).toBe(false);
     expect(calls().filter((line) => line.includes(' exec ')).at(-1)).toMatch(/-- pg_isready --timeout=3$/);
     expect(calls().at(-1)).toContain(`delete ${POD}`);
   });
@@ -1618,7 +1637,7 @@ describe('restore drill steps', () => {
     cpSync(drillScript('verify-restore.sh'), join(scripts, 'verify-restore.sh'));
     writeFileSync(join(scripts, 'restore.sh'), 'printf \'inner-restore %s\\n\' "$1" >>"$STUB_LOG"\n');
     stub('rclone', 'if [ "$1" = lsf ]; then printf \'%s\' "${STUB_LISTING:-}"; fi');
-    stub('psql', 'printf "%s\\n" "$*" >"$STUB_STDIN.args"; printf "%s" "${PGDATABASE:-}" >"$STUB_STDIN.dbname"');
+    stub('psql', 'case "$*" in *table-counts.sql) printf \'%s\\n\' "$STUB_COUNTS" ;; *freshness.sql) printf \'%s\\n\' "$STUB_VERDICT" ;; esac');
   });
 
   const COUNTS = 'public.tasks 3\npublic.audit_events 29\npublic.labels 0\npublic.members 0';
