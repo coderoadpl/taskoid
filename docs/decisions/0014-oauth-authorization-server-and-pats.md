@@ -109,7 +109,10 @@ unused, and a replayed token would get a live pair instead of revoking the grant
 `server/drizzle/0036_oauth_refresh_retry_grace.sql` before starting the new
 application version. The setting does not remove its schema dependency. This
 migration adds columns and two unique indexes without `CONCURRENTLY`: table locks
-can wait behind active transactions, and index construction blocks writes.
+can wait behind active transactions. With the `node-postgres` runner, all pending
+migrations share one transaction: the `ALTER TABLE` locks block reads and writes
+on both token tables until both indexes are built and the transaction commits,
+including OAuth token checks.
 
 Before scheduling a quiet maintenance window, check both token table sizes:
 
@@ -123,14 +126,31 @@ WHERE schemaname = 'public'
 
 Rehearse on a copy of comparable size to choose a window; row estimates alone do
 not predict index build time. Drain application traffic and long transactions in
-that window, then use a bounded lock wait. For the `node-postgres` migration
-runner, set `PGOPTIONS='-c lock_timeout=5s -c statement_timeout=10min'` on the
-migration process (or migration Job), with the existing connection configuration,
-and run `pnpm run db:migrate`. Verify the bounds suit the rehearsal; if either
-expires, stop, inspect blocking transactions and reschedule rather than repeatedly
-retrying against live traffic. Keep the application stopped until migrations
-succeed. For a different database driver, have the provider apply equivalent
-session limits before migration; do not assume `PGOPTIONS` reaches that driver.
+that window, then use a bounded lock wait:
+
+- Native `node-postgres`: with the app stopped, run
+  `PGOPTIONS='-c lock_timeout=5s -c statement_timeout=5min' pnpm run db:migrate`
+  using the existing connection configuration. Set these limits only on the
+  migration process.
+- Compose: build the new image first, stop the `app` service, then run a one-off
+  migration container, bypassing the combined migrate-and-serve entrypoint:
+  `docker compose -f docker-compose.prod.yml run --rm --no-deps -e PGOPTIONS='-c lock_timeout=5s -c statement_timeout=5min' --entrypoint node app server/adapters/db/migrate.js`.
+  Start the app only after success. Do not put these limits in the app's `.env`,
+  or rely on its `restart: unless-stopped` migration loop.
+- Kubernetes: suspend reconciliation of `taskoid-app` and scale both the web and
+  any tailnet app Deployment to zero; confirm their pods are gone before starting
+  the migration Job. Put the limits only on that Job and keep `statement_timeout`
+  well below its 600-second deadline (for example 5 minutes, if rehearsal fits).
+  For this maintenance release, render the migration Job with `backoffLimit: 0`
+  to prevent automatic retries, preserving the normal migration-before-app
+  dependency. Keep the app suspended until the Job succeeds. On interruption,
+  verify the database session has ended before resuming; a killed pod alone does
+  not prove its database transaction has stopped.
+
+Verify the bounds suit the rehearsal; if either expires, stop, inspect blocking
+transactions and reschedule rather than repeatedly retrying against live traffic.
+For a different database driver, have the provider apply equivalent session
+limits before migration; do not assume `PGOPTIONS` reaches that driver.
 
 **No foreign key.** `rotated_from_id` has none: tokens of a grant are deleted with
 the grant, an id of a purged row matches nothing, and a key would need another
