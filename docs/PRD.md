@@ -836,7 +836,7 @@ Replaces `.claude/todoist.json` (schema in §24.8). Resolution algorithm (determ
 1. Start at the hook's `cwd`; walk up to the git top-level (`git rev-parse --show-toplevel`).
 2. If that directory is a linked worktree, resolve the main repository via `git rev-parse --git-common-dir` and read `.taskoid.json` there; worktrees share the parent's mapping (pain 9).
 3. If `.taskoid.json` has `"declined": true`, do nothing.
-4. If `mode` is `"project"`, use `projectId`.
+4. If `mode` is `"project"`, use `projectId` (must be a `prj_` public ID, never a project key; CLI `--project` keeps accepting keys).
 5. If `mode` is `"shared"`, never pick; return candidates from `routes[]` and record the WorkLog as unrouted until the agent calls `get_context(route=…)` or the human routes it (pain 10).
 6. If no file exists, record the WorkLog in the workspace as unrouted with the repo path; the Overview offers "Map this repo" (writes `.taskoid.json` through a PR-free local write by the CLI on the human's machine).
 
@@ -2065,6 +2065,8 @@ taskoid
 
 Global flags: `--json`, `--origin`, `--workspace`, `--dry-run`, `--idempotency-key`, `--fields`, `--quiet`.
 
+`taskoid brief`: human text output sanitizes invisible/control characters and stays `<= 4096` UTF-8 bytes including the trailing newline; `--json` bounds item counts with omitted counts and keeps raw text unchanged in `untrusted*` fields (marked by `untrustedDataNotice`). Hook authors wrapping `brief`, `status`, or `doctor`: if an OAuth refresh request is already in flight when the command hits its deadline (5 s for `brief`, 2 s for `status`/`doctor`), the command prints its result at the deadline and the process waits up to 10 s to save the rotated token pair and release the refresh lock before exiting.
+
 ### 24.7 MCP tool schemas (two normative examples; the rest follow the REST schemas)
 
 ```json
@@ -2152,7 +2154,7 @@ type TaskoidJson =
     };
 ```
 
-Sensitivity is not stored in the file; it is a project property read from the server.
+Sensitivity is not stored in the file; it is a project property read from the server. `projectId` in `.taskoid.json` must be a `prj_` public ID (never a project key); project keys are accepted only on explicit CLI flags such as `--project <KEY|prj_>`.
 
 ### 24.9 Example WorkLog record
 

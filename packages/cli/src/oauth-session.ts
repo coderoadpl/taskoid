@@ -83,9 +83,8 @@ const requestTokens = async (
   endpoint: string,
   fields: Record<string, string>,
   fetchImpl: typeof fetch,
-  signal?: AbortSignal,
 ): Promise<Result<TokenResponse, TokenGrantFailure>> => {
-  const granted = await requestAccessToken(endpoint, fields, fetchImpl, signal);
+  const granted = await requestAccessToken(endpoint, fields, fetchImpl);
   if (!granted.ok) return granted;
   const pair = tokenPairOf(granted.value);
   return pair === null ? err({ kind: 'rejected', error: null, message: 'The token endpoint returned a response that is not an OAuth token pair' }) : ok(pair);
@@ -188,10 +187,11 @@ export const createOAuthSession = ({ initial, store, fetchImpl, now = Date.now, 
       current = stored;
       return 'refreshed';
     }
+    if (signal?.aborted) return 'failed';
     if (!sameOrigin(stored.tokenEndpoint, stored.issuer)) return 'failed';
     const granted = await requestTokens(stored.tokenEndpoint, {
       grant_type: 'refresh_token', refresh_token: stored.refreshToken, client_id: stored.clientId, resource: stored.resource,
-    }, fetchImpl, signal);
+    }, fetchImpl);
     if (!granted.ok) {
       if (granted.error.kind !== 'invalid_grant') return 'failed';
       store.write(null);
@@ -208,11 +208,12 @@ export const createOAuthSession = ({ initial, store, fetchImpl, now = Date.now, 
     if (current === null) return Promise.resolve('signed_out');
     if (inflight !== null) return raceWithSignal(inflight, signal);
     if (current.accessToken !== stale) return Promise.resolve('refreshed');
+    if (signal?.aborted) return Promise.reject(abortError(signal));
     const started = rotate(stale, signal).catch((): RefreshOutcome => 'failed').finally(() => {
       inflight = null;
     });
     inflight = started;
-    return started;
+    return raceWithSignal(started, signal);
   };
 
   return {
@@ -274,6 +275,7 @@ export const oauthFetch = (session: OAuthSession, inner: typeof fetch): typeof f
   const signal = init?.signal ?? undefined;
   const initial = session.credentials();
   if (initial !== null && !servesRequest(initial, input)) return localUnauthorized(input, OAUTH_FOREIGN_ORIGIN_MESSAGE);
+  if (signal?.aborted) throw abortError(signal);
   await session.ensureFresh(signal);
   if (signal?.aborted) throw abortError(signal);
   const before = session.credentials();

@@ -1,8 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
+import { encodePublicId } from '@taskoid/domain';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import { withFileLock, type OAuthCredentialStore, type OAuthCredentials } from './oauth-credentials.js';
 import { startMockOAuthServer, type MockOAuthServer } from './oauth-mock-server.js';
@@ -371,4 +376,221 @@ describe('interrupted OAuth refresh safety', () => {
     expect(live.credentials()).toEqual(stored);
     expect(existsSync(lockPath)).toBe(false);
   });
+
+  it('saves a rotated pair and releases the lock even when the caller that started the refresh aborts first', async () => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    let release = (): void => undefined;
+    server.tokenGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const lockDir = mkdtempSync(join(tmpdir(), 'taskoid-oauth-starter-abort-'));
+    const lockPath = join(lockDir, 'oauth.lock');
+    cleanups.push(() => {
+      rmSync(lockDir, { recursive: true, force: true });
+    });
+    let stored: OAuthCredentials | null = initial;
+    const store: OAuthCredentialStore = {
+      read: () => stored,
+      write: (credentials) => { stored = credentials; },
+      withLock: (work, options) => withFileLock(lockPath, work, options),
+    };
+    const live = session(initial, store);
+    const call = oauthFetch(live, fetch);
+
+    const starter = call(`${server.origin}/api/me`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(60) });
+    await vi.waitFor(() => {
+      expect(server.tokenRequests()).toHaveLength(1);
+    });
+    await expect(starter).rejects.toThrow();
+
+    release();
+    await vi.waitFor(() => {
+      expect(stored?.refreshToken).not.toBe(initial.refreshToken);
+      expect(stored?.accessToken).not.toBe(initial.accessToken);
+      expect(existsSync(lockPath)).toBe(false);
+    });
+    const next = await call(`${server.origin}/api/me`, { headers: { accept: 'application/json' } });
+    expect(next.status).toBe(200);
+    expect(server.tokenRequests()).toHaveLength(1);
+  });
+
+  it('does not send a refresh request when the caller signal is already aborted', async () => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    const { store } = memoryStore(initial);
+    const live = session(initial, store);
+    const call = oauthFetch(live, fetch);
+    const controller = new AbortController();
+    controller.abort(new DOMException('already aborted', 'AbortError'));
+    await expect(call(`${server.origin}/api/me`, { headers: { accept: 'application/json' }, signal: controller.signal })).rejects.toThrow();
+    expect(server.tokenRequests()).toEqual([]);
+  });
+
+  it('real CLI brief, status, and doctor save rotated OAuth pairs when the reply arrives after the command deadline', async () => {
+    const cliMain = resolve(dirname(fileURLToPath(import.meta.url)), 'main.ts');
+    const tsxBin = resolve(dirname(fileURLToPath(import.meta.url)), '../../../node_modules/.bin/tsx');
+    const projectId = z.string().parse(encodePublicId('prj', '019b0000-0000-7000-8000-000000000001'));
+
+    const runScenario = async (name: 'brief' | 'status' | 'doctor', args: string[], delayMs: number) => {
+      const usedRefreshTokens = new Set<string>();
+      let reusedCount = 0;
+      let currentAccess = 'tkat_expired_0';
+      let currentRefresh = 'tkrt_initial_0';
+      let rotatedCounter = 0;
+      const server = createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on('data', (chunk: Buffer) => chunks.push(chunk));
+        req.on('end', () => {
+          const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+          if (path === '/oauth/token') {
+            const params = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+            const rt = params.get('refresh_token') ?? '';
+            if (usedRefreshTokens.has(rt) || rt !== currentRefresh) {
+              reusedCount += 1;
+              res.writeHead(400, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({ error: 'invalid_grant' }));
+              return;
+            }
+            usedRefreshTokens.add(rt);
+            rotatedCounter += 1;
+            const nextAccess = `tkat_rotated_${String(rotatedCounter)}`;
+            const nextRefresh = `tkrt_rotated_${String(rotatedCounter)}`;
+            currentAccess = nextAccess;
+            currentRefresh = nextRefresh;
+            setTimeout(() => {
+              res.writeHead(200, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({
+                access_token: nextAccess,
+                token_type: 'Bearer',
+                expires_in: 600,
+                refresh_token: nextRefresh,
+                scope: 'projects:read tasks:read comments:read epics:read worklogs:read',
+              }));
+            }, delayMs);
+            return;
+          }
+          if (path === '/api/health/live') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, data: { status: 'ok', version: '0.1.0', sha: 'deadbeef' } }));
+            return;
+          }
+          if (path === '/api/health') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, data: { status: 'ok', database: 'up', version: '0.1.0', sha: 'deadbeef' } }));
+            return;
+          }
+          if (req.headers.authorization !== `Bearer ${currentAccess}`) {
+            res.writeHead(401, { 'content-type': 'application/problem+json' });
+            res.end(JSON.stringify({ type: 'about:blank', title: 'unauthorized', status: 401, detail: 'Unauthorized', instance: path, ok: false, code: 'unauthorized', requestId: 'r1', retryable: false }));
+            return;
+          }
+          if (path === '/api/v1/overview') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({
+              ok: true,
+              data: {
+                projects: [{ id: projectId, key: 'WEB', name: 'Website', color: 'blue', openCount: 0, startedCount: 0, nextDueOn: null, lastActivityAt: '2026-12-28T10:00:00.000Z' }],
+                epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [],
+                readable: { tasks: true, comments: true, epics: true, workLogs: true },
+              },
+            }));
+            return;
+          }
+          if (path === '/api/v1/tasks' || path === '/api/v1/worklogs') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, data: { items: [], nextCursor: null } }));
+            return;
+          }
+          if (path === '/api/v1/me') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({
+              ok: true,
+              data: {
+                user: { id: 'u1' },
+                email: 'owner@example.test',
+                name: 'Owner',
+                emailVerified: true,
+                actor: { id: z.string().parse(encodePublicId('act', '019b0000-0000-7000-8000-000000000002')), kind: 'human', displayName: 'Owner' },
+                workspace: {
+                  id: z.string().parse(encodePublicId('wsp', '019b0000-0000-7000-8000-000000000003')),
+                  slug: 'acme', name: 'Acme', timezone: 'UTC', weekStart: 1, locale: 'en',
+                },
+                inboxProjectId: projectId,
+                scopes: [],
+              },
+            }));
+            return;
+          }
+          res.writeHead(404);
+          res.end();
+        });
+      });
+      await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+      const home = mkdtempSync(join(tmpdir(), `taskoid-cli-oauth-${name}-`));
+      const configDir = join(home, '.config', 'taskoid');
+      mkdirSync(configDir, { recursive: true, mode: 0o700 });
+      try {
+        const addr = server.address();
+        if (addr === null || typeof addr === 'string') throw new Error('Expected TCP address');
+        const origin = `http://127.0.0.1:${String(addr.port)}`;
+        writeFileSync(join(configDir, 'config.json'), JSON.stringify({
+          version: 2,
+          currentOrigin: origin,
+          profiles: {
+            [origin]: {
+              token: null,
+              tenant: 'acme',
+              oauth: {
+                accessToken: currentAccess,
+                refreshToken: currentRefresh,
+                expiresAt: new Date(Date.now() - 60_000).toISOString(),
+                clientId: 'taskoid-cli',
+                issuer: origin,
+                resource: origin,
+                scopes: ['projects:read', 'tasks:read', 'comments:read', 'epics:read', 'worklogs:read'],
+                tokenEndpoint: `${origin}/oauth/token`,
+                revocationEndpoint: null,
+              },
+            },
+          },
+        }), { mode: 0o600 });
+
+        const execCli = (cliArgs: string[]) => new Promise<{ code: number | null; stdout: string; stderr: string }>((resolveProc, rejectProc) => {
+          const child = spawn(tsxBin, [cliMain, '--origin', origin, '--workspace', 'acme', ...cliArgs], {
+            cwd: home,
+            env: { ...process.env, HOME: home, TASKOID_API_URL: undefined, TASKOID_ORIGIN: undefined, TASKOID_WORKSPACE: undefined, TASKOID_TENANT: undefined },
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+          let stdout = '';
+          let stderr = '';
+          child.stdout.on('data', (d: Buffer) => { stdout += d.toString('utf8'); });
+          child.stderr.on('data', (d: Buffer) => { stderr += d.toString('utf8'); });
+          child.on('error', rejectProc);
+          child.on('close', (code) => resolveProc({ code, stdout, stderr }));
+        });
+
+        const first = await execCli(args);
+        expect(first.stdout.trim().length, `${name} first stdout: ${first.stdout} stderr: ${first.stderr}`).toBeGreaterThan(0);
+        const savedAfterFirst = z.object({
+          profiles: z.record(z.string(), z.object({ oauth: z.object({ refreshToken: z.string(), accessToken: z.string() }).nullable().optional() })),
+        }).parse(JSON.parse(readFileSync(join(configDir, 'config.json'), 'utf8')));
+        expect(savedAfterFirst.profiles[origin]?.oauth?.refreshToken, `${name} saved rotated refresh token`).toBe('tkrt_rotated_1');
+        expect(existsSync(join(configDir, 'oauth-refresh.lock')), `${name} lock released`).toBe(false);
+
+        const second = await execCli(args);
+        expect(second.code, `${name} second run stderr=${second.stderr} stdout=${second.stdout}`).toBe(0);
+        expect(reusedCount, `${name} zero reused refresh tokens`).toBe(0);
+      } finally {
+        await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+        rmSync(home, { recursive: true, force: true });
+      }
+    };
+
+    await Promise.all([
+      runScenario('status', ['--json', 'status'], 2_300),
+      runScenario('doctor', ['--json', 'doctor'], 2_300),
+      runScenario('brief', ['--json', 'brief', '--project', projectId], 5_300),
+    ]);
+  }, 30_000);
 });

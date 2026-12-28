@@ -87,7 +87,6 @@ export const withFileLock = async <T>(path: string, work: () => Promise<T>, opti
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const deadline = Date.now() + timeoutMs;
   while (!tryAcquire(path)) {
-    if (signal?.aborted) throw abortReason(signal);
     const age = lockAgeMs(path);
     if (age !== null && age > staleMs) {
       rmSync(path, { force: true });

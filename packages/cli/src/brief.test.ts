@@ -12,6 +12,7 @@ import { z } from 'zod';
 import {
   BRIEF_MAX_BYTES,
   BRIEF_MAX_OPEN_TASKS,
+  checkProjectScopedOverview,
   formatBrief,
   loadBrief,
   normalizeBriefError,
@@ -588,11 +589,49 @@ describe('brief review fixes (findings 1-9)', () => {
     expect(missingReadable).toMatchObject({ ok: false, error: { code: 'unavailable' } });
     if (!missingReadable.ok) expect(missingReadable.error.message.toLowerCase()).toContain('too old');
     expect(api.listTasks).not.toHaveBeenCalled();
+
+    const withReadable: Overview = { ...oldOverview, readable: { tasks: true, comments: true, epics: true, workLogs: true } };
+    expect(checkProjectScopedOverview(withReadable, prjId(2), 'brief')).toMatchObject({ code: 'unavailable' });
+    expect(checkProjectScopedOverview({
+      ...emptyOverview,
+      blocked: [{ id: tskId(1), ref: 'OTH-1', title: 'Other', projectId: prjId(2), blocked: true, openBlockerCount: 0 }],
+    }, prjId(1), 'overview')).toMatchObject({ code: 'unavailable' });
+    expect(checkProjectScopedOverview({
+      ...emptyOverview,
+      needsDecision: [{ id: tskId(1), ref: 'OTH-1', title: 'Other', projectId: prjId(2), reasons: ['agentQuestion'] }],
+    }, prjId(1), 'overview')).toMatchObject({ code: 'unavailable' });
+    expect(checkProjectScopedOverview({
+      ...emptyOverview,
+      unroutedWorkLogs: [{
+        id: wlId(1), agentKind: 'codex', state: 'active', displayState: 'active', host: 'm6',
+        title: null, repoRoot: null, cwd: null, repositoryUrl: null, lastActivityAt: '2026-12-28T10:00:00.000Z',
+        open: { kind: 'copy', text: 'x', label: 'x' },
+      }],
+    }, prjId(1), 'brief')).toMatchObject({ code: 'unavailable' });
   });
 
-  it('r2-4: bounds the whole runBrief including OAuth refresh on a silent token endpoint and cleans up the lock', async () => {
+  it('r2-4: bounds runBrief when waiting on lock or slow refresh, while letting an already-sent rotation finish and save', async () => {
     const sockets = new Set<Socket>();
-    const server = createServer(() => {});
+    let releaseTokenReply = (): void => undefined;
+    let tokenRequests = 0;
+    const rotatedPair = {
+      access_token: 'tkat_rotated_1',
+      token_type: 'Bearer',
+      expires_in: 600,
+      refresh_token: 'tkrt_rotated_1',
+    };
+    const server = createServer((req, res) => {
+      if (req.url === '/oauth/token') {
+        tokenRequests += 1;
+        void new Promise<void>((resolve) => { releaseTokenReply = resolve; }).then(() => {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify(rotatedPair));
+        });
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, data: emptyOverview }));
+    });
     server.on('connection', (socket) => {
       sockets.add(socket);
       socket.on('close', () => sockets.delete(socket));
@@ -625,21 +664,33 @@ describe('brief review fixes (findings 1-9)', () => {
       const client = createApiClient({ baseUrl: origin, fetchImpl: oauthFetch(oauth, fetch) });
 
       const started = performance.now();
-      const result = await runBrief(client, { project: prjId(1), cwd: lockDir, timeoutMs: 200 });
+      const result = await runBrief(client, { project: prjId(1), cwd: lockDir, timeoutMs: 120 });
       const elapsed = performance.now() - started;
       expect(result).toMatchObject({ ok: false, error: { code: 'unavailable' } });
-      expect(elapsed).toBeLessThan(1500);
-      expect(stored).toEqual(initial);
-      expect(existsSync(lockPath)).toBe(false);
+      expect(elapsed).toBeLessThan(1000);
+      expect(tokenRequests).toBe(1);
+
+      releaseTokenReply();
+      await vi.waitFor(() => {
+        expect(stored?.refreshToken).toBe('tkrt_rotated_1');
+        expect(stored?.accessToken).toBe('tkat_rotated_1');
+        expect(existsSync(lockPath)).toBe(false);
+      });
 
       writeFileSync(lockPath, '999999');
+      const expiredAgain: OAuthCredentials = { ...initial, accessToken: 'tkat_expired_2', refreshToken: 'tkrt_initial_2' };
+      stored = expiredAgain;
+      const lockedOauth = createOAuthSession({ initial: expiredAgain, store, fetchImpl: fetch });
+      const lockedClient = createApiClient({ baseUrl: origin, fetchImpl: oauthFetch(lockedOauth, fetch) });
       const startedLocked = performance.now();
-      const lockedResult = await runBrief(client, { project: prjId(1), cwd: lockDir, timeoutMs: 200 });
+      const lockedResult = await runBrief(lockedClient, { project: prjId(1), cwd: lockDir, timeoutMs: 120 });
       const elapsedLocked = performance.now() - startedLocked;
       expect(lockedResult).toMatchObject({ ok: false, error: { code: 'unavailable' } });
-      expect(elapsedLocked).toBeLessThan(1500);
+      expect(elapsedLocked).toBeLessThan(1000);
+      expect(tokenRequests).toBe(1);
       expect(existsSync(lockPath)).toBe(true);
     } finally {
+      releaseTokenReply();
       for (const socket of sockets) socket.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       rmSync(lockDir, { recursive: true, force: true });
@@ -776,7 +827,8 @@ describe('brief review fixes (findings 1-9)', () => {
       expect(zeroPages.value.counts.openTasks).toMatchObject({ partial: true, timedOut: true, scanned: 0 });
       const text = formatBrief(zeroPages.value);
       expect(text).not.toContain('Open tasks: none');
-      expect(text.toLowerCase()).toContain('could not be read');
+      expect(text).toContain('Open tasks: could not be read before timeout');
+      expect(text).toContain('Cut: open tasks could not be read before timeout.');
     }
   });
 
@@ -796,5 +848,83 @@ describe('brief review fixes (findings 1-9)', () => {
       expect(result.error.message).toContain('--origin');
       expect(result.error.message).toContain('--project');
     }
+  });
+
+  it('r3-L1: caps shared .taskoid.json candidate count and field lengths with omitted count in --json error details', async () => {
+    const projects = vi.fn<ApiClient['projects']>();
+    const base = { cwd: '/repo', repoRoot: '/repo', mainRepoRoot: '/repo', linkedWorktree: false };
+    const routes = Array.from({ length: 100 }, (_, i) => ({
+      projectId: prjId(i + 1),
+      label: `Route ${String(i + 1)} ${'L'.repeat(400)}`,
+      description: `Description ${String(i + 1)} ${'D'.repeat(2000)}`,
+    }));
+    const result = await resolveBriefProject(
+      { projects },
+      { cwd: '/repo', origin: 'https://taskoid.example', workspace: 'acme' },
+      () => ({
+        ...base, status: 'shared', configPath: '/repo/.taskoid.json',
+        workspaceId: 'acme', origin: null, candidates: routes,
+      }),
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      const parsed = z.object({
+        untrustedDataNotice: z.string(),
+        candidateCount: z.number(),
+        omittedCandidateCount: z.number(),
+        candidates: z.array(z.object({
+          projectId: z.string(),
+          untrustedLabel: z.string(),
+          untrustedDescription: z.string().optional(),
+        })),
+      }).safeParse(result.error.details);
+      expect(parsed.success).toBe(true);
+      if (parsed.success) {
+        expect(parsed.data.candidateCount).toBe(100);
+        expect(parsed.data.omittedCandidateCount).toBe(90);
+        expect(parsed.data.candidates).toHaveLength(10);
+        expect(Buffer.byteLength(parsed.data.candidates[0]?.untrustedLabel ?? '', 'utf8')).toBeLessThanOrEqual(120);
+        expect(Buffer.byteLength(parsed.data.candidates[0]?.untrustedDescription ?? '', 'utf8')).toBeLessThanOrEqual(120);
+      }
+      expect(Buffer.byteLength(JSON.stringify(result.error), 'utf8')).toBeLessThan(8192);
+    }
+  });
+
+  it('r3-L2: strips Unicode Default_Ignorable_Code_Point and Cf characters including FE00..FE0D while keeping U+FE0F and U+200D', () => {
+    const extraHidden = [
+      '\u2061', '\u2062', '\u2064',
+      '\u206A', '\u206B', '\u206C', '\u206D', '\u206E', '\u206F',
+      '\u180E', '\u034F', '\u115F', '\u1160', '\uFFA0',
+      '\uFE00', '\uFE01', '\uFE0D',
+    ].join('');
+    expect(sanitizeUntrustedText(`Alpha${extraHidden}Beta ⚠\uFE0F 👩\u200D💻`)).toBe('AlphaBeta ⚠\uFE0F 👩\u200D💻');
+  });
+
+  it('r3-L3: accepts only prj_ ids from .taskoid.json and never resolves keys from a repo config', async () => {
+    const projects = vi.fn<ApiClient['projects']>().mockResolvedValue(ok({
+      items: [{
+        id: prjId(1), key: 'INB', name: 'Inbox', description: '', color: 'blue' as const, icon: null, parentId: null, isInbox: true,
+        sensitivity: 'normal' as const, estimateScheme: 'count' as const, archivedAt: null,
+        createdAt: '2026-12-01T10:00:00.000Z', updatedAt: '2026-12-01T10:00:00.000Z', version: 1,
+      }],
+      nextCursor: null,
+    }));
+    const base = { cwd: '/repo', repoRoot: '/repo', mainRepoRoot: '/repo', linkedWorktree: false };
+    const fromRepo = await resolveBriefProject(
+      { projects },
+      { cwd: '/repo', origin: 'https://taskoid.example', workspace: 'acme' },
+      () => ({
+        ...base, status: 'project', configPath: '/repo/.taskoid.json',
+        workspaceId: 'acme', projectId: 'INB', origin: null, displayName: null, defaultLabelIds: [],
+      }),
+    );
+    expect(fromRepo).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(projects).not.toHaveBeenCalled();
+
+    const fromFlag = await resolveBriefProject(
+      { projects },
+      { project: 'INB', cwd: '/repo', origin: 'https://taskoid.example', workspace: 'acme' },
+    );
+    expect(fromFlag).toEqual(ok(prjId(1)));
   });
 });

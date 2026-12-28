@@ -1,4 +1,4 @@
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { API_ROUTES } from '@taskoid/contract';
 import { encodePublicId } from '@taskoid/domain';
+import { overviewQuery } from '#adapters/db/overview-repository.js';
 import * as schema from '#adapters/db/schema.js';
 import { actors, auditEvents, comments, epics, projects, statuses, tasks, taskRelations, tenantAdmins, tenants, workLogs, workLogTasks } from '#adapters/db/schema.js';
 import { buildApp } from './app.js';
@@ -450,5 +451,103 @@ it('sets waitingSince to the earliest unanswered agent question after the last l
     expect(item15).toMatchObject({ reasons: ['agentQuestion'], waitingSince: at(10).toISOString() });
   } finally {
     await db.delete(comments).where(inArray(comments.id, inserted));
+  }
+});
+
+it('narrows activeWorkLogs.taskIds to the requested projectId while keeping unfiltered cross-project taskIds', async () => {
+  const paId = encodePublicId('prj', projectId(0));
+  const paTaskId = taskId(0);
+  const pbTaskId = taskId(100);
+  const logId = workLogId(9995);
+  try {
+    await db.insert(workLogs).values({
+      id: logId, tenantId, projectId: projectId(0), agentKind: 'codex', state: 'active',
+      startedAt: createdAt, lastActivityAt: recent, host: 'local', nativeSessionId: 'session-cross-link',
+    });
+    await db.insert(workLogTasks).values([
+      { tenantId, workLogId: logId, taskId: paTaskId },
+      { tenantId, workLogId: logId, taskId: pbTaskId },
+    ]);
+    const filtered = await overviewFor('fixture', `?projectId=${paId}`);
+    const filteredLog = filtered.activeWorkLogs.find((l) => l.id === encodePublicId('wl', logId));
+    expect(filteredLog?.taskIds).toEqual([encodePublicId('tsk', paTaskId)]);
+
+    const unfiltered = await overviewFor('fixture');
+    const unfilteredLog = unfiltered.activeWorkLogs.find((l) => l.id === encodePublicId('wl', logId));
+    expect(unfilteredLog?.taskIds).toEqual([encodePublicId('tsk', paTaskId), encodePublicId('tsk', pbTaskId)].sort());
+  } finally {
+    await db.delete(workLogTasks).where(eq(workLogTasks.workLogId, logId));
+    await db.delete(workLogs).where(eq(workLogs.id, logId));
+  }
+});
+
+it('executes the project-filtered overview without rescanning tasks per open task when task_relations is empty', async () => {
+  const planTenant = 'overview-plan-tenant';
+  const planWsp = uuid(9001);
+  const planActor = uuid(9002);
+  const planPrjA = uuid(9100);
+  const planPrjB = uuid(9101);
+  const planStsA = uuid(9200);
+  const planStsB = uuid(9201);
+  try {
+    await db.insert(tenants).values({ id: planTenant, publicId: planWsp, slug: 'plan-t', name: 'Plan Tenant', timezone: 'UTC', createdAt: createdAt.toISOString() });
+    await db.insert(actors).values({ id: planActor, tenantId: planTenant, kind: 'human', displayName: 'Owner', userId: 'u-plan' });
+    await db.insert(projects).values([
+      { id: planPrjA, tenantId: planTenant, key: 'PLA', name: 'Plan A', createdAt, updatedAt: createdAt },
+      { id: planPrjB, tenantId: planTenant, key: 'PLB', name: 'Plan B', createdAt, updatedAt: createdAt },
+    ]);
+    await db.insert(statuses).values([
+      { id: planStsA, tenantId: planTenant, projectId: planPrjA, name: 'Doing', rank: 'a1', category: 'started' },
+      { id: planStsB, tenantId: planTenant, projectId: planPrjB, name: 'Doing', rank: 'a1', category: 'started' },
+    ]);
+    const makeRows = (offset: number, count: number, pid: string, sid: string, prefix: string) =>
+      Array.from({ length: count }, (_, i) => ({
+        id: uuid(20_000 + offset + i), tenantId: planTenant, workspaceId: planWsp, projectId: pid, statusId: sid,
+        statusCategory: 'started' as const, ref: `${prefix}-${String(i + 1)}`, title: `Task ${String(i + 1)}`,
+        rank: `a${String(i + 1).padStart(5, '0')}x`, createdAt, updatedAt: createdAt,
+        createdBy: 'u-plan', createdByActorId: planActor, updatedByActorId: planActor,
+      }));
+    await db.insert(tasks).values(makeRows(0, 300, planPrjA, planStsA, 'PLA'));
+    await db.insert(tasks).values(makeRows(300, 1200, planPrjB, planStsB, 'PLB'));
+    await pool.query('ANALYZE');
+
+    const query = overviewQuery(planTenant, {
+      projectIds: null, filterProjectId: planPrjA, includeSensitive: true,
+      withTasks: true, withComments: true, withEpics: true, withWorkLogs: true,
+      withUnrouted: true, unroutedLimit: 50,
+    });
+    const explained = await db.execute(sql`EXPLAIN (ANALYZE, FORMAT JSON) ${query}`);
+    interface PlanNode {
+      'Node Type': string;
+      'Relation Name'?: string | undefined;
+      'Actual Loops'?: number | undefined;
+      Plans?: PlanNode[] | undefined;
+    }
+    const planNodeSchema: z.ZodType<PlanNode> = z.object({
+      'Node Type': z.string(),
+      'Relation Name': z.string().optional(),
+      'Actual Loops': z.number().optional(),
+      Plans: z.lazy(() => z.array(planNodeSchema)).optional(),
+    });
+    const parsed = z.object({
+      rows: z.array(z.object({ 'QUERY PLAN': z.array(z.object({ Plan: planNodeSchema })) })).length(1),
+    }).parse(explained);
+
+    const taskScanLoops: { nodeType: string; loops: number }[] = [];
+    const visit = (node: PlanNode): void => {
+      if (node['Relation Name'] === 'tasks') {
+        taskScanLoops.push({ nodeType: node['Node Type'], loops: node['Actual Loops'] ?? 0 });
+      }
+      for (const child of node.Plans ?? []) visit(child);
+    };
+    const root = parsed.rows[0]?.['QUERY PLAN'][0]?.Plan;
+    expect(root).toBeDefined();
+    if (root !== undefined) visit(root);
+    expect(taskScanLoops.length).toBeGreaterThan(0);
+    for (const scan of taskScanLoops) {
+      expect(scan.loops, `tasks ${scan.nodeType} looped ${String(scan.loops)} times`).toBeLessThanOrEqual(2);
+    }
+  } finally {
+    await db.delete(tenants).where(eq(tenants.id, planTenant));
   }
 });

@@ -1976,8 +1976,8 @@ program.command('overview').description('Projects, epic progress, blocked work a
 
 const briefArgsSchema = z.object({ project: z.string().min(1).optional(), cwd: z.string().min(1).optional() }).strict();
 
-program.command('brief').description('Compact project brief (text output <= 4 KiB; bounded --json): active epics, needs decision, blocked, active WorkLogs and top 15 open tasks')
-  .option('--project <KEY|prj_>', 'project key or prj_ id (default: resolve from .taskoid.json)')
+program.command('brief').description('Compact project brief (sanitized text <= 4 KiB; item-bounded --json with raw text in untrusted* fields; if an OAuth refresh is in flight at the 5 s deadline, output prints at 5 s and the process exits once the refresh finishes up to 10 s)')
+  .option('--project <KEY|prj_>', 'project key or prj_ id (default: prj_ id from .taskoid.json)')
   .option('--cwd <dir>', 'directory to resolve .taskoid.json from when --project is omitted')
   .action(async (options: unknown) => {
     const ctx = cliCtx();

@@ -63,33 +63,34 @@ const localDueDate = sql`CASE t.due->>'kind'
 const formatDueDate = (date: SQL) => sql`CASE WHEN ${date} < DATE '0001-01-01'
   THEN '0000-' || to_char(${date}::timestamp, 'MM-DD') ELSE to_char(${date}::timestamp, 'YYYY-MM-DD') END`;
 
-export const createOverviewRepository = (db: Db): OverviewRepository => ({
-  read: async (tenantId, access) => {
-    const projectScope = access.projectIds === null ? sql`true` : sql`id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(access.projectIds)}::jsonb))`;
-    const targetFilter = access.filterProjectId === null ? sql`true` : sql`id = ${access.filterProjectId}::uuid`;
-    const targetProjectFilter = (column: SQL) => access.filterProjectId === null ? sql`true` : sql`${column} = ${access.filterProjectId}::uuid`;
-    const result = await db.execute(sql`
-      WITH visible_projects AS (
+export const overviewQuery = (
+  tenantId: string,
+  access: Parameters<OverviewRepository['read']>[1],
+): SQL => {
+  const projectScope = access.projectIds === null ? sql`true` : sql`id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(access.projectIds)}::jsonb))`;
+  const targetFilter = access.filterProjectId === null ? sql`true` : sql`id = ${access.filterProjectId}::uuid`;
+  const targetProjectFilter = (column: SQL) => access.filterProjectId === null ? sql`true` : sql`${column} = ${access.filterProjectId}::uuid`;
+  return sql`
+      WITH visible_projects AS MATERIALIZED (
         SELECT id, key, name, color, updated_at, archived_at, estimate_scheme
         FROM projects WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${projectScope}
           AND (${access.includeSensitive} OR sensitivity <> 'sensitive')
-      ), target_projects AS (
+      ), target_projects AS MATERIALIZED (
         SELECT * FROM visible_projects WHERE ${targetFilter}
-      ), readable_tasks AS (
+      ), target_tasks AS MATERIALIZED (
         SELECT t.id, t.project_id, t.epic_id, t.parent_id, t.title, t.ref, t.status_id, t.status_category, t.blocked,
           t.updated_at, t.due, t.estimate, p.estimate_scheme, p.archived_at
-        FROM tasks t JOIN visible_projects p ON p.id = t.project_id
+        FROM tasks t JOIN target_projects p ON p.id = t.project_id
         WHERE ${access.withTasks} AND t.tenant_id = ${tenantId} AND t.deleted_at IS NULL
-      ), open_tasks AS (
-        SELECT * FROM readable_tasks
-        WHERE status_category NOT IN ('completed','cancelled') AND archived_at IS NULL AND ${targetProjectFilter(sql`project_id`)}
+      ), open_tasks AS MATERIALIZED (
+        SELECT * FROM target_tasks
+        WHERE status_category NOT IN ('completed','cancelled') AND archived_at IS NULL
       ), project_counts AS (
         SELECT t.project_id, count(*) FILTER (WHERE t.status_category NOT IN ('completed','cancelled'))::integer AS "openCount",
           count(*) FILTER (WHERE t.status_category = 'started')::integer AS "startedCount", max(t.updated_at) AS activity,
           min(d.local_date) FILTER (WHERE d.local_date BETWEEN DATE '0001-01-01 BC' AND DATE '9999-12-31') AS next_due
-        FROM readable_tasks t CROSS JOIN (SELECT timezone FROM tenants WHERE id = ${tenantId}) w
+        FROM target_tasks t CROSS JOIN (SELECT timezone FROM tenants WHERE id = ${tenantId}) w
         CROSS JOIN LATERAL (VALUES (CASE WHEN t.status_category NOT IN ('completed','cancelled') THEN ${localDueDate} END)) d(local_date)
-        WHERE ${targetProjectFilter(sql`t.project_id`)}
         GROUP BY t.project_id
       ), sensitive_log_ids AS MATERIALIZED (
         ${workLogsLinkedToSensitiveProjects(sql`${tenantId}`)}
@@ -112,14 +113,22 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
           greatest(p.updated_at, c.activity, l.activity) AS "lastActivityAt"
         FROM target_projects p LEFT JOIN project_counts c ON c.project_id = p.id
         LEFT JOIN log_activity l ON l.project_id = p.id WHERE p.archived_at IS NULL
-      ), target_epics AS (
-        SELECT DISTINCT t.epic_id FROM readable_tasks t
-        WHERE ${access.withEpics} AND t.parent_id IS NULL AND t.epic_id IS NOT NULL AND ${targetProjectFilter(sql`t.project_id`)}
+      ), target_epics AS MATERIALIZED (
+        SELECT DISTINCT t.epic_id FROM target_tasks t
+        WHERE ${access.withEpics} AND t.parent_id IS NULL AND t.epic_id IS NOT NULL
       ), epic_buckets AS (
-        SELECT t.epic_id, true AS root, t.status_category AS "statusCategory", t.estimate_scheme = 'points' AS "pointsScheme",
-          count(*)::integer AS count, coalesce(sum(t.estimate), 0)::double precision AS estimate,
-          count(*) FILTER (WHERE t.estimate IS NULL)::integer AS unestimated
-        FROM readable_tasks t WHERE ${access.withEpics} AND t.parent_id IS NULL AND t.epic_id IS NOT NULL GROUP BY 1, 2, 3, 4
+        ${access.filterProjectId === null
+          ? sql`SELECT t.epic_id, true AS root, t.status_category AS "statusCategory", t.estimate_scheme = 'points' AS "pointsScheme",
+              count(*)::integer AS count, coalesce(sum(t.estimate), 0)::double precision AS estimate,
+              count(*) FILTER (WHERE t.estimate IS NULL)::integer AS unestimated
+            FROM target_tasks t WHERE ${access.withEpics} AND t.parent_id IS NULL AND t.epic_id IS NOT NULL GROUP BY 1, 2, 3, 4`
+          : sql`SELECT t.epic_id, true AS root, t.status_category AS "statusCategory", p.estimate_scheme = 'points' AS "pointsScheme",
+              count(*)::integer AS count, coalesce(sum(t.estimate), 0)::double precision AS estimate,
+              count(*) FILTER (WHERE t.estimate IS NULL)::integer AS unestimated
+            FROM target_epics te
+            JOIN tasks t ON t.tenant_id = ${tenantId} AND t.epic_id = te.epic_id AND t.deleted_at IS NULL AND t.parent_id IS NULL
+            JOIN visible_projects p ON p.id = t.project_id
+            WHERE ${access.withTasks} AND ${access.withEpics} GROUP BY 1, 2, 3, 4`}
       ), epic_progress AS (
         SELECT epic_id, jsonb_agg(to_jsonb(b) - 'epic_id') AS buckets FROM epic_buckets b GROUP BY epic_id
       ), epics_output AS (
@@ -128,10 +137,17 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
         WHERE ${access.withEpics} AND e.tenant_id = ${tenantId} AND e.deleted_at IS NULL
           AND (${access.filterProjectId === null && access.projectIds === null && access.includeSensitive}
             OR e.id IN (SELECT epic_id FROM target_epics))
-      ), open_blockers AS (
+      ), blocking_relations AS MATERIALIZED (
+        SELECT r.from_task_id, r.to_task_id
+        FROM task_relations r
+        WHERE ${access.withTasks} AND r.tenant_id = ${tenantId} AND r.kind = 'blocks'
+      ), open_blockers AS MATERIALIZED (
         SELECT r.to_task_id, count(*)::integer AS total
-        FROM task_relations r JOIN readable_tasks b ON b.id = r.from_task_id JOIN open_tasks t ON t.id = r.to_task_id
-        WHERE r.tenant_id = ${tenantId} AND r.kind = 'blocks' AND b.status_category NOT IN ('completed','cancelled')
+        FROM blocking_relations r
+        JOIN open_tasks t ON t.id = r.to_task_id
+        JOIN tasks b ON b.id = r.from_task_id AND b.tenant_id = ${tenantId} AND b.deleted_at IS NULL
+          AND b.status_category NOT IN ('completed','cancelled')
+        JOIN visible_projects p ON p.id = b.project_id
         GROUP BY r.to_task_id
       ), blocked_output AS (
         SELECT t.id, t.ref, t.title, t.project_id AS "projectId", t.blocked, coalesce(b.total, 0) AS "openBlockerCount"
@@ -186,7 +202,7 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
           l.t3_environment_id AS "t3EnvironmentId", l.t3_thread_id AS "t3ThreadId", l.thread_url AS "threadUrl", l.cwd, l.repo_root AS "repoRoot",
           m.environment_id AS "mappedEnvironmentId"
         FROM scoped_logs l LEFT JOIN t3_host_mappings m ON m.tenant_id = l.tenant_id AND m.host = l.host AND m.deleted_at IS NULL CROSS JOIN LATERAL (
-          SELECT coalesce(jsonb_agg(t.id ORDER BY t.id) FILTER (WHERE ${access.withTasks} AND p.id IS NOT NULL AND t.deleted_at IS NULL), '[]'::jsonb) AS tasks,
+          SELECT coalesce(jsonb_agg(t.id ORDER BY t.id) FILTER (WHERE ${access.withTasks} AND p.id IS NOT NULL AND t.deleted_at IS NULL AND ${targetProjectFilter(sql`t.project_id`)}), '[]'::jsonb) AS tasks,
             count(*) FILTER (WHERE p.id IS NOT NULL AND t.deleted_at IS NULL) AS visible, count(*) AS total
           FROM ${linkedTasksIncludingDeleted} t LEFT JOIN visible_projects p ON p.id = t.project_id
         ) links
@@ -212,7 +228,12 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
         coalesce((SELECT jsonb_agg(c ORDER BY c.ref, c.id) FROM decision_candidates c), '[]'::jsonb) AS candidates,
         coalesce((SELECT jsonb_agg(l ORDER BY l."lastActivityAt" DESC, l.id) FROM logs_output l), '[]'::jsonb) AS "activeWorkLogs",
         coalesce((SELECT jsonb_agg(u ORDER BY u."lastActivityAt" DESC, u.id) FROM unrouted_output u), '[]'::jsonb) AS "unroutedWorkLogs"
-    `);
+    `;
+};
+
+export const createOverviewRepository = (db: Db): OverviewRepository => ({
+  read: async (tenantId, access) => {
+    const result = await db.execute(overviewQuery(tenantId, access));
     const [snapshot] = snapshotSchema.parse(result).rows;
     if (!snapshot) throw new Error('Overview query returned no result');
     return {
