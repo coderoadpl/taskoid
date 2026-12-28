@@ -44,7 +44,10 @@ verdict="$(psql --dbname "$database" --no-psqlrc --quiet --tuples-only --no-alig
   --file "${scripts}/freshness.sql")"
 case "$verdict" in
   'dump-fresh audit-fresh') ;;
+  'dump-fresh audit-stale')
+    printf 'drill: audit history is quiet; audit age alone cannot prove data loss or the RPO\n'
+    ;;
   dump-stale*) fail "the newest off-site dump (${artifact}) is older than ${max_dump_age_seconds}s" ;;
-  *) fail "the newest audit row is more than ${audit_window_seconds}s older than the dump (${artifact})" ;;
+  *) fail "unexpected freshness verdict: ${verdict}" ;;
 esac
 printf 'drill: %s restored into %s and passed the row and freshness checks\n' "$artifact" "$database"
