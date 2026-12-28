@@ -848,6 +848,9 @@ describe('promote.sh', { timeout: 20_000 }, () => {
       beforeEach(() => {
         tmp = join(box.root, 'tmp');
         mkdirSync(tmp);
+        stub('sleep', 'exit 0');
+        writeFileSync(promote, '#!/bin/sh\nset -eu\ngit commit --allow-empty --quiet --no-gpg-sign --message promoted\ngit push --quiet origin HEAD:refs/heads/main\n');
+        chmodSync(promote, 0o755);
       });
 
       it.each(lifecycleSignals)('cleans up after %s at parameter copy creation', async (signal) => {
