@@ -997,7 +997,7 @@ never replace `taskoid-web-config` with a hand-written one.
   `server/adapters/db/link-owner.js`, which the cutover migrate Job runs after
   the migrations;
 - the together-only sign-in and the OAuth 2.1 server (`OAUTH_SERVER`, `off` by
-  default, `on` only in `app-cutover`) with their settings from ADR-0022;
+  default, `on` in `app-cutover` and `app-own-accounts`) with their settings from ADR-0022;
   `config-regression` keeps the key names of `base/app/web-config.yaml`,
   `create-secrets.sh` and the cutover kit inside the server's settings schema;
 - `AUTH_TRUSTED_PROXIES`: IP addresses and CIDR subnets, checked at boot. A
@@ -1019,11 +1019,8 @@ never replace `taskoid-web-config` with a hand-written one.
 
 ### Still missing
 
-The first item blocks a promotion and a full rehearsal, the second the browser
-sign-in of the rehearsal:
+This item blocks the browser sign-in of the rehearsal:
 
-- **Owner:** move `.github/workflows-staged/release-image.yml` to
-  `.github/workflows/`. Until then no release image is published;
 - a routable callback on `test-1`. The app serves the SPA, `/api` and the callback
   `/api/auth/together/callback` at the host root, while the overlay's ingress
   owns only `/<REHEARSAL_PATH>` on a host shared with other apps. It needs either

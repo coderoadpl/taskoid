@@ -30,6 +30,8 @@ const PARAMS: Record<string, string> = {
   OWNER_USER_ID: 'usr_owner42',
   OWNER_WORKSPACE_ID: 'wsp_01kc000000e008000000000099',
   KUBE_API_ADDRESS: '192.0.2.11',
+  POD_CIDR: '10.42.0.0/16',
+  CLUSTER_ISSUER: 'letsencrypt-owner',
   DATABASE_HOST: 'managed-database',
   DATABASE_ENDPOINT: 'managed-database.owner.test',
   DATABASE_ADDRESS: '192.0.2.21',
@@ -222,6 +224,8 @@ describe('preflight-cutover', () => {
     expect(checks.map((check) => check.name)).toEqual([
       'params.file',
       'params.KUBE_API_ADDRESS',
+      'params.POD_CIDR',
+      'params.CLUSTER_ISSUER',
       'params.DATABASE_HOST',
       'params.DATABASE_ENDPOINT',
       'params.DATABASE_ADDRESS',
@@ -281,6 +285,13 @@ describe('preflight-cutover', () => {
     const checks = await preflight({ params: paramsText({ KUBE_API_ADDRESS: address }) });
     expect(failing(checks)).toEqual(['params.KUBE_API_ADDRESS']);
     expect(find(checks, 'params.KUBE_API_ADDRESS').detail).toBe('missing from the parameter file');
+  });
+
+  it.each([
+    ['POD_CIDR', undefined], ['POD_CIDR', '10.42.0.0'], ['POD_CIDR', '0.0.0.0/0'], ['POD_CIDR', 'fd00::/64'],
+    ['CLUSTER_ISSUER', undefined], ['CLUSTER_ISSUER', 'Not_A_Name'], ['CLUSTER_ISSUER', 'example-cluster-issuer'],
+  ])('refuses %s=%s, which promote.sh would stop on or the server would refuse', async (key, value) => {
+    expect(failing(await preflight({ params: paramsText({ [key]: value }) }))).toEqual([`params.${key}`]);
   });
 
   it('refuses the example KUBE_API_ADDRESS and accepts a canonical replacement without printing it', async () => {
@@ -448,7 +459,7 @@ describe('preflight-cutover', () => {
     const render = vi.fn(depsWith().render);
     const fetchImpl = issuerFetch();
     const checks = await preflight({ params: `${paramsText({ OWNER_SUBJECT: 'example-owner-subject' })}\nOWNER_SUBJECT=together:owner-42` }, { render, fetch: fetchImpl });
-    expect(checks).toEqual([{ name: 'params.file', status: 'fail', detail: 'OWNER_SUBJECT is set more than once (again on line 15); keep exactly one value' }]);
+    expect(checks).toEqual([{ name: 'params.file', status: 'fail', detail: 'OWNER_SUBJECT is set more than once (again on line 17); keep exactly one value' }]);
     expect(failed(checks)).toBe(true);
     expect(render).not.toHaveBeenCalled();
     expect(fetchImpl.calls).toEqual([]);
@@ -459,7 +470,7 @@ describe('preflight-cutover', () => {
     expect(failing(example)).toEqual(expect.arrayContaining(['params.TASKOID_HOST', 'params.TOGETHER_CLIENT_ID', 'params.OWNER_WORKSPACE_ID']));
     expect(find(example, 'params.TOGETHER_CLIENT_ID').detail).toBe('still holds the params.example.env value');
     const malformed = await preflight({ params: `${paramsText({ OWNER_USER_ID: undefined, OWNER_SUBJECT: 'owner subject', OWNER_WORKSPACE_ID: 'wsp_x', TASKOID_HOST: 'Taskoid.Owner' })}\nnot a pair` });
-    expect(find(malformed, 'params.file').detail).toBe('line 14 is not KEY=value');
+    expect(find(malformed, 'params.file').detail).toBe('line 16 is not KEY=value');
     expect(find(malformed, 'params.OWNER_USER_ID').detail).toBe('missing from the parameter file');
     expect(find(malformed, 'params.OWNER_SUBJECT').detail).toBe('holds a character promote.sh refuses');
     expect(find(malformed, 'params.OWNER_WORKSPACE_ID').detail).toBe('is not a wsp_ public id');

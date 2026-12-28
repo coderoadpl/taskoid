@@ -104,6 +104,8 @@ const certificateProblem = (value: string): string | undefined => {
 
 const PARAM_RULES = {
   KUBE_API_ADDRESS: addressProblem,
+  POD_CIDR: (value: string) => (z.cidrv4().safeParse(value).success && !value.endsWith('/0') ? undefined : 'is not an IPv4 subnet narrower than /0'),
+  CLUSTER_ISSUER: (value: string) => (/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/.test(value) ? undefined : 'is not the name of a ClusterIssuer'),
   DATABASE_HOST: (value: string) => (/^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/.test(value) ? undefined : 'is not one lowercase DNS label'),
   DATABASE_ENDPOINT: (value: string) => (HOSTNAME.test(value) ? undefined : 'is not a lowercase DNS name'),
   DATABASE_ADDRESS: addressProblem,
@@ -127,7 +129,7 @@ const PARAM_RULES = {
 type ParamKey = keyof typeof PARAM_RULES;
 const PARAM_KEYS = Object.keys(PARAM_RULES).filter((key): key is ParamKey => key in PARAM_RULES);
 const TOGETHER_PARAMS = new Set<ParamKey>(['TOGETHER_ISSUER_URL', 'TOGETHER_CLIENT_ID', 'OWNER_SUBJECT', 'OWNER_USER_ID', 'OWNER_WORKSPACE_ID']);
-const EXAMPLE_MAY_BE_REAL = new Set<ParamKey>(['DATABASE_PORT']);
+const EXAMPLE_MAY_BE_REAL = new Set<ParamKey>(['DATABASE_PORT', 'POD_CIDR']);
 const SHOWN_PARAMS = new Set<ParamKey>(['TASKOID_HOST', 'TOGETHER_ISSUER_URL']);
 
 export const paramChecks = (params: ReadonlyMap<string, string>, example: ReadonlyMap<string, string>, stage: ServingStage = 'cutover'): Check[] =>
