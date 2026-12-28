@@ -1,6 +1,6 @@
-import { OpenSignInOnly } from '../features/auth/OpenSignInOnly.js';
+import { SignInPageGate } from '../features/auth/SignInPageGate.js';
 import { ResetPasswordPage } from '../features/auth/ResetPasswordPage.js';
 
 export { resetPasswordSearchSchema } from '../features/auth/ResetPasswordPage.js';
 
-export const ResetPasswordRoute = () => <OpenSignInOnly><ResetPasswordPage /></OpenSignInOnly>;
+export const ResetPasswordRoute = () => <SignInPageGate needs="password"><ResetPasswordPage /></SignInPageGate>;

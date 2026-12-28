@@ -6,7 +6,7 @@ import {
   Outlet,
   RouterProvider,
 } from '@tanstack/react-router';
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { delay, http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
@@ -50,6 +50,28 @@ describe('ResetPasswordPage', () => {
 
     expect(screen.getByLabelText('new password')).toBeInTheDocument();
     expect(screen.getByLabelText('repeat password')).toBeInTheDocument();
+  });
+
+  it('sends the token of a db:password-link fragment', async () => {
+    const bodies: unknown[] = [];
+    server.use(http.post('*/reset-password', async ({ request }) => {
+      bodies.push(await request.json());
+      return HttpResponse.json({ status: true });
+    }));
+    await renderResetPasswordPage('#token=fragment-token');
+    await submitPasswords('a-good-new-password', 'a-good-new-password');
+
+    expect(await screen.findByText('login form')).toBeInTheDocument();
+    expect(bodies).toEqual([{ newPassword: 'a-good-new-password', token: 'fragment-token' }]);
+  });
+
+  it('offers no fresh link while the instance sends no mail', async () => {
+    server.use(http.get('*/api/config', () =>
+      HttpResponse.json({ ok: true, data: { googleEnabled: false, emailEnabled: false, signIn: { policy: 'closed-registration', together: false } } })));
+    await renderResetPasswordPage('');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/invalid or has expired/i);
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'request a new link' })).not.toBeInTheDocument());
   });
 
   it('refuses a link with no token and offers a fresh one', async () => {

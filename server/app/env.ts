@@ -93,6 +93,25 @@ const refineUpstreamSignIn = (data: ServerEnvParsed, ctx: z.RefinementCtx): void
   if (data.TENANT_CREATION !== 'closed') refuse('TENANT_CREATION', 'together-only requires TENANT_CREATION=closed');
 };
 
+/** `localhost` play outside a production build is the one place closed registration runs without TLS. */
+const refineClosedRegistration = (data: ServerEnvParsed, ctx: z.RefinementCtx): void => {
+  if (data.SIGN_IN_POLICY !== 'closed-registration') return;
+  const refuse = (key: keyof ServerEnvParsed, message: string): void => {
+    ctx.addIssue({ code: 'custom', path: [key], message });
+  };
+  if (data.TASKOID_AUTH_MODE === 'tailscale-single-owner') {
+    refuse('SIGN_IN_POLICY', 'closed-registration is incompatible with tailscale-single-owner mode');
+    return;
+  }
+  if (data.TENANT_CREATION !== 'closed') refuse('TENANT_CREATION', 'closed-registration requires TENANT_CREATION=closed');
+  if (isLocalPlay(data) && data.NODE_ENV !== 'production' && !isDeployed(data)) return;
+  if (data.APP_BASE_URL === undefined || !data.APP_BASE_URL.startsWith('https://')) {
+    refuse('APP_BASE_URL', 'closed-registration requires an https APP_BASE_URL');
+  }
+  if (!data.SECURE_COOKIES) refuse('SECURE_COOKIES', 'closed-registration requires SECURE_COOKIES=true');
+  if (!data.AUTH_RATE_LIMIT) refuse('AUTH_RATE_LIMIT', 'closed-registration requires AUTH_RATE_LIMIT=on');
+};
+
 const refineOAuthServer = (data: ServerEnvParsed, ctx: z.RefinementCtx): void => {
   if (data.OAUTH_SERVER === 'off') return;
   const refuse = (key: keyof ServerEnvParsed, message: string): void => {
@@ -138,6 +157,7 @@ const isProductionEnv = (data: ServerEnvParsed): boolean =>
 
 const envSchema = serverEnvSchema.superRefine((data, ctx) => {
   refineUpstreamSignIn(data, ctx);
+  refineClosedRegistration(data, ctx);
   refineOAuthServer(data, ctx);
   for (const message of data.AUTH_TRUSTED_PROXIES.flatMap((entry) => trustedProxyProblem(entry) ?? [])) {
     ctx.addIssue({ code: 'custom', path: ['AUTH_TRUSTED_PROXIES'], message });

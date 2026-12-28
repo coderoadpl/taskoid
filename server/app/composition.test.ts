@@ -72,14 +72,14 @@ describe('selectDomainPort', () => {
 describe('selectEmailPort', () => {
   it('wires the smtp transport by default (dev/CI point it at Mailpit, no auth required)', () => {
     const port = selectEmailPort(env({}));
-    expect(typeof port.sendMail).toBe('function');
+    expect(typeof port?.sendMail).toBe('function');
   });
 
   it('wires the smtp transport against an authenticated relay when creds are set', () => {
     const port = selectEmailPort(
       env({ EMAIL_TRANSPORT: 'smtp', SMTP_HOST: 'smtp.example.com', SMTP_USER: 'u', SMTP_PASS: 'p' }),
     );
-    expect(typeof port.sendMail).toBe('function');
+    expect(typeof port?.sendMail).toBe('function');
   });
 
   it('wires the ses transport when the AWS block is set', () => {
@@ -91,7 +91,11 @@ describe('selectEmailPort', () => {
         AWS_SECRET_ACCESS_KEY: 'secret',
       }),
     );
-    expect(typeof port.sendMail).toBe('function');
+    expect(typeof port?.sendMail).toBe('function');
+  });
+
+  it('wires no transport at all for EMAIL_TRANSPORT=none', () => {
+    expect(selectEmailPort(env({ EMAIL_TRANSPORT: 'none' }))).toBeNull();
   });
 
   it('fails fast when EMAIL_TRANSPORT=ses is missing its AWS credentials', () => {
