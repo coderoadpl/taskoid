@@ -43,6 +43,34 @@ esac
 is_count "$retention_days" || die 'BACKUP_RETENTION_DAYS must be a whole number of days, at least 1, without leading zeros'
 is_count "$interval_seconds" || die 'BACKUP_INTERVAL_SECONDS must be a whole number of seconds, at least 1, without leading zeros'
 
+# Keep the newest previous, checksum-verified pair while making room. Never
+# erase the last recovery point to fit a larger replacement.
+make_room() {
+  required_kib=$((($(wc -c <"$staged") + 1023) / 1024 + 1024))
+  available_kib() {
+    space="$(df -Pk "$backup_dir")" || die 'cannot read free space on the backup volume'
+    available="$(printf '%s\n' "$space" | awk 'NR == 2 { print $4 }')"
+    case "$available" in '' | *[!0-9]*) die 'cannot determine free space on the backup volume' ;; esac
+  }
+  available_kib
+  [ "$available" -lt "$required_kib" ] || return 0
+  find "$backup_dir" -maxdepth 1 -type f -name "${prefix}-*.dump.gpg" >"${work}/candidates.raw" || die 'cannot list previous backups; refusing capacity pruning'
+  LC_ALL=C sort "${work}/candidates.raw" >"${work}/candidates"
+  newest="$(tail -n 1 "${work}/candidates")"
+  [ -n "$newest" ] && [ -f "${newest}.sha256" ] || die 'backup volume is full and has no previous checksum pair; enlarge it'
+  previous_hash="$(sha256sum <"$newest")" || die 'cannot hash newest previous backup; refusing capacity pruning'
+  previous_hash="${previous_hash%% *}"
+  [ "$(cat "${newest}.sha256")" = "${previous_hash}  $(basename -- "$newest")" ] || die 'newest previous backup checksum does not verify; refusing capacity pruning' 
+  while IFS= read -r old; do
+    [ "$old" != "$newest" ] || continue
+    log "capacity retention: removing $(basename -- "$old") and its checksum; newest previous pair is kept"
+    rm -f -- "$old" "${old}.sha256"
+    available_kib
+    [ "$available" -lt "$required_kib" ] || return 0
+  done <"${work}/candidates"
+  die 'backup volume cannot fit a new dump while retaining the newest previous pair; enlarge it'
+}
+
 run_once() {
   if [ ! -r "$passphrase_file" ] || [ ! -s "$passphrase_file" ]; then
     die "the passphrase file is missing, unreadable or empty: $passphrase_file"
@@ -60,6 +88,7 @@ run_once() {
   artifact="${prefix}-${timestamp}-${work##*.}.dump.gpg"
   final="${backup_dir}/${artifact}"
   partial="${backup_dir}/.${artifact}.partial"
+  staged="${work}/${artifact}.partial"
   sidecar_partial="${backup_dir}/.${artifact}.sha256.partial"
   GNUPGHOME="${work}/gnupg"
   export GNUPGHOME
@@ -87,7 +116,7 @@ run_once() {
     --symmetric \
     --cipher-algo AES256 \
     --compress-algo none \
-    --output "$partial"
+    --output "$staged"
   [ ! -e "$dump_failed" ] || die 'pg_dump failed; nothing was published'
 
   plain="${work}/verify.dump"
@@ -99,7 +128,7 @@ run_once() {
     --passphrase-file "$passphrase_file" \
     --decrypt \
     --output "$plain" \
-    "$partial"; then
+    "$staged"; then
     die "verification failed: the encrypted artifact does not decrypt; nothing was published"
   fi
   if ! pg_restore --list "$plain" >/dev/null; then
@@ -107,6 +136,12 @@ run_once() {
   fi
   rm -f -- "$plain"
 
+  # The verified encrypted dump is staged outside the backup volume, so a
+  # full PVC cannot prevent us from reaching capacity retention.
+  find "$backup_dir" -maxdepth 1 -type f -name ".${prefix}-*.partial" -mmin +1440 -exec rm -f -- {} +
+  make_room
+  cp -- "$staged" "$partial"
+  rm -f -- "$staged"
   digest="$(sha256sum <"$partial" | cut -d ' ' -f 1)"
   printf '%s  %s\n' "$digest" "$artifact" >"$sidecar_partial"
   stop_requested=''
