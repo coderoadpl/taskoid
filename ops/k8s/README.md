@@ -79,7 +79,7 @@ ops/k8s/
     stage-2-rbac-network.yaml       owner applies
     stage-3-gitops.yaml             owner applies, Kustomizations suspended
   scripts/
-    create-secrets.sh  first-account.sh  database-shell.sh
+    create-secrets.sh  first-account.sh  database-shell.sh  database-client.pl
     promote.sh  readback.sh  rollback-cutover.sh
     bootstrap-roles.sh  database-roles.sql  restore.sh       (in-cluster database only)
 ```
@@ -308,9 +308,17 @@ Secrets (§8), then:
   trap 'rm -rf "$work"' EXIT
   sha256sum --check <file>.sha256
   gpg --output "$work/dump" --decrypt <file>
-  ops/k8s/scripts/database-shell.sh --context <context> -- sh -c 'pg_restore --no-owner --no-privileges --exit-on-error --single-transaction --dbname "$DATABASE_URL"' < "$work/dump"
+  ops/k8s/scripts/database-shell.sh --context <context> --restore < "$work/dump"
 )
 ```
+
+The default `psql` and `--restore` clients read a mounted connection URI and use
+an owner-only libpq password file in the pod's memory-backed `/tmp`. Passwords
+are absent from their arguments and environment. The helper requires a PostgreSQL
+URI with a host and database; credentials in query options and passwords with
+line breaks or NUL are refused. Custom commands find the mounted URI at
+`$DATABASE_URL_FILE` instead of an exported `$DATABASE_URL`; keep credentials out
+of their arguments and environment too.
 
 `<file>` is the `.dump.gpg` file, in the current directory. Decrypting first matters: in a pipe a dump that GnuPG finds damaged at its end
 would already be restored.
@@ -408,7 +416,7 @@ migration role and re-grants the app role.
 | `taskoid` / `taskoid-app-env` | `BETTER_AUTH_SECRET`, `DATABASE_URL` (the role in `DATABASE_APP_ROLE`), `TOGETHER_OIDC_CLIENT_SECRET`, `TOKEN_PEPPERS`; optional `SENTRY_DSN` | `taskoid-web`; `DATABASE_URL` only for `taskoid-tailnet`; `TOGETHER_OIDC_CLIENT_SECRET` only for the migrate Job |
 | `taskoid` / `taskoid-migrate-env` | `DATABASE_URL` (the role that owns the database) | migrate Job, `first-account.sh`, `database-shell.sh` |
 | `taskoid` / `taskoid-registry` | `.dockerconfigjson` (read-only pull) | image pulls |
-| `taskoid` / `taskoid-tailscale-auth` | `TS_AUTHKEY` | tailnet sidecar |
+| `taskoid` / `taskoid-tailscale-auth` | `TS_AUTHKEY` | read-only file in the tailnet sidecar; its environment contains only the `file:` path |
 | `taskoid` / `taskoid-tailscale-state` | managed by the sidecar; created empty by `create-secrets.sh --with-tailnet` | tailnet sidecar |
 | `taskoid` / `taskoid-web-tls` | managed by cert-manager | Traefik |
 | `taskoid-gitops` / `taskoid-git` | `identity`, `identity.pub`, `known_hosts` (read-only deploy key) | Flux source |
