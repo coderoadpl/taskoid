@@ -186,8 +186,8 @@ afterAll(async () => {
   await admin.end();
 });
 
-const overviewFor = async (authorization: string) => {
-  const response = await app.request(endpoint.path, { headers: { ...headers, authorization } });
+const overviewFor = async (authorization: string, query = '') => {
+  const response = await app.request(`${endpoint.path}${query}`, { headers: { ...headers, authorization } });
   expect(response.status).toBe(200);
   return envelope.parse(await response.json()).data;
 };
@@ -341,4 +341,77 @@ it('lists at most 50 unrouted WorkLogs newest first for workspace readers only',
 it('requires identity and rejects a different workspace', async () => {
   expect((await app.request(endpoint.path, { headers })).status).toBe(401);
   expect((await app.request(endpoint.path, { headers: { ...headers, authorization: 'fixture', 'x-tenant': outside } })).status).toBe(404);
+});
+
+it('narrows overview by exact projectId without subprojects, clears unroutedWorkLogs, and hides inaccessible projects like missing ones', async () => {
+  const paId = encodePublicId('prj', projectId(0));
+  const pbId = encodePublicId('prj', projectId(1));
+  const sensitiveId = encodePublicId('prj', projectId(18));
+  const missingId = encodePublicId('prj', uuid(99999));
+
+  const pa = await overviewFor('fixture', `?projectId=${paId}`);
+  expect(pa.projects.map((p) => p.key)).toEqual(['PA']);
+  expect(pa.projects[0]).toMatchObject({ key: 'PA', openCount: 99, startedCount: 99, nextDueOn: '2026-12-02', lastActivityAt: recent.toISOString() });
+  expect(pa.epics).toMatchObject([{ ref: 'E-1', progress: { total: 2, completed: 1, percent: 50 } }]);
+  expect(pa.blocked).toMatchObject([{ ref: 'PA-1', blocked: false, openBlockerCount: 1 }, { ref: 'PA-2', blocked: true, openBlockerCount: 0 }]);
+  expect(pa.needsDecision.map(({ ref, reasons }) => ({ ref, reasons }))).toEqual([
+    { ref: 'PA-11', reasons: ['agentQuestion'] },
+    { ref: 'PA-4', reasons: ['agentQuestion', 'agentReview'] },
+    { ref: 'PA-7', reasons: ['agentReview'] },
+  ]);
+  expect(pa.activeWorkLogs.map(({ id }) => id)).toEqual([encodePublicId('wl', workLogId(0))]);
+  expect(pa.unroutedWorkLogs).toEqual([]);
+
+  const pb = await overviewFor('fixture', `?projectId=${pbId}`);
+  expect(pb.projects.map((p) => p.key)).toEqual(['PB']);
+  expect(pb.projects[0]?.lastActivityAt).toBe(hiddenActivity.toISOString());
+  expect(pb.epics).toEqual([]);
+  expect(pb.blocked).toEqual([]);
+  expect(pb.needsDecision).toEqual([]);
+  expect(pb.activeWorkLogs).toEqual([]);
+  expect(pb.unroutedWorkLogs).toEqual([]);
+
+  const empty = { projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [] };
+  expect(await overviewFor('fixture', `?projectId=${missingId}`)).toEqual(empty);
+  expect(await overviewFor('listed', `?projectId=${pbId}`)).toEqual(empty);
+  expect(await overviewFor('redacted', `?projectId=${sensitiveId}`)).toEqual(empty);
+
+  const listedPa = await overviewFor('listed', `?projectId=${paId}`);
+  expect(listedPa.projects.map((p) => p.key)).toEqual(['PA']);
+  expect(listedPa.blocked.map((b) => b.ref)).toEqual(['PA-2']);
+  expect(listedPa.needsDecision.map(({ ref, reasons }) => ({ ref, reasons }))).toEqual([
+    { ref: 'PA-4', reasons: ['agentReview'] },
+    { ref: 'PA-7', reasons: ['agentReview'] },
+  ]);
+  expect(listedPa.activeWorkLogs).toEqual([]);
+  expect(listedPa.unroutedWorkLogs).toEqual([]);
+
+  expect((await app.request(`${endpoint.path}?projectId=not-a-project`, { headers: { ...headers, authorization: 'fixture' } })).status).toBe(400);
+
+  const childProjectId = uuid(199);
+  const childStatusId = uuid(299);
+  const childTaskId = uuid(9990);
+  const childLogId = workLogId(9990);
+  try {
+    await db.insert(projects).values({ id: childProjectId, tenantId, parentId: projectId(0), key: 'SUB', name: 'Child of PA', createdAt, updatedAt: createdAt });
+    await db.insert(statuses).values({ id: childStatusId, tenantId, projectId: childProjectId, name: 'Doing', rank: 'a1', category: 'started' });
+    await db.insert(tasks).values({
+      id: childTaskId, tenantId, workspaceId, projectId: childProjectId, statusId: childStatusId, statusCategory: 'started',
+      ref: 'SUB-1', title: 'Subproject task', rank: 'a00001x', createdAt, updatedAt: createdAt,
+      createdBy: owner.userId, createdByActorId: ownerActorId, updatedByActorId: ownerActorId, blocked: true,
+    });
+    await db.insert(workLogs).values({
+      id: childLogId, tenantId, projectId: childProjectId, agentKind: 'codex', state: 'active',
+      startedAt: createdAt, lastActivityAt: recent, host: 'local', nativeSessionId: 'session-sub',
+    });
+    const scoped = await overviewFor('fixture', `?projectId=${paId}`);
+    expect(scoped.projects.map((p) => p.key)).toEqual(['PA']);
+    expect(scoped.blocked.map((b) => b.ref)).not.toContain('SUB-1');
+    expect(scoped.activeWorkLogs.map((l) => l.id)).not.toContain(encodePublicId('wl', childLogId));
+  } finally {
+    await db.delete(workLogs).where(eq(workLogs.id, childLogId));
+    await db.delete(tasks).where(eq(tasks.id, childTaskId));
+    await db.delete(statuses).where(eq(statuses.id, childStatusId));
+    await db.delete(projects).where(eq(projects.id, childProjectId));
+  }
 });

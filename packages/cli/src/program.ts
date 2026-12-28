@@ -1,8 +1,9 @@
+import { formatBrief, loadBrief, resolveBriefProject } from './brief.js';
 import { taskCliUpdate } from './task-input.js';
 import { editCommentSchema, newCommentSchema, newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
 import { tasksFilterSchema, trashQuerySchema, taskBulkEnvelopeSchema, epicCreateInputSchema, epicUpdateInputSchema, epicListQuerySchema, epicCloseInputSchema, quickAddInputSchema, type EpicWire, type QuickAddPreview } from '@taskoid/contract';
 import { t3HostMappingPutInputSchema, workLogEventInputSchema, workLogLinkTaskInputSchema, workLogLinkThreadInputSchema, workLogsQuerySchema, workLogUpdateInputSchema, workLogUpsertInputSchema, type WorkLogWire } from '@taskoid/contract';
-import { agentFeedQuerySchema, portfolioQuerySchema, type AgentFeedItem, type Overview, type Portfolio } from '@taskoid/contract';
+import { agentFeedQuerySchema, overviewQuerySchema, portfolioQuerySchema, type AgentFeedItem, type Overview, type Portfolio } from '@taskoid/contract';
 import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInputSchema, projectUpdateInputSchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema } from '@taskoid/contract';
 import { captureAntigravitySession, captureT3Thread, parseT3ThreadUrl, workspaceUpdateSchema } from '@taskoid/domain';
 import { execFile, spawn } from 'node:child_process';
@@ -1945,10 +1946,38 @@ const overviewLines = (data: Overview): string => [
   ...(data.unroutedWorkLogs.length === 0 ? [] : ['route: taskoid worklog route <id> <KEY|prj_>']),
 ].join('\n');
 
+const overviewArgsSchema = z.object({ project: z.string().min(1).optional() }).strict();
+
 program.command('overview').description('Projects, epic progress, blocked work and active agent sessions at a glance')
-  .action(async () => {
+  .option('--project <KEY|prj_>', 'narrow the overview to one project (key or prj_ id)')
+  .action(async (options: unknown) => {
     const ctx = cliCtx();
-    emit(await ctx.api.overview(), ctx.output, overviewLines);
+    const raw = parseArgs(overviewArgsSchema, optionsRecord(options), ctx.output);
+    if (!raw) return;
+    const project = await resolveProject(ctx.api, raw.project);
+    if (!project.ok) { emit(project, ctx.output, () => ''); return; }
+    const query = parseArgs(overviewQuerySchema, { ...(project.value === undefined ? {} : { projectId: project.value }) }, ctx.output);
+    if (!query) return;
+    emit(await ctx.api.overview(query), ctx.output, overviewLines);
+  });
+
+const briefArgsSchema = z.object({ project: z.string().min(1).optional(), cwd: z.string().min(1).optional() }).strict();
+
+program.command('brief').description('Compact project brief (<= 4 KiB): active epics, needs decision, blocked, active WorkLogs and top 15 open tasks')
+  .option('--project <KEY|prj_>', 'project key or prj_ id (default: resolve from .taskoid.json)')
+  .option('--cwd <dir>', 'directory to resolve .taskoid.json from when --project is omitted')
+  .action(async (options: unknown) => {
+    const ctx = cliCtx();
+    const raw = parseArgs(briefArgsSchema, optionsRecord(options), ctx.output);
+    if (!raw) return;
+    const directory = resolvePath(raw.cwd ?? process.cwd());
+    if (raw.project === undefined && !isDirectory(directory)) {
+      emit(err(validation(`--cwd is not a directory: ${directory}`)), ctx.output, () => '');
+      return;
+    }
+    const project = await resolveBriefProject(ctx.api, { project: raw.project, cwd: directory });
+    if (!project.ok) { emit(project, ctx.output, () => ''); return; }
+    emit(await loadBrief(ctx.api, project.value), ctx.output, formatBrief);
   });
 
 type PortfolioBar = Portfolio['unassignedEpics'][number];

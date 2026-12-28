@@ -1,0 +1,31 @@
+{
+  "argv": [
+    "--json",
+    "overview",
+    "--project",
+    "WEB"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "projects": [
+        {
+          "id": "<prj#2>",
+          "key": "WEB",
+          "name": "Website",
+          "color": "gray",
+          "openCount": 4,
+          "startedCount": 0,
+          "nextDueOn": "2026-12-01",
+          "lastActivityAt": "<timestamp>"
+        }
+      ],
+      "epics": [],
+      "blocked": [],
+      "needsDecision": [],
+      "activeWorkLogs": [],
+      "unroutedWorkLogs": []
+    }
+  }
+}

@@ -1764,7 +1764,7 @@ describe('overview and portfolio commands', () => {
     }));
     await run('--json', 'overview');
     expect(soleJson()).toMatchObject({ ok: true, data: { projects: [{ key: 'INB' }] } });
-    expect(h.api.overview).toHaveBeenCalledWith();
+    expect(h.api.overview).toHaveBeenCalledWith({});
     logSpy.mockClear();
     await run('overview');
     expect(logSpy).toHaveBeenLastCalledWith([
@@ -1775,6 +1775,59 @@ describe('overview and portfolio commands', () => {
     h.api.overview.mockResolvedValue(ok({ projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [] }));
     await run('overview');
     expect(logSpy).toHaveBeenLastCalledWith('no projects');
+  });
+
+  it('narrows overview by --project key or prj_ id', async () => {
+    h.api.projects.mockResolvedValue(ok({ items: [{ id: projectId, key: 'INB', name: 'Inbox' }], nextCursor: null }));
+    h.api.overview.mockResolvedValue(ok({ projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [] }));
+    await run('--json', 'overview', '--project', 'inb');
+    expect(h.api.overview).toHaveBeenLastCalledWith({ projectId });
+    await run('--json', 'overview', '--project', projectId);
+    expect(h.api.overview).toHaveBeenLastCalledWith({ projectId });
+    logSpy.mockClear();
+    await run('--json', 'overview', '--project', 'prj_invalid');
+    expect(process.exitCode).toBe(2);
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
+  });
+
+  it('prints a framed project brief from --project or .taskoid.json and exits 8 when unreachable', async () => {
+    h.api.projects.mockResolvedValue(ok({ items: [{ id: projectId, key: 'INB', name: 'Inbox' }], nextCursor: null }));
+    h.api.overview.mockResolvedValue(ok({
+      projects: [{ id: projectId, key: 'INB', name: 'Inbox', color: 'gray', openCount: 1, startedCount: 1, nextDueOn: null, lastActivityAt: '2026-12-07T10:00:00Z' }],
+      epics: [{ id: epicId, ref: 'E-1', name: 'Launch', state: 'active', progress }],
+      blocked: [],
+      needsDecision: [{ id: 'tsk_2', ref: 'INB-1', title: 'Pick TTL', projectId, reasons: ['agentQuestion'] }],
+      activeWorkLogs: [],
+      unroutedWorkLogs: [],
+    }));
+    h.api.listTasks.mockResolvedValue(ok({
+      items: [{ id: 'tsk_2', ref: 'INB-1', title: 'Pick TTL', statusCategory: 'started', priority: 1, blocked: false, due: null, deadline: null, rank: 'a1' }],
+      nextCursor: null,
+    }));
+
+    await run('--json', 'brief', '--project', 'INB');
+    expect(h.api.overview).toHaveBeenLastCalledWith({ projectId });
+    expect(h.api.listTasks).toHaveBeenLastCalledWith({ projectId, open: 'true', limit: 200 });
+    expect(soleJson()).toMatchObject({ ok: true, data: { projectId, activeEpics: [{ ref: 'E-1', untrustedName: 'Launch' }], openTasks: [{ ref: 'INB-1' }] } });
+
+    logSpy.mockClear();
+    await run('brief', '--project', projectId);
+    const rendered = String(logSpy.mock.calls.at(-1)?.[0] ?? '');
+    expect(rendered).toContain('BEGIN TASKOID DATA');
+    expect(rendered).toContain('--- END TASKOID DATA ---');
+    expect(rendered).toContain('E-1 [50%, 1/2] "Launch"');
+    expect(Buffer.byteLength(rendered, 'utf8')).toBeLessThanOrEqual(4096);
+
+    h.api.overview.mockResolvedValueOnce(err({
+      type: 'https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#internal',
+      title: 'internal', status: 500, detail: 'Network error calling /api/v1/overview: fetch failed',
+      instance: '/api/v1/overview', ok: false, code: 'internal', requestId: 'local-1', retryable: false,
+      details: { transport: 'network' }, message: 'Network error calling /api/v1/overview: fetch failed',
+    }));
+    logSpy.mockClear();
+    await run('--json', 'brief', '--project', projectId);
+    expect(process.exitCode).toBe(8);
+    expect(soleJson()).toMatchObject({ ok: false, code: 'unavailable' });
   });
 
   it('defaults the portfolio window to 30 days back and 90 days ahead of the local date', async () => {

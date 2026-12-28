@@ -12,6 +12,12 @@ const workLogId = z.string().regex(/^wl_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/);
 const agentKind = z.enum(['claude-code', 'codex', 't3-code', 'antigravity', 'other']);
 export const OVERVIEW_UNROUTED_LIMIT = 50;
 
+export const overviewQuerySchema = z.object({
+  projectId: projectIdSchema.optional().meta({ description: 'Narrow the overview to one exact project (excludes subprojects and omits unroutedWorkLogs).' }),
+}).strict();
+
+export type OverviewQuery = z.input<typeof overviewQuerySchema>;
+
 export const overviewSchema = z.object({
   projects: z.array(z.object({
     id: projectIdSchema, key: z.string(), name: z.string(), color: colorTokenSchema,

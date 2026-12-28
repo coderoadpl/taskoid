@@ -66,24 +66,30 @@ const formatDueDate = (date: SQL) => sql`CASE WHEN ${date} < DATE '0001-01-01'
 export const createOverviewRepository = (db: Db): OverviewRepository => ({
   read: async (tenantId, access) => {
     const projectScope = access.projectIds === null ? sql`true` : sql`id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(access.projectIds)}::jsonb))`;
+    const targetFilter = access.filterProjectId === null ? sql`true` : sql`id = ${access.filterProjectId}::uuid`;
+    const targetProjectFilter = (column: SQL) => access.filterProjectId === null ? sql`true` : sql`${column} = ${access.filterProjectId}::uuid`;
     const result = await db.execute(sql`
       WITH visible_projects AS (
         SELECT id, key, name, color, updated_at, archived_at, estimate_scheme
         FROM projects WHERE tenant_id = ${tenantId} AND deleted_at IS NULL AND ${projectScope}
           AND (${access.includeSensitive} OR sensitivity <> 'sensitive')
+      ), target_projects AS (
+        SELECT * FROM visible_projects WHERE ${targetFilter}
       ), readable_tasks AS (
         SELECT t.id, t.project_id, t.epic_id, t.parent_id, t.title, t.ref, t.status_id, t.status_category, t.blocked,
           t.updated_at, t.due, t.estimate, p.estimate_scheme, p.archived_at
         FROM tasks t JOIN visible_projects p ON p.id = t.project_id
         WHERE ${access.withTasks} AND t.tenant_id = ${tenantId} AND t.deleted_at IS NULL
       ), open_tasks AS (
-        SELECT * FROM readable_tasks WHERE status_category NOT IN ('completed','cancelled') AND archived_at IS NULL
+        SELECT * FROM readable_tasks
+        WHERE status_category NOT IN ('completed','cancelled') AND archived_at IS NULL AND ${targetProjectFilter(sql`project_id`)}
       ), project_counts AS (
         SELECT t.project_id, count(*) FILTER (WHERE t.status_category NOT IN ('completed','cancelled'))::integer AS "openCount",
           count(*) FILTER (WHERE t.status_category = 'started')::integer AS "startedCount", max(t.updated_at) AS activity,
           min(d.local_date) FILTER (WHERE d.local_date BETWEEN DATE '0001-01-01 BC' AND DATE '9999-12-31') AS next_due
         FROM readable_tasks t CROSS JOIN (SELECT timezone FROM tenants WHERE id = ${tenantId}) w
         CROSS JOIN LATERAL (VALUES (CASE WHEN t.status_category NOT IN ('completed','cancelled') THEN ${localDueDate} END)) d(local_date)
+        WHERE ${targetProjectFilter(sql`t.project_id`)}
         GROUP BY t.project_id
       ), sensitive_log_ids AS MATERIALIZED (
         ${workLogsLinkedToSensitiveProjects(sql`${tenantId}`)}
@@ -94,18 +100,21 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
       ), log_activity AS (
         SELECT project_id, max(activity) AS activity FROM (
           SELECT l.project_id, max(l.last_activity_at) AS activity FROM scoped_logs l
-          WHERE l.project_id IS NOT NULL GROUP BY l.project_id
+          WHERE l.project_id IN (SELECT id FROM target_projects) GROUP BY l.project_id
           UNION ALL
           SELECT t.project_id, max(l.last_activity_at) AS activity FROM scoped_logs l
-          JOIN LATERAL ${linkedTasks} t ON t.project_id IN (SELECT id FROM visible_projects)
+          JOIN LATERAL ${linkedTasks} t ON t.project_id IN (SELECT id FROM target_projects)
           WHERE ${access.withTasks} GROUP BY t.project_id
         ) log_sources GROUP BY project_id
       ), projects_output AS (
         SELECT p.id, p.key, p.name, p.color, coalesce(c."openCount", 0) AS "openCount",
           coalesce(c."startedCount", 0) AS "startedCount", ${formatDueDate(sql`c.next_due`)} AS "nextDueOn",
           greatest(p.updated_at, c.activity, l.activity) AS "lastActivityAt"
-        FROM visible_projects p LEFT JOIN project_counts c ON c.project_id = p.id
+        FROM target_projects p LEFT JOIN project_counts c ON c.project_id = p.id
         LEFT JOIN log_activity l ON l.project_id = p.id WHERE p.archived_at IS NULL
+      ), target_epics AS (
+        SELECT DISTINCT t.epic_id FROM readable_tasks t
+        WHERE ${access.withEpics} AND t.parent_id IS NULL AND t.epic_id IS NOT NULL AND ${targetProjectFilter(sql`t.project_id`)}
       ), epic_buckets AS (
         SELECT t.epic_id, true AS root, t.status_category AS "statusCategory", t.estimate_scheme = 'points' AS "pointsScheme",
           count(*)::integer AS count, coalesce(sum(t.estimate), 0)::double precision AS estimate,
@@ -117,7 +126,8 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
         SELECT e.id, 'E-' || e.ref_number AS ref, e.name, e.state, coalesce(b.buckets, '[]'::jsonb) AS buckets
         FROM epics e LEFT JOIN epic_progress b ON b.epic_id = e.id
         WHERE ${access.withEpics} AND e.tenant_id = ${tenantId} AND e.deleted_at IS NULL
-          AND (${access.projectIds === null && access.includeSensitive} OR b.epic_id IS NOT NULL)
+          AND (${access.filterProjectId === null && access.projectIds === null && access.includeSensitive}
+            OR e.id IN (SELECT epic_id FROM target_epics))
       ), open_blockers AS (
         SELECT r.to_task_id, count(*)::integer AS total
         FROM task_relations r JOIN readable_tasks b ON b.id = r.from_task_id JOIN open_tasks t ON t.id = r.to_task_id
@@ -171,14 +181,16 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
           FROM ${linkedTasksIncludingDeleted} t LEFT JOIN visible_projects p ON p.id = t.project_id
         ) links
         WHERE l.state = 'active'
-          AND (l.project_id IS NOT NULL OR links.visible > 0 OR (${access.withUnrouted} AND links.total = 0))
+          AND (${access.filterProjectId === null
+            ? sql`l.project_id IS NOT NULL OR links.visible > 0 OR (${access.withUnrouted} AND links.total = 0)`
+            : sql`l.project_id IN (SELECT id FROM target_projects)`})
       ), unrouted_output AS (
         SELECT l.id, l.agent_kind AS "agentKind", l.state, l.host, l.title, l.repository_url AS "repositoryUrl",
           l.last_activity_at AS "lastActivityAt", l.native_session_id AS "nativeSessionId", l.native_thread_id AS "nativeThreadId",
           l.t3_environment_id AS "t3EnvironmentId", l.t3_thread_id AS "t3ThreadId", l.thread_url AS "threadUrl", l.cwd, l.repo_root AS "repoRoot",
           m.environment_id AS "mappedEnvironmentId"
         FROM scoped_logs l LEFT JOIN t3_host_mappings m ON m.tenant_id = l.tenant_id AND m.host = l.host AND m.deleted_at IS NULL
-        WHERE ${access.withUnrouted} AND l.project_id IS NULL AND NOT EXISTS (
+        WHERE ${access.filterProjectId === null && access.withUnrouted} AND l.project_id IS NULL AND NOT EXISTS (
           SELECT 1 FROM ${linkedTasks} t
           WHERE t.project_id NOT IN (SELECT p.id FROM visible_projects p)
         )

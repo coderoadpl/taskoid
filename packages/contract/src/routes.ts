@@ -10,7 +10,7 @@ import { auditPageSchema, auditQuerySchema, dryRunSchema, writeQuerySchema } fro
 import { syncSnapshotSchema } from './sync.js';
 import { changesPageSchema, changesQuerySchema, eventsStreamQuerySchema, liveEventSchema } from './changes.js';
 import { portfolioQuerySchema, portfolioSchema } from './portfolio.js';
-import { overviewSchema } from './overview.js';
+import { overviewQuerySchema, overviewSchema } from './overview.js';
 import { agentFeedPageSchema, agentFeedQuerySchema } from './agent-feed.js';
 import { emptyT3HostMappingInputSchema, t3HostMappingPutInputSchema, t3HostMappingsSchema, t3HostMappingWriteOutputSchema } from './t3.js';
 import { workLogDetailSchema, workLogEventInputSchema, workLogGetQuerySchema, workLogEventOutputSchema, workLogLinkOutputSchema, workLogLinkTaskInputSchema, workLogLinkThreadInputSchema, workLogRouteInputSchema, workLogsPageSchema, workLogsQuerySchema, workLogUpdateInputSchema, workLogUpsertInputSchema, workLogWriteOutputSchema } from './work-log.js';
@@ -497,8 +497,8 @@ export const API_ROUTES = {
   overview: {
     method: 'GET', path: '/api/v1/overview',
     contract: {
-      output: overviewSchema, response: 'envelope',
-      errors: ['unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'],
+      output: overviewSchema, query: overviewQuerySchema, response: 'envelope',
+      errors: ['validation', 'unauthorized', 'forbidden', 'workspace_not_found', 'payload_too_large', 'internal', 'idempotency_in_progress'],
     },
   },
   portfolio: {

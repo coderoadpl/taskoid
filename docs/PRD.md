@@ -2031,6 +2031,7 @@ See §9.3 (normative); the machine-readable matrix scope → endpoints is `packa
 taskoid
   login [--agent <kind>] [--device] [--origin <url>] | logout | whoami | origin add|list|use
   status | doctor [--server] | version
+  overview [--project <KEY|prj_>] | portfolio | brief [--project <KEY|prj_>]
   project list|get|create|update|archive|unarchive|delete
   status-set list|create|update|delete --project <id>
   section list|create|update|delete --project <id>
