@@ -252,12 +252,88 @@ struct DeepLinkRouterTests {
         for await _ in reached.stream { }
 
         let link = try #require(DeepLink.task("INB-7").url)
+        let waited = Latch()
+        let enteredOrDone = Latch()
+        tasks.onWaitForRunningSync = {
+            waited.open()
+            enteredOrDone.open()
+        }
         let pending = try #require(workspace.receiveDeepLink(link))
-        try await Task.sleep(for: .milliseconds(200))
+        let observer = Task {
+            await pending.value
+            enteredOrDone.open()
+        }
+        await enteredOrDone.wait()
+        #expect(waited.isOpen)
         #expect(workspace.deepLinkRouter.notice == nil)
         resume.continuation.finish()
         await pending.value
+        await observer.value
         await sync.value
+
+        #expect(workspace.deepLinkRouter.notice == nil)
+        #expect(tasks.destination == .inbox)
+        #expect(tasks.sheet?.id == "task-a-detail")
+    }
+
+    @Test func aDeepLinkReloadSupersededByAnotherReloadStillOpensTheSyncedTask() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        let suite = "taskoid-deeplink-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = try await makeWorkspace(fixture, defaults: defaults)
+        let tasks = try #require(workspace.tasks)
+        var snapshot = try WorkspaceFixture.snapshot()
+        snapshot.snapshot.tasks[0].ref = "INB-7"
+        await fixture.transport.setSnapshot(snapshot)
+
+        let linkReloadEntered = Latch()
+        let linkReloadRelease = Latch()
+        let secondReloadEntered = Latch()
+        let secondReloadRelease = Latch()
+        let waitedForLatest = Latch()
+        let doneOrWaited = Latch()
+        defer {
+            linkReloadRelease.open()
+            secondReloadRelease.open()
+        }
+        var reads = 0
+        tasks.readLocal = {
+            reads += 1
+            let call = reads
+            let local = try await fixture.repository.local()
+            if call == 2 {
+                linkReloadEntered.open()
+                await linkReloadRelease.wait()
+            } else if call == 3 {
+                secondReloadEntered.open()
+                await secondReloadRelease.wait()
+            }
+            return local
+        }
+        tasks.onWaitForSupersedingReload = {
+            waitedForLatest.open()
+            doneOrWaited.open()
+        }
+
+        let link = try #require(DeepLink.task("INB-7").url)
+        let pending = try #require(workspace.receiveDeepLink(link))
+        let observer = Task {
+            await pending.value
+            doneOrWaited.open()
+        }
+        await linkReloadEntered.wait()
+        let overlappingReload = Task { await tasks.reload() }
+        await secondReloadEntered.wait()
+        linkReloadRelease.open()
+        await doneOrWaited.wait()
+        #expect(waitedForLatest.isOpen)
+        #expect(workspace.deepLinkRouter.notice == nil)
+        secondReloadRelease.open()
+        await pending.value
+        await observer.value
+        #expect(await overlappingReload.value)
 
         #expect(workspace.deepLinkRouter.notice == nil)
         #expect(tasks.destination == .inbox)

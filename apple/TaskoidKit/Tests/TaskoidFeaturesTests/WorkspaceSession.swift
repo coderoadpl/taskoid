@@ -360,6 +360,7 @@ final class Latch: Sendable {
     private let state = Mutex<(open: Bool, waiting: [CheckedContinuation<Void, Never>])>((false, []))
 
     var isAwaited: Bool { state.withLock { !$0.waiting.isEmpty } }
+    var isOpen: Bool { state.withLock { $0.open } }
 
     func wait() async {
         await withCheckedContinuation { continuation in
