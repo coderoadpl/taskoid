@@ -297,6 +297,10 @@ struct SignOutFlowTests {
         try await session.start(fixture)
         let prompt = await session.workspace.signOutPrompt()
         #expect(prompt?.warning?.contains("Connected apps") == true)
+        // Reconnecting to the same workspace can also replace a grant. There is
+        // no durable revocation retry if the process stops after that commit.
+        try await session.verify(fixture)
+        #expect(await session.workspace.switchPrompt()?.warning?.contains("Connected apps") == true)
     }
 
     @Test func leavingWarnsAboutWaitingAndStuckChangesSeparately() async throws {

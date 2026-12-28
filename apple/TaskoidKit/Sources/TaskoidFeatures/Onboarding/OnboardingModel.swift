@@ -340,7 +340,7 @@ public final class MacWorkspaceModel {
 
     func switchPrompt() async -> LeavePrompt? {
         guard case .verified(let pinned) = onboarding.phase else { return nil }
-        guard canSignOut, (connection ?? storedConnection)?.identity != pinned.identity else { return LeavePrompt(warning: nil) }
+        guard canSignOut, (connection ?? storedConnection)?.identity != pinned.identity else { return LeavePrompt(warning: manualRevocationNotice) }
         guard let prompt = await leavePrompt(), onboarding.phase == .verified(pinned) else { return nil }
         return prompt
     }
@@ -353,10 +353,13 @@ public final class MacWorkspaceModel {
         await waitUntilStarted()
         let warning = await unsentChangesWarning()
         guard canSignOut, !signOutInProgress, !pinInProgress, (connection ?? storedConnection)?.identity == left?.identity else { return nil }
-        let revocation = left?.authorization == .oauth
-            ? String(localized: "If sign-out or a workspace switch is interrupted, or Taskoid cannot reach the server, remove the old sign-in under Connected apps in Taskoid settings on the web.") : nil
-        let notices = [warning, revocation].compactMap { $0 }
+        let notices = [warning, manualRevocationNotice].compactMap { $0 }
         return LeavePrompt(warning: notices.isEmpty ? nil : notices.joined(separator: "\n\n"))
+    }
+
+    private var manualRevocationNotice: String? {
+        guard (connection ?? storedConnection)?.authorization == .oauth else { return nil }
+        return String(localized: "If Taskoid cannot read the saved sign-in, cannot reach the server, or is interrupted during sign-out or a workspace switch, remove the old sign-in under Connected apps in Taskoid settings on the web.")
     }
 
     private func unsentChangesWarning() async -> String? {
