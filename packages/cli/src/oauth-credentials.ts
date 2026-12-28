@@ -30,16 +30,38 @@ export const sameOrigin = (left: string, right: string): boolean =>
 export interface OAuthCredentialStore {
   read: () => OAuthCredentials | null;
   write: (credentials: OAuthCredentials | null) => void;
-  withLock: <T>(work: () => Promise<T>) => Promise<T>;
+  withLock: <T>(work: () => Promise<T>, options?: { signal?: AbortSignal }) => Promise<T>;
 }
 
 interface FileLockOptions {
   timeoutMs?: number;
   staleMs?: number;
   pollMs?: number;
+  signal?: AbortSignal | undefined;
 }
 
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const abortReason = (signal: AbortSignal): Error =>
+  signal.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted', 'AbortError');
+
+const sleep = (ms: number, signal?: AbortSignal): Promise<void> => new Promise((resolve, reject) => {
+  if (signal === undefined) {
+    setTimeout(resolve, ms);
+    return;
+  }
+  if (signal.aborted) {
+    reject(abortReason(signal));
+    return;
+  }
+  const onAbort = () => {
+    clearTimeout(timer);
+    reject(abortReason(signal));
+  };
+  const timer = setTimeout(() => {
+    signal.removeEventListener('abort', onAbort);
+    resolve();
+  }, ms);
+  signal.addEventListener('abort', onAbort, { once: true });
+});
 
 const lockAgeMs = (path: string): number | null => {
   try {
@@ -60,17 +82,19 @@ const tryAcquire = (path: string): boolean => {
 };
 
 export const withFileLock = async <T>(path: string, work: () => Promise<T>, options: FileLockOptions = {}): Promise<T> => {
-  const { timeoutMs = 15_000, staleMs = 30_000, pollMs = 50 } = options;
+  const { timeoutMs = 15_000, staleMs = 30_000, pollMs = 50, signal } = options;
+  if (signal?.aborted) throw abortReason(signal);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const deadline = Date.now() + timeoutMs;
   while (!tryAcquire(path)) {
+    if (signal?.aborted) throw abortReason(signal);
     const age = lockAgeMs(path);
     if (age !== null && age > staleMs) {
       rmSync(path, { force: true });
       continue;
     }
     if (Date.now() >= deadline) throw new Error('Timed out waiting for another taskoid process to refresh the OAuth session');
-    await sleep(pollMs);
+    await sleep(pollMs, signal);
   }
   try {
     return await work();

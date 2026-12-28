@@ -5,6 +5,7 @@ import {
   type taskListItemSchema,
 } from '@taskoid/contract';
 import {
+  canonicalSlugSchema,
   err,
   notFound,
   ok,
@@ -15,7 +16,7 @@ import {
 } from '@taskoid/domain';
 import { z } from 'zod';
 
-import { resolveRepoConfig, TASKOID_JSON, type RepoResolution } from './repo-config.js';
+import { resolveRepoConfigBefore, TASKOID_JSON, type RepoResolution } from './repo-config.js';
 
 export const BRIEF_MAX_BYTES = 4096;
 export const BRIEF_MAX_OPEN_TASKS = 15;
@@ -28,6 +29,7 @@ const BRIEF_JSON_MAX_EPICS = 20;
 const BRIEF_JSON_MAX_DECISIONS = 50;
 const BRIEF_JSON_MAX_BLOCKED = 25;
 const BRIEF_JSON_MAX_WORKLOGS = 20;
+const BRIEF_JSON_MAX_WORKLOG_TASKS = 20;
 const BRIEF_MAX_FIELD_BYTES = 120;
 const BRIEF_TASK_FETCH_LIMIT = 200;
 
@@ -57,6 +59,7 @@ interface BriefSectionCount {
 interface BriefOpenTaskCount extends BriefSectionCount {
   scanned: number;
   partial: boolean;
+  timedOut: boolean;
 }
 
 interface BriefReadable {
@@ -107,6 +110,8 @@ export interface BriefData {
     untrustedHost: string;
     lastActivityAt: string;
     taskIds: string[];
+    taskCount: number;
+    omittedTaskCount: number;
   }[];
   openTasks: {
     id: string;
@@ -169,18 +174,46 @@ const resolveProjectRef = async (
   }
 };
 
+export const checkProjectScopedOverview = (
+  overview: Overview,
+  projectId: string,
+  command: 'brief' | 'overview',
+): AppError | null => {
+  const foreignProject = overview.projects.some((project) => project.id !== projectId);
+  const foreignBlocked = overview.blocked.some((task) => task.projectId !== projectId);
+  const foreignDecision = overview.needsDecision.some((task) => task.projectId !== projectId);
+  const hasUnrouted = overview.unroutedWorkLogs.length > 0;
+  if (overview.readable === undefined || foreignProject || foreignBlocked || foreignDecision || hasUnrouted) {
+    return unavailable(
+      command === 'brief'
+        ? 'This Taskoid server is too old for brief (missing project-scoped overview support); upgrade the server'
+        : 'This Taskoid server is too old for overview --project (ignored project filter); upgrade the server',
+    );
+  }
+  return null;
+};
+
+const canonicalOrigin = (raw: string): string => (URL.canParse(raw) ? new URL(raw).origin : raw);
+
+const quoteInline = (raw: string): string => quoteUntrusted(raw, BRIEF_MAX_FIELD_BYTES).quoted;
+
 const routeMismatch = (
   resolution: { configPath: string; origin: string | null; workspaceId: string },
   origin: string | undefined,
   workspace: string | null | undefined,
-): string[] => [
-  ...(origin !== undefined && resolution.origin !== null && resolution.origin !== origin
-    ? [`${resolution.configPath} routes to ${resolution.origin}, but this CLI talks to ${origin}`]
-    : []),
-  ...(workspace !== undefined && workspace !== null && resolution.workspaceId !== workspace
-    ? [`${resolution.configPath} routes to workspace ${resolution.workspaceId}, but the CLI uses ${workspace}`]
-    : []),
-];
+): { messages: string[]; originMismatch: boolean; workspaceMismatch: boolean } => {
+  const originMismatch = origin !== undefined && resolution.origin !== null
+    && canonicalOrigin(resolution.origin) !== canonicalOrigin(origin);
+  const workspaceMismatch = workspace !== undefined && workspace !== null && resolution.workspaceId !== workspace;
+  const messages: string[] = [];
+  if (originMismatch && resolution.origin !== null && origin !== undefined) {
+    messages.push(`${quoteInline(resolution.configPath)} routes to ${quoteInline(resolution.origin)}, but this CLI talks to ${quoteInline(origin)}`);
+  }
+  if (workspaceMismatch && workspace !== undefined && workspace !== null) {
+    messages.push(`${quoteInline(resolution.configPath)} routes to workspace ${quoteInline(resolution.workspaceId)}, but the CLI uses ${quoteInline(workspace)}`);
+  }
+  return { messages, originMismatch, workspaceMismatch };
+};
 
 export interface ResolveBriefProjectInput {
   project?: string | undefined;
@@ -191,36 +224,83 @@ export interface ResolveBriefProjectInput {
   timeoutMs?: number | undefined;
 }
 
-export const resolveBriefProject = async (
-  api: Pick<ApiClient, 'projects'>,
+type BriefApi = Pick<ApiClient, 'projects' | 'overview' | 'listTasks'>;
+type BriefRepoResolver = (cwd: string, signal?: AbortSignal) => RepoResolution | Promise<RepoResolution>;
+
+interface ResolvedBriefTarget {
+  projectId: string;
+  workspaceId: string | null;
+}
+
+const resolveBriefTarget = async (
+  apiForWorkspace: (workspace: string | null) => Pick<ApiClient, 'projects'>,
   input: ResolveBriefProjectInput,
-  resolveRepo: (cwd: string) => RepoResolution = resolveRepoConfig,
-): Promise<Result<string, AppError>> => {
+  resolveRepo?: BriefRepoResolver,
+): Promise<Result<ResolvedBriefTarget, AppError>> => {
   const timeoutMs = input.timeoutMs ?? BRIEF_TIMEOUT_MS;
-  if (input.project !== undefined) return resolveProjectRef(api, input.project, input.signal, timeoutMs);
-  const resolution = resolveRepo(input.cwd);
+  const initialWorkspace = input.workspace ?? null;
+  if (input.project !== undefined) {
+    const project = await resolveProjectRef(apiForWorkspace(initialWorkspace), input.project, input.signal, timeoutMs);
+    return project.ok ? ok({ projectId: project.value, workspaceId: initialWorkspace }) : project;
+  }
+  const resolution = resolveRepo !== undefined
+    ? await resolveRepo(input.cwd, input.signal)
+    : await resolveRepoConfigBefore(input.cwd, Date.now() + timeoutMs, Date.now, input.signal);
   switch (resolution.status) {
     case 'project': {
-      const mismatches = routeMismatch(resolution, input.origin, input.workspace);
-      if (mismatches.length > 0) {
-        return err(validation(`${mismatches.join('; ')}; pass matching --origin/--workspace or --project <KEY|prj_>`));
+      const mismatch = routeMismatch(resolution, input.origin, input.workspace);
+      if (mismatch.messages.length > 0) {
+        const hint = mismatch.originMismatch && mismatch.workspaceMismatch
+          ? 'pass matching --origin/--workspace or --project <KEY|prj_>'
+          : mismatch.originMismatch
+            ? 'pass matching --origin or --project <KEY|prj_>'
+            : 'pass matching --workspace or --project <KEY|prj_>';
+        return err(validation(`${mismatch.messages.join('; ')}; ${hint}`));
       }
-      return resolveProjectRef(api, resolution.projectId, input.signal, timeoutMs);
+      let effectiveWorkspace = initialWorkspace;
+      if (effectiveWorkspace === null) {
+        const parsedWorkspace = canonicalSlugSchema.safeParse(resolution.workspaceId);
+        if (!parsedWorkspace.success) {
+          return err(validation(`Invalid workspaceId ${quoteInline(resolution.workspaceId)} in ${quoteInline(resolution.configPath)}; pass --workspace or --project <KEY|prj_>`));
+        }
+        effectiveWorkspace = parsedWorkspace.data;
+      }
+      const project = await resolveProjectRef(apiForWorkspace(effectiveWorkspace), resolution.projectId, input.signal, timeoutMs);
+      return project.ok ? ok({ projectId: project.value, workspaceId: effectiveWorkspace }) : project;
     }
     case 'shared':
       return err(validation(
         `Repository uses shared ${TASKOID_JSON} routing; pass --project <KEY|prj_>`,
-        { candidates: resolution.candidates },
+        {
+          untrustedDataNotice: UNTRUSTED_DATA_NOTICE,
+          candidates: resolution.candidates.map(({ projectId, label, description }) => ({
+            projectId: sanitizeUntrustedText(projectId),
+            untrustedLabel: sanitizeUntrustedText(label),
+            ...(description === undefined ? {} : { untrustedDescription: sanitizeUntrustedText(description) }),
+          })),
+        },
       ));
     case 'declined':
       return err(validation(`Repository opted out of Taskoid in ${TASKOID_JSON}; pass --project <KEY|prj_>`));
     case 'unmapped':
-      return err(validation(`No ${TASKOID_JSON} found for ${resolution.mainRepoRoot ?? resolution.cwd}; pass --project <KEY|prj_>`));
+      return err(validation(`No ${TASKOID_JSON} found for ${quoteInline(resolution.mainRepoRoot ?? resolution.cwd)}; pass --project <KEY|prj_>`));
     case 'invalid': {
       const subject = resolution.reason === 'git' ? 'Unreadable git repository' : `Invalid ${TASKOID_JSON}`;
-      return err(validation(`${subject}: ${resolution.configPath}`, { issues: resolution.issues }));
+      return err(validation(`${subject}: ${quoteInline(resolution.configPath)}`, {
+        untrustedDataNotice: UNTRUSTED_DATA_NOTICE,
+        untrustedIssues: resolution.issues.map((issue) => sanitizeUntrustedText(issue)),
+      }));
     }
   }
+};
+
+export const resolveBriefProject = async (
+  api: Pick<ApiClient, 'projects'>,
+  input: ResolveBriefProjectInput,
+  resolveRepo?: BriefRepoResolver,
+): Promise<Result<string, AppError>> => {
+  const resolved = await resolveBriefTarget(() => api, input, resolveRepo);
+  return resolved.ok ? ok(resolved.value.projectId) : resolved;
 };
 
 const parseRefParts = (ref: string): { prefix: string; num: number | null } => {
@@ -252,10 +332,12 @@ const compareDecisions = (
   return compareRefNumeric(left.ref, right.ref);
 };
 
+const compareCodeUnit = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
+
 const compareOpenTasks = (left: TaskListItem, right: TaskListItem): number =>
   (STATUS_CATEGORY_RANK[left.statusCategory] ?? 3) - (STATUS_CATEGORY_RANK[right.statusCategory] ?? 3)
   || left.priority - right.priority
-  || left.rank.localeCompare(right.rank)
+  || compareCodeUnit(left.rank, right.rank)
   || compareRefNumeric(left.ref, right.ref);
 
 const sectionCount = (total: number, shown: number): BriefSectionCount => ({
@@ -283,10 +365,15 @@ export const loadBrief = async (
   if (!overviewResult.ok) return err(normalizeBriefError(overviewResult.error, signal.aborted, timeoutMs));
 
   const overview = overviewResult.value;
-  const project = overview.projects[0];
+  const compatError = checkProjectScopedOverview(overview, projectId, 'brief');
+  if (compatError !== null) return err(compatError);
+  const project = overview.projects.find((item) => item.id === projectId);
   if (project === undefined) return err(notFound(UNREADABLE_PROJECT_MESSAGE));
 
-  const apiReadable = overview.readable ?? { tasks: true, comments: true, epics: true, workLogs: true };
+  const apiReadable = overview.readable;
+  if (apiReadable === undefined) {
+    return err(unavailable('This Taskoid server is too old for brief (missing overview.readable); upgrade the server'));
+  }
   const readable: BriefReadable = {
     activeEpics: apiReadable.epics && apiReadable.tasks,
     needsDecision: apiReadable.tasks,
@@ -298,6 +385,7 @@ export const loadBrief = async (
 
   const collectedTasks: TaskListItem[] = [];
   let openTasksPartial = false;
+  let openTasksTimedOut = false;
   if (readable.openTasks) {
     let cursor: string | undefined;
     let pagesFetched = 0;
@@ -309,12 +397,17 @@ export const loadBrief = async (
         ...(cursor === undefined ? {} : { cursor }),
       }, signal);
       if (!page.ok) {
-        if (!signal.aborted && (page.error.code === 'forbidden' || page.error.code === 'insufficient_scope')) {
+        if (signal.aborted) {
+          openTasksTimedOut = true;
+          openTasksPartial = true;
+          break;
+        }
+        if (page.error.code === 'forbidden' || page.error.code === 'insufficient_scope') {
           readable.openTasks = false;
           collectedTasks.length = 0;
           break;
         }
-        return err(normalizeBriefError(page.error, signal.aborted, timeoutMs));
+        return err(normalizeBriefError(page.error, false, timeoutMs));
       }
       collectedTasks.push(...page.value.items);
       pagesFetched += 1;
@@ -338,6 +431,18 @@ export const loadBrief = async (
 
   const workLogsAll = readable.activeWorkLogs ? overview.activeWorkLogs : [];
   const workLogsShown = workLogsAll.slice(0, BRIEF_JSON_MAX_WORKLOGS);
+  const workLogsFormatted = workLogsShown.map(({ id, agentKind, host, lastActivityAt, taskIds }) => {
+    const shownIds = taskIds.slice(0, BRIEF_JSON_MAX_WORKLOG_TASKS);
+    return {
+      id,
+      agentKind,
+      untrustedHost: host,
+      lastActivityAt,
+      taskIds: shownIds,
+      taskCount: taskIds.length,
+      omittedTaskCount: Math.max(0, taskIds.length - shownIds.length),
+    };
+  });
 
   const sortedOpenTasks = readable.openTasks ? [...collectedTasks].sort(compareOpenTasks) : [];
   const shownOpenTasks = sortedOpenTasks.slice(0, BRIEF_MAX_OPEN_TASKS);
@@ -352,6 +457,7 @@ export const loadBrief = async (
       ...sectionCount(openTasksTotal, shownOpenTasks.length),
       scanned: sortedOpenTasks.length,
       partial: openTasksPartial,
+      timedOut: openTasksTimedOut,
     },
   };
 
@@ -359,6 +465,7 @@ export const loadBrief = async (
     || counts.needsDecision.omitted > 0
     || counts.blocked.omitted > 0
     || counts.activeWorkLogs.omitted > 0
+    || workLogsFormatted.some((log) => log.omittedTaskCount > 0)
     || counts.openTasks.omitted > 0
     || counts.openTasks.partial;
 
@@ -384,9 +491,7 @@ export const loadBrief = async (
     blocked: blockedShown.map(({ id, ref, title, blocked, openBlockerCount }) => ({
       id, ref, untrustedTitle: title, blocked, openBlockerCount,
     })),
-    activeWorkLogs: workLogsShown.map(({ id, agentKind, host, lastActivityAt, taskIds }) => ({
-      id, agentKind, untrustedHost: host, lastActivityAt, taskIds,
-    })),
+    activeWorkLogs: workLogsFormatted,
     openTasks: shownOpenTasks.map(({ id, ref, title, statusCategory, priority, blocked, due, deadline }) => ({
       id, ref, untrustedTitle: title, statusCategory, priority, blocked, due, deadline,
     })),
@@ -396,30 +501,41 @@ export const loadBrief = async (
 };
 
 export const runBrief = async (
-  api: Pick<ApiClient, 'projects' | 'overview' | 'listTasks'>,
+  api: BriefApi | ((workspace: string | null) => BriefApi),
   input: Omit<ResolveBriefProjectInput, 'signal'> & { maxTaskPages?: number | undefined },
-  resolveRepo: (cwd: string) => RepoResolution = resolveRepoConfig,
+  resolveRepo?: BriefRepoResolver,
 ): Promise<Result<BriefData, AppError>> => {
   const timeoutMs = input.timeoutMs ?? BRIEF_TIMEOUT_MS;
   const signal = AbortSignal.timeout(timeoutMs);
-  const project = await resolveBriefProject(api, { ...input, signal, timeoutMs }, resolveRepo);
-  if (!project.ok) return project;
-  return loadBrief(api, project.value, { signal, timeoutMs, maxTaskPages: input.maxTaskPages });
+  const apiForWorkspace = typeof api === 'function' ? api : () => api;
+  const target = await resolveBriefTarget(apiForWorkspace, { ...input, signal, timeoutMs }, resolveRepo);
+  if (!target.ok) return target;
+  return loadBrief(apiForWorkspace(target.value.workspaceId), target.value.projectId, {
+    signal, timeoutMs, maxTaskPages: input.maxTaskPages,
+  });
 };
+
+const ANSI_CSI_RE = /(?:\u001b\[|\u009b)[0-9;?]*[ -/]*[@-~]/gu;
 
 const isLineBreakOrTab = (cp: number): boolean =>
   cp === 0x09 || cp === 0x0A || cp === 0x0D || cp === 0x2028 || cp === 0x2029;
 
 const isForbiddenControl = (cp: number): boolean =>
   cp <= 0x1F || (cp >= 0x7F && cp <= 0x9F)
-  || cp === 0x061C || cp === 0x200B || cp === 0x200E || cp === 0x200F
-  || (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2066 && cp <= 0x2069)
-  || (cp >= 0xE0000 && cp <= 0xE007F);
+  || cp === 0x00AD || cp === 0x061C
+  || cp === 0x200B || cp === 0x200E || cp === 0x200F
+  || (cp >= 0x202A && cp <= 0x202E)
+  || cp === 0x2060 || cp === 0x2063
+  || (cp >= 0x2066 && cp <= 0x2069)
+  || cp === 0x3164 || cp === 0xFEFF
+  || (cp >= 0xE0000 && cp <= 0xE007F)
+  || (cp >= 0xE0100 && cp <= 0xE01EF);
 
 export const sanitizeUntrustedText = (raw: string): string => {
+  const stripped = raw.replace(ANSI_CSI_RE, '');
   let out = '';
   let pendingSpace = false;
-  for (const ch of raw) {
+  for (const ch of stripped) {
     const cp = ch.codePointAt(0);
     if (cp === undefined) continue;
     if (isLineBreakOrTab(cp) || ch === ' ') {
@@ -464,6 +580,7 @@ interface SectionSpec {
   heading: string;
   itemLabel: string;
   readable: boolean;
+  unavailableLine?: string;
   unreadableNote?: string;
   partialNote?: string;
   total: number;
@@ -485,9 +602,7 @@ const renderBrief = (
   headerShortened: number,
   sections: readonly SectionSpec[],
   kept: readonly number[],
-  openTasksPartial: boolean,
-  openTasksScanned: number,
-  openTasksTotal: number,
+  openTasksCount: BriefOpenTaskCount,
 ): string => {
   const lines: string[] = [FRAME_START, headerLine];
   let shortenedFields = headerShortened;
@@ -498,6 +613,10 @@ const renderBrief = (
     if (section === undefined) continue;
     if (!section.readable) {
       lines.push(`${section.heading}: not readable with this token`);
+      continue;
+    }
+    if (section.unavailableLine !== undefined) {
+      lines.push(`${section.heading}: ${section.unavailableLine}`);
       continue;
     }
     const count = kept[i] ?? 0;
@@ -533,7 +652,12 @@ const renderBrief = (
 
   const cutParts: string[] = [];
   if (omittedSummary.length > 0) cutParts.push(`omitted ${omittedSummary.join(', ')}`);
-  if (openTasksPartial) cutParts.push(`open task selection is partial (scanned ${String(openTasksScanned)} of ${String(openTasksTotal)})`);
+  if (openTasksCount.timedOut && openTasksCount.scanned === 0) {
+    cutParts.push('open tasks could not be read before timeout');
+  } else if (openTasksCount.partial) {
+    const reason = openTasksCount.timedOut ? ' before timeout' : '';
+    cutParts.push(`open task selection is partial (scanned ${String(openTasksCount.scanned)} of ${String(openTasksCount.total)}${reason})`);
+  }
   if (shortenedFields > 0) cutParts.push(`shortened ${String(shortenedFields)} long text field(s)`);
   if (cutParts.length > 0) lines.push(`Cut: ${cutParts.join('; ')}.`);
   lines.push(FRAME_END);
@@ -602,7 +726,7 @@ export const formatBrief = (data: BriefData, maxBytes = BRIEF_MAX_BYTES): string
       softLimit: BRIEF_TEXT_MAX_WORKLOGS,
       rows: data.activeWorkLogs.map((log) => {
         const host = quoteUntrusted(log.untrustedHost, BRIEF_MAX_FIELD_BYTES);
-        const taskCount = log.taskIds.length === 0 ? '' : ` (${String(log.taskIds.length)} task${log.taskIds.length === 1 ? '' : 's'})`;
+        const taskCount = log.taskCount === 0 ? '' : ` (${String(log.taskCount)} task${log.taskCount === 1 ? '' : 's'})`;
         return {
           line: `- ${log.id} ${log.agentKind} host=${host.quoted} ${log.lastActivityAt}${taskCount}`,
           shortened: host.cut ? 1 : 0,
@@ -613,9 +737,13 @@ export const formatBrief = (data: BriefData, maxBytes = BRIEF_MAX_BYTES): string
       heading: 'Open tasks',
       itemLabel: 'open task(s)',
       readable: data.readable.openTasks,
-      ...(data.counts.openTasks.partial
-        ? { partialNote: `partial selection from first ${String(data.counts.openTasks.scanned)} scanned` }
-        : {}),
+      ...(data.counts.openTasks.timedOut && data.counts.openTasks.scanned === 0
+        ? { unavailableLine: 'could not be read before timeout' }
+        : data.counts.openTasks.partial
+          ? {
+            partialNote: `partial selection from first ${String(data.counts.openTasks.scanned)} scanned${data.counts.openTasks.timedOut ? ' before timeout' : ''}`,
+          }
+          : {}),
       total: data.counts.openTasks.total,
       softLimit: BRIEF_MAX_OPEN_TASKS,
       rows: data.openTasks.map((task) => {
@@ -631,17 +759,11 @@ export const formatBrief = (data: BriefData, maxBytes = BRIEF_MAX_BYTES): string
   const kept = sections.map((section) => Math.min(section.rows.length, section.softLimit));
   const trimOrder = [4, 3, 0, 2, 1];
   const byteBudget = Math.max(0, maxBytes - 1);
-  let rendered = renderBrief(
-    headerLine, headerShortened, sections, kept,
-    data.counts.openTasks.partial, data.counts.openTasks.scanned, data.counts.openTasks.total,
-  );
+  let rendered = renderBrief(headerLine, headerShortened, sections, kept, data.counts.openTasks);
   for (const index of trimOrder) {
     while (utf8Bytes(rendered) > byteBudget && (kept[index] ?? 0) > 0) {
       kept[index] = (kept[index] ?? 0) - 1;
-      rendered = renderBrief(
-        headerLine, headerShortened, sections, kept,
-        data.counts.openTasks.partial, data.counts.openTasks.scanned, data.counts.openTasks.total,
-      );
+      rendered = renderBrief(headerLine, headerShortened, sections, kept, data.counts.openTasks);
     }
     if (utf8Bytes(rendered) <= byteBudget) break;
   }

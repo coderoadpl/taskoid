@@ -424,3 +424,31 @@ it('narrows overview by exact projectId without subprojects, clears unroutedWork
     await db.delete(projects).where(eq(projects.id, childProjectId));
   }
 });
+
+it('sets waitingSince to the earliest unanswered agent question after the last live human answer', async () => {
+  const qOld = uuid(8300);
+  const qFollowUp = uuid(8301);
+  const qBeforeAnswer = uuid(8310);
+  const humanAns = uuid(8311);
+  const qAfterAnswer1 = uuid(8312);
+  const qAfterAnswer2 = uuid(8313);
+  const inserted = [qOld, qFollowUp, qBeforeAnswer, humanAns, qAfterAnswer1, qAfterAnswer2];
+  const at = (day: number) => new Date(`2026-12-${String(day).padStart(2, '0')}T10:00:00.000Z`);
+  try {
+    await db.insert(comments).values([
+      { id: qOld, tenantId, taskId: taskId(14), kind: 'question', body: 'First question', authorActorId: agentActorId, createdAt: at(1) },
+      { id: qFollowUp, tenantId, taskId: taskId(14), kind: 'question', body: 'Follow-up question', authorActorId: agentActorId, createdAt: at(20) },
+      { id: qBeforeAnswer, tenantId, taskId: taskId(15), kind: 'question', body: 'Answered question', authorActorId: agentActorId, createdAt: at(1) },
+      { id: humanAns, tenantId, taskId: taskId(15), kind: 'answer', body: 'Owner answered', authorActorId: ownerActorId, createdAt: at(5) },
+      { id: qAfterAnswer1, tenantId, taskId: taskId(15), kind: 'question', body: 'First post-answer question', authorActorId: agentActorId, createdAt: at(10) },
+      { id: qAfterAnswer2, tenantId, taskId: taskId(15), kind: 'question', body: 'Second post-answer question', authorActorId: agentActorId, createdAt: at(20) },
+    ]);
+    const { needsDecision } = await overviewFor('fixture');
+    const item14 = needsDecision.find((item) => item.id === encodePublicId('tsk', taskId(14)));
+    const item15 = needsDecision.find((item) => item.id === encodePublicId('tsk', taskId(15)));
+    expect(item14).toMatchObject({ reasons: ['agentQuestion'], waitingSince: at(1).toISOString() });
+    expect(item15).toMatchObject({ reasons: ['agentQuestion'], waitingSince: at(10).toISOString() });
+  } finally {
+    await db.delete(comments).where(inArray(comments.id, inserted));
+  }
+});

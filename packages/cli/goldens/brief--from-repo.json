@@ -117,7 +117,8 @@
           "shown": 5,
           "omitted": 0,
           "scanned": 5,
-          "partial": false
+          "partial": false,
+          "timedOut": false
         }
       },
       "truncated": false

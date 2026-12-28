@@ -1,6 +1,6 @@
-import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -322,5 +322,53 @@ describe('withFileLock', () => {
     await expect(withFileLock(path, () => Promise.resolve('ran'), { staleMs: 1_000 })).resolves.toBe('ran');
     writeFileSync(path, '1');
     await expect(withFileLock(path, () => Promise.resolve('ran'), { timeoutMs: 50, pollMs: 10 })).rejects.toThrow('Timed out');
+  });
+
+  it('aborts waiting on a live lock when signal fires without removing the other holder lock', async () => {
+    const path = lockPath();
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, '999999');
+    const started = performance.now();
+    await expect(withFileLock(path, () => Promise.resolve('ran'), { timeoutMs: 10_000, pollMs: 50, signal: AbortSignal.timeout(80) })).rejects.toThrow();
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(existsSync(path)).toBe(true);
+  });
+});
+
+describe('interrupted OAuth refresh safety', () => {
+  it('preserves a rotated token pair and cleans up the lock when a waiting caller aborts mid-refresh', async () => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    let release = (): void => undefined;
+    server.tokenGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const lockDir = mkdtempSync(join(tmpdir(), 'taskoid-oauth-abort-'));
+    const lockPath = join(lockDir, 'oauth.lock');
+    cleanups.push(() => {
+      rmSync(lockDir, { recursive: true, force: true });
+    });
+    let stored: OAuthCredentials | null = initial;
+    const store: OAuthCredentialStore = {
+      read: () => stored,
+      write: (credentials) => { stored = credentials; },
+      withLock: (work, options) => withFileLock(lockPath, work, options),
+    };
+    const live = session(initial, store);
+    const call = oauthFetch(live, fetch);
+
+    const foreground = call(`${server.origin}/api/me`, { headers: { accept: 'application/json' } });
+    await vi.waitFor(() => {
+      expect(server.tokenRequests()).toHaveLength(1);
+    });
+    const bounded = call(`${server.origin}/api/me`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(60) });
+    await expect(bounded).rejects.toThrow();
+
+    release();
+    expect((await foreground).status).toBe(200);
+    expect(stored?.refreshToken).not.toBe(initial.refreshToken);
+    expect(stored?.accessToken).not.toBe(initial.accessToken);
+    expect(live.credentials()).toEqual(stored);
+    expect(existsSync(lockPath)).toBe(false);
   });
 });

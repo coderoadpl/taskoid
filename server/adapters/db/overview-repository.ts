@@ -137,16 +137,28 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
         SELECT t.id, t.ref, t.title, t.project_id AS "projectId", t.blocked, coalesce(b.total, 0) AS "openBlockerCount"
         FROM open_tasks t LEFT JOIN open_blockers b ON b.to_task_id = t.id
         WHERE t.blocked OR b.total > 0
+      ), relevant_comments AS (
+        SELECT c.task_id, c.kind, c.created_at, c.id
+        FROM comments c
+        JOIN open_tasks t ON t.id = c.task_id
+        JOIN actors a ON a.id = c.author_actor_id AND a.tenant_id = c.tenant_id
+        WHERE ${access.withComments} AND c.tenant_id = ${tenantId} AND c.deleted_at IS NULL
+          AND ((c.kind = 'question' AND a.kind = 'agent') OR (c.kind = 'answer' AND a.kind = 'human'))
+      ), latest_human_answer AS (
+        SELECT DISTINCT ON (task_id) task_id, created_at, id
+        FROM relevant_comments
+        WHERE kind = 'answer'
+        ORDER BY task_id, created_at DESC, id DESC
       ), question_candidates AS (
-        SELECT t.id, t.ref, t.title, t.project_id, latest.created_at AS "questionAt" FROM open_tasks t
+        SELECT t.id, t.ref, t.title, t.project_id, earliest."questionAt" FROM open_tasks t
         JOIN (
-          SELECT DISTINCT ON (c.task_id) c.task_id, c.kind, c.created_at
-          FROM comments c
-          JOIN actors a ON a.id = c.author_actor_id AND a.tenant_id = c.tenant_id
-          WHERE ${access.withComments} AND c.tenant_id = ${tenantId} AND c.deleted_at IS NULL
-            AND ((c.kind = 'question' AND a.kind = 'agent') OR (c.kind = 'answer' AND a.kind = 'human'))
-          ORDER BY c.task_id DESC, c.created_at DESC, c.id DESC
-        ) latest ON latest.task_id = t.id AND latest.kind = 'question'
+          SELECT q.task_id, min(q.created_at) AS "questionAt"
+          FROM relevant_comments q
+          LEFT JOIN latest_human_answer a ON a.task_id = q.task_id
+          WHERE q.kind = 'question'
+            AND (a.task_id IS NULL OR (q.created_at, q.id) > (a.created_at, a.id))
+          GROUP BY q.task_id
+        ) earliest ON earliest.task_id = t.id
       ), review_tasks AS MATERIALIZED (
         SELECT t.id, t.ref, t.title, t.project_id, t.status_id FROM open_tasks t
         WHERE (t.status_id IN (

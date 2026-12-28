@@ -103,7 +103,8 @@
           "shown": 4,
           "omitted": 0,
           "scanned": 4,
-          "partial": false
+          "partial": false,
+          "timedOut": false
         }
       },
       "truncated": false

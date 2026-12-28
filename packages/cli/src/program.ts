@@ -1,4 +1,4 @@
-import { formatBrief, runBrief } from './brief.js';
+import { checkProjectScopedOverview, formatBrief, runBrief, sanitizeUntrustedText } from './brief.js';
 import { taskCliUpdate } from './task-input.js';
 import { editCommentSchema, newCommentSchema, newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
 import { tasksFilterSchema, trashQuerySchema, taskBulkEnvelopeSchema, epicCreateInputSchema, epicUpdateInputSchema, epicListQuerySchema, epicCloseInputSchema, quickAddInputSchema, type EpicWire, type QuickAddPreview } from '@taskoid/contract';
@@ -115,7 +115,8 @@ program.exitOverride().configureOutput({ writeErr: () => {} });
 interface CliCtx {
   config: CliConfig;
   api: ApiClient;
-  apiFor: (key: string) => ApiClient;
+  apiFor: (key: string, tenantOverride?: string | null) => ApiClient;
+  idempotencyKey: string;
   /** A no-session client for the public surface: carries neither token nor tenant. */
   publicApi: ApiClient;
   auth: AuthClientPort;
@@ -277,7 +278,7 @@ const oauthStore = (origin: string): OAuthCredentialStore => ({
   write: (oauth) => {
     saveConfig(updateOriginProfile(loadConfig({ persistMigration: false }), origin, oauth === null ? { oauth: null, token: null } : { oauth }, false));
   },
-  withLock: (work) => withFileLock(joinPath(homedir(), '.config', 'taskoid', 'oauth-refresh.lock'), work),
+  withLock: (work, options) => withFileLock(joinPath(homedir(), '.config', 'taskoid', 'oauth-refresh.lock'), work, options),
 });
 
 const oauthSessionFor = (profile: CliProfile, origin: string, inner: typeof fetch): OAuthSession | null => {
@@ -306,16 +307,19 @@ const cliCtx = (requireBetterAuth = false, migrateConfig = true): CliCtx => {
   const host = hostHeaders(hostname());
   const attribution = native ? { writeAttribution: tailscaleWriteAttribution(globals, env, output, host['Taskoid-Host']) } : {};
   const oauth = oauthSessionFor(profile, origin, globalFetch);
-  const apiFor = (key: string) => createApiClient({
-    baseUrl: resolved.apiUrl,
-    ...attribution,
-    ...(oauth === null ? {} : { fetchImpl: oauthFetch(oauth, globalFetch) }),
-    headers: () => ({
-      'Idempotency-Key': key, 'Taskoid-Source': 'cli', ...(native ? {} : host),
-      ...(!native && profile.token ? { authorization: `Bearer ${profile.token}` } : {}),
-      ...(tenant ? { [TENANT_HEADER]: tenant } : {}),
-    }),
-  });
+  const apiFor = (key: string, tenantOverride?: string | null) => {
+    const activeTenant = tenantOverride ?? tenant;
+    return createApiClient({
+      baseUrl: resolved.apiUrl,
+      ...attribution,
+      ...(oauth === null ? {} : { fetchImpl: oauthFetch(oauth, globalFetch) }),
+      headers: () => ({
+        'Idempotency-Key': key, 'Taskoid-Source': 'cli', ...(native ? {} : host),
+        ...(!native && profile.token ? { authorization: `Bearer ${profile.token}` } : {}),
+        ...(activeTenant ? { [TENANT_HEADER]: activeTenant } : {}),
+      }),
+    });
+  };
   const api = apiFor(idempotencyKey);
   const auth = createCliAuthAdapter(
     resolved.apiUrl,
@@ -329,6 +333,7 @@ const cliCtx = (requireBetterAuth = false, migrateConfig = true): CliCtx => {
     config,
     api,
     apiFor,
+    idempotencyKey,
     publicApi,
     auth,
     apiUrl: resolved.apiUrl,
@@ -1958,7 +1963,15 @@ program.command('overview').description('Projects, epic progress, blocked work a
     if (!project.ok) { emit(project, ctx.output, () => ''); return; }
     const query = parseArgs(overviewQuerySchema, { ...(project.value === undefined ? {} : { projectId: project.value }) }, ctx.output);
     if (!query) return;
-    emit(await ctx.api.overview(query), ctx.output, overviewLines);
+    const response = await ctx.api.overview(query);
+    if (response.ok && query.projectId !== undefined) {
+      const compatError = checkProjectScopedOverview(response.value, query.projectId, 'overview');
+      if (compatError !== null) {
+        emit(err(compatError), ctx.output, () => '');
+        return;
+      }
+    }
+    emit(response, ctx.output, overviewLines);
   });
 
 const briefArgsSchema = z.object({ project: z.string().min(1).optional(), cwd: z.string().min(1).optional() }).strict();
@@ -1972,10 +1985,17 @@ program.command('brief').description('Compact project brief (text output <= 4 Ki
     if (!raw) return;
     const directory = resolvePath(raw.cwd ?? process.cwd());
     if (raw.project === undefined && !isDirectory(directory)) {
-      emit(err(validation(`--cwd is not a directory: ${directory}`)), ctx.output, () => '');
+      emit(err(validation(`--cwd is not a directory: ${JSON.stringify(sanitizeUntrustedText(directory))}`)), ctx.output, () => '');
       return;
     }
-    emit(await runBrief(ctx.api, { project: raw.project, cwd: directory, origin: ctx.origin, workspace: ctx.tenant }), ctx.output, formatBrief);
+    emit(
+      await runBrief(
+        (workspace) => workspace === null || workspace === ctx.tenant ? ctx.api : ctx.apiFor(ctx.idempotencyKey, workspace),
+        { project: raw.project, cwd: directory, origin: ctx.origin, workspace: ctx.tenant },
+      ),
+      ctx.output,
+      formatBrief,
+    );
   });
 
 type PortfolioBar = Portfolio['unassignedEpics'][number];

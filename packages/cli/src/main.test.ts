@@ -1779,7 +1779,10 @@ describe('overview and portfolio commands', () => {
 
   it('narrows overview by --project key or prj_ id', async () => {
     h.api.projects.mockResolvedValue(ok({ items: [{ id: projectId, key: 'INB', name: 'Inbox' }], nextCursor: null }));
-    h.api.overview.mockResolvedValue(ok({ projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [] }));
+    h.api.overview.mockResolvedValue(ok({
+      projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [],
+      readable: { tasks: true, comments: true, epics: true, workLogs: true },
+    }));
     await run('--json', 'overview', '--project', 'inb');
     expect(h.api.overview).toHaveBeenLastCalledWith({ projectId });
     await run('--json', 'overview', '--project', projectId);
@@ -1799,6 +1802,7 @@ describe('overview and portfolio commands', () => {
       needsDecision: [{ id: 'tsk_2', ref: 'INB-1', title: 'Pick TTL', projectId, reasons: ['agentQuestion'] }],
       activeWorkLogs: [],
       unroutedWorkLogs: [],
+      readable: { tasks: true, comments: true, epics: true, workLogs: true },
     }));
     h.api.listTasks.mockResolvedValue(ok({
       items: [{ id: 'tsk_2', ref: 'INB-1', title: 'Pick TTL', statusCategory: 'started', priority: 1, blocked: false, due: null, deadline: null, rank: 'a1' }],
@@ -1828,6 +1832,37 @@ describe('overview and portfolio commands', () => {
     await run('--json', 'brief', '--project', projectId);
     expect(process.exitCode).toBe(8);
     expect(soleJson()).toMatchObject({ ok: false, code: 'unavailable' });
+
+    const oldServerOverview = {
+      projects: [{ id: projectId, key: 'INB', name: 'Inbox', color: 'gray', openCount: 1, startedCount: 1, nextDueOn: null, lastActivityAt: '2026-12-07T10:00:00Z' }],
+      epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [],
+    };
+    h.api.overview.mockResolvedValueOnce(ok(oldServerOverview));
+    logSpy.mockClear();
+    await run('--json', 'overview', '--project', projectId);
+    expect(process.exitCode).toBe(8);
+    expect(soleJson()).toMatchObject({ ok: false, code: 'unavailable' });
+
+    const repoDir = mkdtempSync(join(tmpdir(), 'taskoid-brief-ws-'));
+    try {
+      writeFileSync(join(repoDir, '.taskoid.json'), JSON.stringify({
+        version: 1, workspaceId: 'acme', mode: 'project', projectId,
+      }));
+      h.config = singleProfile(h.config.currentOrigin, 'tok', null);
+      h.clientOptions.length = 0;
+      h.api.overview.mockResolvedValueOnce(ok({
+        projects: [{ id: projectId, key: 'INB', name: 'Inbox', color: 'gray', openCount: 0, startedCount: 0, nextDueOn: null, lastActivityAt: '2026-12-07T10:00:00Z' }],
+        epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [],
+        readable: { tasks: true, comments: true, epics: true, workLogs: true },
+      }));
+      h.api.listTasks.mockResolvedValueOnce(ok({ items: [], nextCursor: null }));
+      logSpy.mockClear();
+      await run('--json', 'brief', '--cwd', repoDir);
+      expect(soleJson()).toMatchObject({ ok: true, data: { projectId } });
+      expect(h.clientOptions.at(-1)?.headers?.()['x-tenant']).toBe('acme');
+    } finally {
+      rmSync(repoDir, { recursive: true, force: true });
+    }
   });
 
   it('defaults the portfolio window to 30 days back and 90 days ahead of the local date', async () => {
