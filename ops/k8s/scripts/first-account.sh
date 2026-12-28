@@ -64,9 +64,9 @@ esac
 
 interrupted() {
   trap '' HUP INT TERM
-  cat >&2 <<RECOVERY
-first-account: interrupted; Job ${namespace}/${job} is left in place if creation succeeded and may still finish.
-Inspect its log before deleting it or retrying with the same email:
+  cat >&2 <<RECOVERY || true
+first-account: interrupted; Job ${namespace}/${job} may still be in place and may finish if creation succeeded.
+Read its log, then delete it before running this again with the same email:
   kubectl --context ${context} --namespace ${namespace} logs job/${job}
   kubectl --context ${context} --namespace ${namespace} delete job ${job}
 RECOVERY

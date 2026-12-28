@@ -1405,12 +1405,14 @@ describe('first-account.sh', () => {
     expect(calls().some((line) => line.includes(' delete '))).toBe(false);
   }, 30_000);
 
-  it.each(lifecycleSignals)('explains recovery after %s interrupts the wait', async (signal) => {
+  it.each([['HUP', 129], ['INT', 130], ['TERM', 143]])('explains recovery after %s interrupts the wait', async (signal, code) => {
     stub('sleep', `kill -s ${signal} "$STUB_PGID" || exit 9; printf sent >"$STUB_STDIN.signal"`);
     const result = await runInProcessGroup(script, ARGS, { STUB_OUTCOME: '' }, box.root, 'sh');
     expect(readFileSync(`${box.stdin}.signal`, 'utf8')).toBe('sent');
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain('Job taskoid/taskoid-first-account is left in place');
+    expect(result.status).toBe(code);
+    expect(result.stderr).toContain('Job taskoid/taskoid-first-account may still be in place');
+    expect(result.stderr).toContain('delete it before running this again with the same email');
     expect(result.stderr).toContain('kubectl --context example --namespace taskoid logs job/taskoid-first-account');
     expect(result.stderr).toContain('kubectl --context example --namespace taskoid delete job taskoid-first-account');
     expect(calls().some((line) => line.includes(' delete '))).toBe(false);
