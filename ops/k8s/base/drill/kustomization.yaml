@@ -12,6 +12,7 @@ configMapGenerator:
       - restore.sh=../../../backup/restore.sh
       - table-counts.sql=../../../backup/table-counts.sql
       - freshness.sql=scripts/freshness.sql
+      - owner.sql=scripts/owner.sql
       - fetch.sh=scripts/fetch.sh
       - verify-restore.sh=scripts/verify-restore.sh
       - app-check.sh=scripts/app-check.sh

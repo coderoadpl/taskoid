@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+
 import { API_PATHS } from '@taskoid/contract';
 
 import { type Check, describeProbe, fail, type Fetch, ok, type Probe, probe, problems } from './prod1-checks.js';
@@ -15,9 +17,11 @@ import { AUTHORIZATION_SERVER_METADATA, verifyOrigin } from './prod1-verify.js';
 
 export interface RollbackOptions {
   readonly probeUrl: string | undefined;
+  readonly expectTailnet?: string;
 }
 
 export interface RollbackDeps {
+  readonly readText: (path: string) => string | undefined;
   readonly render: (overlay: string) => CommandResult;
   readonly fetch: Fetch;
 }
@@ -131,5 +135,12 @@ export const runRollbackDrill = async (options: RollbackOptions, deps: RollbackD
     problems('drill.diff', stageDifferences(baseline.manifests, cutover.manifests), 'the two stages differ only in replicas, OAUTH_SERVER and the auth-stage annotation'),
     tailscale ? fail('drill.tailscale', 'a stage renders tailscale-single-owner') : ok('drill.tailscale', 'neither stage renders tailscale-single-owner'),
   ];
+  if (options.expectTailnet !== undefined) {
+    const path = join(options.expectTailnet, 'tailnet.yaml');
+    const tailnet = deps.readText(path);
+    checks.push(tailnet === undefined || tailnet.trim() === ''
+      ? fail('drill.tailnet', `${path} is missing, unreadable or empty; promote with --with-tailnet to preserve the listener`)
+      : ok('drill.tailnet', `${path} is present in the promoted app directory`));
+  }
   return options.probeUrl === undefined ? checks : [...checks, ...(await probeChecks(options.probeUrl, deps.fetch))];
 };

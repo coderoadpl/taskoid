@@ -36,6 +36,39 @@ for table in $core_tables; do
   [ "$rows" -gt 0 ] || fail "the core table ${table} is empty in the restored database"
 done
 
+expectation="${restore_dir}/${artifact}.counts"
+if [ -e "$expectation" ]; then
+  if ! printf '%s\n' "$counts" | awk '
+    NF != 2 || $1 !~ /^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/ || $2 !~ /^(0|[1-9][0-9]*)$/ { invalid = 1; next }
+    FILENAME == ARGV[1] {
+      if ($1 in expected) invalid = 1
+      expected[$1] = $2
+      expected_rows++
+      next
+    }
+    {
+      if ($1 in actual) invalid = 1
+      actual[$1] = $2
+      actual_rows++
+      if (!($1 in expected) || $2 != expected[$1]) invalid = 1
+    }
+    END {
+      for (table in expected) if (!(table in actual)) invalid = 1
+      exit (invalid || !expected_rows || !actual_rows)
+    }
+  ' "$expectation" -; then
+    fail 'restored table row counts differ from the source expectation, or the row-count metadata is invalid'
+  fi
+  printf 'drill: restored table row counts match the source snapshot\n'
+else
+  printf 'drill: no source row-count expectation for this legacy backup; keeping the table and freshness checks\n'
+fi
+
+owner="$(psql --dbname "$database" --no-psqlrc --quiet --tuples-only --no-align \
+  --set ON_ERROR_STOP=1 --file "${scripts}/owner.sql")"
+[ "$owner" = 'owner-usable' ] || fail 'a restored workspace has no usable owner'
+printf 'drill: every restored workspace has a usable owner\n'
+
 verdict="$(psql --dbname "$database" --no-psqlrc --quiet --tuples-only --no-align --field-separator ' ' \
   --set ON_ERROR_STOP=1 \
   --set dump_stamp="$dump_stamp" \

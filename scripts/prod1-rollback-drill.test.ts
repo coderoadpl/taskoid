@@ -51,6 +51,8 @@ const renderer = (stages: Partial<Record<Stage, readonly unknown[]>> = {}): Roll
   return { status: 0, stdout: toYaml(stages[stage] ?? stageObjects(stage)), stderr: '' };
 };
 
+const noFile = (): undefined => undefined;
+
 const noNetwork: Fetch = async () => Promise.reject(new Error('no request may leave'));
 
 const find = (checks: readonly Check[], name: string): Check => {
@@ -61,7 +63,7 @@ const find = (checks: readonly Check[], name: string): Check => {
 
 describe('rollback-drill', () => {
   it('passes when the two stages differ only in the auth-stage fields', async () => {
-    const checks = await runRollbackDrill({ probeUrl: undefined }, { render: renderer(), fetch: noNetwork });
+    const checks = await runRollbackDrill({ probeUrl: undefined }, { render: renderer(), readText: noFile, fetch: noNetwork });
     expect(checks.map((check) => [check.name, check.status])).toEqual([
       ['drill.render', 'ok'],
       ['drill.baseline', 'ok'],
@@ -70,6 +72,29 @@ describe('rollback-drill', () => {
       ['drill.tailscale', 'ok'],
     ]);
     expect(find(checks, 'drill.render').detail).toBe('overlays/prod-1/app renders 3 objects, overlays/prod-1/app-cutover 3');
+  });
+
+  it.each([undefined, '', ' \n'])('fails when an expected promoted tailnet manifest is absent or empty (%s)', async (text) => {
+    const paths: string[] = [];
+    const checks = await runRollbackDrill({ probeUrl: undefined, expectTailnet: '/production/app' }, {
+      render: renderer(), fetch: noNetwork,
+      readText: (path) => { paths.push(path); return text; },
+    });
+    expect(paths).toEqual(['/production/app/tailnet.yaml']);
+    expect(find(checks, 'drill.tailnet')).toMatchObject({ status: 'fail', detail: expect.stringContaining('promote with --with-tailnet') });
+  });
+
+  it('passes with a promoted tailnet manifest and leaves file checks opt-in', async () => {
+    const paths: string[] = [];
+    const deps: RollbackDeps = {
+      render: renderer(), fetch: noNetwork,
+      readText: (path) => { paths.push(path); return 'kind: Deployment\n'; },
+    };
+    const checks = await runRollbackDrill({ probeUrl: undefined, expectTailnet: '/production/app' }, deps);
+    expect(find(checks, 'drill.tailnet').status).toBe('ok');
+    expect(paths).toHaveLength(1);
+    await runRollbackDrill({ probeUrl: undefined }, deps);
+    expect(paths).toHaveLength(1);
   });
 
   it('flags a cutover that changes anything beyond the auth stage', () => {
@@ -101,13 +126,13 @@ describe('rollback-drill', () => {
   it('fails when a stage does not render, cannot be parsed or still names tailscale-single-owner', async () => {
     const missing = await runRollbackDrill({ probeUrl: undefined }, {
       render: (overlay) => (overlay === 'app' ? { status: 1, stdout: '', stderr: 'no kustomization\n' } : { status: 0, stdout: ': [', stderr: '' }),
-      fetch: noNetwork,
+      readText: noFile, fetch: noNetwork,
     });
     expect(missing).toHaveLength(1);
     expect(find(missing, 'drill.render').detail).toMatch(/^kubectl kustomize overlays\/prod-1\/app failed: no kustomization; overlays\/prod-1\/app-cutover: /);
     const tailscale = await runRollbackDrill({ probeUrl: undefined }, {
       render: renderer({ baseline: stageObjects('baseline', { config: { ...SHARED_CONFIG, TASKOID_AUTH_MODE: 'tailscale-single-owner' } }) }),
-      fetch: noNetwork,
+      readText: noFile, fetch: noNetwork,
     });
     expect(find(tailscale, 'drill.tailscale').status).toBe('fail');
   });
@@ -139,7 +164,7 @@ describe('rollback-drill', () => {
     };
 
     const probeChecks = async (probeUrl: string, fetchImpl: Fetch = fetch): Promise<Check[]> =>
-      (await runRollbackDrill({ probeUrl }, { render: renderer(), fetch: fetchImpl })).filter((check) => check.name.startsWith('drill.probe'));
+      (await runRollbackDrill({ probeUrl }, { render: renderer(), readText: noFile, fetch: fetchImpl })).filter((check) => check.name.startsWith('drill.probe'));
 
     const TRAEFIK_503: Reply = { status: 503, headers: { 'content-type': 'text/plain; charset=utf-8' }, body: 'Service Unavailable' };
 

@@ -50,11 +50,40 @@ const runScript = (extra: NodeJS.ProcessEnv = {}) =>
     },
   });
 
-const create = (email = EMAIL) =>
+const create = (email = EMAIL, store = createFirstAccountStore(db)) =>
   createFirstAccount(
     { email, name: NAME },
-    { store: createFirstAccountStore(db), ids: createUuidV7Generator(), clock: { nowIso: () => new Date().toISOString() } },
+    { store, ids: createUuidV7Generator(), clock: { nowIso: () => new Date().toISOString() } },
   );
+
+const raceAfterEmptyReads = async (emails: readonly [string, string]) => {
+  const store = createFirstAccountStore(db);
+  const initialReads: Awaited<ReturnType<typeof store.read>>[] = [];
+  let release = () => {};
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const barrier = new Promise<void>((resolve, reject) => {
+    release = resolve;
+    timer = setTimeout(() => reject(new Error('Both first-account runs must read before either writes')), 5_000);
+  });
+  const synchronized = {
+    ...store,
+    read: async (marker: string) => {
+      const state = await store.read(marker);
+      if (initialReads.length < 2) {
+        initialReads.push(state);
+        if (initialReads.length === 2) release();
+        await barrier;
+      }
+      return state;
+    },
+  };
+  try {
+    const results = await Promise.all(emails.map((email) => create(email, synchronized)));
+    return { results, initialReads };
+  } finally {
+    clearTimeout(timer);
+  }
+};
 
 const countsSchema = z.object({
   users: z.number(),
@@ -176,15 +205,17 @@ describe('createFirstAccount over the Postgres store', () => {
   });
 
   it('creates one account when two runs race', async () => {
-    const results = await Promise.all([create(), create()]);
+    const { results, initialReads } = await raceAfterEmptyReads([EMAIL, EMAIL]);
 
+    expect(initialReads).toEqual(Array.from({ length: 2 }, () => ({ users: 0, workspaces: 0, provisioned: null })));
     expect(results.map((result) => (result.ok ? result.value.change : result.error.code)).sort()).toEqual(['created', 'unchanged']);
     expect(await counts()).toMatchObject({ users: 1, workspaces: 1 });
   });
 
   it('lets one of two racing emails win and refuses the other', async () => {
-    const results = await Promise.all([create(), create('other@taskoid.example')]);
+    const { results, initialReads } = await raceAfterEmptyReads([EMAIL, 'other@taskoid.example']);
 
+    expect(initialReads).toEqual(Array.from({ length: 2 }, () => ({ users: 0, workspaces: 0, provisioned: null })));
     expect(results.filter((result) => result.ok)).toHaveLength(1);
     expect(results.find((result) => !result.ok)).toMatchObject({ error: { code: 'conflict', details: { reason: 'account_exists' } } });
     expect(await counts()).toMatchObject({ users: 1, workspaces: 1 });
