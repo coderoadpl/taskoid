@@ -6,6 +6,7 @@ import Testing
 @testable import TaskoidFeatures
 
 @MainActor
+@Suite(.timeLimit(.minutes(1)))
 struct DeepLinkRouterTests {
     private static let bits = "01arz3ndektsv4rrffq69g5fav"
     private static let taskID = "tsk_\(bits)"
