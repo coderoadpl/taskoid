@@ -289,7 +289,7 @@ struct SignOutFlowTests {
         #expect(session.savedAtSignOut == [second.store.identity, nil])
     }
 
-    @Test func oauthLeaveExplainsManualRevocationWhenKeychainOrNetworkFails() async throws {
+    @Test func oauthLeaveExplainsManualRevocationBeforeLeaving() async throws {
         let fixture = try WorkspaceFixture()
         defer { fixture.cleanup() }
         let session = try WorkspaceSession([fixture], authorization: .oauth)
@@ -297,10 +297,10 @@ struct SignOutFlowTests {
         try await session.start(fixture)
         let prompt = await session.workspace.signOutPrompt()
         #expect(prompt?.warning?.contains("Connected apps") == true)
-        // Reconnecting to the same workspace can also replace a grant. There is
-        // no durable revocation retry if the process stops after that commit.
+        // Same-workspace reconnect preserves data and skips the destructive
+        // switch dialog. Interrupted revocation there is a documented limit.
         try await session.verify(fixture)
-        #expect(await session.workspace.switchPrompt()?.warning?.contains("Connected apps") == true)
+        #expect(await session.workspace.switchPrompt()?.warning == nil)
     }
 
     @Test func leavingWarnsAboutWaitingAndStuckChangesSeparately() async throws {

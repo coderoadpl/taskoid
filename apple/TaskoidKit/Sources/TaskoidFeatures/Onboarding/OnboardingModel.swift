@@ -340,7 +340,7 @@ public final class MacWorkspaceModel {
 
     func switchPrompt() async -> LeavePrompt? {
         guard case .verified(let pinned) = onboarding.phase else { return nil }
-        guard canSignOut, (connection ?? storedConnection)?.identity != pinned.identity else { return LeavePrompt(warning: manualRevocationNotice) }
+        guard canSignOut, (connection ?? storedConnection)?.identity != pinned.identity else { return LeavePrompt(warning: nil) }
         guard let prompt = await leavePrompt(), onboarding.phase == .verified(pinned) else { return nil }
         return prompt
     }

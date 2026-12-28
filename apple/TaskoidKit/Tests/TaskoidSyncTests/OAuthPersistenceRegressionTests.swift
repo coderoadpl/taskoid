@@ -44,7 +44,7 @@ struct OAuthPersistenceRegressionTests {
             defer { changed.signal(); waiting.signal() }
             do {
                 switch change {
-                case .signOut: try second.delete(issuer: OAuthFixture.issuer)
+                case .signOut: try second.delete(issuer: OAuthFixture.issuer, grantID: nil)
                 case .newSignIn: _ = try next.commit()
                 }
             } catch { Issue.record(error) }
@@ -193,16 +193,17 @@ struct OAuthPersistenceRegressionTests {
     }
 
     @Test(arguments: [false, true])
-    func aDeleteRunsWithinOneStoreAccess(existing: Bool) throws {
+    func aConditionalDeleteComparesAndRemovesWithinOneStoreAccess(existing: Bool) throws {
         let steps = Mutex<[String]>([])
         let backend = PausingKeychain(existing ? OAuthFixture.grant(1) : nil, observe: { step in steps.withLock { $0.append(step) } })
         let store = KeychainOAuthTokenStore(backend: backend.backend, observeAccess: { event in
             steps.withLock { $0.append(String(describing: event)) }
         })
 
-        try store.delete(issuer: OAuthFixture.issuer)
+        try store.delete(issuer: OAuthFixture.issuer, grantID: nil)
 
-        #expect(steps.withLock { $0 } == ["waiting", "acquired", "delete", "released"])
+        let operation = existing ? ["copy", "delete"] : ["copy"]
+        #expect(steps.withLock { $0 } == ["waiting", "acquired"] + operation + ["released"])
         #expect(try store.load(issuer: OAuthFixture.issuer) == nil)
     }
 
