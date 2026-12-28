@@ -99,7 +99,38 @@ unused, and a replayed token would get a live pair instead of revoking the grant
   the rollout of the version first, then change the setting. A fresh installation
   has no older instance and can start with `on`.
 - Before a rollback to a version without this change, switch to `off` on every
-  instance and wait 180 seconds. The wait also keeps a later upgrade safe.
+  instance and fully drain every instance that ran with `on`, including in-flight
+  refreshes. From the last drained instance, wait **180 seconds plus the largest
+  clock difference between instances** before starting the older version. Check
+  clock synchronization first; if that difference cannot be bounded, stop the
+  rollback. The wait also keeps a later upgrade safe.
+
+**Migration 0036, also with `off`.** Apply
+`server/drizzle/0036_oauth_refresh_retry_grace.sql` before starting the new
+application version. The setting does not remove its schema dependency. This
+migration adds columns and two unique indexes without `CONCURRENTLY`: table locks
+can wait behind active transactions, and index construction blocks writes.
+
+Before scheduling a quiet maintenance window, check both token table sizes:
+
+```sql
+SELECT relname, n_live_tup,
+       pg_size_pretty(pg_total_relation_size(relid)) AS total_size
+FROM pg_stat_user_tables
+WHERE schemaname = 'public'
+  AND relname IN ('oauth_access_tokens', 'oauth_refresh_tokens');
+```
+
+Rehearse on a copy of comparable size to choose a window; row estimates alone do
+not predict index build time. Drain application traffic and long transactions in
+that window, then use a bounded lock wait. For the `node-postgres` migration
+runner, set `PGOPTIONS='-c lock_timeout=5s -c statement_timeout=10min'` on the
+migration process (or migration Job), with the existing connection configuration,
+and run `pnpm run db:migrate`. Verify the bounds suit the rehearsal; if either
+expires, stop, inspect blocking transactions and reschedule rather than repeatedly
+retrying against live traffic. Keep the application stopped until migrations
+succeed. For a different database driver, have the provider apply equivalent
+session limits before migration; do not assume `PGOPTIONS` reaches that driver.
 
 **No foreign key.** `rotated_from_id` has none: tokens of a grant are deleted with
 the grant, an id of a purged row matches nothing, and a key would need another
