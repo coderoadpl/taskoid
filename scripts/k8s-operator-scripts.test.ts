@@ -99,20 +99,33 @@ const runInProcessGroup = (script: string, args: string[], extra: Record<string,
     child.once('close', (status) => { resolve({ status, stdout, stderr }); });
   });
 
+// Inject the signal immediately before the first EXIT-handler command. This
+// makes the otherwise tiny scheduling window deterministic, without sleeps.
+const signalAtExitBoundary = (script: string, late = false): void => {
+  stub('exit-boundary', '[ ! -e "$STUB_STDIN.signal" ] || exit 0; kill -s TERM "$1" || exit 9; printf sent >"$STUB_STDIN.signal"');
+  const source = readFileSync(script, 'utf8');
+  const instrumented = late
+    ? source.replace('on_exit() {\n', () => 'on_exit() {\n  exit-boundary "$$"\n')
+    : source.replace("trap 'trap", () => "trap 'exit-boundary \"$$\"; trap");
+  expect(instrumented).not.toBe(source);
+  writeFileSync(script, instrumented);
+};
+
 const interruptCreation = (creation: number, signal: string): void => {
   stub('mktemp', [
     'count=0',
     '[ ! -f "$STUB_STDIN.mktemp" ] || read -r count <"$STUB_STDIN.mktemp"',
     'count=$((count + 1))',
     'printf \'%s\\n\' "$count" >"$STUB_STDIN.mktemp"',
-    `"${realMktemp}" "$@" || exit $?`,
-    `[ "$count" -ne ${creation} ] || kill -s ${signal} -- "-$STUB_PGID"`,
+    `created="$("${realMktemp}" "$@")" || exit $?`,
+    `if [ "$count" -eq ${creation} ]; then kill -s ${signal} -- "-$STUB_PGID" || exit 9; printf sent >"$STUB_STDIN.signal"; fi`,
+    'printf "%s\\n" "$created"',
   ].join('\n'));
 };
 
 const interruptCleanup = (prefix: string, signal: string): void => {
   stub('rm', [
-    `case " $* " in *"$TMPDIR/${prefix}."*) kill -s ${signal} -- "-$STUB_PGID" ;; esac`,
+    `case " $* " in *"$TMPDIR/${prefix}."*) kill -s ${signal} -- "-$STUB_PGID" || exit 9; printf sent >"$STUB_STDIN.signal" ;; esac`,
     `exec "${realRm}" "$@"`,
   ].join('\n'));
 };
@@ -208,6 +221,8 @@ describe('promote.sh', () => {
     it.each(lifecycleSignals.flatMap((signal) => [1, 5].map((creation) => [signal, creation] as const)))('cleans up after %s at creation %i', async (signal, creation) => {
       interruptCreation(creation, signal);
       const result = await runInProcessGroup(promote, standard(), { ...gitEnv(), TMPDIR: tmp }, target, shell);
+      expect(existsSync(`${box.stdin}.signal`), result.stderr).toBe(true);
+      expect(readFileSync(`${box.stdin}.signal`, 'utf8')).toBe('sent');
       expect(readdirSync(tmp)).toEqual([]);
       expect(result.status, result.stderr).toBe(1);
       expect(readFileSync(`${box.stdin}.mktemp`, 'utf8')).toBe(`${creation}\n`);
@@ -221,8 +236,20 @@ describe('promote.sh', () => {
       expect(readdirSync(tmp)).toEqual([]);
       expect(result.status, result.stderr).toBe(1);
       expect(result.stderr).toContain(`promote: cannot read the parameter file ${params}`);
+      expect(existsSync(`${box.stdin}.signal`), result.stderr).toBe(true);
+      expect(readFileSync(`${box.stdin}.signal`, 'utf8')).toBe('sent');
       expect(calls().filter((line) => line.startsWith('rm '))).toHaveLength(1);
       expect(existsSync(join(target, 'clusters'))).toBe(false);
+    });
+
+    it('cleans up when signalled at the EXIT boundary', async () => {
+      signalAtExitBoundary(promote);
+      stub('cat', 'exit 9');
+      const result = await runInProcessGroup(promote, standard(), { ...gitEnv(), TMPDIR: tmp }, target, shell);
+      expect(existsSync(`${box.stdin}.signal`), result.stderr).toBe(true);
+      expect(readFileSync(`${box.stdin}.signal`, 'utf8')).toBe('sent');
+      expect(result.status, result.stderr).toBe(1);
+      expect(readdirSync(tmp)).toEqual([]);
     });
 
     it('cleans up when the last mktemp fails', async () => {
@@ -774,6 +801,8 @@ describe('promote.sh', () => {
         const result = await groupedRollback();
         expect(readdirSync(tmp)).toEqual([]);
         expect(result.status, result.stderr).toBe(1);
+        expect(existsSync(`${box.stdin}.signal`), result.stderr).toBe(true);
+        expect(readFileSync(`${box.stdin}.signal`, 'utf8')).toBe('sent');
         expect(readFileSync(`${box.stdin}.mktemp`, 'utf8')).toBe('1\n');
         expect(calls().filter((line) => /^(kubectl|flux|pnpm) /.test(line))).toEqual([]);
       });
@@ -783,9 +812,48 @@ describe('promote.sh', () => {
         const result = await groupedRollback({ STUB_SUSPENDED: String(suspended) });
         expect(readdirSync(tmp)).toEqual([]);
         expect(result.status, result.stderr).toBe(suspended ? 0 : 1);
+        expect(existsSync(`${box.stdin}.signal`), result.stderr).toBe(true);
+        expect(readFileSync(`${box.stdin}.signal`, 'utf8')).toBe('sent');
         expect(calls().filter((line) => line.startsWith('rm ') && line.includes('/taskoid-rollback.'))).toHaveLength(1);
         if (suspended) expect(result.stdout).toContain('rollback-cutover: done');
         else expect(result.stderr).toContain('the Kustomization taskoid-app is not suspended');
+      });
+
+      it('cleans up when signalled at the early EXIT boundary', async () => {
+        signalAtExitBoundary(join(source, 'ops/k8s/scripts/rollback-cutover.sh'));
+        const result = await groupedRollback({ STUB_SUSPENDED: 'false' });
+        expect(existsSync(`${box.stdin}.signal`), result.stderr).toBe(true);
+        expect(readFileSync(`${box.stdin}.signal`, 'utf8')).toBe('sent');
+        expect(result.status, result.stderr).toBe(1);
+        expect(readdirSync(tmp)).toEqual([]);
+      });
+
+      it('stops the app when signalled at the on_exit boundary after resume', async () => {
+        signalAtExitBoundary(join(source, 'ops/k8s/scripts/rollback-cutover.sh'), true);
+        git(source, 'add', '--all');
+        git(source, 'commit', '--quiet', '--no-gpg-sign', '--message', 'instrument exit boundary');
+        const result = await groupedRollback({ STUB_PROBE_STATUS: '1' });
+        expect(existsSync(`${box.stdin}.signal`), result.stderr).toBe(true);
+        expect(readFileSync(`${box.stdin}.signal`, 'utf8')).toBe('sent');
+        expect(result.status, result.stderr).toBe(1);
+        expect(result.stderr).toContain(STOPPED);
+        expect(calls().filter((line) => line === SUSPEND)).toHaveLength(2);
+        expect(readdirSync(tmp)).toEqual([]);
+      });
+
+      it('restores normal signal handling before the emergency app stop', async () => {
+        stub('flux', [
+          'case " $* " in',
+          '  *" resume "*) : >"$STUB_STDIN.resumed" ;;',
+          '  *" suspend "*) if [ -e "$STUB_STDIN.resumed" ]; then kill -s TERM "$STUB_PGID" || exit 9; printf sent >"$STUB_STDIN.signal"; fi ;;',
+          'esac',
+        ].join('\n'));
+        const result = await groupedRollback({ STUB_PROBE_STATUS: '1' });
+        expect(readFileSync(`${box.stdin}.signal`, 'utf8')).toBe('sent');
+        expect(result.status).not.toBe(0);
+        expect(result.status).not.toBe(1);
+        expect(result.stderr).toContain('its state is unverified');
+        expect(result.stderr).not.toContain(STOPPED);
       });
 
       it('reads good parameters with caller umask 277 just as with umask 077', async () => {
