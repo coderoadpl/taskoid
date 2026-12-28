@@ -98,10 +98,7 @@ spec:
             - name: TS_AUTH_ONCE
               value: "true"
             - name: TS_AUTHKEY
-              valueFrom:
-                secretKeyRef:
-                  name: taskoid-tailscale-auth
-                  key: TS_AUTHKEY
+              value: file:/tailscale-auth/TS_AUTHKEY
           resources:
             requests: { cpu: 20m, memory: 64Mi, ephemeral-storage: 32Mi }
             limits: { cpu: 200m, memory: 128Mi, ephemeral-storage: 128Mi }
@@ -117,6 +114,9 @@ spec:
               mountPath: /tmp
             - name: serve-config
               mountPath: /config
+              readOnly: true
+            - name: tailscale-auth
+              mountPath: /tailscale-auth
               readOnly: true
             - name: kube-api
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
@@ -138,6 +138,12 @@ spec:
             items:
               - key: serve.json
                 path: serve.json
+        - name: tailscale-auth
+          secret:
+            secretName: taskoid-tailscale-auth
+            items:
+              - key: TS_AUTHKEY
+                path: TS_AUTHKEY
         - name: kube-api
           projected:
             sources:

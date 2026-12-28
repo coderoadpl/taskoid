@@ -504,6 +504,15 @@ const egressOf = (pod: Pod, policies: readonly z.infer<typeof networkPolicySchem
 };
 
 describe('ops/k8s manifests', () => {
+  it('gives a fresh tailnet listener its registration key through a mounted file', () => {
+    const manifest = parseYaml(readFileSync(join(k8sRoot, 'base/tailnet/deployment.yaml'), 'utf8'))[0];
+    const spec = workloadSchema.parse(manifest).spec.template.spec;
+    const sidecar = spec.containers.find((container) => container.name === 'tailscaled');
+    expect(sidecar?.env.find((entry) => entry.name === 'TS_AUTHKEY')).toEqual({ name: 'TS_AUTHKEY', value: 'file:/tailscale-auth/TS_AUTHKEY' });
+    expect(sidecar?.volumeMounts).toContainEqual({ name: 'tailscale-auth', mountPath: '/tailscale-auth', readOnly: true });
+    expect(spec.volumes).toContainEqual({ name: 'tailscale-auth', secret: { secretName: 'taskoid-tailscale-auth', items: [{ key: 'TS_AUTHKEY', path: 'TS_AUTHKEY' }] } });
+  });
+
   it('parses every YAML file into named objects', () => {
     expect(yamlFiles.length).toBeGreaterThan(25);
     for (const file of yamlFiles) {

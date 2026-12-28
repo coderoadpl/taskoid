@@ -1287,15 +1287,24 @@ describe('database-shell.sh', () => {
     const manifest = readFileSync(`${box.stdin}.pod`, 'utf8');
     expect(manifest).toMatch(/image: docker\.io\/library\/postgres@sha256:[0-9a-f]{64}\n/);
     expect(manifest).toContain('taskoid/db-client: "true"');
-    expect(calls().find((line) => line.includes(' exec '))).toContain(`exec --stdin ${POD} --container client -- sh -c exec psql --no-psqlrc --set ON_ERROR_STOP=1 --dbname "$DATABASE_URL"`);
+    expect(manifest).toContain('value: /database-auth/DATABASE_URL');
+    expect(manifest).toContain('secretName: taskoid-migrate-env');
+    expect(manifest).not.toContain('secretKeyRef:');
+    expect(calls().filter((line) => line.includes(' exec ')).at(-1)).toContain(`exec --stdin ${POD} --container client -- perl /tmp/taskoid-database-client.pl psql --no-psqlrc --set ON_ERROR_STOP=1`);
     expect(calls().at(-1)).toContain(`delete ${POD}`);
+  });
+
+  it('runs pg_restore with the same credential helper', () => {
+    const result = run(script, ['--context', 'ctx', '--restore']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(calls().filter((line) => line.includes(' exec ')).at(-1)).toContain('perl /tmp/taskoid-database-client.pl pg_restore --no-owner --no-privileges --exit-on-error --single-transaction');
   });
 
   it('passes a command through and keeps its exit code', () => {
     const result = run(script, ['--context', 'ctx', '--', 'pg_isready', '--timeout=3'], { STUB_EXEC_STATUS: '7' });
 
     expect(result.status).toBe(7);
-    expect(calls().find((line) => line.includes(' exec '))).toMatch(/-- pg_isready --timeout=3$/);
+    expect(calls().filter((line) => line.includes(' exec ')).at(-1)).toMatch(/-- pg_isready --timeout=3$/);
     expect(calls().at(-1)).toContain(`delete ${POD}`);
   });
 
@@ -1313,6 +1322,56 @@ describe('database-shell.sh', () => {
 
     expect(result.status).toBe(1);
     expect(calls().some((line) => line.includes(' delete '))).toBe(false);
+  });
+});
+
+describe('database-client.pl', () => {
+  const helper = k8sScript('database-client.pl');
+  const invoke = (uri: string, client = 'psql'): Outcome => {
+    const source = join(box.root, 'connection');
+    writeFileSync(source, uri, { mode: 0o600 });
+    return run(helper, [client, '--quiet'], { DATABASE_URL_FILE: source, DATABASE_URL: 'inherited', PGPASSWORD: 'inherited' }, box.root, 'perl');
+  };
+
+  beforeEach(() => {
+    const client = [
+      'printf "%s\\n" "$@" >"$STUB_STDIN.args"',
+      'env >"$STUB_STDIN.env"',
+      '[ -z "${PGPASSFILE:-}" ] || { cat "$PGPASSFILE" >"$STUB_STDIN.pass"; ls -l "$PGPASSFILE" >"$STUB_STDIN.mode"; }',
+      'exit "${STUB_CLIENT_STATUS:-0}"',
+    ].join('\n');
+    stub('psql', client);
+    stub('pg_restore', client);
+  });
+
+  it.each(['psql', 'pg_restore'])('keeps credentials out of %s argv and environment with a private passfile', (client) => {
+    const result = invoke('postgresql://migration:synthetic%3Apass%5Cword@database.test/taskoid?sslmode=verify-full', client);
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(`${box.stdin}.args`, 'utf8')).toBe('--dbname\npostgresql://migration@database.test/taskoid?sslmode=verify-full\n--quiet\n');
+    expect(readFileSync(`${box.stdin}.pass`, 'utf8')).toBe('*:*:*:*:synthetic\\:pass\\\\word\n');
+    expect(readFileSync(`${box.stdin}.mode`, 'utf8')).toMatch(/^-rw-------/);
+    const environment = readFileSync(`${box.stdin}.env`, 'utf8');
+    expect(environment).not.toMatch(/^(DATABASE_URL|PGPASSWORD|PGDATABASE)=/m);
+    expect(environment).not.toContain('synthetic');
+  });
+
+  it('supports a URI without a password', () => {
+    expect(invoke('postgresql://migration@database.test/taskoid?sslmode=verify-full').status).toBe(0);
+    expect(existsSync(`${box.stdin}.pass`)).toBe(false);
+  });
+
+  it.each([
+    'postgresql://migration:synthetic@database.test/taskoid?password=hidden',
+    'postgresql://migration:synthetic@database.test/taskoid?%70assfile=hidden',
+    'postgresql://migration:synthetic%0Ahidden@database.test/taskoid',
+    'postgresql://migration:synthetic%00hidden@database.test/taskoid',
+    'postgresql://migration:synthetic%xx@database.test/taskoid',
+    'host=database.test password=synthetic',
+  ])('refuses unsupported credentials without exposing them', (uri) => {
+    const result = invoke(uri);
+    expect(result.status).not.toBe(0);
+    expect(`${result.stdout}${result.stderr}${readFileSync(box.log, 'utf8')}`).not.toContain('synthetic');
+    expect(existsSync(`${box.stdin}.args`)).toBe(false);
   });
 });
 
@@ -1559,7 +1618,7 @@ describe('restore drill steps', () => {
     cpSync(drillScript('verify-restore.sh'), join(scripts, 'verify-restore.sh'));
     writeFileSync(join(scripts, 'restore.sh'), 'printf \'inner-restore %s\\n\' "$1" >>"$STUB_LOG"\n');
     stub('rclone', 'if [ "$1" = lsf ]; then printf \'%s\' "${STUB_LISTING:-}"; fi');
-    stub('psql', 'case "$*" in *table-counts.sql) printf \'%s\\n\' "$STUB_COUNTS" ;; *freshness.sql) printf \'%s\\n\' "$STUB_VERDICT" ;; esac');
+    stub('psql', 'printf "%s\\n" "$*" >"$STUB_STDIN.args"; printf "%s" "${PGDATABASE:-}" >"$STUB_STDIN.dbname"');
   });
 
   const COUNTS = 'public.tasks 3\npublic.audit_events 29\npublic.labels 0\npublic.members 0';
