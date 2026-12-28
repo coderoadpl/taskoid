@@ -1,12 +1,11 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import pg from 'pg';
 
 import { createCliAgent } from './cli-agent.js';
-import { assertDrillDatabaseUrl, createNfr9Budget, drillRestoreEnv, libpqEnv } from './dr-drill-guards.js';
+import { assertDrillDatabaseUrl, createDrillScratch, createNfr9Budget, drillRestoreEnv, libpqEnv } from './dr-drill-guards.js';
 import { assertDrWorkloadPresent, captureDrState, diffDrStates, diffTableCounts, signIn, writeDrWorkload, type TableCounts } from './dr-workload.js';
 import { ensurePgClient, pgClientEnv } from './pg-client.js';
 import { bootServer, ephemeralPort, killServer } from './server-harness.js';
@@ -42,12 +41,7 @@ const timed = async <T>(phase: string, work: () => Promise<T>): Promise<T> => {
   }
 };
 
-const scratch: string[] = [];
-const scratchDir = (prefix: string): string => {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  scratch.push(dir);
-  return dir;
-};
+const scratch = createDrillScratch();
 
 const stops: (() => Promise<void>)[] = [];
 let exitCode = 0;
@@ -60,7 +54,7 @@ try {
 
   const source = await timed('source database (create, migrate, seed, boot)', () => startSeededServerOn(SOURCE_DB, { AUTH_RATE_LIMIT: 'off' }));
   stops.push(source.stop);
-  const sourceAgent = createCliAgent({ baseUrl: source.baseUrl, tenant: TENANT, home: scratchDir('dr-source-cli-') });
+  const sourceAgent = createCliAgent({ baseUrl: source.baseUrl, tenant: TENANT, home: scratch.dir('scli') });
   const sourceState = await timed('workload through the CLI', async () => {
     await signIn(sourceAgent);
     await writeDrWorkload(sourceAgent);
@@ -71,10 +65,10 @@ try {
   stops.pop();
   const sourceCounts = await tableCounts(source.databaseUrl);
 
-  const keyDir = scratchDir('dr-key-');
+  const keyDir = scratch.dir('key');
   const passphraseFile = join(keyDir, 'backup-passphrase');
   writeFileSync(passphraseFile, `${randomBytes(48).toString('base64')}\n`, { mode: 0o600 });
-  const backupDir = scratchDir('dr-backups-');
+  const backupDir = scratch.dir('bak');
   const toolEnv = pgClientEnv(client);
   const artifact = await timed('backup (pg_dump, encrypt, verify, publish)', async () => {
     const backup = await run('sh', ['ops/backup/backup.sh', 'once'], {
@@ -83,7 +77,7 @@ try {
       BACKUP_PASSPHRASE_FILE: passphraseFile,
       BACKUP_DIR: backupDir,
       BACKUP_RETENTION_DAYS: '1',
-      BACKUP_TMPDIR: scratchDir('dr-backup-tmp-'),
+      BACKUP_TMPDIR: scratch.dir('btmp'),
     }, rootDir, budget.remainingMs());
     budget.assertFinished(backup, 'backup.sh');
     assert(backup.code === 0, `backup.sh failed (exit ${String(backup.code)}):\n${backup.stderr}`);
@@ -95,7 +89,7 @@ try {
   await timed('restore (checksum, decrypt, pg_restore into a fresh database)', async () => {
     const restore = await run('sh', ['ops/backup/restore.sh', artifact], {
       ...toolEnv,
-      ...drillRestoreEnv(databaseUrlFor(RESTORE_DB), passphraseFile, scratchDir('dr-restore-tmp-')),
+      ...drillRestoreEnv(databaseUrlFor(RESTORE_DB), passphraseFile, scratch.dir('rtmp')),
     }, rootDir, budget.remainingMs());
     budget.assertFinished(restore, 'restore.sh');
     assert(restore.code === 0, `restore.sh failed (exit ${String(restore.code)}):\n${restore.stdout}${restore.stderr}`);
@@ -111,12 +105,12 @@ try {
   assert(afterMigrateDiff.length === 0, `startup migrations changed the restored database:\n${afterMigrateDiff.join('\n')}`);
 
   const restoredState = await timed('verify the restored stack through the CLI', async () => {
-    const webDistDir = scratchDir('dr-web-');
+    const webDistDir = scratch.dir('web');
     writeFileSync(join(webDistDir, 'index.html'), '<!doctype html><title>taskoid</title>\n');
     const port = await ephemeralPort();
     const server = await bootServer({ port, databaseUrl: restoredUrl, webDistDir, env: { AUTH_RATE_LIMIT: 'off' } });
     stops.push(() => killServer(server));
-    const agent = createCliAgent({ baseUrl: `http://localhost:${String(port)}`, tenant: TENANT, home: scratchDir('dr-restore-cli-') });
+    const agent = createCliAgent({ baseUrl: `http://localhost:${String(port)}`, tenant: TENANT, home: scratch.dir('rcli') });
     await signIn(agent);
     return captureDrState(agent);
   });
@@ -145,6 +139,6 @@ try {
   exitCode = 1;
 } finally {
   for (const stop of stops.reverse()) await stop();
-  for (const dir of scratch) rmSync(dir, { recursive: true, force: true });
+  scratch.cleanup();
 }
 process.exitCode = exitCode;

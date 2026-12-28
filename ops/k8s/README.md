@@ -7,8 +7,8 @@ a secret value: only Secret names and key names.
 **Status: not deployed to `prod-1`.** The database lives outside the cluster, on
 a managed PostgreSQL server that several applications share. The rehearsals of
 2026-12-25 (§11) ran with the earlier in-cluster database, which `test-1` still
-uses. The owner decisions (§13), the cluster requirements
-and the missing prerequisites of §14 come before the first promotion.
+uses. The owner decisions (§13) and the cluster requirements (§14) come before
+the first promotion.
 
 ## 1. Ground rules
 
@@ -1025,15 +1025,15 @@ never replace `taskoid-web-config` with a hand-written one.
 
 - `pnpm run db:first-account`, built into the image as
   `server/adapters/db/first-account.js`, and `scripts/first-account.sh`, which
-  runs it in the cluster (§12, "Empty start").
+  runs it in the cluster (§12, "Empty start");
+- `.github/workflows/release-image.yml`, active since 2026-12-26 (run
+  `51996202394` built `6adcce1`).
 
 ### Still missing
 
-The first item blocks a promotion and a full rehearsal, the second the browser
-sign-in of the rehearsal:
+This item blocks the browser sign-in of the `test-1` rehearsal (not a `prod-1`
+promotion):
 
-- **Owner:** move `.github/workflows-staged/release-image.yml` to
-  `.github/workflows/`. Until then no release image is published;
 - a routable callback on `test-1`. The app serves the SPA, `/api` and the callback
   `/api/auth/together/callback` at the host root, while the overlay's ingress
   owns only `/<REHEARSAL_PATH>` on a host shared with other apps. It needs either

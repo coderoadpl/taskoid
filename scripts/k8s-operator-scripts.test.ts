@@ -764,6 +764,43 @@ describe('promote.sh', { timeout: 20_000 }, () => {
       expect(calls()).toEqual([]);
     });
 
+    describe('DATABASE_CA_BASE64 bundle guards', () => {
+      const VALID_CA_PEM = '-----BEGIN CERTIFICATE-----\nMIIBWTCCAQCgAwIBAgIUDrFbDdBT5kyFKK4iE5kPZ0xFCQ0wCgYIKoZIzj0EAwIw\nEzERMA8GA1UEAwwIdmFsaWQtY2EwHhcNMjYxMjI4MjIzNDAzWhcNMzYxMjI1MjIz\nNDAzWjATMREwDwYDVQQDDAh2YWxpZC1jYTBZMBMGByqGSM49AgEGCCqGSM49AwEH\nA0IABNmxHuduIY0N3YAeqc0F0lv3cEaH1u5yhItllqoFM1Zj15FUmnf/bciKQtzz\n+iTm/PZO/KcgZ/yrxHG48rxBnxujMjAwMB0GA1UdDgQWBBRuW5PTBcgnX40Ko2gH\nL618Vd1KdDAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0cAMEQCIBfdnSnz\nFbJ3GXLbXAhly5YGc2bzcGL60FtF0iomXeuxAiAnffihRIjduo7byJpNCSgPwS62\nRkzvwW8IrH3FeLrKmA==\n-----END CERTIFICATE-----\n';
+      const VALID_CA_2_PEM = '-----BEGIN CERTIFICATE-----\nMIIBbzCCARSgAwIBAgIUf/hBjeJBoNUbQXV7ApzuzRXSqZwwCgYIKoZIzj0EAwIw\nFTETMBEGA1UEAwwKdmFsaWQtY2EtMjAeFw0yNjEyMjgyMjM0MDNaFw0zNjEyMjUy\nMjM0MDNaMBUxEzARBgNVBAMMCnZhbGlkLWNhLTIwWTATBgcqhkjOPQIBBggqhkjO\nPQMBBwNCAATqjQu+4sCSVmvl0YRy1kiVN3O1oYsCJBnZiZBpF69oTzjN558L4hEA\nmH4aIwMmMPdsYjNRWueh/0Cba6qogAdIo0IwQDAdBgNVHQ4EFgQUxhXQ+zxYxGTu\nAGmUgtMGJR1pwNYwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwCgYI\nKoZIzj0EAwIDSQAwRgIhAPEe4TyhIzw7evU11B8HFi2f6MU130Nnwk2Eh4RKsb7M\nAiEAsrrATb8Lyhwhe6FliWBOJsGoOzOOh6CmSEg1s5WD8pw=\n-----END CERTIFICATE-----\n';
+      const EXPIRED_CA_PEM = '-----BEGIN CERTIFICATE-----\nMIIBXzCCAQSgAwIBAgIUCDgzLoSUG4h8vr/h0o53iyO75JowCgYIKoZIzj0EAwIw\nFTETMBEGA1UEAwwKZXhwaXJlZC1jYTAeFw0yMDAxMDEwMDAwMDBaFw0yMDAxMDIw\nMDAwMDBaMBUxEzARBgNVBAMMCmV4cGlyZWQtY2EwWTATBgcqhkjOPQIBBggqhkjO\nPQMBBwNCAAT5R2kI21IwnEJ4ffYRuX3q4meZlY46juPcPOvrT5WPgEwy9YpBCcXu\nSCrRqT7VqpLL2QXmWDoC1BAP4skwqPVGozIwMDAdBgNVHQ4EFgQUJVYtYz4eT2Qm\nux3ThxE6zyCt9powDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNJADBGAiEA\nra3Akw0AbS8M46vi8DvlO4bYMNuqEzcWu72kyArpM04CIQDaoLHm6yrAm2r0WfF9\n4oKQDEJ/rVoVRmNYUwOOwuK1BQ==\n-----END CERTIFICATE-----\n';
+      const LEAF_CA_FALSE_PEM = '-----BEGIN CERTIFICATE-----\nMIIBYDCCAQegAwIBAgIUME09rg89ogWAUvNlsR6j7vCP0hYwCgYIKoZIzj0EAwIw\nGDEWMBQGA1UEAwwNbGVhZi1jYS1mYWxzZTAeFw0yNjEyMjgyMjM0MDNaFw0zNjEy\nMjUyMjM0MDNaMBgxFjAUBgNVBAMMDWxlYWYtY2EtZmFsc2UwWTATBgcqhkjOPQIB\nBggqhkjOPQMBBwNCAAQYwYNZMUHO2cvTjgx5kT0rTS0SxWRHiCi58Apsp/JeyW0+\n++ZU36mCL0k5V5/9By9KXeXaqq9IlAzunO259b3Voy8wLTAdBgNVHQ4EFgQUUhVX\nsAqcAhCkAN8JwgjqVYj+FKMwDAYDVR0TAQH/BAIwADAKBggqhkjOPQQDAgNHADBE\nAiAw+BuGcf3tjmnDXglb1bGzQcnyQBnJe87+pGdWKpKnWAIgTvryOFA53cn0lTxM\nxH/o9o2z9DA1ODl3gHpeOfaZirg=\n-----END CERTIFICATE-----\n';
+      const LEAF_NO_BC_PEM = '-----BEGIN CERTIFICATE-----\nMIIBKDCB0KADAgECAhRIT8AtKoD2QN1mlwyUrcHwFmRVxTAKBggqhkjOPQQDAjAV\nMRMwEQYDVQQDDApsZWFmLW5vLWJjMB4XDTI2MTIyODIyMzQwM1oXDTM2MTIyNTIy\nMzQwM1owFTETMBEGA1UEAwwKbGVhZi1uby1iYzBZMBMGByqGSM49AgEGCCqGSM49\nAwEHA0IABL+r9HNAJToWF+SkgDz7IIIXDbde9RM+8mpVX6S29aWLukZRALJm08sN\n5w3rQRoLhdtHDhaQdpi5TcmiHDHBVKowCgYIKoZIzj0EAwIDRwAwRAIgDpjhWANO\n3F+qMCaBH7b1XJ5eChwk9wveO0q7yOoaSfcCIDs7zRlF18zyRHIJCksHcEHJFQle\nc2rE7kBN47iebL9z\n-----END CERTIFICATE-----\n';
+      const CA_NO_CERTSIGN_PEM = '-----BEGIN CERTIFICATE-----\nMIIBdjCCARygAwIBAgIUC72DHFteRt7ZnumoTFfR1pLQm4AwCgYIKoZIzj0EAwIw\nGTEXMBUGA1UEAwwOY2Etbm8tY2VydHNpZ24wHhcNMjYxMjI4MjIzNDAzWhcNMzYx\nMjI1MjIzNDAzWjAZMRcwFQYDVQQDDA5jYS1uby1jZXJ0c2lnbjBZMBMGByqGSM49\nAgEGCCqGSM49AwEHA0IABL+9rA3f/Q7CxAr77bv7rAQ53mA7/SstLtBRT7ttZh9B\n+sz1GX7EaknImrcYJPQH8tLMZlGHBNTXi4KblOiNDH6jQjBAMB0GA1UdDgQWBBTy\nTtoM+0+EP6IEeaG7v8xmM1UnGzAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQE\nAwIHgDAKBggqhkjOPQQDAgNIADBFAiEAteaiqUNYJgK7xUfmK9aGnTyiNN0lueQG\n+xG7muu7/aACIF5xCmiLomrq4DZOzPCbyVui2aI6+vlPVD4Nzgk3jT5p\n-----END CERTIFICATE-----\n';
+
+      it.each([
+        ['an expired CA certificate', EXPIRED_CA_PEM],
+        ['a non-CA leaf certificate with CA:FALSE', LEAF_CA_FALSE_PEM],
+        ['a non-CA leaf certificate without Basic Constraints', LEAF_NO_BC_PEM],
+        ['a CA certificate whose Key Usage omits keyCertSign', CA_NO_CERTSIGN_PEM],
+        ['a bundle whose second certificate is expired', `${VALID_CA_PEM}${EXPIRED_CA_PEM}`],
+        ['a bundle whose second certificate is not a CA', `${VALID_CA_PEM}${LEAF_CA_FALSE_PEM}`],
+        ['a bundle whose second certificate is malformed', `${VALID_CA_PEM}-----BEGIN CERTIFICATE-----\nQQ==\n-----END CERTIFICATE-----\n`],
+        ['a bundle with trailing non-PEM data', `${VALID_CA_PEM}stray data\n`],
+      ])('refuses %s before rendering anything', (_name, pem) => {
+        writeFileSync(params, `TASKOID_HOST=taskoid.example.test\nDATABASE_CA_BASE64=${base64(pem)}\n`);
+        stub('git', `exec "${which('git')}" "$@"`);
+        const result = promoteWith(standard(), {}, target, shell);
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('DATABASE_CA_BASE64 must be');
+        expect(calls()).toEqual([]);
+        expect(existsSync(join(target, 'clusters'))).toBe(false);
+      });
+
+      it.each([
+        ['a single valid CA certificate', VALID_CA_PEM],
+        ['a bundle of two valid CA certificates', `${VALID_CA_PEM}\n${VALID_CA_2_PEM}`],
+      ])('accepts %s', (_name, pem) => {
+        writeFileSync(params, `TASKOID_HOST=taskoid.example.test\nDATABASE_CA_BASE64=${base64(pem)}\n`);
+        const result = promoteWith([...standard(), '--no-push'], {}, target, shell);
+        expect(result.status, result.stderr).toBe(0);
+      });
+    });
+
     it.each(['\n', ''])('promotes one canonical IPv4 address as a /32 with final newline %j', (newline) => {
       writeFileSync(params, `TASKOID_HOST=taskoid.example.test\nKUBE_API_ADDRESS=192.0.2.11${newline}`);
       const result = promoteWith(standard(), { STUB_RENDER_EXTRA: '  kube-api: <KUBE_API_ADDRESS>/32\n' }, target, shell);
@@ -1285,9 +1322,27 @@ describe('restore into a managed database (runbook §7)', () => {
 describe('create-secrets.sh', () => {
   const script = k8sScript('create-secrets.sh');
   const VAULT = { TASKOID_OP_VAULT: 'Vault' };
+  const VALID_DATABASE_URL = 'postgres://taskoid_app:synthetic-pass@example-database:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt';
 
   beforeEach(() => {
-    stub('op', '[ -n "${STUB_EMPTY_READ:-}" ] || printf \'plain-%s\' "${3##*/}"');
+    stub('op', [
+      '[ -z "${STUB_EMPTY_READ:-}" ] || exit 0',
+      'case "$3" in',
+      '  */DATABASE_URL) printf \'%s\' "${STUB_DATABASE_URL:-postgres://taskoid_app:synthetic-pass@example-database:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt}" ;;',
+      '  *.taskoid-registry/.dockerconfigjson)',
+      '    if [ -n "${STUB_REGISTRY_ABSENT:-}" ]; then',
+      '      item="${3#op://*/}"; item="${item%/*}"',
+      '      printf \'[ERROR] 2026/12/28 00:00:00 "%s" isn\\x27t an item in the "Vault" vault\\n\' "$item" >&2',
+      '      exit 1',
+      '    fi',
+      '    if [ -n "${STUB_REGISTRY_ERR:-}" ]; then',
+      '      printf \'%s\\n\' "$STUB_REGISTRY_ERR" >&2',
+      '      exit 1',
+      '    fi',
+      '    printf \'plain-%s\' "${3##*/}" ;;',
+      '  *) printf \'plain-%s\' "${3##*/}" ;;',
+      'esac',
+    ].join('\n'));
   });
 
   it('lists the contract without reading a value', () => {
@@ -1314,9 +1369,9 @@ describe('create-secrets.sh', () => {
     ]);
     const [secret] = appliedSecrets();
     expect(secret?.metadata).toEqual({ name: 'taskoid-migrate-env', namespace: 'taskoid' });
-    expect(decoded(secret, 'DATABASE_URL')).toBe('plain-DATABASE_URL');
+    expect(decoded(secret, 'DATABASE_URL')).toBe(VALID_DATABASE_URL);
     expect(result.stdout).toBe('applied taskoid/taskoid-migrate-env: DATABASE_URL\n');
-    expect(`${result.stdout}${result.stderr}${readFileSync(box.log, 'utf8')}`).not.toMatch(/plain-|cGxhaW4t/);
+    expect(`${result.stdout}${result.stderr}${readFileSync(box.log, 'utf8')}`).not.toMatch(/synthetic-pass|example-database|cGxhaW4t/);
   });
 
   it('creates the whole contract and an empty tailnet state Secret', () => {
@@ -1334,6 +1389,114 @@ describe('create-secrets.sh', () => {
     expect(calls()).toContain('op read --no-newline op://Vault/rehearsal.taskoid.taskoid-migrate-env/DATABASE_URL');
     expect(calls().at(-1)).toBe('kubectl --context ctx create -f -');
     expect(calls().filter((line) => line.startsWith('kubectl')).every((line) => line.startsWith('kubectl --context ctx '))).toBe(true);
+  });
+
+  it('skips optional taskoid/taskoid-registry when absent and still creates taskoid-gitops Secrets', () => {
+    const result = run(script, ['--context', 'ctx'], { ...VAULT, STUB_REGISTRY_ABSENT: '1' });
+    expect(result.status, result.stderr).toBe(0);
+    expect(appliedSecrets().map((secret) => `${secret.metadata.namespace}/${secret.metadata.name}`)).toEqual([
+      'taskoid/taskoid-app-env', 'taskoid/taskoid-migrate-env',
+      'taskoid-gitops/taskoid-git', 'taskoid-gitops/taskoid-release-signers',
+    ]);
+    expect(result.stdout).toMatch(/skipped taskoid\/taskoid-registry/i);
+  });
+
+  it.each([
+    ['vault not found', '[ERROR] 2026/12/28 00:00:00 "Vault" isn\'t a vault'],
+    ['missing field on existing item', '[ERROR] 2026/12/28 00:00:00 "prod-1.taskoid.taskoid-registry" doesn\'t have a field ".dockerconfigjson"'],
+    ['authentication failure', '[ERROR] 2026/12/28 00:00:00 account is not signed in'],
+    ['network failure', '[ERROR] 2026/12/28 00:00:00 Post "https://my.1password.com": dial tcp: connection refused'],
+  ])('fails closed when reading taskoid/taskoid-registry fails with %s', (_name, stderr) => {
+    const result = run(script, ['--context', 'ctx'], { ...VAULT, STUB_REGISTRY_ERR: stderr });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('cannot read op://Vault/prod-1.taskoid.taskoid-registry/.dockerconfigjson');
+    expect(appliedSecrets().map((secret) => `${secret.metadata.namespace}/${secret.metadata.name}`)).toEqual([
+      'taskoid/taskoid-app-env', 'taskoid/taskoid-migrate-env',
+    ]);
+  });
+
+  it('refuses a missing required item even when op reports item not found', () => {
+    stub('op', 'printf \'[ERROR] 2026/12/28 00:00:00 "prod-1.taskoid.taskoid-migrate-env" isn\\x27t an item in the "Vault" vault\\n\' >&2; exit 1');
+    const result = run(script, ['--context', 'ctx', '--only', 'taskoid/taskoid-migrate-env'], VAULT);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('cannot read op://Vault/prod-1.taskoid.taskoid-migrate-env/DATABASE_URL');
+    expect(appliedSecrets()).toEqual([]);
+  });
+
+  describe('DATABASE_URL TLS verification guard', () => {
+    const validUrls = [
+      ['standard postgres URL', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['postgresql scheme with extra params', 'postgresql://u:secret-pw@db.internal:5432/taskoid?connect_timeout=5&sslrootcert=/database-ca/ca.crt&sslmode=verify-full'],
+      ['percent-encoded key and value', 'postgresql://u:secret-pw@db.internal:5432/taskoid?%73slmode=%76erify-full&sslrootcert=%2Fdatabase-ca%2Fca.crt'],
+    ] as const;
+
+    it.each(validUrls)('accepts %s for both app and migrate secrets', async (_name, url) => {
+      const pgParse = z.custom<(source: string) => Record<string, unknown>>((value) => typeof value === 'function')
+        .parse(createRequire(createRequire(import.meta.url).resolve('pg'))('pg-connection-string'));
+      const caPath = join(box.root, 'ca.crt');
+      writeFileSync(caPath, 'synthetic-ca\n');
+      const pgConfig = pgParse(url.replaceAll('/database-ca/ca.crt', caPath).replaceAll('%2Fdatabase-ca%2Fca.crt', encodeURIComponent(caPath)));
+      expect(pgConfig['sslmode']).toBe('verify-full');
+      expect(pgConfig['sslrootcert']).toBe(caPath);
+      expect(pgConfig['ssl']).toEqual({ ca: 'synthetic-ca\n' });
+
+      for (const secret of ['taskoid/taskoid-app-env', 'taskoid/taskoid-migrate-env']) {
+        writeFileSync(box.stdin, '');
+        const result = run(script, ['--context', 'ctx', '--only', secret], { ...VAULT, STUB_DATABASE_URL: url });
+        expect(result.status, result.stderr).toBe(0);
+        expect(decoded(appliedSecrets()[0], 'DATABASE_URL')).toBe(url);
+        await letVitestReport();
+      }
+    });
+
+    it.each([
+      ['no query string', 'postgres://u:secret-pw@db.internal:5432/taskoid'],
+      ['missing sslmode', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslrootcert=/database-ca/ca.crt'],
+      ['missing sslrootcert', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full'],
+      ['sslmode=disable', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=disable&sslrootcert=/database-ca/ca.crt'],
+      ['sslmode=prefer', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=prefer&sslrootcert=/database-ca/ca.crt'],
+      ['sslmode=require', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=require&sslrootcert=/database-ca/ca.crt'],
+      ['sslmode=verify-ca', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-ca&sslrootcert=/database-ca/ca.crt'],
+      ['sslmode=no-verify', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=no-verify&sslrootcert=/database-ca/ca.crt'],
+      ['wrong sslrootcert path', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/etc/ssl/ca.crt'],
+      ['uppercase SSLMODE key', 'postgres://u:secret-pw@db.internal:5432/taskoid?SSLMODE=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['mixed-case SslMode key', 'postgres://u:secret-pw@db.internal:5432/taskoid?SslMode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['uppercase VERIFY-FULL value', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=VERIFY-FULL&sslrootcert=/database-ca/ca.crt'],
+      ['uppercase SSLROOTCERT key', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&SSLROOTCERT=/database-ca/ca.crt'],
+      ['wrong case sslrootcert path', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/DATABASE-CA/ca.crt'],
+      ['uppercase POSTGRES scheme', 'POSTGRES://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['repeated sslmode trailing disable', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslmode=disable&sslrootcert=/database-ca/ca.crt'],
+      ['repeated sslmode leading disable', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=disable&sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['repeated sslmode identical', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['repeated sslmode via percent-encoding', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&%73slmode=disable&sslrootcert=/database-ca/ca.crt'],
+      ['repeated sslmode via uppercase alias', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&SSLMODE=disable&sslrootcert=/database-ca/ca.crt'],
+      ['repeated sslrootcert', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&sslrootcert=/tmp/other.crt'],
+      ['double percent-encoded sslrootcert', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=%252Fdatabase-ca%252Fca.crt'],
+      ['encoded & and = hiding params', 'postgres://u:secret-pw@db.internal:5432/taskoid?x=1%26sslmode%3Dverify-full%26sslrootcert%3D/database-ca/ca.crt'],
+      ['malformed percent escape', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&x=%ZZ'],
+      ['ssl=0 override', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&ssl=0'],
+      ['ssl=no-verify override', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&ssl=no-verify'],
+      ['uselibpqcompat override', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&uselibpqcompat=true'],
+      ['unix socket host query param', 'postgres://u:secret-pw@db.internal:5432/taskoid?host=/var/run/postgresql&sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['unix socket percent-encoded host', 'postgres://u:secret-pw@%2Fvar%2Frun%2Fpostgresql/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['fragment in URL', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt#frag'],
+      ['libpq keyword-value string', 'host=db.internal dbname=taskoid password=secret-pw sslmode=verify-full sslrootcert=/database-ca/ca.crt'],
+    ])('refuses %s on both app and migrate secrets without printing the URL', async (_name, url) => {
+      for (const secret of ['taskoid/taskoid-app-env', 'taskoid/taskoid-migrate-env']) {
+        writeFileSync(box.log, '');
+        writeFileSync(box.stdin, '');
+        const result = run(script, ['--context', 'ctx', '--only', secret], { ...VAULT, STUB_DATABASE_URL: url });
+        expect(result.status, `${secret}: ${result.stdout}${result.stderr}`).toBe(1);
+        expect(result.stderr).toContain('sslmode=verify-full');
+        expect(result.stderr).toContain('/database-ca/ca.crt');
+        const combined = `${result.stdout}${result.stderr}${readFileSync(box.log, 'utf8')}`;
+        expect(combined).not.toContain('secret-pw');
+        expect(combined).not.toContain('db.internal');
+        expect(combined).not.toContain(url);
+        expect(appliedSecrets()).toEqual([]);
+        await letVitestReport();
+      }
+    });
   });
 
   it.each([

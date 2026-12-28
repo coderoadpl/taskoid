@@ -1,6 +1,9 @@
+import { existsSync, mkdirSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
-import { assertDrillDatabaseUrl, createNfr9Budget, drillRestoreEnv, libpqEnv } from './dr-drill-guards.js';
+import { assertDrillDatabaseUrl, createDrillScratch, createNfr9Budget, drillRestoreEnv, libpqEnv } from './dr-drill-guards.js';
 
 const dev = (name: string, query = ''): string => `postgresql://taskoid:taskoid@localhost:46354/${name}${query}`;
 
@@ -91,5 +94,26 @@ describe('NFR-9 budget', () => {
     expect(() => budget.assertFinished({ code: 0, stdout: '', stderr: '' }, 'backup.sh')).not.toThrow();
     expect(() => budget.assertFinished({ code: 124, stdout: '', stderr: 'sh ops/backup/backup.sh once did not exit within 5 ms' }, 'backup.sh'))
       .toThrow('backup.sh did not finish within the NFR-9 limit of 1800s: sh ops/backup/backup.sh once did not exit within 5 ms');
+  });
+});
+
+describe('drill scratch directory', () => {
+  it('uses a short mode-0700 directory so nested gpg-agent sockets fit sun_path even with macOS TMPDIR and removes it on cleanup', () => {
+    const longTmp = '/tmp/var-folders-7z-sv6x2h6x3qngvfx_8rpzh5q00000gn-T-long';
+    mkdirSync(longTmp, { recursive: true });
+    const scratch = createDrillScratch(longTmp);
+    try {
+      expect(statSync(scratch.root).mode & 0o777).toBe(0o700);
+      for (const name of ['b', 'r']) {
+        const sub = scratch.dir(name);
+        expect(statSync(sub).mode & 0o777).toBe(0o700);
+        const worstSocket = join(realpathSync(sub), 'taskoid-restore.XXXXXX', 'gnupg', 'S.gpg-agent.extra');
+        expect(Buffer.byteLength(worstSocket)).toBeLessThanOrEqual(103);
+      }
+    } finally {
+      scratch.cleanup();
+      rmSync(longTmp, { recursive: true, force: true });
+    }
+    expect(existsSync(scratch.root)).toBe(false);
   });
 });
