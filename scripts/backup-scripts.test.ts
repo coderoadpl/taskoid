@@ -120,7 +120,7 @@ const withSourceCounts = (): NodeJS.ProcessEnv => {
     'while IFS= read -r line; do',
     '  case "$line" in',
     '    "SELECT pg_export_snapshot();") printf "00000001-00000001-1\\n" >"$snapshot" ;;',
-    `    "\\i :counts_sql") [ -z "\${STUB_COUNTS_FAIL:-}" ] || exit 3; if [ -n "\${STUB_COUNT_GATE:-}" ]; then until [ -e "$STUB_COUNT_GATE" ]; do "${which('sleep')}" 0.001; done; fi; printf "%s" "$STUB_SOURCE_COUNTS" >"$counts" ;;`,
+    `    "\\i :counts_sql") [ -z "\${STUB_COUNTS_FAIL:-}" ] || exit 3; if [ -n "\${STUB_COUNT_GATE:-}" ]; then until [ -e "$STUB_COUNT_GATE" ]; do "${which('sleep')}" 0.001; done; fi; if [ -n "\${STUB_SOURCE_COUNTS_FILE:-}" ]; then cat "$STUB_SOURCE_COUNTS_FILE" >"$counts"; else printf "%s" "$STUB_SOURCE_COUNTS" >"$counts"; fi ;;`,
     '    "\\qecho ready") printf "ready\\n" >"$ready"; [ -z "${STUB_COUNTS_READY:-}" ] || : >"$STUB_COUNTS_READY" ;;',
     '    "COMMIT;") exit "${STUB_COMMIT_FAIL:-0}" ;;',
     '  esac',
@@ -449,6 +449,105 @@ describe('backup.sh', GPG_TESTS, () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('nothing pruned');
     expect(existsSync(previous.stdout.trim())).toBe(true);
+  });
+
+  const seedSizedBackup = (stamp: string, suffix: string, dumpKiB: number, countsKiB: number, mtime?: Date): string => {
+    mkdirSync(box.backups, { recursive: true });
+    const name = `taskoid-${stamp}-${suffix}.dump.gpg`;
+    const dumpPath = join(box.backups, name);
+    writeFileSync(dumpPath, Buffer.alloc(dumpKiB * 1024, 0x61));
+    const digest = spawnSync('sha256sum', [dumpPath], { encoding: 'utf8' }).stdout.split(' ')[0];
+    writeFileSync(`${dumpPath}.sha256`, `${digest}  ${name}\n`);
+    writeFileSync(`${dumpPath}.counts`, Buffer.alloc(countsKiB * 1024, 0x30));
+    if (mtime !== undefined) {
+      for (const file of [dumpPath, `${dumpPath}.sha256`, `${dumpPath}.counts`]) utimesSync(file, mtime, mtime);
+    }
+    return dumpPath;
+  };
+
+  it('measures and removes old .counts sidecars when reclaiming capacity', GPG_TESTS, () => {
+    const older = seedSizedBackup('20260101T000000Z', 'Aa11Bb', 300, 300);
+    const newer = seedSizedBackup('20260102T000000Z', 'Cc22Dd', 300, 300);
+    const result = runBackup({ ...withSourceCounts(), BACKUP_MAX_KIB: '1720' });
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(older)).toBe(false);
+    expect(existsSync(`${older}.sha256`)).toBe(false);
+    expect(existsSync(`${older}.counts`)).toBe(false);
+    expect(existsSync(newer)).toBe(true);
+    expect(existsSync(`${newer}.sha256`)).toBe(true);
+    expect(existsSync(`${newer}.counts`)).toBe(true);
+    expect(existsSync(result.stdout.trim())).toBe(true);
+    expect(existsSync(`${result.stdout.trim()}.counts`)).toBe(true);
+    expect(result.stderr).toContain('and its checksum and counts');
+  });
+
+  it('accounts for staged .counts size in the directory capacity limit', GPG_TESTS, () => {
+    const existing = seedSizedBackup('20260101T000000Z', 'Aa11Bb', 300, 300);
+    const largeCounts = join(box.root, 'large.counts');
+    writeFileSync(largeCounts, Buffer.alloc(200 * 1024, 0x30));
+    const result = runBackup({ ...withSourceCounts(), STUB_SOURCE_COUNTS_FILE: largeCounts, BACKUP_MAX_KIB: '1720' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('nothing pruned');
+    expect(existsSync(existing)).toBe(true);
+    expect(existsSync(`${existing}.sha256`)).toBe(true);
+    expect(existsSync(`${existing}.counts`)).toBe(true);
+    expect(published().filter((file) => file.endsWith('.dump.gpg'))).toHaveLength(1);
+  });
+
+  it('refuses to publish when copying staged .counts corrupts the partial', GPG_TESTS, () => {
+    const countsEnv = withSourceCounts();
+    stub(box.bin, 'cp', [
+      'last=""; for arg in "$@"; do last="$arg"; done',
+      `case "$last" in *.counts.partial) printf "corrupt\\n" >"$last" ;; *) exec "${which('cp')}" "$@" ;; esac`,
+    ].join('\n'));
+    const result = runBackup(countsEnv);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('publication counts copy differs from the source row counts');
+    expect(published()).toEqual([]);
+  });
+
+  it('removes expired current-format .counts sets and stale .counts.partial files', GPG_TESTS, () => {
+    const tenDaysAgo = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    const expired = seedSizedBackup('20260101T000000Z', 'Aa11Bb', 300, 300, tenDaysAgo);
+    const stalePartial = join(box.backups, '.taskoid-20260101T000000Z-Cc22Dd.dump.gpg.counts.partial');
+    writeFileSync(stalePartial, Buffer.alloc(700 * 1024, 0x30));
+    utimesSync(stalePartial, twoDaysAgo, twoDaysAgo);
+    const result = runBackup({ BACKUP_RETENTION_DAYS: '2', BACKUP_MAX_KIB: '1720' });
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(expired)).toBe(false);
+    expect(existsSync(`${expired}.sha256`)).toBe(false);
+    expect(existsSync(`${expired}.counts`)).toBe(false);
+    expect(existsSync(stalePartial)).toBe(false);
+    expect(existsSync(result.stdout.trim())).toBe(true);
+  });
+
+  it('finishes removing the decrypted verify.dump when a second signal hits inside cleanup_run', async () => {
+    const firstSignal = join(box.root, 'first-signal');
+    const secondSignal = join(box.root, 'second-signal');
+    stub(box.bin, 'pg_restore', [
+      versionLine('pg_restore'),
+      'last=""; for arg in "$@"; do last="$arg"; done',
+      'if [ "$1" = --list ]; then',
+      '  [ -f "$last" ] || exit 9',
+      '  trap "" TERM',
+      `  printf first >"${firstSignal}"`,
+      '  kill -TERM 0',
+      '  exit 1',
+      'fi',
+    ].join('\n'));
+    stub(box.bin, 'gpgconf', [
+      'trap "" TERM',
+      `printf second >"${secondSignal}"`,
+      'kill -TERM 0',
+      'exit 0',
+    ].join('\n'));
+    const result = await runBackupInOwnGroup();
+    expect(result.code).not.toBe(0);
+    expect(existsSync(firstSignal)).toBe(true);
+    expect(existsSync(secondSignal)).toBe(true);
+    expect(readdirSync(box.root).filter((name) => name.startsWith('taskoid-backup.'))).toEqual([]);
+    expect(published()).toEqual([]);
   });
 
   it('rotates artifacts older than the retention window and keeps the new one', () => {

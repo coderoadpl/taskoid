@@ -43,6 +43,8 @@ counts_sql="${BACKUP_TABLE_COUNTS_SQL:-}"
 counts_timeout_seconds="${BACKUP_COUNTS_TIMEOUT_SECONDS:-60}"
 
 cleanup_run() {
+  trap '' HUP INT TERM
+  trap - EXIT
   exec 3>&-
   if [ -n "$snapshot_pid" ]; then
     kill "$snapshot_pid" 2>/dev/null || true
@@ -106,7 +108,11 @@ make_room() {
   [ $((available + reclaimable)) -ge "$required_kib" ] || die 'backup volume cannot fit a new dump while retaining the newest previous pair; nothing pruned, enlarge it'
   while IFS= read -r old; do
     [ "$old" != "$newest" ] || continue
-    log "capacity retention: removing $(basename -- "$old") and its checksum; newest previous pair is kept"
+    if [ -f "${old}.counts" ]; then
+      log "capacity retention: removing $(basename -- "$old") and its checksum and counts; newest previous pair is kept"
+    else
+      log "capacity retention: removing $(basename -- "$old") and its checksum; newest previous pair is kept"
+    fi
     rm -f -- "$old" "${old}.sha256" "${old}.counts"
     available_kib
     [ "$available" -lt "$required_kib" ] || return 0
@@ -142,7 +148,7 @@ run_once() {
   mkdir -m 700 -- "$GNUPGHOME"
   unpaired_sidecar=''
   trap cleanup_run EXIT
-  trap 'exit 1' HUP INT TERM
+  trap 'cleanup_run; exit 1' HUP INT TERM
 
   if [ -e "$final" ] || [ -e "${final}.sha256" ] || [ -e "${final}.counts" ]; then
     die "refusing to overwrite an existing artifact or sidecar: $artifact"
@@ -257,7 +263,7 @@ run_once() {
   fi
   unpaired_sidecar=''
   unpaired_counts=''
-  trap 'exit 1' HUP INT TERM
+  trap 'cleanup_run; exit 1' HUP INT TERM
   [ -z "$stop_requested" ] || die "stopped after publishing ${artifact}; retention was skipped"
 
   find "$backup_dir" -maxdepth 1 -type f \
