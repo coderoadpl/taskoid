@@ -57,7 +57,13 @@ struct MacRootView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if let tasks = workspace.tasks {
-                WorkspaceAccessNotice(tasks: tasks) {
+                WorkspaceAccessNotice(tasks: tasks, retry: {
+                    guard !workspace.signOutInProgress else { return }
+                    await tasks.retryAccessConfirmation()
+                    guard workspace.tasks === tasks, !workspace.signOutInProgress else { return }
+                    workspace.portfolio?.refresh()
+                }) {
+                    guard !workspace.signOutInProgress else { return }
                     workspace.prepareOnboarding()
                     onboardingPresented = true
                 }

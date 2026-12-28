@@ -479,10 +479,16 @@ follows the same rules:
 - **Access loss.** Only a well-formed Taskoid access error, or a confirmed
   change of owner or workspace, purges local data. A bare 401 or 403, such as a
   proxy or captive-portal page, fails that sync and keeps the cache and edits.
-  After three consecutive bare denials from `/me`, both apps show "Access could
+  After three bare denials from `/me`, both apps show "Access could
   not be confirmed", identify the offline copy and its last sync time, and offer
-  Retry and Connection settings. The first successful `/me` clears that state,
-  even if a later data read fails. A recognised denial still clears the copy.
+  Retry and Connection settings. Network and unavailable errors preserve that state.
+  A workspace without a snapshot says no offline copy is available; a revoked
+  workspace does not show this notice. A successful `/me` in the sync engine
+  clears the state even if a later data read fails. Overview and portfolio reads
+  use separate access guards: their successful verification clears the notice
+  only on the next engine sync (polling backs off up to 120 seconds).
+  A recognised denial still clears the copy. A quiet successful poll updates the
+  last sync time without rewriting the projection or refreshing widgets.
 - **Widgets.** A full projection replacement clears the `widget_*` rows. Callers
   that repopulate them do so in the same transaction as the new cursor. Widget
   callers open a `WidgetProjectionReader` for each snapshot and close it as soon

@@ -31,6 +31,17 @@
         }
       }
     },
+    "Access could not be confirmed. No offline copy is available yet. Your unsent changes are kept." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie udało się potwierdzić dostępu. Kopia offline nie jest jeszcze dostępna. Niewysłane zmiany są zachowane."
+          }
+        }
+      }
+    },
     "Access could not be confirmed. You are viewing the offline copy, which may be out of date. Your unsent changes are kept." : {
       "localizations": {
         "pl": {

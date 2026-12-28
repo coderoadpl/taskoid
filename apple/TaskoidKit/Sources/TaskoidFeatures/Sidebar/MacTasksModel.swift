@@ -350,6 +350,10 @@ public final class MacTasksModel {
         startSync(poll: false)
     }
 
+    public func retryAccessConfirmation() async {
+        await synchronize(waitForCurrent: true)
+    }
+
     func synchronize(poll: Bool = false, waitForCurrent: Bool = false) async {
         guard !Task.isCancelled else { return }
         let inFlight = syncTask != nil
@@ -448,7 +452,10 @@ public final class MacTasksModel {
             }
             accessUnconfirmed = await repository.engine.accessUnconfirmed
             await reload()
-            if accessUnconfirmed {
+            accessUnconfirmed = accessUnconfirmed && contents?.accessRevoked != true
+            if accessUnconfirmed, contents?.hasSnapshot != true {
+                connectionMessage = String(localized: "Access could not be confirmed. No offline copy is available yet. Your unsent changes are kept.")
+            } else if accessUnconfirmed {
                 let lastSync: String
                 if let date = contents?.snapshotAt {
                     lastSync = String(localized: "Last synced: \(date.formatted(date: .abbreviated, time: .shortened)).")

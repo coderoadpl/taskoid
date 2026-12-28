@@ -77,9 +77,8 @@ struct IOSRootView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if let tasks = workspace.tasks {
-                WorkspaceAccessNotice(tasks: tasks) {
-                    workspace.prepareOnboarding()
-                    navigation.onboardingPresented = true
+                WorkspaceAccessNotice(tasks: tasks, retry: { await navigation.syncNow() }) {
+                    navigation.connect()
                 }
             }
         }

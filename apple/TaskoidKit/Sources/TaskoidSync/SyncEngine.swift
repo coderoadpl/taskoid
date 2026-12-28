@@ -82,6 +82,8 @@ package actor SyncEngine {
         } catch {
             if let error = error as? SyncError, case .httpDenial(let status) = error, status == 401 || status == 403 {
                 bareVerificationDenials = min(3, bareVerificationDenials + 1)
+            } else if let error = error as? SyncError, error == .network || error == .problem(.unavailable) {
+                // A failed connection supplies no new evidence about workspace access.
             } else {
                 bareVerificationDenials = 0
             }
@@ -255,7 +257,18 @@ package actor SyncEngine {
                         let changed = try await transport.hasChanges(since: cursor)
                         try Task.checkCancellation()
                         try access.checkOpen()
-                        if !changed, canSkipSnapshot, try await !store.outbox.hasAcknowledgedEntries() { return nil }
+                        if !changed, canSkipSnapshot, try await !store.outbox.hasAcknowledgedEntries() {
+                            let checkedAt = try DateTranscoding().encode(clock.now())
+                            try await store.write { [revision, accessEpoch] transaction in
+                                try access.checkOpen()
+                                guard try transaction.meta(.cursorSeq) == cursor,
+                                      try transaction.meta(.projectionRevision) == revision,
+                                      try transaction.meta(.accessEpoch) == accessEpoch,
+                                      try transaction.meta(.accessRevoked) == nil else { throw SyncError.superseded }
+                                try transaction.setMeta(.snapshotAt, checkedAt)
+                            }
+                            return nil
+                        }
                     } catch SyncError.problem(.cursorExpired) {
                         revision = try await resetProjection(expectedCursor: cursor, accessEpoch: accessEpoch, preserveReminders: true)
                     } catch let error as SyncError where ChangeFeed.isUnavailable(error) {
