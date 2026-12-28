@@ -38,6 +38,12 @@ describe('withMigrationLock', () => {
     expect(session.events).toEqual([lock, 'migrate', unlock]);
   });
 
+  it('reports the migration failure, not the lost session that cannot release the lock', async () => {
+    const failure = new Error('role does not exist');
+    await expect(withMigrationLock(recordingSession('pg_advisory_unlock'), async () => Promise.reject(failure))).rejects.toBe(failure);
+    await expect(withMigrationLock(recordingSession('pg_advisory_unlock'), async () => Promise.resolve())).rejects.toThrow('pg_advisory_unlock failed');
+  });
+
   it('never migrates when the lock cannot be acquired', async () => {
     const session = recordingSession('pg_advisory_lock');
     let migrated = false;

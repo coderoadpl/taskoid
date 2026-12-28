@@ -48,7 +48,7 @@ behind it. A timeout publishes nothing and releases the counting transaction.
 The backup publishes `<dump>.counts` (table names
 and counts only, mode 600) before the checksum and dump, cleans it on a failed
 publish, and rotates it with the artifact. Without the option the format and
-requirements stay unchanged. The [prod-1 backup wrapper](../k8s/README.md#7-backup-off-site-copy-and-restore-verification)
+requirements stay unchanged. The [in-cluster backup wrapper](../k8s/README.md#in-cluster-database-test-1-only)
 enables it and uploads the metadata before exposing the off-site dump; other
 callers must arrange that upload themselves.
 

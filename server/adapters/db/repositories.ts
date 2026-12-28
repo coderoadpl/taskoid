@@ -177,7 +177,7 @@ export const createTenantAccessReader = (db: Db): TenantAccessReader => {
   };
 };
 
-export const createHealthPort = (db: Db): HealthPort => ({
+export const createHealthPort = (db: Db, migrationsSchema: string): HealthPort => ({
   pingDatabase: async () => {
     try {
       await db.execute(sql`select 1`);
@@ -186,5 +186,5 @@ export const createHealthPort = (db: Db): HealthPort => ({
       return false;
     }
   },
-  migrationStatus: createMigrationStatusReader(db),
+  migrationStatus: createMigrationStatusReader(db, migrationsSchema),
 });

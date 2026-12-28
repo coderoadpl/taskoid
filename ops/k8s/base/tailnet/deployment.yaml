@@ -75,6 +75,9 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: database-ca
+              mountPath: /database-ca
+              readOnly: true
             - name: tailscale-socket
               mountPath: /var/run/tailscale
         - name: tailscaled
@@ -119,6 +122,10 @@ spec:
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
               readOnly: true
       volumes:
+        - name: database-ca
+          configMap:
+            name: taskoid-database-ca
+            optional: true
         - name: tmp
           emptyDir: {}
         - name: tailscale-tmp

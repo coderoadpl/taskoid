@@ -413,6 +413,8 @@ describe('config subsets', () => {
 
   it('the database subset takes an explicit driver', () => {
     expect(databaseEnvSchema.parse({ DB_DRIVER: 'neon-http' }).DB_DRIVER).toBe('neon-http');
+    expect(databaseEnvSchema.safeParse({ DATABASE_APP_ROLE: 'app', DATABASE_BACKUP_ROLE: 'backup' }).success).toBe(true);
+    expect(databaseEnvSchema.safeParse({ DATABASE_APP_ROLE: 'app', DATABASE_BACKUP_ROLE: 'app' }).success).toBe(false);
   });
 
   it('the seed subset defaults the URL and the dev secret', () => {

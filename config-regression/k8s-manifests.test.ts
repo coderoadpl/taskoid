@@ -144,7 +144,7 @@ const peerSchema = z.looseObject({
   podSelector: z.unknown().optional(),
   namespaceSelector: z.unknown().optional(),
 });
-const policyPorts = z.array(z.strictObject({ protocol: z.string(), port: z.number() })).default([]);
+const policyPorts = z.array(z.strictObject({ protocol: z.string(), port: z.union([z.number(), z.literal('<DATABASE_PORT>')]) })).default([]);
 const networkPolicySchema = z.looseObject({
   spec: z.looseObject({
     podSelector: z.looseObject({ matchLabels: labelsSchema }),
@@ -179,7 +179,9 @@ const toManifests = (documents: unknown[], file: string, fallbackNamespace: stri
 const readKustomization = (dir: string): z.infer<typeof kustomizationSchema> =>
   kustomizationSchema.parse(parseYaml(readFileSync(join(dir, 'kustomization.yaml'), 'utf8'))[0]);
 
-const PARTS = ['data', 'migrate', 'app', 'tailnet', 'drill'] as const;
+const PARTS = ['data', 'managed-data', 'migrate', 'app', 'tailnet', 'drill'] as const;
+const PROD_PARTS = ['managed-data', 'migrate', 'app', 'tailnet'] as const;
+const REHEARSAL_PARTS = ['data', 'migrate', 'app', 'tailnet'] as const;
 type Part = (typeof PARTS)[number];
 
 const baseManifests = (part: Part): Manifest[] => {
@@ -202,6 +204,7 @@ const bootstrapFile = (name: string): Manifest[] => {
 const manifestsByPart = new Map<Part, Manifest[]>(PARTS.map((part) => [part, baseManifests(part)]));
 const partManifests = (part: Part): Manifest[] => manifestsByPart.get(part) ?? [];
 const sourceManifests: Manifest[] = PARTS.flatMap(partManifests);
+const prodManifests: Manifest[] = PROD_PARTS.flatMap(partManifests);
 const stage1 = bootstrapFile('stage-1-namespaces.yaml');
 const stage2 = bootstrapFile('stage-2-rbac-network.yaml');
 const stage3 = bootstrapFile('stage-3-gitops.yaml');
@@ -357,8 +360,8 @@ const structuralViolations = (): string[] => {
     const inOverlay = file.startsWith(join(k8sRoot, 'overlays')) && file.endsWith('.yaml');
     if ((inBase || inOverlay) && !file.endsWith('/kustomization.yaml') && !referenced.has(file)) found.push(`${rel(file)} is not referenced by any kustomization`);
   }
-  for (const part of PARTS) {
-    if (part !== 'tailnet' && !existsSync(join(k8sRoot, 'overlays/prod-1', part, 'kustomization.yaml'))) found.push(`overlays/prod-1/${part} is missing`);
+  for (const part of ['data', 'migrate', 'app', 'tailnet']) {
+    if (!existsSync(join(k8sRoot, 'overlays/prod-1', part, 'kustomization.yaml'))) found.push(`overlays/prod-1/${part} is missing`);
   }
   return found;
 };
@@ -395,7 +398,7 @@ const fluxSchema = z.looseObject({
 const fluxKustomizations = stage3.filter(({ object }) => object.kind === 'Kustomization')
   .map(({ object, raw }) => ({ name: object.metadata.name, namespace: object.metadata.namespace, spec: fluxSchema.parse(raw).spec }));
 
-const PARTS_BY_PROMOTED_DIRECTORY: Record<string, readonly Part[]> = { data: ['data'], migrate: ['migrate'], app: ['app', 'tailnet'], drill: ['drill'] };
+const PARTS_BY_PROMOTED_DIRECTORY: Record<string, readonly Part[]> = { data: ['managed-data'], migrate: ['migrate'], app: ['app', 'tailnet'] };
 
 interface FluxStage {
   name: string;
@@ -479,7 +482,7 @@ const provisionedOutsideFlux = (): Set<string> => {
 };
 
 const WEB_CONFIG_KEYS = [
-  'APP_BASE_DOMAIN', 'APP_BASE_URL', 'AUTH_TRUSTED_PROXIES', 'DB_DRIVER', 'DOMAIN_PROVISIONER', 'OAUTH_SERVER', 'PORT', 'ROLE', 'SECURE_COOKIES',
+  'APP_BASE_DOMAIN', 'APP_BASE_URL', 'AUTH_TRUSTED_PROXIES', 'DATABASE_MIGRATIONS_SCHEMA', 'DB_DRIVER', 'DOMAIN_PROVISIONER', 'OAUTH_SERVER', 'PORT', 'ROLE', 'SECURE_COOKIES',
   'SESSION_COOKIE_SCOPE', 'SIGN_IN_POLICY', 'TASKOID_AUTH_MODE', 'TENANT_CREATION', 'TOGETHER_OIDC_CLIENT_ID', 'TOGETHER_OIDC_ISSUER',
   'TOGETHER_OIDC_OWNER_SUBJECT', 'TOGETHER_OIDC_OWNER_USER_ID', 'TOGETHER_OIDC_OWNER_WORKSPACE_ID', 'TOGETHER_OIDC_REQUIRED_CLAIMS',
   'TOKEN_ENV', 'TOKEN_MAX_DAYS',
@@ -492,11 +495,12 @@ const renderProd1 = (overlay: string): { status: number; stdout: string; stderr:
 };
 
 const KUBE_API_CIDR = '<KUBE_API_ADDRESS>/32';
+const DATABASE_CIDR = '<DATABASE_ADDRESS>/32';
 const egressOf = (pod: Pod, policies: readonly z.infer<typeof networkPolicySchema>['spec'][]): string[] => {
   const labels = pod.template.metadata.labels;
   const selected = policies.filter((policy) => Object.entries(policy.podSelector.matchLabels).every(([key, value]) => labels[key] === value));
   return [...new Set(selected.flatMap((policy) => (policy.egress ?? []).flatMap((rule) =>
-    rule.to.flatMap((peer) => rule.ports.map((port) => `${peer.ipBlock === undefined ? 'cluster' : peer.ipBlock.cidr === KUBE_API_CIDR ? 'kube-api' : 'public'} ${port.protocol}/${port.port}`)))))].sort();
+    rule.to.flatMap((peer) => rule.ports.map((port) => `${peer.ipBlock === undefined ? 'cluster' : peer.ipBlock.cidr === KUBE_API_CIDR ? 'kube-api' : peer.ipBlock.cidr === DATABASE_CIDR ? 'database' : 'public'} ${port.protocol}/${port.port}`)))))].sort();
 };
 
 describe('ops/k8s manifests', () => {
@@ -613,10 +617,10 @@ describe('ops/k8s manifests', () => {
 
   it('exposes no NodePort or LoadBalancer Service', () => {
     const services = sourceManifests.filter(({ object }) => object.kind === 'Service');
-    expect(services.map(({ object }) => object.metadata.name).sort()).toEqual(['taskoid-postgres', 'taskoid-web']);
+    expect(services.map(({ object }) => object.metadata.name).sort()).toEqual(['<DATABASE_HOST>', 'taskoid-postgres', 'taskoid-web']);
     for (const { raw, object } of services) {
       const { spec } = z.looseObject({ spec: z.looseObject({ type: z.string().default('ClusterIP'), ports: z.array(z.looseObject({ nodePort: z.number().optional() })).default([]) }) }).parse(raw);
-      expect(spec.type, object.metadata.name).toBe('ClusterIP');
+      expect(spec.type, object.metadata.name).toBe(object.metadata.name === '<DATABASE_HOST>' ? 'ExternalName' : 'ClusterIP');
       expect(spec.ports.filter((port) => port.nodePort !== undefined), object.metadata.name).toEqual([]);
     }
   });
@@ -654,12 +658,12 @@ describe('ops/k8s manifests', () => {
     const selects = (selector: Record<string, string>, labels: Record<string, string>): boolean =>
       Object.entries(selector).every(([key, value]) => labels[key] === value);
 
-    for (const [namespace, parts] of [['taskoid', ['data', 'migrate', 'app', 'tailnet']], ['taskoid-drill', ['drill']]] as const) {
+    for (const [namespace, parts, bootstrapped] of [['taskoid', PROD_PARTS, true], ['taskoid', REHEARSAL_PARTS, true], ['taskoid-drill', ['drill'], false]] as const) {
       const manifests = parts.flatMap(partManifests);
       const policies = policiesIn(manifests);
       const pods = podsOf(manifests);
       expect(policies.find((policy) => policy.name === 'default-deny')?.spec, namespace).toEqual(denyAll);
-      expect(policiesIn(stage2).find((policy) => policy.name === 'default-deny' && policy.namespace === namespace)?.spec, namespace).toEqual(denyAll);
+      if (bootstrapped) expect(policiesIn(stage2).find((policy) => policy.name === 'default-deny' && policy.namespace === namespace)?.spec, namespace).toEqual(denyAll);
       for (const policy of policies) {
         const label = `${namespace}/${policy.name}`;
         expect(policy.namespace, label).toBe(namespace);
@@ -675,6 +679,10 @@ describe('ops/k8s manifests', () => {
           for (const peer of rule.to) {
             if (peer.ipBlock === undefined) continue;
             if (policy.name === 'tailnet-egress' && peer.ipBlock.cidr === KUBE_API_CIDR) continue;
+            if (policy.name === 'db-clients-egress' && peer.ipBlock.cidr === DATABASE_CIDR) {
+              expect(rule.ports, label).toEqual([{ protocol: 'TCP', port: '<DATABASE_PORT>' }]);
+              continue;
+            }
             expect(peer.ipBlock.cidr, label).toBe('0.0.0.0/0');
             expect(peer.ipBlock.except, label).toEqual(expect.arrayContaining(PRIVATE));
           }
@@ -700,14 +708,19 @@ describe('ops/k8s manifests', () => {
   });
 
   it('opens egress per workload only to DNS, the database, public HTTPS and, for tailscaled, the API server that keeps its state', () => {
-    const matrix: Record<string, string[]> = {};
-    for (const parts of [['data', 'migrate', 'app', 'tailnet'], ['drill']] as const) {
+    const matrixOf = (...groups: (readonly Part[])[]): Record<string, string[]> => Object.fromEntries(groups.flatMap((parts) => {
       const manifests = parts.flatMap(partManifests);
       const policies = manifests.filter(({ object }) => object.kind === 'NetworkPolicy').map(({ raw }) => networkPolicySchema.parse(raw).spec);
-      for (const pod of podsOf(manifests)) matrix[pod.owner] = egressOf(pod, policies);
-    }
+      return podsOf(manifests).map((pod) => [pod.owner, egressOf(pod, policies)]);
+    }));
     const dns = ['cluster TCP/53', 'cluster UDP/53'];
-    expect(matrix).toEqual({
+    const database = 'database TCP/<DATABASE_PORT>';
+    expect(matrixOf(PROD_PARTS)).toEqual({
+      'Deployment/taskoid-tailnet': [...dns, database, 'kube-api TCP/6443', 'public TCP/443', 'public UDP/3478', 'public UDP/41641'].sort(),
+      'Deployment/taskoid-web': [...dns, database, 'public TCP/443'].sort(),
+      'Job/taskoid-migrate': [...dns, database].sort(),
+    });
+    expect(matrixOf(REHEARSAL_PARTS, ['drill'])).toEqual({
       'CronJob/taskoid-postgres-backup': [...dns, 'cluster TCP/5432', 'public TCP/443'].sort(),
       'CronJob/taskoid-restore-verify': [...dns, 'public TCP/443'].sort(),
       'Deployment/taskoid-tailnet': [...dns, 'cluster TCP/5432', 'kube-api TCP/6443', 'public TCP/443', 'public UDP/3478', 'public UDP/41641'].sort(),
@@ -722,7 +735,7 @@ describe('ops/k8s manifests', () => {
     const baseline = readKustomization(overlay(BASELINE_OVERLAY));
     const cutover = readKustomization(overlay(CUTOVER_OVERLAY));
     expect(cutover.resources).toEqual(baseline.resources);
-    expect([baseline.patches.map((patch) => patch.path), cutover.patches.map((patch) => patch.path)]).toEqual([['web-stopped.yaml'], ['oauth-server.yaml']]);
+    expect([baseline.patches.map((patch) => patch.path), cutover.patches.map((patch) => patch.path)]).toEqual([['web-stopped.yaml', 'migrations-schema.yaml'], ['oauth-server.yaml', '../app/migrations-schema.yaml']]);
     const dataOf = (raw: unknown): Record<string, string> => z.looseObject({ data: z.record(z.string(), z.string()) }).parse(raw).data;
     const patch = dataOf(parseYaml(readFileSync(join(overlay(CUTOVER_OVERLAY), 'oauth-server.yaml'), 'utf8'))[0]);
     expect(patch).toEqual({ TASKOID_AUTH_MODE: 'better-auth', SIGN_IN_POLICY: 'together-only', OAUTH_SERVER: 'on' });
@@ -760,13 +773,10 @@ describe('ops/k8s manifests', () => {
       'v1 ServiceAccount taskoid-gitops/taskoid-reconciler',
       'v1 ServiceAccount taskoid/taskoid-tailnet',
       'rbac.authorization.k8s.io/v1 Role taskoid/taskoid-reconciler',
-      'rbac.authorization.k8s.io/v1 Role taskoid-drill/taskoid-reconciler',
       'rbac.authorization.k8s.io/v1 Role taskoid/taskoid-tailnet',
       'rbac.authorization.k8s.io/v1 RoleBinding taskoid/taskoid-reconciler',
-      'rbac.authorization.k8s.io/v1 RoleBinding taskoid-drill/taskoid-reconciler',
       'rbac.authorization.k8s.io/v1 RoleBinding taskoid/taskoid-tailnet',
       'networking.k8s.io/v1 NetworkPolicy taskoid/default-deny',
-      'networking.k8s.io/v1 NetworkPolicy taskoid-drill/default-deny',
     ].sort());
     const rbac = stage2.filter(({ object }) => ['Role', 'RoleBinding'].includes(object.kind)).map(({ object, namespace, raw }) => {
       if (typeof raw !== 'object' || raw === null) throw new Error('RBAC document is not an object');
@@ -776,38 +786,23 @@ describe('ops/k8s manifests', () => {
     }).sort();
     expect(rbac).toStrictEqual(Object.entries({
       'Role taskoid/taskoid-reconciler': { rules: [
-        { apiGroups: ['apps'], resources: ['deployments', 'statefulsets'], verbs: ['create'] },
+        { apiGroups: ['apps'], resources: ['deployments'], verbs: ['create'] },
         { apiGroups: ['apps'], resources: ['deployments'], resourceNames: ['taskoid-web', 'taskoid-tailnet'], verbs: ['get', 'update', 'patch', 'delete'] },
-        { apiGroups: ['apps'], resources: ['statefulsets'], resourceNames: ['taskoid-postgres'], verbs: ['get', 'update', 'patch'] },
         { apiGroups: ['apps'], resources: ['replicasets'], verbs: ['list'] },
         { apiGroups: [''], resources: ['pods'], verbs: ['list'] },
-        { apiGroups: ['batch'], resources: ['jobs', 'cronjobs'], verbs: ['create'] },
+        { apiGroups: ['batch'], resources: ['jobs'], verbs: ['create'] },
         { apiGroups: ['batch'], resources: ['jobs'], resourceNames: ['taskoid-migrate'], verbs: ['get', 'update', 'patch', 'delete'] },
-        { apiGroups: ['batch'], resources: ['cronjobs'], resourceNames: ['taskoid-postgres-backup'], verbs: ['get', 'update', 'patch', 'delete'] },
-        { apiGroups: [''], resources: ['services', 'configmaps', 'persistentvolumeclaims'], verbs: ['create'] },
-        { apiGroups: [''], resources: ['services'], resourceNames: ['taskoid-web', 'taskoid-postgres'], verbs: ['get', 'update', 'patch', 'delete'] },
-        { apiGroups: [''], resources: ['configmaps'], resourceNames: ['taskoid-web-config', 'taskoid-migrate-config', 'taskoid-tailnet-config', 'taskoid-backup-scripts'], verbs: ['get', 'update', 'patch', 'delete'] },
-        { apiGroups: [''], resources: ['persistentvolumeclaims'], resourceNames: ['taskoid-postgres-data', 'taskoid-backups'], verbs: ['get', 'update', 'patch'] },
+        { apiGroups: [''], resources: ['services', 'configmaps'], verbs: ['create'] },
+        { apiGroups: [''], resources: ['services'], resourceNames: ['taskoid-web', '<DATABASE_HOST>'], verbs: ['get', 'update', 'patch', 'delete'] },
+        { apiGroups: [''], resources: ['configmaps'], resourceNames: ['taskoid-web-config', 'taskoid-migrate-config', 'taskoid-tailnet-config', 'taskoid-database-ca'], verbs: ['get', 'update', 'patch', 'delete'] },
         { apiGroups: ['networking.k8s.io'], resources: ['ingresses', 'networkpolicies'], verbs: ['create'] },
         { apiGroups: ['networking.k8s.io'], resources: ['ingresses'], resourceNames: ['taskoid-web'], verbs: ['get', 'update', 'patch', 'delete'] },
-        { apiGroups: ['networking.k8s.io'], resources: ['networkpolicies'], resourceNames: ['default-deny', 'allow-dns', 'web-ingress', 'web-egress', 'postgres-ingress', 'db-clients-egress', 'backup-egress', 'tailnet-egress', 'acme-solver-ingress'], verbs: ['get', 'update', 'patch', 'delete'] },
-      ] },
-      'Role taskoid-drill/taskoid-reconciler': { rules: [
-        { apiGroups: ['batch'], resources: ['cronjobs'], verbs: ['create'] },
-        { apiGroups: ['batch'], resources: ['cronjobs'], resourceNames: ['taskoid-restore-verify'], verbs: ['get', 'update', 'patch', 'delete'] },
-        { apiGroups: [''], resources: ['configmaps'], verbs: ['create'] },
-        { apiGroups: [''], resources: ['configmaps'], resourceNames: ['taskoid-drill-scripts'], verbs: ['get', 'update', 'patch', 'delete'] },
-        { apiGroups: ['networking.k8s.io'], resources: ['networkpolicies'], verbs: ['create'] },
-        { apiGroups: ['networking.k8s.io'], resources: ['networkpolicies'], resourceNames: ['default-deny', 'allow-dns', 'restore-verify-egress'], verbs: ['get', 'update', 'patch', 'delete'] },
+        { apiGroups: ['networking.k8s.io'], resources: ['networkpolicies'], resourceNames: ['default-deny', 'allow-dns', 'web-ingress', 'web-egress', 'db-clients-egress', 'tailnet-egress', 'acme-solver-ingress'], verbs: ['get', 'update', 'patch', 'delete'] },
       ] },
       'Role taskoid/taskoid-tailnet': { rules: [
         { apiGroups: [''], resources: ['secrets'], resourceNames: ['taskoid-tailscale-state'], verbs: ['get', 'update', 'patch'] },
       ] },
       'RoleBinding taskoid/taskoid-reconciler': {
-        roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'taskoid-reconciler' },
-        subjects: [{ kind: 'ServiceAccount', name: 'taskoid-reconciler', namespace: 'taskoid-gitops' }],
-      },
-      'RoleBinding taskoid-drill/taskoid-reconciler': {
         roleRef: { apiGroup: 'rbac.authorization.k8s.io', kind: 'Role', name: 'taskoid-reconciler' },
         subjects: [{ kind: 'ServiceAccount', name: 'taskoid-reconciler', namespace: 'taskoid-gitops' }],
       },
@@ -833,7 +828,7 @@ describe('ops/k8s manifests', () => {
       return roleSchema.parse(role.raw).rules;
     };
     const missing: string[] = [];
-    for (const [namespace, parts] of [['taskoid', ['data', 'migrate', 'app', 'tailnet']], ['taskoid-drill', ['drill']]] as const) {
+    for (const [namespace, parts] of [['taskoid', PROD_PARTS]] as const) {
       const rules = roleFor(namespace);
       for (const { object } of parts.flatMap(partManifests)) {
         const target = RESOURCE_BY_KIND[object.kind];
@@ -851,8 +846,8 @@ describe('ops/k8s manifests', () => {
     expect(missing).toEqual([]);
   });
 
-  it('creates three namespaces under the restricted Pod Security standard', () => {
-    expect(bootstrapInventory(stage1)).toStrictEqual(['v1 Namespace -/taskoid', 'v1 Namespace -/taskoid-drill', 'v1 Namespace -/taskoid-gitops']);
+  it('creates two namespaces under the restricted Pod Security standard', () => {
+    expect(bootstrapInventory(stage1)).toStrictEqual(['v1 Namespace -/taskoid', 'v1 Namespace -/taskoid-gitops']);
     for (const { object } of stage1) {
       for (const mode of ['enforce', 'audit', 'warn']) expect(object.metadata.labels[`pod-security.kubernetes.io/${mode}`], object.metadata.name).toBe('restricted');
     }
@@ -864,7 +859,6 @@ describe('ops/k8s manifests', () => {
       'kustomize.toolkit.fluxcd.io/v1 Kustomization taskoid-gitops/taskoid-data',
       'kustomize.toolkit.fluxcd.io/v1 Kustomization taskoid-gitops/taskoid-migrate',
       'kustomize.toolkit.fluxcd.io/v1 Kustomization taskoid-gitops/taskoid-app',
-      'kustomize.toolkit.fluxcd.io/v1 Kustomization taskoid-gitops/taskoid-drill',
     ].sort());
     const source = stage3.find(({ object }) => object.kind === 'GitRepository');
     const sourceSpec = z.looseObject({
@@ -876,27 +870,24 @@ describe('ops/k8s manifests', () => {
       ['taskoid-data', './clusters/prod-1/taskoid/data', 'taskoid', []],
       ['taskoid-migrate', './clusters/prod-1/taskoid/migrate', 'taskoid', ['taskoid-data']],
       ['taskoid-app', './clusters/prod-1/taskoid/app', 'taskoid', ['taskoid-migrate']],
-      ['taskoid-drill', './clusters/prod-1/taskoid/drill', 'taskoid-drill', ['taskoid-app']],
     ].sort());
     for (const { name, namespace, spec } of fluxKustomizations) {
       expect(namespace, name).toBe('taskoid-gitops');
       expect([spec.suspend, spec.prune], name).toEqual([true, true]);
-      expect([spec.wait === true, spec.healthChecks], name).toEqual(name === 'taskoid-data'
-        ? [false, [{ apiVersion: 'apps/v1', kind: 'StatefulSet', name: 'taskoid-postgres', namespace: 'taskoid' }]]
-        : [true, undefined]);
+      expect([spec.wait === true, spec.healthChecks], name).toEqual([true, undefined]);
       expect(spec.serviceAccountName, name).toBe('taskoid-reconciler');
       expect(spec.sourceRef, name).toEqual({ kind: 'GitRepository', name: 'taskoid-production' });
       expect(spec.force === true, name).toBe(name === 'taskoid-migrate');
     }
     const promote = readFileSync(join(k8sRoot, 'scripts/promote.sh'), 'utf8');
-    expect(promote).toContain("parts='data migrate app drill'");
+    expect(promote).toContain("parts='data migrate app'");
     expect(promote).toContain('clusters/prod-1/taskoid');
   });
 
   it('applies every ConfigMap and Secret in one Kustomization, upstream of every pod that reads it', () => {
     const promote = readFileSync(join(k8sRoot, 'scripts/promote.sh'), 'utf8');
     expect(promote).toContain('render tailnet app/tailnet.yaml');
-    expect(fluxStages.flatMap((stage) => stage.manifests).length).toBe(sourceManifests.length);
+    expect(fluxStages.flatMap((stage) => stage.manifests).length).toBe(prodManifests.length);
     const provisioned = provisionedOutsideFlux();
     expect(stageOrderViolations(fluxStages, provisioned)).toEqual([]);
 
@@ -928,6 +919,25 @@ describe('ops/k8s manifests', () => {
     ]);
     expect(Object.fromEntries(Object.keys(migrate).map((key) => [key, web[key]]))).toEqual(migrate);
   });
+
+  it('runs prod-1 on an external database: CA mounted, grants after migrations, nothing stateful in the cluster', () => {
+    expect(prodManifests.filter(({ object }) => ['StatefulSet', 'PersistentVolumeClaim', 'CronJob'].includes(object.kind)).map(({ object }) => object.metadata.name)).toEqual([]);
+    for (const pod of podsOf(prodManifests)) {
+      expect(pod.template.spec.volumes.find((volume) => volume.name === 'database-ca')?.configMap, pod.owner).toEqual({ name: 'taskoid-database-ca', optional: true });
+      const clients = containersOf(pod).filter((container) => container.name !== 'tailscaled');
+      for (const container of clients) expect(container.volumeMounts, pod.owner).toContainEqual({ name: 'database-ca', mountPath: '/database-ca', readOnly: true });
+    }
+    expect(readFileSync(join(k8sRoot, 'scripts/first-account.sh'), 'utf8')).toContain('mountPath: /database-ca');
+    for (const overlay of ['migrate', 'migrate-cutover']) expect(readKustomization(join(k8sRoot, 'overlays/prod-1', overlay)).patches.map((patch) => patch.path.split('/').at(-1))).toContain('managed-database.yaml');
+    expect(readKustomization(join(k8sRoot, 'overlays/prod-1/data')).resources).toEqual(['../../../base/managed-data']);
+  });
+
+  it('keeps the migration ledger in public for every prod-1 part and in the default schema on test-1', () => {
+    if (which('kubectl') === '') return;
+    const ledgers = (overlay: string): string[] => [...render(join(k8sRoot, 'overlays', overlay)).stdout.matchAll(/^  DATABASE_MIGRATIONS_SCHEMA: (.*)$/gm)].map((match) => match[1] ?? '');
+    for (const part of ['app', 'app-cutover', 'migrate', 'migrate-cutover', 'tailnet']) expect(ledgers(`prod-1/${part}`), part).toEqual(['public']);
+    expect(ledgers('test-1/stack')).toEqual([]);
+  }, 60_000);
 
   it('keeps the hourly encrypted backup with a separate uploader', () => {
     const spec = cronJob('data', 'taskoid-postgres-backup');
@@ -1011,7 +1021,7 @@ describe('ops/k8s manifests', () => {
       const id = `${namespace ?? 'unknown'}/${name}`;
       referenced.set(id, new Set([...(referenced.get(id) ?? []), ...keys]));
     };
-    for (const pod of podsOf(sourceManifests)) {
+    for (const pod of podsOf(prodManifests)) {
       for (const pull of pod.template.spec.imagePullSecrets) note(pod.namespace, pull.name, ['.dockerconfigjson']);
       for (const volume of pod.template.spec.volumes) {
         if (volume.secret !== undefined) note(pod.namespace, volume.secret.secretName, volume.secret.items.map((item) => item.key));
@@ -1091,19 +1101,19 @@ describe('ops/k8s manifests', () => {
     const placeholders = (files: string[]): string[] =>
       [...new Set(files.flatMap((file) => [...readFileSync(file, 'utf8').matchAll(/<([A-Z][A-Z0-9_]*)>/g)].map((match) => match[1] ?? '')))].sort();
     const parameters = readFileSync(join(k8sRoot, 'overlays/prod-1/params.example.env'), 'utf8').trim().split('\n').map((line) => line.slice(0, line.indexOf('=')));
-    const promoted = placeholders(yamlFiles.filter((file) => file.startsWith(join(k8sRoot, 'base')) || file.startsWith(join(k8sRoot, 'overlays/prod-1'))));
+    const promoted = placeholders(yamlFiles.filter((file) => ['base/app', 'base/managed-data', 'base/migrate', 'base/tailnet', 'overlays/prod-1'].some((dir) => file.startsWith(join(k8sRoot, dir, '/')))));
     expect(promoted).toEqual([...parameters, 'APP_DIGEST', 'CONFIG_REVISION', 'RELEASE_SHA'].sort());
-    expect(placeholders(yamlFiles.filter((file) => file.startsWith(join(k8sRoot, 'bootstrap'))))).toEqual(['PRODUCTION_REPO_SSH_URL']);
+    expect(placeholders(yamlFiles.filter((file) => file.startsWith(join(k8sRoot, 'bootstrap'))))).toEqual(['DATABASE_HOST', 'PRODUCTION_REPO_SSH_URL']);
     expect(placeholders(yamlFiles.filter((file) => file.startsWith(join(k8sRoot, 'overlays/test-1'))))).toEqual(['APP_DIGEST', 'REHEARSAL_PATH', 'TASKOID_HOST']);
     const example = readFileSync(join(k8sRoot, 'overlays/prod-1/params.example.env'), 'utf8');
-    expect(example.match(/[a-z0-9-]+\.[a-z0-9.-]+/g)?.filter((host) => !/(^|\.)example\.test$|\.example-tailnet\.ts\.net$|^10\.42\.0\.0$|^192\.0\.2\.10$/.test(host))).toEqual([]);
+    expect(example.match(/[a-z0-9-]+\.[a-z0-9.-]+/g)?.filter((host) => !/(^|\.)example\.test$|\.example-tailnet\.ts\.net$|^10\.42\.0\.0$|^192\.0\.2\.[12]0$/.test(host))).toEqual([]);
     for (const [name, annotation] of [['Deployment/taskoid-web', 'taskoid/config-revision'], ['Job/taskoid-migrate', 'taskoid/release-sha'], ['CronJob/taskoid-restore-verify', 'taskoid/release-sha']] as const) {
       expect(podsOf(sourceManifests).find((pod) => pod.owner === name)?.template.metadata.annotations[annotation], name).toMatch(/^<[A-Z_]+>$/);
     }
   });
 
   it('ships shell scripts that parse, stop on errors and keep secrets off the command line', () => {
-    expect(shellFiles).toHaveLength(13);
+    expect(shellFiles).toHaveLength(14);
     for (const file of shellFiles) {
       const source = readFileSync(file, 'utf8');
       expect(spawnSync('sh', ['-n', file], { encoding: 'utf8' }).status, rel(file)).toBe(0);
@@ -1112,6 +1122,6 @@ describe('ops/k8s manifests', () => {
     }
     const readback = readFileSync(join(k8sRoot, 'scripts/readback.sh'), 'utf8');
     expect(readback).not.toMatch(/\b(apply|create|delete|patch|replace|scale|edit|annotate|label|rollout|cordon|drain)\b/);
-    for (const script of ['create-secrets.sh', 'promote.sh', 'readback.sh', 'restore.sh', 'bootstrap-roles.sh', 'first-account.sh', 'rollback-cutover.sh']) expect(existsSync(join(k8sRoot, 'scripts', script)), script).toBe(true);
+    for (const script of ['create-secrets.sh', 'promote.sh', 'readback.sh', 'restore.sh', 'bootstrap-roles.sh', 'first-account.sh', 'database-shell.sh', 'rollback-cutover.sh']) expect(existsSync(join(k8sRoot, 'scripts', script)), script).toBe(true);
   });
 });

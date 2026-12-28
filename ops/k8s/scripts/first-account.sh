@@ -116,6 +116,15 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          volumeMounts:
+            - name: database-ca
+              mountPath: /database-ca
+              readOnly: true
+      volumes:
+        - name: database-ca
+          configMap:
+            name: taskoid-database-ca
+            optional: true
 EOF_JOB
 
 outcome=''

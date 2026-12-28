@@ -10,3 +10,4 @@ commonAnnotations:
   taskoid/auth-stage: cutover
 patches:
   - path: oauth-server.yaml
+  - path: ../app/migrations-schema.yaml

@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: <DATABASE_HOST>
+spec:
+  type: ExternalName
+  externalName: <DATABASE_ENDPOINT>
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: taskoid-database-ca
+binaryData:
+  ca.crt: <DATABASE_CA_BASE64>

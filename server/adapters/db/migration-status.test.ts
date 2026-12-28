@@ -38,28 +38,28 @@ describe('createMigrationStatusReader', () => {
   it('compares every applied row with the journal', async () => {
     const rows = [{ created_at: '100' }, { created_at: '200' }, { created_at: '300' }];
     vi.spyOn(db, 'execute').mockResolvedValueOnce(result([{ present: true }])).mockResolvedValueOnce(result(rows));
-    expect(await createMigrationStatusReader(db, compiled)()).toEqual({ state: 'current', applied: 3, expected: 3 });
+    expect(await createMigrationStatusReader(db, 'drizzle', compiled)()).toEqual({ state: 'current', applied: 3, expected: 3 });
   });
 
   it('reports pending when a single applied row carries the latest timestamp', async () => {
     vi.spyOn(db, 'execute').mockResolvedValueOnce(result([{ present: true }])).mockResolvedValueOnce(result([{ created_at: '300' }]));
-    expect(await createMigrationStatusReader(db, compiled)()).toEqual({ state: 'pending', applied: 1, expected: 3 });
+    expect(await createMigrationStatusReader(db, 'drizzle', compiled)()).toEqual({ state: 'pending', applied: 1, expected: 3 });
   });
 
   it('reports ahead when a duplicate row repeats the latest timestamp', async () => {
     const rows = [{ created_at: '100' }, { created_at: '200' }, { created_at: '300' }, { created_at: '300' }];
     vi.spyOn(db, 'execute').mockResolvedValueOnce(result([{ present: true }])).mockResolvedValueOnce(result(rows));
-    expect(await createMigrationStatusReader(db, compiled)()).toEqual({ state: 'ahead', applied: 4, expected: 3 });
+    expect(await createMigrationStatusReader(db, 'drizzle', compiled)()).toEqual({ state: 'ahead', applied: 4, expected: 3 });
   });
 
   it('reports pending when the migrations table exists but is empty', async () => {
     vi.spyOn(db, 'execute').mockResolvedValueOnce(result([{ present: true }])).mockResolvedValueOnce(result([]));
-    expect(await createMigrationStatusReader(db, compiled)()).toEqual({ state: 'pending', applied: 0, expected: 3 });
+    expect(await createMigrationStatusReader(db, 'drizzle', compiled)()).toEqual({ state: 'pending', applied: 0, expected: 3 });
   });
 
   it('reports every migration pending when the migrations table does not exist yet', async () => {
     const execute = vi.spyOn(db, 'execute').mockResolvedValueOnce(result([{ present: false }]));
-    expect(await createMigrationStatusReader(db, compiled)()).toEqual({ state: 'pending', applied: 0, expected: 3 });
+    expect(await createMigrationStatusReader(db, 'drizzle', compiled)()).toEqual({ state: 'pending', applied: 0, expected: 3 });
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
@@ -71,22 +71,22 @@ describe('createMigrationStatusReader', () => {
       .mockRejectedValueOnce(new Error('permission denied for schema drizzle'))
       .mockResolvedValueOnce(result([{ present: true }]))
       .mockResolvedValueOnce(result([{ created_at: 'not-a-number' }]));
-    expect(await createMigrationStatusReader(db, compiled)()).toEqual({ state: 'unknown', applied: 0, expected: 3 });
-    expect(await createMigrationStatusReader(db, compiled)()).toEqual({ state: 'unknown', applied: 0, expected: 3 });
-    expect(await createMigrationStatusReader(db, compiled)()).toEqual({ state: 'unknown', applied: 0, expected: 3 });
-    expect(await createMigrationStatusReader(db, compiled)()).toEqual({ state: 'unknown', applied: 0, expected: 3 });
-    expect(await createMigrationStatusReader(db, { entries: 'broken' })()).toEqual({ state: 'unknown', applied: 0, expected: 0 });
+    expect(await createMigrationStatusReader(db, 'drizzle', compiled)()).toEqual({ state: 'unknown', applied: 0, expected: 3 });
+    expect(await createMigrationStatusReader(db, 'drizzle', compiled)()).toEqual({ state: 'unknown', applied: 0, expected: 3 });
+    expect(await createMigrationStatusReader(db, 'drizzle', compiled)()).toEqual({ state: 'unknown', applied: 0, expected: 3 });
+    expect(await createMigrationStatusReader(db, 'drizzle', compiled)()).toEqual({ state: 'unknown', applied: 0, expected: 3 });
+    expect(await createMigrationStatusReader(db, 'drizzle', { entries: 'broken' })()).toEqual({ state: 'unknown', applied: 0, expected: 0 });
   });
 
   it('reports unknown instead of ahead when an applied row carries a NULL timestamp', async () => {
     const rows = [{ created_at: '100' }, { created_at: '200' }, { created_at: '300' }, { created_at: null }];
     vi.spyOn(db, 'execute').mockResolvedValueOnce(result([{ present: true }])).mockResolvedValueOnce(result(rows));
-    expect(await createMigrationStatusReader(db, compiled)()).toEqual({ state: 'unknown', applied: 0, expected: 3 });
+    expect(await createMigrationStatusReader(db, 'drizzle', compiled)()).toEqual({ state: 'unknown', applied: 0, expected: 3 });
   });
 
   it('reads the compiled journal by default', async () => {
     vi.spyOn(db, 'execute').mockResolvedValueOnce(result([{ present: false }]));
-    const status = await createMigrationStatusReader(db)();
+    const status = await createMigrationStatusReader(db, 'drizzle')();
     expect(status.state).toBe('pending');
     expect(status.expected).toBeGreaterThan(30);
   });

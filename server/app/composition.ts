@@ -387,7 +387,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort; pe
     },
     tenants: createTenantRepository(db),
     tenantAccess: createTenantAccessReader(db),
-    health: createHealthPort(db),
+    health: createHealthPort(db, env.DATABASE_MIGRATIONS_SCHEMA),
     backfills: createBackfillRepository(db),
     backfillSecret: env.INTERNAL_BACKFILL_SECRET ?? null,
     ids, clock,
