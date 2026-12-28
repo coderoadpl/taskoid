@@ -353,7 +353,13 @@ public final class MacWorkspaceModel {
         await waitUntilStarted()
         let warning = await unsentChangesWarning()
         guard canSignOut, !signOutInProgress, !pinInProgress, (connection ?? storedConnection)?.identity == left?.identity else { return nil }
-        return LeavePrompt(warning: warning)
+        let notices = [warning, manualRevocationNotice].compactMap { $0 }
+        return LeavePrompt(warning: notices.isEmpty ? nil : notices.joined(separator: "\n\n"))
+    }
+
+    private var manualRevocationNotice: String? {
+        guard (connection ?? storedConnection)?.authorization == .oauth else { return nil }
+        return String(localized: "If Taskoid cannot read the saved sign-in, cannot reach the server, or is interrupted during sign-out or a workspace switch, remove the old sign-in under Connected apps in Taskoid settings on the web.")
     }
 
     private func unsentChangesWarning() async -> String? {

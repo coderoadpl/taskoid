@@ -1,6 +1,17 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "If Taskoid cannot read the saved sign-in, cannot reach the server, or is interrupted during sign-out or a workspace switch, remove the old sign-in under Connected apps in Taskoid settings on the web." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jeśli Taskoid nie może odczytać zapisanego logowania, połączyć się z serwerem lub zostanie przerwany podczas wylogowania albo zmiany przestrzeni, usuń poprzednie logowanie w sekcji Połączone aplikacje w ustawieniach Taskoid w przeglądarce."
+          }
+        }
+      }
+    },
     "%@" : {
       "extractionState" : "manual",
       "shouldTranslate" : false

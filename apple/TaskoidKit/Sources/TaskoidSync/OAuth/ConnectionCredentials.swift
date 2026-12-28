@@ -50,9 +50,8 @@ package final class ConnectionCredentials: OAuthTokenStore {
         try save(grant, requiringExisting: false)
     }
 
-    @discardableResult
-    package func updateExisting(_ grant: OAuthGrant) throws -> OAuthGrant? {
-        try save(grant, requiringExisting: true)
+    package func updateExisting(_ grant: OAuthGrant) throws {
+        _ = try save(grant, requiringExisting: true)
     }
 
     private func save(_ grant: OAuthGrant, requiringExisting: Bool) throws -> OAuthGrant? {
@@ -64,7 +63,9 @@ package final class ConnectionCredentials: OAuthTokenStore {
                 stamped.id = grantID
                 state = .staged(stamped)
                 return saved
-            case .live: return try keychain.updateExisting(grant)
+            case .live:
+                try keychain.updateExisting(grant)
+                return nil
             case .ended: throw OAuthFailure.signInRequired
             }
         }
@@ -75,6 +76,19 @@ package final class ConnectionCredentials: OAuthTokenStore {
             switch state {
             case .staged: state = .staged(nil)
             case .live: try keychain.delete(issuer: issuer)
+            case .ended: break
+            }
+        }
+    }
+
+    package func delete(issuer: URL, grantID: UUID?) throws {
+        try state.withLock { state in
+            switch state {
+            case .staged(let saved):
+                // The staging handle stamps the grant before it is committed.
+                guard let saved, saved.endpoints.issuer == issuer, saved.id == (grantID ?? self.grantID) else { return }
+                state = .staged(nil)
+            case .live: try keychain.delete(issuer: issuer, grantID: grantID)
             case .ended: break
             }
         }
