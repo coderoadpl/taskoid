@@ -851,8 +851,18 @@ no tailnet).** It replaces steps 3, 4 and 8 to 16.
 | P11 | **Owner** | Start the shared backup job and its restore check once (§7) before real data goes in |
 
 A forgotten password or a suspected takeover: run P6 again. It signs the account
-out everywhere, but leaves API tokens, connected apps and the second factor in
-place. Revoke the first two in Settings.
+out everywhere, but leaves API tokens, connected apps, passkeys and the second
+factor in place. After a suspected takeover revoke unknown tokens, apps and
+passkeys in Settings and set up the second factor again. When somebody else's
+second factor or passkey keeps you out, or you lost your own, remove both and
+then run P6:
+
+```bash
+printf 'BEGIN; DELETE FROM two_factor; DELETE FROM passkey; UPDATE "user" SET two_factor_enabled = false; DELETE FROM session; COMMIT;' |
+  ops/k8s/scripts/database-shell.sh --context <context>
+```
+
+It clears them for every account, which is right only while the instance has one.
 
 To stop the public app, use the instant rollback below, then make it durable with
 `<taskoid checkout>/ops/k8s/scripts/rollback-cutover.sh --context <context> --digest sha256:<digest> --sha <commit> --params <params file> --own-accounts`.

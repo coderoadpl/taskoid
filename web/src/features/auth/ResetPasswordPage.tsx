@@ -73,7 +73,8 @@ export const ResetPasswordPage = () => {
   const search = useSearch({ strict: false });
   const parsedSearch = resetPasswordSearchSchema.safeParse(search);
   const hash = useLocation({ select: (location) => location.hash });
-  const token = parsedSearch.success && !parsedSearch.data.error ? (parsedSearch.data.token ?? tokenFromFragment(hash)) : undefined;
+  const [fragmentToken] = useState(() => tokenFromFragment(hash));
+  const token = parsedSearch.success && !parsedSearch.data.error ? (parsedSearch.data.token ?? fragmentToken) : undefined;
   const emailOffered = useQuery(actions.config).data?.emailEnabled !== false;
 
   const [newPassword, setNewPassword] = useState('');
@@ -83,6 +84,11 @@ export const ResetPasswordPage = () => {
 
   const resetPassword = useMutation(actions.resetPassword);
   const done = resetPassword.isSuccess;
+
+  // The token must not stay in the address bar and the browser history.
+  useEffect(() => {
+    if (tokenFromFragment(hash) !== undefined) void navigate({ to: '/reset-password', hash: '', replace: true });
+  }, [hash, navigate]);
 
   // The confirmation is worth reading before the login form replaces it, so the
   // redirect is deferred rather than fired inside `onSuccess`.

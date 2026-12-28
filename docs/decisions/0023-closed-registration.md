@@ -61,7 +61,9 @@ host before such an issuer exists had no safe setting.
 
 - An open port to the internet now carries password sign-in. The limiter allows 3
   sign-in attempts per 10 seconds for one client address and path. There is no
-  lockout per account: it would let a stranger lock the owner out. Guessing from
+  password lockout per account: it would let a stranger lock the owner out. The
+  second factor does lock for 15 minutes after 10 wrong codes, which needs the
+  right password first. Guessing from
   many addresses is limited only by the strength of the password, so set up a
   passkey or a second factor right after the first sign-in.
 - The limiter sees the client address only when `AUTH_TRUSTED_PROXIES` names the
@@ -69,7 +71,8 @@ host before such an issuer exists had no safe setting.
   share one bucket: guessing stays slow, but a stranger can use up the owner's
   attempts.
 - A password link does not revoke API tokens or connected apps and does not
-  remove a second factor. After a suspected takeover revoke those in Settings.
+  remove passkeys or a second factor. After a suspected takeover revoke those in
+  Settings, or in the database when they keep the owner out (runbook §12).
 - Whoever can run a command in the server's environment or write to the database
   can take over an account. That was already true.
 - Adding a person needs a future invitation decision. This ADR adds none.

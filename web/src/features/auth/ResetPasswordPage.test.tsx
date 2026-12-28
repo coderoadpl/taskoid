@@ -35,7 +35,8 @@ const renderResetPasswordPage = async (search: string) => {
     history: createMemoryHistory({ initialEntries: [`/reset-password${search}`] }),
   });
   await router.load();
-  return renderWithProviders(<RouterProvider router={router} />);
+  renderWithProviders(<RouterProvider router={router} />);
+  return router;
 };
 
 const submitPasswords = async (next: string, repeat: string) => {
@@ -58,7 +59,8 @@ describe('ResetPasswordPage', () => {
       bodies.push(await request.json());
       return HttpResponse.json({ status: true });
     }));
-    await renderResetPasswordPage('#token=fragment-token');
+    const router = await renderResetPasswordPage('#token=fragment-token');
+    await waitFor(() => expect(router.state.location.href).toBe('/reset-password'));
     await submitPasswords('a-good-new-password', 'a-good-new-password');
 
     expect(await screen.findByText('login form')).toBeInTheDocument();
