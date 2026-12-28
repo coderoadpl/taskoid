@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setImmediate as letVitestReport } from 'node:timers/promises';
 
@@ -957,7 +957,7 @@ describe('promote.sh', () => {
         'read taskoid-app',
         'read taskoid-app',
         'read taskoid-web',
-        `pnpm --dir ${source} run k8s:rollback-drill -- --probe https://taskoid.example.test`,
+        `pnpm --dir ${realpathSync(source)} run k8s:rollback-drill -- --probe https://taskoid.example.test`,
       ]);
     });
 
