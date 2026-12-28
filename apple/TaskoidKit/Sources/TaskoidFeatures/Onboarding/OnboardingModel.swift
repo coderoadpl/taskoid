@@ -353,7 +353,10 @@ public final class MacWorkspaceModel {
         await waitUntilStarted()
         let warning = await unsentChangesWarning()
         guard canSignOut, !signOutInProgress, !pinInProgress, (connection ?? storedConnection)?.identity == left?.identity else { return nil }
-        return LeavePrompt(warning: warning)
+        let revocation = left?.authorization == .oauth
+            ? String(localized: "If sign-out or a workspace switch is interrupted, or Taskoid cannot reach the server, remove the old sign-in under Connected apps in Taskoid settings on the web.") : nil
+        let notices = [warning, revocation].compactMap { $0 }
+        return LeavePrompt(warning: notices.isEmpty ? nil : notices.joined(separator: "\n\n"))
     }
 
     private func unsentChangesWarning() async -> String? {

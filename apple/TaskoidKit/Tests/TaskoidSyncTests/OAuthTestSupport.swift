@@ -109,13 +109,18 @@ final class MemoryTokenStore: OAuthTokenStore {
         return grants.withLock { $0.updateValue(grant, forKey: grant.endpoints.issuer) }
     }
 
-    @discardableResult
-    func updateExisting(_ grant: OAuthGrant) throws -> OAuthGrant? {
+    func updateExisting(_ grant: OAuthGrant) throws {
         try grants.withLock { grants in
             guard let saved = grants[grant.endpoints.issuer], saved.id == grant.id else { throw OAuthFailure.signInRequired }
             if failSaves { throw OAuthFailure.keychain(-25_299) }
             grants[grant.endpoints.issuer] = grant
-            return saved
+        }
+    }
+
+    func delete(issuer: URL, grantID: UUID?) throws {
+        grants.withLock { grants in
+            guard let saved = grants[issuer], saved.id == grantID else { return }
+            grants.removeValue(forKey: issuer)
         }
     }
 

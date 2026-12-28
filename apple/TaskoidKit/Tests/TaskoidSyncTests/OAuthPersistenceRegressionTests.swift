@@ -312,8 +312,8 @@ private final class SharedTokenStore: OAuthTokenStore {
     func load(issuer: URL) throws -> OAuthGrant? { try store.load(issuer: issuer) }
     @discardableResult
     func save(_ grant: OAuthGrant) throws -> OAuthGrant? { try store.save(grant) }
-    @discardableResult
-    func updateExisting(_ grant: OAuthGrant) throws -> OAuthGrant? { try store.updateExisting(grant) }
+    func updateExisting(_ grant: OAuthGrant) throws { try store.updateExisting(grant) }
+    func delete(issuer: URL, grantID: UUID?) throws { try store.delete(issuer: issuer, grantID: grantID) }
     func delete(issuer: URL) throws { try store.delete(issuer: issuer) }
 }
 

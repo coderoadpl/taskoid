@@ -289,6 +289,16 @@ struct SignOutFlowTests {
         #expect(session.savedAtSignOut == [second.store.identity, nil])
     }
 
+    @Test func oauthLeaveExplainsManualRevocationWhenKeychainOrNetworkFails() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        let session = try WorkspaceSession([fixture], authorization: .oauth)
+        defer { session.cleanup() }
+        try await session.start(fixture)
+        let prompt = await session.workspace.signOutPrompt()
+        #expect(prompt?.warning?.contains("Connected apps") == true)
+    }
+
     @Test func leavingWarnsAboutWaitingAndStuckChangesSeparately() async throws {
         let first = try WorkspaceFixture()
         defer { first.cleanup() }

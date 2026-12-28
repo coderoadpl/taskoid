@@ -78,6 +78,36 @@ import Testing
         #expect(store.stored == OAuthFixture.grant(5))
     }
 
+    @Test func staleSignOutCannotDeleteANewerGrant() async throws {
+        var first = OAuthFixture.grant(1)
+        first.id = UUID()
+        var second = OAuthFixture.grant(2)
+        second.id = UUID()
+        let store = MemoryTokenStore(second)
+        let server = Self.rotatingServer(delay: .zero)
+        let session = OAuthSession(grant: first, store: store, http: server.http)
+        await session.signOut()
+        #expect(store.stored == second)
+        #expect(OAuthFixture.form(try #require(server.requests.first))["token"] == first.refreshToken)
+    }
+
+    @Test func unreadableSignOutDoesNotBlindlyDeleteTheStoredGrant() async {
+        let store = TransientTokenStore(OAuthFixture.grant(1), readFailures: 1)
+        await OAuthSession.signOut(origin: OAuthFixture.issuer, store: store, http: Self.rotatingServer().http)
+        #expect(store.stored == OAuthFixture.grant(1))
+        #expect(store.deletes == 0)
+    }
+
+    @Test func inMemorySignOutRevokesEvenIfKeychainCannotBeRead() async {
+        let grant = OAuthFixture.grant(1)
+        let store = TransientTokenStore(grant, readFailures: 1)
+        let server = Self.rotatingServer(delay: .zero)
+        await OAuthSession(grant: grant, store: store, http: server.http).signOut()
+        #expect(server.requests.count == 1)
+        #expect(OAuthFixture.form(server.requests[0])["token"] == grant.refreshToken)
+        #expect(store.stored == grant)
+    }
+
     @Test func signOutRevokesTheRefreshTokenAndWipesTheKeychain() async throws {
         let server = Self.rotatingServer(delay: .zero)
         let store = MemoryTokenStore(OAuthFixture.grant(3))
@@ -225,6 +255,18 @@ import Testing
         keychain.items.withLock { $0["https://taskoid.example.test"] = try? JSONEncoder().encode(foreign) }
         #expect(try store.load(issuer: OAuthFixture.issuer) == nil)
         #expect(keychain.items.withLock { $0.isEmpty })
+    }
+
+    @Test func conditionalDeletePreservesAnotherSignIn() throws {
+        let keychain = FakeKeychain()
+        let store = KeychainOAuthTokenStore(backend: keychain.backend)
+        var grant = OAuthFixture.grant(1)
+        grant.id = UUID()
+        try store.save(grant)
+        try store.delete(issuer: grant.endpoints.issuer, grantID: UUID())
+        #expect(try store.load(issuer: grant.endpoints.issuer) == grant)
+        try store.delete(issuer: grant.endpoints.issuer, grantID: grant.id)
+        #expect(try store.load(issuer: grant.endpoints.issuer) == nil)
     }
 
     @Test func surfacesKeychainFailures() {

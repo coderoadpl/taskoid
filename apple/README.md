@@ -110,6 +110,19 @@ data. A new sign-in replaces the previous one only when the switch succeeds.
 **Cancel** stops a switch until the app starts clearing the previous workspace;
 after that the switch runs to its end.
 
+Sign-out removes a saved grant only if its sign-in ID still matches, in the same
+Keychain lock as the comparison. An unreadable Keychain item is left intact.
+The confirmation explains how to revoke the old sign-in under **Connected apps**
+on the web when Keychain access or the network fails. An in-memory session can
+still revoke its own token when Keychain access fails.
+
+Decision for interrupted workspace switches: old-grant revocation remains best
+effort. Taskoid does not persist a second refresh token or automatically retry
+revocation after relaunch. A stop after saving the replacement can leave the old
+grant valid; remove that old sign-in under **Connected apps**. The leave prompt
+states this before the switch. This limitation also applies to an interrupted
+sign-out; local cleanup does not prove server-side revocation.
+
 Each saved connection names the sign-in it belongs to. When the stored sign-in is
 a different one, the app neither uses nor revokes it and asks you to sign in again.
 Connections saved by older versions keep working.
