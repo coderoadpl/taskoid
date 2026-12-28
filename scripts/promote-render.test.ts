@@ -18,6 +18,16 @@ describe('promotion YAML substitution', () => {
     expect(parsed.manifests).toHaveLength(1);
   });
 
+  it.each(['on', 'yes', '1_000', '0b11', '2026-12-28'])('quotes %s for Kubernetes YAML 1.1 readers', (value) => {
+    const rendered = renderPromotion(config, `SUBJECT=${value}\n`, 'ab', '12');
+    expect(rendered).toContain(`subject: "${value}"`);
+  });
+
+  it('preserves a literal quoted on in source manifests', () => {
+    const rendered = renderPromotion(config.replace('<SUBJECT>', '"on"'), '', 'ab', '12');
+    expect(rendered).toContain('subject: "on"');
+  });
+
   it('substitutes nested strings and arrays while preserving actual numbers and nulls', () => {
     const rendered = renderPromotion('apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  replicas: 0\n  other: null\n  args: ["https://<HOST>", "<MISSING>"]\n', 'HOST=host.test\n', 'ab', '12');
     expect(rendered).toContain('replicas: 0');

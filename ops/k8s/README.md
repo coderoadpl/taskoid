@@ -481,7 +481,8 @@ does not exist fails the Job.
 3. The owner runs `promote.sh` inside a clone of the production repository. The
    clone must be on `main`, level with `origin` and clean: the script replaces
    the directories `clusters/prod-1/taskoid/{data,migrate,app}` as a whole,
-   so an uncommitted change in them is lost. Run exactly one of the two commands.
+   so uncommitted changes in them are refused. If signing fails after rendering,
+   use a fresh clean clone before retrying. Run exactly one of the two commands.
 
    With the tailnet listener:
 
@@ -844,7 +845,7 @@ listener, which keeps serving agents:
 Without a tailnet listener (use `--without-tailnet` to explicitly remove an existing one):
 
 ```bash
-<taskoid checkout>/ops/k8s/scripts/rollback-cutover.sh --context <context> --digest sha256:<digest> --sha <commit> --params <params file>
+<taskoid checkout>/ops/k8s/scripts/rollback-cutover.sh --context <context> --digest sha256:<digest> --sha <commit> --params <params file> --without-tailnet
 ```
 
 The script scales `taskoid-web` to zero, promotes the baseline and keeps

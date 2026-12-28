@@ -9,7 +9,7 @@ import { z } from 'zod';
 const requireFromKnip = createRequire(createRequire(import.meta.url).resolve('knip'));
 const yaml = z.object({
   parseAllDocuments: z.custom<(source: string) => { errors: unknown[]; toJS: () => unknown }[]>((value) => typeof value === 'function'),
-  stringify: z.custom<(value: unknown) => string>((value) => typeof value === 'function'),
+  stringify: z.custom<(value: unknown, options: { compat: string }) => string>((value) => typeof value === 'function'),
 }).parse(requireFromKnip('yaml'));
 
 export const renderPromotion = (source: string, parameters: string, digest: string, sha: string, revision?: string): string => {
@@ -40,7 +40,7 @@ export const renderPromotion = (source: string, parameters: string, digest: stri
     if (object.kind === 'Secret') throw new Error('promote: rendered output holds a Secret object');
     // Substitute parsed scalar values, then serialize. Numeric and boolean-looking
     // strings stay strings, and parameter text cannot become YAML structure.
-    const output = yaml.stringify(substitute(object));
+    const output = yaml.stringify(substitute(object), { compat: 'yaml-1.1' });
     const checked = yaml.parseAllDocuments(output);
     if (checked.length !== 1 || checked.some((item) => item.errors.length > 0)) throw new Error('promote: substituted YAML is invalid');
     return `---\n${output}`;

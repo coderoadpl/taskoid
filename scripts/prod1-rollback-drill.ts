@@ -31,8 +31,8 @@ export const ROLLBACK_STEPS = [
   'Durable rollback (owner, in a clean clone of the production repository). Run exactly one:',
   '  with the tailnet listener:',
   `    ${DURABLE_ROLLBACK} --with-tailnet`,
-  '  without a tailnet listener (Flux deletes one that runs):',
-  `    ${DURABLE_ROLLBACK}`,
+  '  explicitly remove any tailnet listener:',
+  `    ${DURABLE_ROLLBACK} --without-tailnet`,
 ].join('\n');
 
 const keyOf = (manifest: Manifest): string => `${manifest.kind}/${manifest.name}`;
