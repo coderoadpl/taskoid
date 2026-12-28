@@ -49,7 +49,7 @@ case "$params" in -*) params="./${params}" ;; esac
 [ -f "$params" ] && [ -r "$params" ] || die "cannot read the parameter file ${params}; it must be a regular file"
 params_copy=''
 trap 'trap "" HUP INT TERM; rm -f -- "$params_copy"' EXIT
-trap 'exit 1' HUP INT TERM
+trap 'trap "" HUP INT TERM; rm -f -- "$params_copy"; exit 1' HUP INT TERM
 params_copy="$(trap '' HUP INT TERM; mktemp "${TMPDIR:-/tmp}/taskoid-rollback.XXXXXX")"
 cat <"$params" >"$params_copy" || die "cannot read the parameter file ${params}"
 params="$params_copy"
@@ -96,7 +96,7 @@ stop_app() {
 }
 
 on_exit() {
-  status=$?
+  status=${1:-$?}
   trap '' HUP INT TERM
   trap - EXIT
   set +e
@@ -132,7 +132,7 @@ while_main_is_unchanged() {
 suspended="$(kustomization taskoid-app '{.spec.suspend}')"
 [ "$suspended" = true ] || die 'the Kustomization taskoid-app is not suspended; run the instant rollback first'
 trap on_exit EXIT
-trap 'exit 1' HUP INT TERM
+trap 'on_exit 1' HUP INT TERM
 
 stop_app || die 'taskoid-web is not confirmed at zero replicas'
 

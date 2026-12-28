@@ -78,7 +78,7 @@ case "$params" in -*) params="./${params}" ;; esac
 
 rendered_raw='' staging='' pending_copy='' params_copy=''
 trap 'trap "" HUP INT TERM; rm -rf -- "$rendered_raw" "$staging" "$pending_copy" "$params_copy"' EXIT
-trap 'exit 1' HUP INT TERM
+trap 'trap "" HUP INT TERM; rm -rf -- "$rendered_raw" "$staging" "$pending_copy" "$params_copy"; exit 1' HUP INT TERM
 rendered_raw="$(trap '' HUP INT TERM; mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
 staging="$(trap '' HUP INT TERM; mktemp -d "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
 pending_copy="$(trap '' HUP INT TERM; mktemp -d "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
