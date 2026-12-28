@@ -7,8 +7,9 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { configMapData, parseManifests, parseParams } from '../scripts/prod1-manifests.js';
-import { BASELINE_OVERLAY, CUTOVER_OVERLAY, cutoverConfigProblems, cutoverWebProblems, migrationOnlyProblems, ownerLinkProblems, renderOverlay } from '../scripts/prod1-preflight.js';
+import { BASELINE_OVERLAY, CUTOVER_OVERLAY, migrationOnlyProblems, OWN_ACCOUNTS_OVERLAY, OWN_ACCOUNTS_STOPPED_OVERLAY, ownerLinkProblems, renderOverlay, stageConfigProblems, webProblems } from '../scripts/prod1-preflight.js';
 import { stageDifferences, stageProblems } from '../scripts/prod1-rollback-drill.js';
+import { parseEnv } from '../server/app/env.js';
 import { serverEnvSchema } from '../server/core/config.js';
 
 const require = createRequire(import.meta.url);
@@ -485,7 +486,7 @@ const provisionedOutsideFlux = (): Set<string> => {
 };
 
 const WEB_CONFIG_KEYS = [
-  'APP_BASE_DOMAIN', 'APP_BASE_URL', 'AUTH_TRUSTED_PROXIES', 'DATABASE_MIGRATIONS_SCHEMA', 'DB_DRIVER', 'DOMAIN_PROVISIONER', 'OAUTH_SERVER', 'PORT', 'ROLE', 'SECURE_COOKIES',
+  'APP_BASE_DOMAIN', 'APP_BASE_URL', 'AUTH_TRUSTED_PROXIES', 'DATABASE_MIGRATIONS_SCHEMA', 'DB_DRIVER', 'DOMAIN_PROVISIONER', 'EMAIL_TRANSPORT', 'OAUTH_SERVER', 'PORT', 'ROLE', 'SECURE_COOKIES',
   'SESSION_COOKIE_SCOPE', 'SIGN_IN_POLICY', 'TASKOID_AUTH_MODE', 'TENANT_CREATION', 'TOGETHER_OIDC_CLIENT_ID', 'TOGETHER_OIDC_ISSUER',
   'TOGETHER_OIDC_OWNER_SUBJECT', 'TOGETHER_OIDC_OWNER_USER_ID', 'TOGETHER_OIDC_OWNER_WORKSPACE_ID', 'TOGETHER_OIDC_REQUIRED_CLAIMS',
   'TOKEN_ENV', 'TOKEN_MAX_DAYS',
@@ -768,8 +769,8 @@ describe('ops/k8s manifests', () => {
     expect(stageProblems(before.manifests, 'baseline')).toEqual([]);
     expect(stageProblems(after.manifests, 'cutover')).toEqual([]);
     expect(stageDifferences(before.manifests, after.manifests)).toEqual([]);
-    expect(cutoverConfigProblems(after.manifests, exampleParams)).toEqual([]);
-    expect(cutoverWebProblems(after.manifests)).toEqual([]);
+    expect(stageConfigProblems(after.manifests, exampleParams, 'cutover')).toEqual([]);
+    expect(webProblems(after.manifests, 'cutover')).toEqual([]);
     expect(after.text).not.toContain('tailscale-single-owner');
     expect(outsideSchema(configMapData(after.manifests, 'taskoid-web-config') ?? {})).toEqual([]);
     expect(ownerLinkProblems(rendered('migrate-cutover').manifests)).toEqual([]);
@@ -778,6 +779,36 @@ describe('ops/k8s manifests', () => {
     expect(testStack.status, testStack.stderr).toBe(0);
     const testManifests = parseManifests(testStack.stdout);
     expect(testManifests.kind === 'ok' ? ownerLinkProblems(testManifests.manifests) : [testManifests.message]).toEqual([]);
+  }, 60_000);
+
+  it('renders the own-accounts stage without a Together value, a mail transport or a tailnet listener', () => {
+    if (which('kubectl') === '') return;
+    const params = new Map([...exampleParams].filter(([key]) => !/^(TOGETHER|OWNER)_/.test(key)));
+    const rendered = (name: string): Extract<ReturnType<typeof renderOverlay>, { kind: 'ok' }> => {
+      const result = renderOverlay(renderProd1, name, params);
+      if (result.kind === 'error') throw new Error(result.message);
+      return result;
+    };
+    const serving = rendered(OWN_ACCOUNTS_OVERLAY);
+    const stopped = rendered(OWN_ACCOUNTS_STOPPED_OVERLAY);
+    const migrate = rendered('migrate-own-accounts');
+    for (const { text } of [serving, stopped, migrate]) {
+      expect(text).not.toMatch(/TOGETHER|<OWNER_|tailscale|tailnet/i);
+      expect([...text.matchAll(/<[A-Z0-9_]+>/g)].map(([placeholder]) => placeholder).filter((placeholder) => !['<APP_DIGEST>', '<CONFIG_REVISION>', '<RELEASE_SHA>', '<POD_CIDR>'].includes(placeholder))).toEqual([]);
+    }
+    expect(stageConfigProblems(serving.manifests, params, 'own-accounts')).toEqual([]);
+    expect(webProblems(serving.manifests, 'own-accounts')).toEqual([]);
+    expect(stageProblems(serving.manifests, 'own-accounts')).toEqual([]);
+    expect(stageProblems(stopped.manifests, 'own-accounts-stopped')).toEqual([]);
+    expect(stageDifferences(stopped.manifests, serving.manifests)).toEqual([]);
+    expect(migrationOnlyProblems(migrate.manifests)).toEqual([]);
+    const config = configMapData(serving.manifests, 'taskoid-web-config') ?? {};
+    expect(Object.keys(config).filter((key) => !WEB_CONFIG_KEYS.includes(key))).toEqual([]);
+    const booted = parseEnv({
+      ...config, AUTH_TRUSTED_PROXIES: '10.42.0.0/16', NODE_ENV: 'production', DATABASE_URL: 'postgresql://app@db.example.test/taskoid',
+      BETTER_AUTH_SECRET: 'fixture-secret-of-at-least-thirty-two-characters', TOKEN_PEPPERS: '1:fixture-pepper-of-at-least-thirty-two-characters',
+    });
+    expect(booted.success ? [] : booted.error.issues).toEqual([]);
   }, 60_000);
 
   it('pins the complete stage 2 inventory and raw RBAC and covers every object applied by Flux', () => {
@@ -940,14 +971,14 @@ describe('ops/k8s manifests', () => {
       for (const container of clients) expect(container.volumeMounts, pod.owner).toContainEqual({ name: 'database-ca', mountPath: '/database-ca', readOnly: true });
     }
     expect(readFileSync(join(k8sRoot, 'scripts/first-account.sh'), 'utf8')).toContain('mountPath: /database-ca');
-    for (const overlay of ['migrate', 'migrate-cutover']) expect(readKustomization(join(k8sRoot, 'overlays/prod-1', overlay)).patches.map((patch) => patch.path.split('/').at(-1))).toContain('managed-database.yaml');
+    for (const overlay of ['migrate', 'migrate-cutover', 'migrate-own-accounts']) expect(readKustomization(join(k8sRoot, 'overlays/prod-1', overlay)).patches.map((patch) => patch.path.split('/').at(-1))).toContain('managed-database.yaml');
     expect(readKustomization(join(k8sRoot, 'overlays/prod-1/data')).resources).toEqual(['../../../base/managed-data']);
   });
 
   it('keeps the migration ledger in public for every prod-1 part and in the default schema on test-1', () => {
     if (which('kubectl') === '') return;
     const ledgers = (overlay: string): string[] => [...render(join(k8sRoot, 'overlays', overlay)).stdout.matchAll(/^  DATABASE_MIGRATIONS_SCHEMA: (.*)$/gm)].map((match) => match[1] ?? '');
-    for (const part of ['app', 'app-cutover', 'migrate', 'migrate-cutover', 'tailnet']) expect(ledgers(`prod-1/${part}`), part).toEqual(['public']);
+    for (const part of ['app', 'app-cutover', 'app-own-accounts', 'app-own-accounts-stopped', 'migrate', 'migrate-cutover', 'migrate-own-accounts', 'tailnet']) expect(ledgers(`prod-1/${part}`), part).toEqual(['public']);
     expect(ledgers('test-1/stack')).toEqual([]);
   }, 60_000);
 
@@ -1140,7 +1171,7 @@ describe('ops/k8s manifests', () => {
   });
 
   it('ships shell scripts that parse, stop on errors and keep secrets off the command line', () => {
-    expect(shellFiles).toHaveLength(14);
+    expect(shellFiles).toHaveLength(15);
     for (const file of shellFiles) {
       const source = readFileSync(file, 'utf8');
       expect(spawnSync('sh', ['-n', file], { encoding: 'utf8' }).status, rel(file)).toBe(0);
@@ -1149,6 +1180,6 @@ describe('ops/k8s manifests', () => {
     }
     const readback = readFileSync(join(k8sRoot, 'scripts/readback.sh'), 'utf8');
     expect(readback).not.toMatch(/\b(apply|create|delete|patch|replace|scale|edit|annotate|label|rollout|cordon|drain)\b/);
-    for (const script of ['create-secrets.sh', 'promote.sh', 'readback.sh', 'restore.sh', 'bootstrap-roles.sh', 'first-account.sh', 'database-shell.sh', 'rollback-cutover.sh']) expect(existsSync(join(k8sRoot, 'scripts', script)), script).toBe(true);
+    for (const script of ['create-secrets.sh', 'promote.sh', 'readback.sh', 'restore.sh', 'bootstrap-roles.sh', 'first-account.sh', 'password-link.sh', 'database-shell.sh', 'rollback-cutover.sh']) expect(existsSync(join(k8sRoot, 'scripts', script)), script).toBe(true);
   });
 });

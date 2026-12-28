@@ -136,7 +136,7 @@ export interface AppDeps {
    * that captures sends) or Amazon SES direct (`ses`). There is no dev transport;
    * dev magic links are read from Mailpit's UI/API, not an in-app route.
    */
-  email: EmailPort;
+  email: EmailPort | null;
   /** Whether Google social sign-in is wired (FR-26); surfaced to the login page. */
   googleEnabled: boolean;
   signIn: SignInConfig;
@@ -197,9 +197,11 @@ export const selectDomainPort = (env: Env): DomainPort => {
  * direct) fails fast when its AWS credential block is absent — selecting it
  * without keys is a composition error, not a silent no-delivery. `smtp` (the
  * default) needs only a host, which is defaulted to the dev/CI Mailpit; an open
- * relay authenticates no one, so SMTP user/pass are optional.
+ * relay authenticates no one, so SMTP user/pass are optional. `none` selects no
+ * port at all, so nothing can pretend to have delivered a link.
  */
-export const selectEmailPort = (env: Env): EmailPort => {
+export const selectEmailPort = (env: Env): EmailPort | null => {
+  if (env.EMAIL_TRANSPORT === 'none') return null;
   if (env.EMAIL_TRANSPORT === 'ses') {
     if (!env.AWS_REGION || !env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY) {
       throw new Error('EMAIL_TRANSPORT=ses requires AWS_REGION, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY');

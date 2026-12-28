@@ -1,14 +1,16 @@
 import { randomBytes } from 'node:crypto';
 
-import { probeSignInCookies } from '@taskoid/auth-client';
-import { API_PATHS, healthLiveOutputSchema, healthReadyOutputSchema } from '@taskoid/contract';
+import { type AuthRouteProbe, probeAuthRoute, probeSignInCookies } from '@taskoid/auth-client';
+import { API_PATHS, healthLiveOutputSchema, healthReadyOutputSchema, type SignInPolicy } from '@taskoid/contract';
 import { z } from 'zod';
 
 import { type Check, describeProbe, fail, type Fetch, isLoopback, ok, parseJson, type Probe, probe, problems } from './prod1-checks.js';
+import { type ServingStage, STAGE_SIGN_IN_POLICY } from './prod1-manifests.js';
 
 export interface VerifyOptions {
   readonly baseUrl: string;
   readonly expectSha: string | undefined;
+  readonly authStage?: ServingStage;
 }
 
 export interface ExpectedRelease {
@@ -19,6 +21,7 @@ export interface ExpectedRelease {
 export interface VerifyDeps {
   readonly fetch: Fetch;
   readonly probePassword: (origin: string) => Promise<Probe>;
+  readonly probeAuthRoute: (origin: string, route: AuthRouteProbe, headers?: Readonly<Record<string, string>>) => Promise<Probe>;
 }
 
 export const AUTHORIZATION_SERVER_METADATA = '/.well-known/oauth-authorization-server';
@@ -42,6 +45,15 @@ export const livePasswordProbe = async (origin: string): Promise<Probe> => {
   try {
     const result = await probeSignInCookies(origin, { email: 'verify-cutover@example.invalid', password: randomBytes(24).toString('base64url') });
     return { kind: 'response', status: result.status, headers: new Headers(), body: result.body };
+  } catch (error) {
+    return { kind: 'error', message: error instanceof Error ? error.message : String(error) };
+  }
+};
+
+export const liveAuthRouteProbe: VerifyDeps['probeAuthRoute'] = async (origin, route, headers) => {
+  try {
+    const { status, body } = await probeAuthRoute(origin, route, headers);
+    return { kind: 'response', status, headers: new Headers(), body };
   } catch (error) {
     return { kind: 'error', message: error instanceof Error ? error.message : String(error) };
   }
@@ -101,15 +113,21 @@ export const healthChecks = async (origin: string, expected: ExpectedRelease, fe
 };
 
 const signInConfigSchema = envelope(z.looseObject({
+  emailEnabled: z.boolean().optional(),
   signIn: z.looseObject({ policy: z.string(), together: z.boolean() }).optional(),
 }));
 
-export const signInCheck = async (origin: string, fetchImpl: Fetch): Promise<Check> => {
+export const signInCheck = async (origin: string, fetchImpl: Fetch, expected: SignInPolicy = 'together-only'): Promise<Check> => {
   const result = await probe(fetchImpl, `${origin}${API_PATHS.config}`);
   const body = readJson(result, signInConfigSchema);
   if (body === undefined) return fail('config.sign-in', `${API_PATHS.config}: ${describeProbe(result)}`);
   const signIn = body.data.signIn;
   if (signIn === undefined) return fail('config.sign-in', `${API_PATHS.config} has no signIn block: the release predates the together-only sign-in`);
+  if (expected !== 'together-only') {
+    return signIn.policy === expected
+      ? ok('config.sign-in', `policy ${expected}, mail ${body.data.emailEnabled === false ? 'off' : 'on'}`)
+      : fail('config.sign-in', `policy ${signIn.policy}, expected ${expected}`);
+  }
   return signIn.policy === 'together-only' && signIn.together
     ? ok('config.sign-in', 'policy together-only, Together sign-in enabled')
     : fail('config.sign-in', `policy ${signIn.policy}, together ${String(signIn.together)}`);
@@ -210,19 +228,57 @@ const passwordCheck = async (origin: string, probePassword: VerifyDeps['probePas
   return fail('auth.password', `the email and password sign-in is not closed: ${describeProbe(result)}`);
 };
 
+const CLOSED_ROUTES = {
+  'sign-up': 'auth.sign-up',
+  'magic-link': 'auth.magic-link',
+  'password-reset': 'auth.password-reset',
+} as const satisfies Partial<Record<AuthRouteProbe, string>>;
+
+const SPOOFED_GUESSES = 4;
+
+/** Runs last: it uses up the sign-in attempts of the address it runs from for a few seconds. */
+const guessingCheck = async (origin: string, probeRoute: VerifyDeps['probeAuthRoute']): Promise<Check> => {
+  const answers: string[] = [];
+  for (let guess = 1; guess <= SPOOFED_GUESSES; guess += 1) {
+    const result = await probeRoute(origin, 'sign-in', { 'x-forwarded-for': `203.0.113.${guess}` });
+    if (result.kind === 'response' && result.status === 429) {
+      return ok('auth.rate-limit', `HTTP 429 after ${guess} guesses, each with another X-Forwarded-For`);
+    }
+    answers.push(describeProbe(result));
+  }
+  return fail('auth.rate-limit', `no HTTP 429 in ${SPOOFED_GUESSES} guesses with a rotating X-Forwarded-For: ${answers.join(', ')}`);
+};
+
+const ownAccountsChecks = async (origin: string, probeRoute: VerifyDeps['probeAuthRoute']): Promise<Check[]> => {
+  const password = await probeRoute(origin, 'sign-in');
+  const checks = [
+    password.kind === 'response' && password.status === 401
+      ? ok('auth.password', 'the email and password sign-in answers 401 to an unknown account')
+      : fail('auth.password', `the email and password sign-in does not answer 401 to an unknown account: ${describeProbe(password)}`),
+  ];
+  for (const route of ['sign-up', 'magic-link', 'password-reset'] as const) {
+    const result = await probeRoute(origin, route);
+    checks.push(result.kind === 'response' && result.status === 404
+      ? ok(CLOSED_ROUTES[route], `${route} answers 404`)
+      : fail(CLOSED_ROUTES[route], `${route} is not closed: ${describeProbe(result)}`));
+  }
+  return [...checks, await guessingCheck(origin, probeRoute)];
+};
+
 export const runVerify = async (options: VerifyOptions, deps: VerifyDeps): Promise<Check[]> => {
   const target = verifyOrigin(options.baseUrl);
   if (target.kind === 'error') return [fail('target', target.message)];
   const { origin } = target.url;
+  const stage = options.authStage ?? 'cutover';
   return [
     ok('target', origin),
     ...(await healthChecks(origin, options, deps.fetch)),
-    await signInCheck(origin, deps.fetch),
+    await signInCheck(origin, deps.fetch, STAGE_SIGN_IN_POLICY[stage]),
     await authorizationServerCheck(origin, deps.fetch),
     await protectedResourceCheck(origin, PROTECTED_RESOURCE_METADATA, origin, deps.fetch),
     await protectedResourceCheck(origin, `${PROTECTED_RESOURCE_METADATA}${MCP_PATH}`, `${origin}${MCP_PATH}`, deps.fetch),
     ...(await unauthenticatedChecks(origin, deps.fetch)),
     ...(await spoofChecks(target.url, deps.fetch)),
-    await passwordCheck(origin, deps.probePassword),
+    ...(stage === 'own-accounts' ? await ownAccountsChecks(origin, deps.probeAuthRoute) : [await passwordCheck(origin, deps.probePassword)]),
   ];
 };

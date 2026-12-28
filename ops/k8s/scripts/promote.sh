@@ -5,7 +5,8 @@ umask 077
 usage() {
   cat >&2 <<'USAGE'
 Usage: promote.sh --digest sha256:<64 hex> --sha <40 hex commit> --params <file>
-                  --auth-stage baseline|cutover [--with-tailnet | --without-tailnet] [--no-push]
+                  --auth-stage baseline|cutover|own-accounts [--stopped]
+                  [--with-tailnet | --without-tailnet] [--no-push]
 
 Run it inside a clone of the production repository, on main and level with
 origin. It renders the prod-1 overlay of this checkout into
@@ -17,7 +18,11 @@ app and migrate overlays: baseline renders overlays/prod-1/app (public web
 stopped) and overlays/prod-1/migrate (migrations only); cutover renders
 overlays/prod-1/app-cutover (Together sign-in, OAuth server on) and
 overlays/prod-1/migrate-cutover (migrations, then db:link-owner), and refuses a
-placeholder OWNER_SUBJECT.
+placeholder OWNER_SUBJECT; own-accounts renders overlays/prod-1/app-own-accounts
+(Taskoid's own accounts, registration closed, OAuth server on) and
+overlays/prod-1/migrate-own-accounts, needs no TOGETHER_*, OWNER_* or tailnet
+parameter and refuses --with-tailnet. --stopped, for own-accounts only, renders
+the same stage with the public web at zero replicas.
 USAGE
   exit 2
 }
@@ -41,6 +46,7 @@ params=''
 auth_stage=''
 with_tailnet=''
 without_tailnet=''
+stopped=''
 push=1
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -50,6 +56,7 @@ while [ $# -gt 0 ]; do
     --auth-stage) [ $# -ge 2 ] || usage; auth_stage="$2"; shift 2 ;;
     --with-tailnet) with_tailnet=1; shift ;;
     --without-tailnet) without_tailnet=1; shift ;;
+    --stopped) stopped=1; shift ;;
     --no-push) push=''; shift ;;
     *) usage ;;
   esac
@@ -58,8 +65,15 @@ done
 case "$auth_stage" in
   baseline) app_overlay=app; migrate_overlay=migrate ;;
   cutover) app_overlay=app-cutover; migrate_overlay=migrate-cutover ;;
-  *) die '--auth-stage must be baseline or cutover' ;;
+  own-accounts) app_overlay=app-own-accounts; migrate_overlay=migrate-own-accounts ;;
+  *) die '--auth-stage must be baseline, cutover or own-accounts' ;;
 esac
+if [ "$auth_stage" = own-accounts ]; then
+  [ -z "$with_tailnet" ] || die '--auth-stage own-accounts has no tailnet listener; drop --with-tailnet'
+  [ -z "$stopped" ] || app_overlay=app-own-accounts-stopped
+elif [ -n "$stopped" ]; then
+  die '--stopped is for --auth-stage own-accounts only; the other stages stop with --auth-stage baseline'
+fi
 
 [ -z "$with_tailnet" ] || [ -z "$without_tailnet" ] || die 'choose only one tailnet flag'
 
@@ -299,7 +313,7 @@ git -C "$target_root" commit --quiet --gpg-sign \
   --message "Promote taskoid ${release_sha}" \
   --message "Image digest: ${digest}
 Config revision: ${config_revision}
-Auth stage: ${auth_stage}
+Auth stage: ${auth_stage}${stopped:+ (stopped)}
 Manifests from: ${source_commit}" -- clusters/prod-1/taskoid
 head="$(git -C "$target_root" rev-parse HEAD)"
 printf 'promote: committed %s (config revision %s, auth stage %s)\n' "$head" "$config_revision" "$auth_stage"

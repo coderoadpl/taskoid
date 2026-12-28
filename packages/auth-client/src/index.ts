@@ -110,6 +110,33 @@ export const probeSignInCookies = async (
   };
 };
 
+const PROBE_ADDRESS = 'verify-cutover@example.invalid';
+
+/** Bodies that create nothing even on a server that wrongly leaves the route open: the sign-up password is too short. */
+const AUTH_ROUTE_PROBES = {
+  'sign-in': { path: '/api/auth/sign-in/email', body: { email: PROBE_ADDRESS, password: 'not-the-password-of-anyone' } },
+  'sign-up': { path: '/api/auth/sign-up/email', body: { name: 'Verify', email: PROBE_ADDRESS, password: 'short' } },
+  'magic-link': { path: '/api/auth/sign-in/magic-link', body: { email: PROBE_ADDRESS, callbackURL: '/app' } },
+  'password-reset': { path: '/api/auth/request-password-reset', body: { email: PROBE_ADDRESS } },
+} as const;
+
+export type AuthRouteProbe = keyof typeof AUTH_ROUTE_PROBES;
+
+/** One anonymous request to a sign-in route, for the checks a deploy runs from outside. */
+export const probeAuthRoute = async (
+  baseUrl: string,
+  route: AuthRouteProbe,
+  headers: Readonly<Record<string, string>> = {},
+): Promise<{ status: number; body: string }> => {
+  const { path, body } = AUTH_ROUTE_PROBES[route];
+  const response = await fetch(new URL(path, baseUrl), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: baseUrl, ...headers },
+    body: JSON.stringify(body),
+  });
+  return { status: response.status, body: await response.text() };
+};
+
 /**
  * Follow a magic-link verification URL and return the session bearer token
  * (US-026, CLI/smoke path). A non-browser client has no cookie jar, so it reads

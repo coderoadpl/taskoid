@@ -14,8 +14,8 @@ import {
   Paper,
   Stack,
 } from '@mui/material';
-import { useMutation } from '@tanstack/react-query';
-import { useNavigate, useSearch } from '@tanstack/react-router';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useLocation, useNavigate, useSearch } from '@tanstack/react-router';
 import { z } from 'zod';
 
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, passwordSchema } from '@taskoid/domain';
@@ -31,6 +31,9 @@ export const resetPasswordSearchSchema = z.object({
   token: z.string().optional(),
   error: z.string().optional(),
 });
+
+/** `db:password-link` puts its token in the fragment, which no browser sends and no proxy logs. */
+const tokenFromFragment = (hash: string): string | undefined => new URLSearchParams(hash).get('token') ?? undefined;
 
 const newPasswordSchema = z
   .object({ newPassword: passwordSchema, confirmPassword: z.string() })
@@ -69,7 +72,10 @@ export const ResetPasswordPage = () => {
   const { t, f } = useI18n();
   const search = useSearch({ strict: false });
   const parsedSearch = resetPasswordSearchSchema.safeParse(search);
-  const token = parsedSearch.success && !parsedSearch.data.error ? parsedSearch.data.token : undefined;
+  const hash = useLocation({ select: (location) => location.hash });
+  const [fragmentToken] = useState(() => tokenFromFragment(hash));
+  const token = parsedSearch.success && !parsedSearch.data.error ? (parsedSearch.data.token ?? fragmentToken) : undefined;
+  const emailOffered = useQuery(actions.config).data?.emailEnabled !== false;
 
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -78,6 +84,11 @@ export const ResetPasswordPage = () => {
 
   const resetPassword = useMutation(actions.resetPassword);
   const done = resetPassword.isSuccess;
+
+  // The token must not stay in the address bar and the browser history.
+  useEffect(() => {
+    if (tokenFromFragment(hash) !== undefined) void navigate({ to: '/reset-password', hash: '', replace: true });
+  }, [hash, navigate]);
 
   // The confirmation is worth reading before the login form replaces it, so the
   // redirect is deferred rather than fired inside `onSuccess`.
@@ -112,10 +123,14 @@ export const ResetPasswordPage = () => {
           {t('resetPassword')}
         </Eyebrow>
         <Alert>{t('invalidResetLink')}</Alert>
-        <Divider sx={{ mt: '1.4rem', mb: '0.9rem' }} />
-        <Eyebrow variant="caption" component="p">
-          <Link href="/forgot-password">{t('requestNewLink')}</Link>
-        </Eyebrow>
+        {emailOffered ? (
+          <>
+            <Divider sx={{ mt: '1.4rem', mb: '0.9rem' }} />
+            <Eyebrow variant="caption" component="p">
+              <Link href="/forgot-password">{t('requestNewLink')}</Link>
+            </Eyebrow>
+          </>
+        ) : null}
       </Card>
     );
   }

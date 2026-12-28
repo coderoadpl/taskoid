@@ -1,7 +1,9 @@
 import { z } from 'zod';
 
-import { DEFAULT_DEV_PORT } from '@taskoid/contract';
+import { DEFAULT_DEV_PORT, SIGN_IN_POLICIES } from '@taskoid/contract';
 import { TENANT_CREATION_MODES } from '@taskoid/domain';
+
+export type { SignInPolicy } from '@taskoid/contract';
 
 /**
  * The single source of environment configuration (DECIDE F4). One module owns
@@ -150,8 +152,9 @@ export const serverEnvSchema = z.object({
   // delivering (no separate dev transport). `ses`: Amazon SES directly over the
   // SESv2 HTTP API via the AWS_* block. The block for the selected transport is
   // required only when that transport is selected (fail-fast in composition);
-  // SMTP auth is optional so an open local Mailpit needs no user/pass.
-  EMAIL_TRANSPORT: z.enum(['smtp', 'ses']).default('smtp'),
+  // SMTP auth is optional so an open local Mailpit needs no user/pass. `none`:
+  // the instance sends no mail and offers nothing that would need it.
+  EMAIL_TRANSPORT: z.enum(['smtp', 'ses', 'none']).default('smtp'),
   EMAIL_FROM: z.string().default('Taskoid <no-reply@localhost>'),
   // Defaults point at the dev Mailpit (docker-compose.dev.yml, SMTP on 46325), so
   // a plain local boot captures magic links with no extra config; a real deploy
@@ -172,7 +175,7 @@ export const serverEnvSchema = z.object({
   // and the web login page hides its button.
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
-  SIGN_IN_POLICY: z.enum(['open', 'together-only']).default('open'),
+  SIGN_IN_POLICY: z.enum(SIGN_IN_POLICIES).default('open'),
   TOGETHER_OIDC_ISSUER: z.string().optional(),
   TOGETHER_OIDC_CLIENT_ID: z.string().optional(),
   TOGETHER_OIDC_CLIENT_SECRET: z.string().optional(),
@@ -300,7 +303,14 @@ export const firstAccountEnvSchema = z.object({
   DB_DRIVER: z.literal('node-postgres').default('node-postgres'),
   FIRST_ACCOUNT_EMAIL: z.string().trim().toLowerCase().pipe(z.email().max(320)),
   FIRST_ACCOUNT_NAME: z.string().trim().min(1).max(120),
+  FIRST_ACCOUNT_HOST: z.string().trim().toLowerCase().pipe(z.hostname()).optional(),
 });
+
+export const passwordLinkEnvSchema = serverEnvSchema
+  .pick({ DATABASE_URL: true, SIGN_IN_POLICY: true, TASKOID_AUTH_MODE: true })
+  .extend({ DB_DRIVER: z.literal('node-postgres').default('node-postgres'), APP_BASE_URL: z.url({ protocol: /^https?$/ }) })
+  .refine((env) => env.SIGN_IN_POLICY !== 'together-only', { path: ['SIGN_IN_POLICY'], message: 'has no password sign-in' })
+  .refine((env) => env.TASKOID_AUTH_MODE === 'better-auth', { path: ['TASKOID_AUTH_MODE'], message: 'has no password sign-in' });
 
 export const linkOwnerEnvSchema = serverEnvSchema
   .pick({
