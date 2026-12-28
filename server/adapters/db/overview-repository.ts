@@ -34,7 +34,7 @@ const snapshotSchema = z.object({ rows: z.array(z.object({
   })),
   blocked: z.array(taskSummary.extend({ blocked: z.boolean(), openBlockerCount: count })),
   candidates: z.array(taskSummary.extend({
-    hasQuestion: z.boolean(), reviewStatusId: z.uuid().nullable(), agentStatusAfter: z.string().nullable(),
+    hasQuestion: z.boolean(), questionAt: instant.nullable(), reviewStatusId: z.uuid().nullable(), agentStatusAfter: z.string().nullable(), reviewAt: instant.nullable(),
   })),
   activeWorkLogs: z.array(z.object({
     id: z.uuid(), agentKind, projectId: z.uuid().nullable(), taskIds: z.array(z.uuid()), host: z.string(), lastActivityAt: instant, ...openSource,
@@ -138,18 +138,15 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
         FROM open_tasks t LEFT JOIN open_blockers b ON b.to_task_id = t.id
         WHERE t.blocked OR b.total > 0
       ), question_candidates AS (
-        SELECT t.id, t.ref, t.title, t.project_id FROM open_tasks t
-        WHERE ${access.withComments} AND (t.id IN (
-          SELECT latest.task_id FROM (
-            SELECT DISTINCT ON (c.task_id) c.task_id, c.kind
-            FROM comments c
-            JOIN actors a ON a.id = c.author_actor_id AND a.tenant_id = c.tenant_id
-            WHERE c.tenant_id = ${tenantId} AND c.deleted_at IS NULL
-              AND ((c.kind = 'question' AND a.kind = 'agent') OR (c.kind = 'answer' AND a.kind = 'human'))
-            ORDER BY c.task_id DESC, c.created_at DESC, c.id DESC
-          ) latest
-          WHERE latest.kind = 'question'
-        )) IS TRUE
+        SELECT t.id, t.ref, t.title, t.project_id, latest.created_at AS "questionAt" FROM open_tasks t
+        JOIN (
+          SELECT DISTINCT ON (c.task_id) c.task_id, c.kind, c.created_at
+          FROM comments c
+          JOIN actors a ON a.id = c.author_actor_id AND a.tenant_id = c.tenant_id
+          WHERE ${access.withComments} AND c.tenant_id = ${tenantId} AND c.deleted_at IS NULL
+            AND ((c.kind = 'question' AND a.kind = 'agent') OR (c.kind = 'answer' AND a.kind = 'human'))
+          ORDER BY c.task_id DESC, c.created_at DESC, c.id DESC
+        ) latest ON latest.task_id = t.id AND latest.kind = 'question'
       ), review_tasks AS MATERIALIZED (
         SELECT t.id, t.ref, t.title, t.project_id, t.status_id FROM open_tasks t
         WHERE (t.status_id IN (
@@ -157,9 +154,10 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
         )) IS TRUE
       ), review_candidates AS (
         SELECT t.id, t.ref, t.title, t.project_id, t.status_id,
-          CASE WHEN a.kind = 'agent' THEN jsonb_path_query_first(last_move.changes, '$[*] ? (@.field == "statusId").after') #>> '{}' END AS "agentStatusAfter"
+          CASE WHEN a.kind = 'agent' THEN jsonb_path_query_first(last_move.changes, '$[*] ? (@.field == "statusId").after') #>> '{}' END AS "agentStatusAfter",
+          CASE WHEN a.kind = 'agent' THEN last_move.at END AS "reviewAt"
         FROM review_tasks t LEFT JOIN LATERAL (
-          SELECT e.actor_id, e.changes FROM audit_events e
+          SELECT e.actor_id, e.changes, e.at FROM audit_events e
           WHERE e.tenant_id = ${tenantId} AND e.entity_type = 'task' AND e.entity_id = ${taskAuditEntityId(sql`t.id`)}
             AND e.changes @> '[{"field":"statusId"}]'::jsonb
           ORDER BY e.seq DESC LIMIT 1
@@ -168,7 +166,7 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
       ), decision_candidates AS (
         SELECT coalesce(q.id, r.id) AS id, coalesce(q.ref, r.ref) AS ref, coalesce(q.title, r.title) AS title,
           coalesce(q.project_id, r.project_id) AS "projectId", q.id IS NOT NULL AS "hasQuestion",
-          r.status_id AS "reviewStatusId", r."agentStatusAfter"
+          q."questionAt", r.status_id AS "reviewStatusId", r."agentStatusAfter", r."reviewAt"
         FROM question_candidates q FULL JOIN review_candidates r ON r.id = q.id
       ), logs_output AS (
         SELECT l.id, l.agent_kind AS "agentKind", l.project_id AS "projectId", links.tasks AS "taskIds", l.host,
@@ -209,11 +207,16 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
       projects: snapshot.projects.map((p) => ({ ...p, id: publicId('prj', p.id), lastActivityAt: new Date(p.lastActivityAt).toISOString() })),
       epics: snapshot.epics.map((e) => ({ ...e, id: publicId('epc', e.id) })),
       blocked: snapshot.blocked.map(wireTask),
-      needsDecision: snapshot.candidates.flatMap(({ id, ref, title, projectId, hasQuestion, reviewStatusId, agentStatusAfter }) => {
+      needsDecision: snapshot.candidates.flatMap(({ id, ref, title, projectId, hasQuestion, questionAt, reviewStatusId, agentStatusAfter, reviewAt }) => {
         const reasons: ('agentQuestion' | 'agentReview')[] = [];
+        const hasReview = reviewStatusId !== null && agentStatusAfter === publicId('sts', reviewStatusId);
         if (hasQuestion) reasons.push('agentQuestion');
-        if (reviewStatusId !== null && agentStatusAfter === publicId('sts', reviewStatusId)) reasons.push('agentReview');
-        return reasons.length === 0 ? [] : [wireTask({ id, ref, title, projectId, reasons })];
+        if (hasReview) reasons.push('agentReview');
+        if (reasons.length === 0) return [];
+        const qAt = hasQuestion && questionAt !== null ? new Date(questionAt).toISOString() : null;
+        const rAt = hasReview && reviewAt !== null ? new Date(reviewAt).toISOString() : null;
+        const waitingSince = qAt !== null && rAt !== null ? (Date.parse(qAt) <= Date.parse(rAt) ? qAt : rAt) : (qAt ?? rAt);
+        return [wireTask({ id, ref, title, projectId, reasons, ...(waitingSince === null ? {} : { waitingSince }) })];
       }),
       activeWorkLogs: snapshot.activeWorkLogs.map(({ id, agentKind, projectId, taskIds, host, lastActivityAt, mappedEnvironmentId, ...source }) => ({
         id: publicId('wl', id), agentKind, projectId: projectId === null ? null : publicId('prj', projectId), host,

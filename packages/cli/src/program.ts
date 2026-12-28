@@ -1,4 +1,4 @@
-import { formatBrief, loadBrief, resolveBriefProject } from './brief.js';
+import { formatBrief, runBrief } from './brief.js';
 import { taskCliUpdate } from './task-input.js';
 import { editCommentSchema, newCommentSchema, newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
 import { tasksFilterSchema, trashQuerySchema, taskBulkEnvelopeSchema, epicCreateInputSchema, epicUpdateInputSchema, epicListQuerySchema, epicCloseInputSchema, quickAddInputSchema, type EpicWire, type QuickAddPreview } from '@taskoid/contract';
@@ -1963,7 +1963,7 @@ program.command('overview').description('Projects, epic progress, blocked work a
 
 const briefArgsSchema = z.object({ project: z.string().min(1).optional(), cwd: z.string().min(1).optional() }).strict();
 
-program.command('brief').description('Compact project brief (<= 4 KiB): active epics, needs decision, blocked, active WorkLogs and top 15 open tasks')
+program.command('brief').description('Compact project brief (text output <= 4 KiB; bounded --json): active epics, needs decision, blocked, active WorkLogs and top 15 open tasks')
   .option('--project <KEY|prj_>', 'project key or prj_ id (default: resolve from .taskoid.json)')
   .option('--cwd <dir>', 'directory to resolve .taskoid.json from when --project is omitted')
   .action(async (options: unknown) => {
@@ -1975,9 +1975,7 @@ program.command('brief').description('Compact project brief (<= 4 KiB): active e
       emit(err(validation(`--cwd is not a directory: ${directory}`)), ctx.output, () => '');
       return;
     }
-    const project = await resolveBriefProject(ctx.api, { project: raw.project, cwd: directory });
-    if (!project.ok) { emit(project, ctx.output, () => ''); return; }
-    emit(await loadBrief(ctx.api, project.value), ctx.output, formatBrief);
+    emit(await runBrief(ctx.api, { project: raw.project, cwd: directory, origin: ctx.origin, workspace: ctx.tenant }), ctx.output, formatBrief);
   });
 
 type PortfolioBar = Portfolio['unassignedEpics'][number];

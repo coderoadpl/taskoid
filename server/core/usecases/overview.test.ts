@@ -27,6 +27,9 @@ it('passes only the permitted scope and project IDs to the read', async () => {
   const projectIds = ['018f1234-5678-7000-8000-000000000001'];
   const result = await readOverview({ tenantCreationMode: 'closed', identity: { ...identity, projectAccess: { mode: 'listed', projectIds }, scopes: ['projects:read', 'tasks:read', 'worklogs:read'] } }, {}, deps);
   expect(result.ok).toBe(true);
+  if (result.ok) {
+    expect(result.value.readable).toEqual({ tasks: true, comments: false, epics: false, workLogs: true });
+  }
   expect(deps.overview.read).toHaveBeenCalledWith('workspace', {
     projectIds, filterProjectId: null, includeSensitive: false, withUnrouted: false, withTasks: true, withComments: false, withEpics: false, withWorkLogs: true, unroutedLimit: 50,
   });
@@ -50,7 +53,10 @@ it('narrows overview by projectId, validates the query, and never widens listed 
     identity: { ...identity, projectAccess: { mode: 'listed' as const, projectIds: [allowedUuid] }, scopes: ['projects:read', 'tasks:read'] },
   };
   expect(await readOverview(listedCtx, { projectId: deniedId }, deps)).toEqual({
-    ok: true, value: { projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [] },
+    ok: true, value: {
+      projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [],
+      readable: { tasks: true, comments: false, epics: false, workLogs: false },
+    },
   });
   expect(deps.overview.read).not.toHaveBeenCalled();
 

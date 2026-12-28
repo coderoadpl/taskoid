@@ -2810,7 +2810,7 @@
             "in": "query",
             "required": false,
             "schema": {
-              "description": "Narrow the overview to one exact project (excludes subprojects and omits unroutedWorkLogs).",
+              "description": "Narrow the overview to one exact project (excludes subprojects, limits activeWorkLogs to sessions routed to this project, and omits unroutedWorkLogs).",
               "type": "string",
               "pattern": "^prj_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
             }
@@ -14870,6 +14870,10 @@
                           "agentReview"
                         ]
                       }
+                    },
+                    "waitingSince": {
+                      "type": "string",
+                      "format": "date-time"
                     }
                   },
                   "required": [
@@ -15185,6 +15189,29 @@
                     "open"
                   ]
                 }
+              },
+              "readable": {
+                "type": "object",
+                "properties": {
+                  "tasks": {
+                    "type": "boolean"
+                  },
+                  "comments": {
+                    "type": "boolean"
+                  },
+                  "epics": {
+                    "type": "boolean"
+                  },
+                  "workLogs": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "tasks",
+                  "comments",
+                  "epics",
+                  "workLogs"
+                ]
               }
             },
             "required": [

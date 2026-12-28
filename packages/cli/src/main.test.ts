@@ -1806,8 +1806,8 @@ describe('overview and portfolio commands', () => {
     }));
 
     await run('--json', 'brief', '--project', 'INB');
-    expect(h.api.overview).toHaveBeenLastCalledWith({ projectId });
-    expect(h.api.listTasks).toHaveBeenLastCalledWith({ projectId, open: 'true', limit: 200 });
+    expect(h.api.overview).toHaveBeenLastCalledWith({ projectId }, expect.any(AbortSignal));
+    expect(h.api.listTasks).toHaveBeenLastCalledWith({ projectId, open: 'true', limit: 200 }, expect.any(AbortSignal));
     expect(soleJson()).toMatchObject({ ok: true, data: { projectId, activeEpics: [{ ref: 'E-1', untrustedName: 'Launch' }], openTasks: [{ ref: 'INB-1' }] } });
 
     logSpy.mockClear();
@@ -1816,7 +1816,7 @@ describe('overview and portfolio commands', () => {
     expect(rendered).toContain('BEGIN TASKOID DATA');
     expect(rendered).toContain('--- END TASKOID DATA ---');
     expect(rendered).toContain('E-1 [50%, 1/2] "Launch"');
-    expect(Buffer.byteLength(rendered, 'utf8')).toBeLessThanOrEqual(4096);
+    expect(Buffer.byteLength(`${rendered}\n`, 'utf8')).toBeLessThanOrEqual(4096);
 
     h.api.overview.mockResolvedValueOnce(err({
       type: 'https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#internal',

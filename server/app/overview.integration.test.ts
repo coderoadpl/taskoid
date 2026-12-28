@@ -371,10 +371,19 @@ it('narrows overview by exact projectId without subprojects, clears unroutedWork
   expect(pb.activeWorkLogs).toEqual([]);
   expect(pb.unroutedWorkLogs).toEqual([]);
 
-  const empty = { projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [] };
-  expect(await overviewFor('fixture', `?projectId=${missingId}`)).toEqual(empty);
-  expect(await overviewFor('listed', `?projectId=${pbId}`)).toEqual(empty);
-  expect(await overviewFor('redacted', `?projectId=${sensitiveId}`)).toEqual(empty);
+  const emptyFull = {
+    projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [],
+    readable: { tasks: true, comments: true, epics: true, workLogs: true },
+  };
+  const emptyScoped = {
+    projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [],
+    readable: { tasks: true, comments: false, epics: true, workLogs: true },
+  };
+  expect(await overviewFor('fixture', `?projectId=${missingId}`)).toEqual(emptyFull);
+  expect(await overviewFor('listed', `?projectId=${pbId}`)).toEqual(emptyScoped);
+  expect(await overviewFor('redacted', `?projectId=${sensitiveId}`)).toEqual(emptyScoped);
+  expect(pa.readable).toEqual({ tasks: true, comments: true, epics: true, workLogs: true });
+  expect(pa.needsDecision.every((item) => item.waitingSince !== undefined)).toBe(true);
 
   const listedPa = await overviewFor('listed', `?projectId=${paId}`);
   expect(listedPa.projects.map((p) => p.key)).toEqual(['PA']);

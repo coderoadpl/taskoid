@@ -25,7 +25,13 @@
       "blocked": [],
       "needsDecision": [],
       "activeWorkLogs": [],
-      "unroutedWorkLogs": []
+      "unroutedWorkLogs": [],
+      "readable": {
+        "tasks": true,
+        "comments": true,
+        "epics": true,
+        "workLogs": true
+      }
     }
   }
 }

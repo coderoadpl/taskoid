@@ -20,6 +20,14 @@
         "nextDueOn": "2026-12-01",
         "lastActivityAt": "<timestamp>"
       },
+      "readable": {
+        "activeEpics": true,
+        "needsDecision": true,
+        "needsDecisionQuestions": true,
+        "blocked": true,
+        "activeWorkLogs": true,
+        "openTasks": true
+      },
       "activeEpics": [],
       "needsDecision": [],
       "blocked": [],
@@ -72,25 +80,33 @@
       "counts": {
         "activeEpics": {
           "total": 0,
-          "shown": 0
+          "shown": 0,
+          "omitted": 0
         },
         "needsDecision": {
           "total": 0,
-          "shown": 0
+          "shown": 0,
+          "omitted": 0
         },
         "blocked": {
           "total": 0,
-          "shown": 0
+          "shown": 0,
+          "omitted": 0
         },
         "activeWorkLogs": {
           "total": 0,
-          "shown": 0
+          "shown": 0,
+          "omitted": 0
         },
         "openTasks": {
           "total": 4,
-          "shown": 4
+          "shown": 4,
+          "omitted": 0,
+          "scanned": 4,
+          "partial": false
         }
-      }
+      },
+      "truncated": false
     }
   }
 }

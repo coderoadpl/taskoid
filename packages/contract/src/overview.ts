@@ -13,10 +13,17 @@ const agentKind = z.enum(['claude-code', 'codex', 't3-code', 'antigravity', 'oth
 export const OVERVIEW_UNROUTED_LIMIT = 50;
 
 export const overviewQuerySchema = z.object({
-  projectId: projectIdSchema.optional().meta({ description: 'Narrow the overview to one exact project (excludes subprojects and omits unroutedWorkLogs).' }),
+  projectId: projectIdSchema.optional().meta({ description: 'Narrow the overview to one exact project (excludes subprojects, limits activeWorkLogs to sessions routed to this project, and omits unroutedWorkLogs).' }),
 }).strict();
 
 export type OverviewQuery = z.input<typeof overviewQuerySchema>;
+
+export const overviewReadableSchema = z.object({
+  tasks: z.boolean(),
+  comments: z.boolean(),
+  epics: z.boolean(),
+  workLogs: z.boolean(),
+});
 
 export const overviewSchema = z.object({
   projects: z.array(z.object({
@@ -27,7 +34,10 @@ export const overviewSchema = z.object({
     id: epicIdSchema, ref: z.string(), name: z.string(), state: epicStateSchema, progress: epicProgressSchema,
   })),
   blocked: z.array(taskSummary.extend({ blocked: z.boolean(), openBlockerCount: count })),
-  needsDecision: z.array(taskSummary.extend({ reasons: z.array(z.enum(['agentQuestion', 'agentReview'])).min(1) })),
+  needsDecision: z.array(taskSummary.extend({
+    reasons: z.array(z.enum(['agentQuestion', 'agentReview'])).min(1),
+    waitingSince: instant.optional(),
+  })),
   activeWorkLogs: z.array(z.object({
     id: workLogId, agentKind,
     projectId: projectIdSchema.nullable(), taskIds: z.array(taskIdSchema),
@@ -38,6 +48,7 @@ export const overviewSchema = z.object({
     title: z.string().nullable(), repoRoot: z.string().nullable(), cwd: z.string().nullable(), repositoryUrl: z.string().nullable(),
     lastActivityAt: instant, open: workLogOpenSchema,
   })).max(OVERVIEW_UNROUTED_LIMIT),
+  readable: overviewReadableSchema.optional(),
 });
 
 export type Overview = z.output<typeof overviewSchema>;
