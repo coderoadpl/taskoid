@@ -69,6 +69,7 @@ spec:
     runAsNonRoot: true
     runAsUser: 999
     runAsGroup: 999
+    fsGroup: 999
     seccompProfile:
       type: RuntimeDefault
   containers:
@@ -105,6 +106,7 @@ spec:
     - name: database-auth
       secret:
         secretName: taskoid-migrate-env
+        defaultMode: 288
         items:
           - key: DATABASE_URL
             path: DATABASE_URL

@@ -309,6 +309,9 @@ const plainSecretViolations = (manifests: Manifest[]): string[] => {
       for (const variable of container.env) {
         if (variable.value === undefined || !SECRET_NAME.test(variable.name) || variable.name.endsWith('_FILE') || PLAIN_VALUE_ALLOWED.has(variable.name)) continue;
         if (variable.name === 'DATABASE_URL' && PASSWORDLESS_LOOPBACK_URL.test(variable.value)) continue;
+        if (variable.name === 'TS_AUTHKEY' && variable.value === 'file:/tailscale-auth/TS_AUTHKEY'
+          && container.volumeMounts.some((mount) => mount.name === 'tailscale-auth' && mount['mountPath'] === '/tailscale-auth' && mount['readOnly'] === true)
+          && pod.template.spec.volumes.some((volume) => volume.name === 'tailscale-auth' && volume.secret?.secretName === 'taskoid-tailscale-auth')) continue;
         found.push(`${pod.owner}: container ${container.name} sets ${variable.name} as a plain value`);
       }
     }
@@ -510,7 +513,7 @@ describe('ops/k8s manifests', () => {
     const sidecar = spec.containers.find((container) => container.name === 'tailscaled');
     expect(sidecar?.env.find((entry) => entry.name === 'TS_AUTHKEY')).toEqual({ name: 'TS_AUTHKEY', value: 'file:/tailscale-auth/TS_AUTHKEY' });
     expect(sidecar?.volumeMounts).toContainEqual({ name: 'tailscale-auth', mountPath: '/tailscale-auth', readOnly: true });
-    expect(spec.volumes).toContainEqual({ name: 'tailscale-auth', secret: { secretName: 'taskoid-tailscale-auth', items: [{ key: 'TS_AUTHKEY', path: 'TS_AUTHKEY' }] } });
+    expect(spec.volumes).toContainEqual({ name: 'tailscale-auth', secret: { secretName: 'taskoid-tailscale-auth', defaultMode: 288, items: [{ key: 'TS_AUTHKEY', path: 'TS_AUTHKEY' }] } });
   });
 
   it('parses every YAML file into named objects', () => {

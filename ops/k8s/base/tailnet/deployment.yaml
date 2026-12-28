@@ -141,6 +141,7 @@ spec:
         - name: tailscale-auth
           secret:
             secretName: taskoid-tailscale-auth
+            defaultMode: 288
             items:
               - key: TS_AUTHKEY
                 path: TS_AUTHKEY
