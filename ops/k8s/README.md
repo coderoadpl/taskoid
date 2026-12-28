@@ -447,7 +447,7 @@ migration role and re-grants the app role.
 | --- | --- | --- |
 | `taskoid` / `taskoid-app-env` | `BETTER_AUTH_SECRET`, `DATABASE_URL` (the role in `DATABASE_APP_ROLE`), `TOGETHER_OIDC_CLIENT_SECRET`, `TOKEN_PEPPERS`; optional `SENTRY_DSN` | `taskoid-web`; `DATABASE_URL` only for `taskoid-tailnet`; `TOGETHER_OIDC_CLIENT_SECRET` only for the migrate Job |
 | `taskoid` / `taskoid-migrate-env` | `DATABASE_URL` (the role that owns the database) | migrate Job, `first-account.sh`, `database-shell.sh` |
-| `taskoid` / `taskoid-registry` | `.dockerconfigjson` (read-only pull) | image pulls |
+| `taskoid` / `taskoid-registry` | `.dockerconfigjson` (read-only pull; optional for public images) | image pulls |
 | `taskoid` / `taskoid-tailscale-auth` | `TS_AUTHKEY` | read-only file in the tailnet sidecar; its environment contains only the `file:` path |
 | `taskoid` / `taskoid-tailscale-state` | managed by the sidecar; created empty by `create-secrets.sh --with-tailnet` | tailnet sidecar |
 | `taskoid` / `taskoid-web-tls` | managed by cert-manager | Traefik |
@@ -472,7 +472,10 @@ leave `TOGETHER_OIDC_CLIENT_SECRET` out, for `--auth-stage own-accounts`. Each v
 `op://<vault>/<prefix>.<namespace>.<secret>/<key>` with the prefix `prod-1`
 unless `TASKOID_OP_ITEM_PREFIX` says otherwise. `--only <namespace>/<secret>`
 re-applies one Secret after a rotation. It rewrites every managed key of that
-Secret, not only the rotated one. `TASKOID_APP_ENV_OPTIONAL_KEYS=SENTRY_DSN`
+Secret, not only the rotated one. When the image package is public, the
+`taskoid-registry` item is optional during a full run (`create-secrets.sh` skips
+it with a message and still creates the `taskoid-gitops` Secrets;
+`--only taskoid/taskoid-registry` still requires the item). `TASKOID_APP_ENV_OPTIONAL_KEYS=SENTRY_DSN`
 adds the one optional key of `taskoid-app-env`; any other name is refused. Both
 variables, and `TASKOID_OP_ITEM_PREFIX` if you use it, hold for one command
 only: repeat them on every run, or the optional key is dropped.

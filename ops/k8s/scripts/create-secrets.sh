@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 umask 077
+unset raw value data encoded
 
 usage() {
   cat >&2 <<'USAGE'
@@ -45,18 +46,19 @@ apply_secret() {
     read_status=0
     raw="$("$reader" read --no-newline "$reference" 2>"$err_file" && printf 'x')" || read_status=$?
     if [ "$read_status" -ne 0 ]; then
-      if [ "${namespace}/${name}" = 'taskoid/taskoid-registry' ] && is_absent_item_error "$item_name" "$err_file"; then
+      if [ -z "$only" ] && [ "${namespace}/${name}" = 'taskoid/taskoid-registry' ] && is_absent_item_error "$item_name" "$err_file"; then
         printf 'skipped %s/%s: optional item %s is absent from vault %s (public image needs no pull Secret)\n' \
           "$namespace" "$name" "$item_name" "$vault"
         return 0
       fi
+      [ ! -s "$err_file" ] || cat "$err_file" >&2
       die "cannot read ${reference}, or it is empty"
     fi
     value="${raw%x}"
     [ -n "$value" ] || die "cannot read ${reference}, or it is empty"
     if [ "$key" = DATABASE_URL ]; then
       validate_database_url "$value" ||
-        die "${namespace}/${name} ${key} (${reference}) must be a postgres:// or postgresql:// URL with sslmode=verify-full and sslrootcert=/database-ca/ca.crt"
+        die "${namespace}/${name} ${key} (${reference}) must be a postgres:// or postgresql:// URL with a single host, a database name, sslmode=verify-full, and sslrootcert=/database-ca/ca.crt"
     fi
     encoded="$(printf '%s' "$value" | base64 | tr -d '\n')"
     [ -n "$encoded" ] || die "cannot read ${reference}, or it is empty"
@@ -69,9 +71,7 @@ apply_secret() {
 }
 
 is_absent_item_error() {
-  grep -Fq "\"${1}\" isn't an item" "$2" ||
-    grep -Fq "item \"${1}\" not found" "$2" ||
-    grep -Fq "could not find item \"${1}\"" "$2"
+  grep -Fq "\"${1}\" isn't an item in the \"${vault}\" vault" "$2"
 }
 
 validate_database_url() {
@@ -108,10 +108,10 @@ validate_database_url() {
       return out
     }
     {
-      lines++
-      if (lines > 1) { bad = 1; exit 1 }
       url = $0
       if (url ~ /[[:space:]#]/) { bad = 1; exit 1 }
+      decode(url)
+      if (bad) exit 1
       if (substr(url, 1, 11) == "postgres://") {
         rest = substr(url, 12)
       } else if (substr(url, 1, 13) == "postgresql://") {
@@ -125,46 +125,55 @@ validate_database_url() {
       query = substr(rest, qpos + 1)
       spos = index(before_q, "/")
       if (spos <= 1 || spos >= length(before_q)) { bad = 1; exit 1 }
+      dbname = substr(before_q, spos + 1)
+      if (index(dbname, "/") > 0) { bad = 1; exit 1 }
       authority = substr(before_q, 1, spos - 1)
-      hostpart = authority
-      while ((atpos = index(hostpart, "@")) > 0) {
-        hostpart = substr(hostpart, atpos + 1)
+      hostport = authority
+      atpos = index(authority, "@")
+      if (atpos > 0) {
+        hostport = substr(authority, atpos + 1)
       }
-      if (hostpart == "" || substr(hostpart, 1, 1) == ":" || tolower(substr(hostpart, 1, 3)) == "%2f") {
-        bad = 1; exit 1
+      if (hostport ~ /[,%@]/) { bad = 1; exit 1 }
+      if (substr(hostport, 1, 1) == "[") {
+        cpos = index(hostport, "]")
+        if (cpos <= 2) { bad = 1; exit 1 }
+        portpart = substr(hostport, cpos + 1)
+        if (portpart != "" && portpart !~ /^:[0-9]+$/) { bad = 1; exit 1 }
+      } else {
+        colon = index(hostport, ":")
+        if (colon > 0) {
+          host = substr(hostport, 1, colon - 1)
+          port = substr(hostport, colon + 1)
+          if (host == "" || port !~ /^[0-9]+$/) { bad = 1; exit 1 }
+        } else if (hostport == "") {
+          bad = 1; exit 1
+        }
       }
       n = split(query, pairs, "&")
       for (i = 1; i <= n; i++) {
         if (pairs[i] == "") continue
         eq = index(pairs[i], "=")
-        if (eq > 0) {
-          raw_k = substr(pairs[i], 1, eq - 1)
-          raw_v = substr(pairs[i], eq + 1)
-        } else {
-          raw_k = pairs[i]
-          raw_v = ""
-        }
-        k = decode(raw_k)
-        v = decode(raw_v)
+        if (eq <= 1) { bad = 1; exit 1 }
+        k = substr(pairs[i], 1, eq - 1)
+        v = decode(substr(pairs[i], eq + 1))
         if (bad) exit 1
-        kl = tolower(k)
-        if (kl == "sslmode") {
-          if (k != "sslmode") { bad = 1; exit 1 }
+        if (k == "sslmode") {
           sslmode_n++
           if (sslmode_n > 1 || v != "verify-full") { bad = 1; exit 1 }
-        } else if (kl == "sslrootcert") {
-          if (k != "sslrootcert") { bad = 1; exit 1 }
+        } else if (k == "sslrootcert") {
           sslrootcert_n++
           if (sslrootcert_n > 1 || v != "/database-ca/ca.crt") { bad = 1; exit 1 }
-        } else if (kl == "ssl" || kl == "uselibpqcompat" || kl == "service" || kl == "servicefile") {
+        } else if (k == "connect_timeout") {
+          if (v !~ /^[0-9]+$/) { bad = 1; exit 1 }
+        } else if (k == "application_name") {
+          if (v == "") { bad = 1; exit 1 }
+        } else {
           bad = 1; exit 1
-        } else if (kl == "host") {
-          if (substr(v, 1, 1) == "/") { bad = 1; exit 1 }
         }
       }
     }
     END {
-      if (lines != 1 || bad || sslmode_n != 1 || sslrootcert_n != 1) exit 1
+      if (NR != 1 || bad || sslmode_n != 1 || sslrootcert_n != 1) exit 1
     }
   '
 }

@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -98,17 +100,27 @@ describe('NFR-9 budget', () => {
 });
 
 describe('drill scratch directory', () => {
-  it('uses a short mode-0700 directory so nested gpg-agent sockets fit sun_path even with macOS TMPDIR and removes it on cleanup', () => {
+  const realTmp = realpathSync('/tmp');
+  const dirWithRealLength = (targetRealBytes: number): string => {
+    const pad = targetRealBytes - (realTmp.length + 1);
+    const dir = join('/tmp', `d${'x'.repeat(pad - 1)}`);
+    mkdirSync(dir, { recursive: true });
+    expect(Buffer.byteLength(realpathSync(dir))).toBe(targetRealBytes);
+    return dir;
+  };
+
+  it('uses a short mode-0700 directory so nested S.gpg-agent.browser sockets fit macOS sun_path and removes it on cleanup', () => {
     const longTmp = '/tmp/var-folders-7z-sv6x2h6x3qngvfx_8rpzh5q00000gn-T-long';
     mkdirSync(longTmp, { recursive: true });
     const scratch = createDrillScratch(longTmp);
     try {
       expect(statSync(scratch.root).mode & 0o777).toBe(0o700);
-      for (const name of ['b', 'r']) {
+      for (const name of ['btmp', 'rtmp']) {
         const sub = scratch.dir(name);
         expect(statSync(sub).mode & 0o777).toBe(0o700);
-        const worstSocket = join(realpathSync(sub), 'taskoid-restore.XXXXXX', 'gnupg', 'S.gpg-agent.extra');
-        expect(Buffer.byteLength(worstSocket)).toBeLessThanOrEqual(103);
+        const worstHome = join(realpathSync(sub), 'taskoid-restore.XXXXXX', 'gnupg');
+        expect(Buffer.byteLength(worstHome)).toBeLessThanOrEqual(82);
+        expect(Buffer.byteLength(join(worstHome, 'S.gpg-agent.browser'))).toBeLessThanOrEqual(102);
       }
     } finally {
       scratch.cleanup();
@@ -116,4 +128,59 @@ describe('drill scratch directory', () => {
     }
     expect(existsSync(scratch.root)).toBe(false);
   });
+
+  it('pins the exact 82-byte vs 83-byte GNUPGHOME boundary for S.gpg-agent.browser', () => {
+    const fitsDir = dirWithRealLength(37);
+    const overflowsDir = dirWithRealLength(38);
+    const kept = createDrillScratch(fitsDir);
+    const fallback = createDrillScratch(overflowsDir);
+    try {
+      const keptHome = join(realpathSync(kept.dir('rtmp')), 'taskoid-restore.XXXXXX', 'gnupg');
+      expect(kept.root.startsWith(`${fitsDir}/`)).toBe(true);
+      expect(Buffer.byteLength(keptHome)).toBe(82);
+
+      const fallbackHome = join(realpathSync(fallback.dir('rtmp')), 'taskoid-restore.XXXXXX', 'gnupg');
+      expect(fallback.root.startsWith('/tmp/tdr-')).toBe(true);
+      expect(fallback.root.startsWith(`${overflowsDir}/`)).toBe(false);
+      expect(Buffer.byteLength(fallbackHome)).toBeLessThanOrEqual(82);
+    } finally {
+      kept.cleanup();
+      fallback.cleanup();
+      rmSync(fitsDir, { recursive: true, force: true });
+      rmSync(overflowsDir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(['SIGHUP', 'SIGINT', 'SIGTERM'] as const)('removes the scratch directory and passphrase on %s', async (signal) => {
+    const guardsUrl = new URL('./dr-drill-guards.ts', import.meta.url).href;
+    const child = spawn(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        '--input-type=module',
+        '-e',
+        `import { writeFileSync } from 'node:fs'; import { join } from 'node:path'; import { createDrillScratch } from ${JSON.stringify(guardsUrl)}; const s = createDrillScratch('/tmp'); writeFileSync(join(s.dir('key'), 'backup-passphrase'), 'synthetic\\n', { mode: 0o600 }); console.log(s.root); setInterval(() => {}, 1000);`,
+      ],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    let root = '';
+    let stderr = '';
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; });
+    await new Promise<void>((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', (code, sig) => { reject(new Error(`child exited early (code=${String(code)}, signal=${String(sig)}): ${stderr}`)); });
+      child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+        root += chunk;
+        if (root.includes('\n')) resolve();
+      });
+    });
+    const scratchRoot = root.trim();
+    expect(existsSync(join(scratchRoot, 'key', 'backup-passphrase'))).toBe(true);
+    const closed = once(child, 'close');
+    child.kill(signal);
+    const [, exitSignal] = await closed;
+    expect(exitSignal).toBe(signal);
+    expect(existsSync(scratchRoot)).toBe(false);
+  }, 15_000);
 });

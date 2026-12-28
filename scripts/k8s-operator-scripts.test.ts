@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { setImmediate as letVitestReport } from 'node:timers/promises';
@@ -794,7 +795,8 @@ describe('promote.sh', { timeout: 20_000 }, () => {
         ['a bundle whose second certificate is expired', `${VALID_CA_PEM}${EXPIRED_CA_PEM}`],
         ['a bundle whose second certificate is not a CA', `${VALID_CA_PEM}${LEAF_CA_FALSE_PEM}`],
         ['a bundle whose second certificate is malformed', `${VALID_CA_PEM}-----BEGIN CERTIFICATE-----\nQQ==\n-----END CERTIFICATE-----\n`],
-        ['a bundle with trailing non-PEM data', `${VALID_CA_PEM}stray data\n`],
+        ['a truncated bundle without a closing marker', `${VALID_CA_PEM}-----BEGIN CERTIFICATE-----\nMIIBWTCCAQCg\n`],
+        ['non-empty text with zero certificates', '# comment with no certificate block\n'],
       ])('refuses %s before rendering anything', (_name, pem) => {
         writeFileSync(params, `TASKOID_HOST=taskoid.example.test\nDATABASE_CA_BASE64=${base64(pem)}\n`);
         stub('git', `exec "${which('git')}" "$@"`);
@@ -808,6 +810,7 @@ describe('promote.sh', { timeout: 20_000 }, () => {
       it.each([
         ['a single valid CA certificate', VALID_CA_PEM],
         ['a bundle of two valid CA certificates', `${VALID_CA_PEM}\n${VALID_CA_2_PEM}`],
+        ['a bundle with comments, openssl text, BOM and trailing spaces', `\uFEFF# Issuer: example\nCertificate:\n    Subject: CN=valid-ca\n${VALID_CA_PEM.replace('-----BEGIN CERTIFICATE-----', '-----BEGIN CERTIFICATE-----   ').replace('-----END CERTIFICATE-----', '-----END CERTIFICATE-----   ')}\n# second cert\n${VALID_CA_2_PEM}`],
       ])('accepts %s', (_name, pem) => {
         writeFileSync(params, `TASKOID_HOST=taskoid.example.test\nDATABASE_CA_BASE64=${base64(pem)}\n`);
         const result = promoteWith([...standard(), '--no-push'], {}, target, shell);
@@ -1360,7 +1363,7 @@ describe('create-secrets.sh', () => {
       '  *.taskoid-registry/.dockerconfigjson)',
       '    if [ -n "${STUB_REGISTRY_ABSENT:-}" ]; then',
       '      item="${3#op://*/}"; item="${item%/*}"',
-      '      printf \'[ERROR] 2026/12/28 00:00:00 "%s" isn\\x27t an item in the "Vault" vault\\n\' "$item" >&2',
+      '      printf \'[ERROR] 2026/12/28 00:00:00 "%s" isn\\047t an item in the "Vault" vault\\n\' "$item" >&2',
       '      exit 1',
       '    fi',
       '    if [ -n "${STUB_REGISTRY_ERR:-}" ]; then',
@@ -1444,29 +1447,96 @@ describe('create-secrets.sh', () => {
     ['missing field on existing item', '[ERROR] 2026/12/28 00:00:00 "prod-1.taskoid.taskoid-registry" doesn\'t have a field ".dockerconfigjson"'],
     ['authentication failure', '[ERROR] 2026/12/28 00:00:00 account is not signed in'],
     ['network failure', '[ERROR] 2026/12/28 00:00:00 Post "https://my.1password.com": dial tcp: connection refused'],
-  ])('fails closed when reading taskoid/taskoid-registry fails with %s', (_name, stderr) => {
+    ['timeout naming item not found', '[ERROR] 2026/12/28 00:00:00 request timeout: item "prod-1.taskoid.taskoid-registry" not found'],
+  ])('fails closed and shows reader stderr when reading taskoid/taskoid-registry fails with %s', (_name, stderr) => {
     const result = run(script, ['--context', 'ctx'], { ...VAULT, STUB_REGISTRY_ERR: stderr });
     expect(result.status).toBe(1);
+    expect(result.stderr).toContain(stderr);
     expect(result.stderr).toContain('cannot read op://Vault/prod-1.taskoid.taskoid-registry/.dockerconfigjson');
     expect(appliedSecrets().map((secret) => `${secret.metadata.namespace}/${secret.metadata.name}`)).toEqual([
       'taskoid/taskoid-app-env', 'taskoid/taskoid-migrate-env',
     ]);
   });
 
+  it('refuses --only taskoid/taskoid-registry when the optional item is absent', () => {
+    const result = run(script, ['--context', 'ctx', '--only', 'taskoid/taskoid-registry'], { ...VAULT, STUB_REGISTRY_ABSENT: '1' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('isn\'t an item in the "Vault" vault');
+    expect(result.stderr).toContain('cannot read op://Vault/prod-1.taskoid.taskoid-registry/.dockerconfigjson');
+    expect(appliedSecrets()).toEqual([]);
+  });
+
   it('refuses a missing required item even when op reports item not found', () => {
-    stub('op', 'printf \'[ERROR] 2026/12/28 00:00:00 "prod-1.taskoid.taskoid-migrate-env" isn\\x27t an item in the "Vault" vault\\n\' >&2; exit 1');
+    stub('op', 'printf \'[ERROR] 2026/12/28 00:00:00 "prod-1.taskoid.taskoid-migrate-env" isn\\047t an item in the "Vault" vault\\n\' >&2; exit 1');
     const result = run(script, ['--context', 'ctx', '--only', 'taskoid/taskoid-migrate-env'], VAULT);
     expect(result.status).toBe(1);
+    expect(result.stderr).toContain('isn\'t an item in the "Vault" vault');
     expect(result.stderr).toContain('cannot read op://Vault/prod-1.taskoid.taskoid-migrate-env/DATABASE_URL');
     expect(appliedSecrets()).toEqual([]);
+  });
+
+  it('unsets exported internal secret variables so child processes never inherit them', () => {
+    const seenEnv = join(box.root, 'kubectl.env');
+    stub('kubectl', `printf 'raw=%s\\nvalue=%s\\ndata=%s\\nencoded=%s\\n' "\${raw:-}" "\${value:-}" "\${data:-}" "\${encoded:-}" >"${seenEnv}"\ncat >>"$STUB_STDIN"`);
+    const result = run(script, ['--context', 'ctx', '--only', 'taskoid/taskoid-migrate-env'], {
+      ...VAULT, raw: 'exported-raw', value: 'exported-value', data: 'exported-data', encoded: 'exported-encoded',
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(seenEnv, 'utf8')).toBe('raw=\nvalue=\ndata=\nencoded=\n');
+  });
+
+  it('removes its temporary error file on success, failure and signal', async () => {
+    const tmp = join(box.root, 'tmp');
+    mkdirSync(tmp);
+    expect(run(script, ['--context', 'ctx', '--only', 'taskoid/taskoid-migrate-env'], { ...VAULT, TMPDIR: tmp }).status).toBe(0);
+    expect(readdirSync(tmp)).toEqual([]);
+
+    expect(run(script, ['--context', 'ctx', '--only', 'taskoid/taskoid-migrate-env'], { ...VAULT, TMPDIR: tmp, STUB_EMPTY_READ: '1' }).status).toBe(1);
+    expect(readdirSync(tmp)).toEqual([]);
+
+    stub('op', 'kill -s TERM -- "-$STUB_PGID" || exit 9; sleep 5');
+    const signalled = await runInProcessGroup(script, ['--context', 'ctx', '--only', 'taskoid/taskoid-migrate-env'], { ...VAULT, TMPDIR: tmp }, box.root, 'sh');
+    expect(signalled.status).toBe(1);
+    expect(readdirSync(tmp)).toEqual([]);
   });
 
   describe('DATABASE_URL TLS verification guard', () => {
     const validUrls = [
       ['standard postgres URL', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
-      ['postgresql scheme with extra params', 'postgresql://u:secret-pw@db.internal:5432/taskoid?connect_timeout=5&sslrootcert=/database-ca/ca.crt&sslmode=verify-full'],
-      ['percent-encoded key and value', 'postgresql://u:secret-pw@db.internal:5432/taskoid?%73slmode=%76erify-full&sslrootcert=%2Fdatabase-ca%2Fca.crt'],
+      ['postgresql scheme with allowed options', 'postgresql://u:secret-pw@db.internal:5432/taskoid?connect_timeout=5&application_name=taskoid&sslrootcert=/database-ca/ca.crt&sslmode=verify-full'],
+      ['percent-encoded sslrootcert value with literal keys', 'postgresql://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=%2Fdatabase-ca%2Fca.crt'],
     ] as const;
+
+    const verifyLibpqSslRequest = async (url: string, missingCa: string): Promise<void> => {
+      const psql = which('psql');
+      if (psql === '') return;
+      const chunks: Buffer[] = [];
+      const server = createServer((socket) => {
+        socket.once('data', (chunk) => {
+          chunks.push(chunk);
+          socket.write('S');
+          socket.end();
+        });
+      });
+      await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', () => resolve()); });
+      try {
+        const address = server.address();
+        const port = typeof address === 'object' && address !== null ? address.port : 0;
+        const targetUrl = url
+          .replace('@db.internal:5432/', `@127.0.0.1:${String(port)}/`)
+          .replaceAll('/database-ca/ca.crt', missingCa)
+          .replaceAll('%2Fdatabase-ca%2Fca.crt', encodeURIComponent(missingCa));
+        const child = spawn(psql, ['--dbname', targetUrl], { stdio: ['ignore', 'ignore', 'pipe'] });
+        let stderr = '';
+        child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; });
+        const [code] = await once(child, 'close');
+        expect(code).not.toBe(0);
+        expect(Buffer.concat(chunks).toString('hex')).toBe('0000000804d2162f');
+        expect(stderr).toContain(`root certificate file "${missingCa}" does not exist`);
+      } finally {
+        server.close();
+      }
+    };
 
     it.each(validUrls)('accepts %s for both app and migrate secrets', async (_name, url) => {
       const pgParse = z.custom<(source: string) => Record<string, unknown>>((value) => typeof value === 'function')
@@ -1477,6 +1547,7 @@ describe('create-secrets.sh', () => {
       expect(pgConfig['sslmode']).toBe('verify-full');
       expect(pgConfig['sslrootcert']).toBe(caPath);
       expect(pgConfig['ssl']).toEqual({ ca: 'synthetic-ca\n' });
+      await verifyLibpqSslRequest(url, join(box.root, 'missing-ca.crt'));
 
       for (const secret of ['taskoid/taskoid-app-env', 'taskoid/taskoid-migrate-env']) {
         writeFileSync(box.stdin, '');
@@ -1489,6 +1560,8 @@ describe('create-secrets.sh', () => {
 
     it.each([
       ['no query string', 'postgres://u:secret-pw@db.internal:5432/taskoid'],
+      ['missing database name with slash', 'postgres://u:secret-pw@db.internal:5432/?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['missing database name without slash', 'postgres://u:secret-pw@db.internal:5432?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
       ['missing sslmode', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslrootcert=/database-ca/ca.crt'],
       ['missing sslrootcert', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full'],
       ['sslmode=disable', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=disable&sslrootcert=/database-ca/ca.crt'],
@@ -1503,6 +1576,18 @@ describe('create-secrets.sh', () => {
       ['uppercase SSLROOTCERT key', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&SSLROOTCERT=/database-ca/ca.crt'],
       ['wrong case sslrootcert path', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/DATABASE-CA/ca.crt'],
       ['uppercase POSTGRES scheme', 'POSTGRES://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['percent-encoded key name', 'postgresql://u:secret-pw@db.internal:5432/taskoid?%73slmode=%76erify-full&sslrootcert=%2Fdatabase-ca%2Fca.crt'],
+      ['raw percent in userinfo with encoded option names', 'postgres://u:secret-pw%w@db.internal/taskoid?ssl%6Dode=verify-full&sslr%6Fotcert=/database-ca/ca.crt'],
+      ['raw percent in userinfo with literal options', 'postgres://u:secret-pw%w@db.internal/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['requiressl=0', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&requiressl=0'],
+      ['percent-encoded requiressl=0', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&%72equiressl=0'],
+      ['requiressl=1', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&requiressl=1'],
+      ['host query multi-host with socket', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&host=localhost,/tmp/x'],
+      ['multi-host authority with percent-encoded socket', 'postgres://u:secret-pw@h1,%2Ftmp%2Fx/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['multi-host authority with comma', 'postgres://u:secret-pw@h1,h2/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['empty host query param', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&host='],
+      ['abstract socket host query param', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&host=@x'],
+      ['gssencmode=require', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&gssencmode=require'],
       ['repeated sslmode trailing disable', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslmode=disable&sslrootcert=/database-ca/ca.crt'],
       ['repeated sslmode leading disable', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=disable&sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
       ['repeated sslmode identical', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
@@ -1510,14 +1595,16 @@ describe('create-secrets.sh', () => {
       ['repeated sslmode via uppercase alias', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&SSLMODE=disable&sslrootcert=/database-ca/ca.crt'],
       ['repeated sslrootcert', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&sslrootcert=/tmp/other.crt'],
       ['double percent-encoded sslrootcert', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=%252Fdatabase-ca%252Fca.crt'],
-      ['encoded & and = hiding params', 'postgres://u:secret-pw@db.internal:5432/taskoid?x=1%26sslmode%3Dverify-full%26sslrootcert%3D/database-ca/ca.crt'],
-      ['malformed percent escape', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&x=%ZZ'],
+      ['encoded & and = hiding params', 'postgres://u:secret-pw@db.internal:5432/taskoid?application_name=1%26sslmode%3Dverify-full%26sslrootcert%3D/database-ca/ca.crt'],
+      ['malformed percent escape in query', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&application_name=%ZZ'],
       ['ssl=0 override', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&ssl=0'],
       ['ssl=no-verify override', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&ssl=no-verify'],
       ['uselibpqcompat override', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&uselibpqcompat=true'],
       ['unix socket host query param', 'postgres://u:secret-pw@db.internal:5432/taskoid?host=/var/run/postgresql&sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
       ['unix socket percent-encoded host', 'postgres://u:secret-pw@%2Fvar%2Frun%2Fpostgresql/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
-      ['fragment in URL', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt#frag'],
+      ['fragment on allowed option', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&application_name=app#frag'],
+      ['trailing newline after allowed option', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&application_name=app\n'],
+      ['percent-encoded NUL in allowed option', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&application_name=a%00b'],
       ['libpq keyword-value string', 'host=db.internal dbname=taskoid password=secret-pw sslmode=verify-full sslrootcert=/database-ca/ca.crt'],
     ])('refuses %s on both app and migrate secrets without printing the URL', async (_name, url) => {
       for (const secret of ['taskoid/taskoid-app-env', 'taskoid/taskoid-migrate-env']) {
@@ -1525,11 +1612,13 @@ describe('create-secrets.sh', () => {
         writeFileSync(box.stdin, '');
         const result = run(script, ['--context', 'ctx', '--only', secret], { ...VAULT, STUB_DATABASE_URL: url });
         expect(result.status, `${secret}: ${result.stdout}${result.stderr}`).toBe(1);
+        expect(result.stderr).toContain('database name');
         expect(result.stderr).toContain('sslmode=verify-full');
         expect(result.stderr).toContain('/database-ca/ca.crt');
         const combined = `${result.stdout}${result.stderr}${readFileSync(box.log, 'utf8')}`;
         expect(combined).not.toContain('secret-pw');
         expect(combined).not.toContain('db.internal');
+        expect(combined).not.toContain('h1,');
         expect(combined).not.toContain(url);
         expect(appliedSecrets()).toEqual([]);
         await letVitestReport();

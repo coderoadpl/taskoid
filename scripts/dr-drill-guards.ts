@@ -4,8 +4,9 @@ import { join } from 'node:path';
 
 import { assert, type Run } from './smoke-cli.js';
 
-const UNIX_SOCKET_MAX_BYTES = 103;
-const WORST_NESTED_GPG_SOCKET_SUFFIX = '/rtmp/taskoid-restore.XXXXXX/gnupg/S.gpg-agent.extra';
+const UNIX_SOCKET_MAX_BYTES = 102;
+const WORST_NESTED_GPG_SOCKET_SUFFIX = '/rtmp/taskoid-restore.XXXXXX/gnupg/S.gpg-agent.browser';
+const CLEANUP_SIGNALS: readonly NodeJS.Signals[] = ['SIGHUP', 'SIGINT', 'SIGTERM'];
 
 const DEV_POSTGRES_PORT = '46354';
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -91,6 +92,21 @@ export const createDrillScratch = (preferredTmpDir: string = tmpdir()): DrillScr
   const base = fitsUnixSocketBudget(preferredTmpDir) ? preferredTmpDir : '/tmp';
   const root = mkdtempSync(join(base, 'tdr-'));
   chmodSync(root, 0o700);
+  const removeRoot = (): void => {
+    rmSync(root, { recursive: true, force: true });
+  };
+  const detachListeners = (): void => {
+    process.off('exit', removeRoot);
+    for (const signal of CLEANUP_SIGNALS) process.off(signal, onSignal);
+  };
+  const onSignal = (signal: NodeJS.Signals): void => {
+    if (process.listenerCount(signal) > 1) return;
+    detachListeners();
+    removeRoot();
+    process.kill(process.pid, signal);
+  };
+  process.on('exit', removeRoot);
+  for (const signal of CLEANUP_SIGNALS) process.on(signal, onSignal);
   return {
     root,
     dir: (name: string) => {
@@ -100,7 +116,8 @@ export const createDrillScratch = (preferredTmpDir: string = tmpdir()): DrillScr
       return path;
     },
     cleanup: () => {
-      rmSync(root, { recursive: true, force: true });
+      detachListeners();
+      removeRoot();
     },
   };
 };
