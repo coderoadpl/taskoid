@@ -5614,6 +5614,12 @@
           }
         }
       }
+    },
+    "Project key" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : { "stringUnit" : { "state" : "translated", "value" : "Klucz projektu" } }
+      }
     }
   },
   "version" : "1.0"

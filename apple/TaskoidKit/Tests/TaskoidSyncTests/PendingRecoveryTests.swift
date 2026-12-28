@@ -107,6 +107,9 @@ import Testing
         let item = WorkspacePending(record: OutboxRecord(try command.entry(createdAt: SyncFixture.now, mutationID: UUID())))
         #expect(item.copyText(bundle: bundle).contains("Tytuł: Mój tytuł"))
         #expect(item.copyText(bundle: bundle).contains("Priorytet: 2"))
+        let project = SyncCommand.updateProject(id: "project", ifMatch: "v1", body: .init(key: "INB"))
+        let projectItem = WorkspacePending(record: OutboxRecord(try project.entry(createdAt: SyncFixture.now, mutationID: UUID())))
+        #expect(projectItem.copyText(bundle: bundle).contains("Klucz projektu: INB"))
     }
 
     @Test func copyingProjectAndEpicUpdatesIncludesChangedFields() throws {

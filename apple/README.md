@@ -121,7 +121,9 @@ prepared, with no first-send receipt binding, offers **Retry** and quick-add
 editing. Retry replaces it atomically with a fresh queued attempt and keeps the
 original quick-add date context. A change that may have been sent keeps the
 server-check warning and cannot take that path. **Copy local change** formats
-task, project and epic update fields as readable text in the app language.
+task, project and epic update fields with labels in the app language. Reference
+fields currently retain IDs for projects, statuses, sections, parents, epics and
+labels; they do not resolve display names.
 Attempts older than 24 hours are
 not replayed; they appear under **Unsynced**.
 

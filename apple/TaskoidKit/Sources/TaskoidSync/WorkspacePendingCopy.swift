@@ -26,7 +26,7 @@ private struct PendingCopyFormatter {
 
     private func label(_ key: String) -> String {
         let labels: [String: String.LocalizationValue] = [
-            "title": "Title", "description": "Description", "name": "Name", "key": "Key",
+            "title": "Title", "description": "Description", "name": "Name", "key": "Project key",
             "color": "Color", "icon": "Icon", "parentId": "Parent", "projectId": "Project",
             "sectionId": "Section", "statusId": "Status", "priority": "Priority", "epicId": "Epic",
             "due": "Due", "deadline": "Deadline", "blocked": "Blocked", "blockedReason": "Blocked reason",
