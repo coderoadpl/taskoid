@@ -54,6 +54,7 @@ for tool in flux git kubectl pnpm; do
 done
 case "$params" in -*) params="./${params}" ;; esac
 [ -f "$params" ] && [ -r "$params" ] || die "cannot read the parameter file ${params}; it must be a regular file"
+params_arg="$params"
 params_copy=''
 trap 'trap "" HUP INT TERM; rm -f -- "$params_copy"' EXIT
 trap 'trap "" HUP INT TERM; rm -f -- "$params_copy"; exit 1' HUP INT TERM
@@ -145,6 +146,12 @@ stop_app || die 'taskoid-web is not confirmed at zero replicas'
 
 stage='baseline'
 [ -z "$own_accounts" ] || stage='own-accounts'
+if [ -n "$own_accounts" ]; then
+  target_root="$(git rev-parse --show-toplevel 2>/dev/null)" || target_root=''
+  if [ -n "$target_root" ] && [ -f "${target_root}/clusters/prod-1/taskoid/app/tailnet.yaml" ]; then
+    die "an existing tailnet listener would be pruned; rollback-cutover.sh --own-accounts does not remove it. Run: ${scripts}/promote.sh --digest ${digest} --sha ${release_sha} --params ${params_arg} --auth-stage own-accounts --stopped --without-tailnet"
+  fi
+fi
 "${scripts}/promote.sh" --digest "$digest" --sha "$release_sha" --params "$params" --auth-stage "$stage" ${own_accounts:+--stopped} ${with_tailnet:+--with-tailnet} ${without_tailnet:+--without-tailnet}
 commit="$(git rev-parse HEAD)"
 require_main

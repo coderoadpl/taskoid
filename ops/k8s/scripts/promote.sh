@@ -185,6 +185,9 @@ gh attestation verify "oci://ghcr.io/coderoadpl/taskoid@${digest}" \
   --signer-workflow coderoadpl/taskoid/.github/workflows/release-image.yml \
   --source-digest "$release_sha" >/dev/null || die 'image attestation does not verify for --digest and --sha; nothing was promoted'
 if [ -z "$with_tailnet" ] && [ -z "$without_tailnet" ] && [ -f "${target_root}/clusters/prod-1/taskoid/app/tailnet.yaml" ]; then
+  if [ "$auth_stage" = own-accounts ]; then
+    die 'an existing tailnet listener would be pruned; --auth-stage own-accounts has no tailnet listener, so pass --without-tailnet to remove it'
+  fi
   die 'an existing tailnet listener would be pruned; choose --with-tailnet or explicitly --without-tailnet'
 fi
 

@@ -48,7 +48,7 @@ while [ $# -gt 0 ]; do
     --namespace) [ $# -ge 2 ] || usage; namespace="$2"; shift 2 ;;
     --email) [ $# -ge 2 ] || usage; email="$2"; shift 2 ;;
     --name) [ $# -ge 2 ] || usage; name="$2"; shift 2 ;;
-    --host) [ $# -ge 2 ] || usage; host="$2"; shift 2 ;;
+    --host) [ $# -ge 2 ] && [ -n "$2" ] || usage; host="$2"; shift 2 ;;
     *) usage ;;
   esac
 done
@@ -181,3 +181,9 @@ in_namespace delete job "$job" >/dev/null
 case " $outcome " in
   *' Failed '*) die "the Job failed; its log is above. Unless the log says \"refused\", run this again with ${retry_args}: it never creates a second account" ;;
 esac
+if [ -n "$host" ]; then
+  expected_host="$(printf '%s' "$host" | tr 'A-Z' 'a-z')"
+  if ! printf '%s\n' "$log" | grep -qxF "host=${expected_host}"; then
+    die "the Job finished without printing host=${expected_host}, so attachment of ${host} is not confirmed; check tenant_domains with ops/k8s/scripts/database-shell.sh --context ${context} or run this again with ${retry_args} on an image that supports --host"
+  fi
+fi
