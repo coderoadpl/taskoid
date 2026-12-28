@@ -217,6 +217,7 @@ describe('backup.sh', GPG_TESTS, () => {
       `exec "${realGpg}" "$@"`,
     ].join('\n'));
     stub(box.bin, 'df', `printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'; if [ -e "${oldest}" ]; then printf 'test 2097152 2097152 0 100%% /backups\\n'; else printf 'test 2097152 2068480 28672 99%% /backups\\n'; fi`);
+    stub(box.bin, 'du', "printf '28672 simulated-file\\n'");
     const result = runBackup();
     expect(result.status, result.stderr).toBe(0);
     expect(existsSync(oldest)).toBe(false);
@@ -246,6 +247,50 @@ describe('backup.sh', GPG_TESTS, () => {
     const result = runBackup();
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('refusing capacity pruning');
+    expect(existsSync(previous.stdout.trim())).toBe(true);
+  });
+
+  it('keeps all history when even deleting older pairs cannot make room', GPG_TESTS, () => {
+    const previous = [runBackup(), runBackup(), runBackup()];
+    for (const result of previous) expect(result.status, result.stderr).toBe(0);
+    stub(box.bin, 'df', "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nfull 2097152 2097152 0 100%% /backups\\n'");
+    const result = runBackup();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('nothing pruned');
+    for (const backup of previous) {
+      expect(existsSync(backup.stdout.trim())).toBe(true);
+      expect(existsSync(`${backup.stdout.trim()}.sha256`)).toBe(true);
+    }
+  });
+
+  it('does not treat an overlapping prefix as the previous recovery point', GPG_TESTS, () => {
+    const previous = runBackup();
+    const other = runBackup({ BACKUP_PREFIX: 'taskoid-staging' });
+    expect(previous.status, previous.stderr).toBe(0);
+    expect(other.status, other.stderr).toBe(0);
+    stub(box.bin, 'df', "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nfull 2097152 2097152 0 100%% /backups\\n'");
+    stub(box.bin, 'du', "printf '28672 simulated-file\\n'");
+    const result = runBackup();
+    expect(result.status).toBe(1);
+    expect(existsSync(previous.stdout.trim())).toBe(true);
+    expect(existsSync(other.stdout.trim())).toBe(true);
+  });
+
+  it('does not publish a corrupted copy of a verified staged dump', GPG_TESTS, () => {
+    stub(box.bin, 'cp', 'last=""; for arg in "$@"; do last="$arg"; done; printf corrupt >"$last"');
+    const result = runBackup();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('differs from the verified dump');
+    expect(published()).toEqual([]);
+  });
+
+  it('enforces a directory budget even when the host disk has free space', GPG_TESTS, () => {
+    const previous = runBackup();
+    expect(previous.status, previous.stderr).toBe(0);
+    stub(box.bin, 'du', "printf '2097152 simulated-directory\\n'");
+    const result = runBackup({ BACKUP_MAX_KIB: '2097152' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('nothing pruned');
     expect(existsSync(previous.stdout.trim())).toBe(true);
   });
 
