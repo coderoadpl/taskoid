@@ -161,9 +161,11 @@ run_once() {
   # full PVC cannot prevent us from reaching capacity retention.
   find "$backup_dir" -maxdepth 1 -type f \( -name ".${stamp_pattern}-${random_pattern}.dump.gpg.partial" -o -name ".${stamp_pattern}-${random_pattern}.dump.gpg.sha256.partial" \) -mmin +1440 -exec rm -f -- {} +
   make_room
-  digest="$(sha256sum <"$staged" | cut -d ' ' -f 1)"
+  digest="$(sha256sum <"$staged")" || die 'cannot hash the verified staged dump; nothing was published'
+  digest="${digest%% *}"
   cp -- "$staged" "$partial"
-  copied_digest="$(sha256sum <"$partial" | cut -d ' ' -f 1)"
+  copied_digest="$(sha256sum <"$partial")" || die 'cannot hash the publication copy; nothing was published'
+  copied_digest="${copied_digest%% *}"
   [ "$copied_digest" = "$digest" ] || die 'publication copy differs from the verified dump; nothing was published'
   rm -f -- "$staged"
   printf '%s  %s\n' "$digest" "$artifact" >"$sidecar_partial"
