@@ -177,13 +177,20 @@ log="$(in_namespace logs "job/${job}")" || log=''
 [ -z "$log" ] || printf '%s\n' "$log"
 log_is_complete ||
   die "the Job ${namespace}/${job} ended (${outcome}) but its log could not be read, is empty or lacks the ids; it is left in place for an hour. Read the log, or delete the Job and run this again with ${retry_args}"
+case " $outcome " in
+  *' Failed '*) ;;
+  *)
+    if [ -n "$host" ]; then
+      expected_host="$(printf '%s' "$host" | tr 'A-Z' 'a-z')"
+      if ! printf '%s\n' "$log" | grep -qxF "host=${expected_host}"; then
+        namespace_flag=''
+        [ "$namespace" = taskoid ] || namespace_flag=" --namespace ${namespace}"
+        die "the Job ${namespace}/${job} finished without printing host=${expected_host}, so attachment of ${host} is not confirmed; it is left in place for an hour. Inspect its log, check tenant_domains with ops/k8s/scripts/database-shell.sh --context ${context}${namespace_flag}, or delete the Job and run this again with ${retry_args} on an image that supports --host"
+      fi
+    fi
+    ;;
+esac
 in_namespace delete job "$job" >/dev/null
 case " $outcome " in
   *' Failed '*) die "the Job failed; its log is above. Unless the log says \"refused\", run this again with ${retry_args}: it never creates a second account" ;;
 esac
-if [ -n "$host" ]; then
-  expected_host="$(printf '%s' "$host" | tr 'A-Z' 'a-z')"
-  if ! printf '%s\n' "$log" | grep -qxF "host=${expected_host}"; then
-    die "the Job finished without printing host=${expected_host}, so attachment of ${host} is not confirmed; check tenant_domains with ops/k8s/scripts/database-shell.sh --context ${context} or run this again with ${retry_args} on an image that supports --host"
-  fi
-fi

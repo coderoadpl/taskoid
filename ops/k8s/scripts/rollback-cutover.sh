@@ -52,9 +52,14 @@ done
 for tool in flux git kubectl pnpm; do
   command -v "$tool" >/dev/null 2>&1 || die "${tool} is missing"
 done
+sh_quote() {
+  printf "'%s'" "$(printf '%s\n' "$1" | sed "s/'/'\\\\''/g")"
+}
+
 case "$params" in -*) params="./${params}" ;; esac
 [ -f "$params" ] && [ -r "$params" ] || die "cannot read the parameter file ${params}; it must be a regular file"
-params_arg="$params"
+params_dir="$(cd -- "$(dirname -- "$params")" && pwd)"
+params_arg="${params_dir%/}/$(basename -- "$params")"
 params_copy=''
 trap 'trap "" HUP INT TERM; rm -f -- "$params_copy"' EXIT
 trap 'trap "" HUP INT TERM; rm -f -- "$params_copy"; exit 1' HUP INT TERM
@@ -149,7 +154,9 @@ stage='baseline'
 if [ -n "$own_accounts" ]; then
   target_root="$(git rev-parse --show-toplevel 2>/dev/null)" || target_root=''
   if [ -n "$target_root" ] && [ -f "${target_root}/clusters/prod-1/taskoid/app/tailnet.yaml" ]; then
-    die "an existing tailnet listener would be pruned; rollback-cutover.sh --own-accounts does not remove it. Run: ${scripts}/promote.sh --digest ${digest} --sha ${release_sha} --params ${params_arg} --auth-stage own-accounts --stopped --without-tailnet"
+    promote_cmd="$(sh_quote "${scripts}/promote.sh") --digest $(sh_quote "$digest") --sha $(sh_quote "$release_sha") --params $(sh_quote "$params_arg") --auth-stage own-accounts --stopped --without-tailnet"
+    die "an existing tailnet listener would be pruned; rollback-cutover.sh --own-accounts does not remove it. Run this in the production clone, then run the same rollback command again:
+  ${promote_cmd}"
   fi
 fi
 "${scripts}/promote.sh" --digest "$digest" --sha "$release_sha" --params "$params" --auth-stage "$stage" ${own_accounts:+--stopped} ${with_tailnet:+--with-tailnet} ${without_tailnet:+--without-tailnet}

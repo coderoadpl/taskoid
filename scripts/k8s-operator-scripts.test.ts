@@ -1136,18 +1136,54 @@ describe('promote.sh', { timeout: 20_000 }, () => {
       expect(kustomized()).toEqual(['data', 'migrate', 'app']);
     });
 
-    it('forwards --without-tailnet to remove an existing listener and fails safe for --own-accounts with the exact promote command', () => {
+    it('forwards --without-tailnet to remove an existing listener', () => {
       expect(promoteWith([...standard(), '--with-tailnet']).status).toBe(0);
-      const refused = rollback(['--own-accounts']);
+      const removed = rollback(['--without-tailnet']);
+      expect(removed.status, removed.stderr).toBe(0);
+      expect(existsSync(join(target, 'clusters/prod-1/taskoid/app/tailnet.yaml'))).toBe(false);
+    });
+
+    it.each(['sh', ...(which('/bin/dash') === '' ? [] : ['/bin/dash'])])('prints an executable, shell-quoted promote command for --own-accounts with spaces and quotes in paths under %s', (shell) => {
+      const quotedSource = join(box.root, "source 'with space'");
+      for (const dir of ['ops/k8s', 'ops/backup']) cpSync(join(repoRoot, dir), join(quotedSource, dir), { recursive: true });
+      mkdirSync(join(quotedSource, 'scripts'));
+      cpSync(join(repoRoot, 'scripts/promote-render.ts'), join(quotedSource, 'scripts/promote-render.ts'));
+      symlinkSync(join(repoRoot, 'node_modules'), join(quotedSource, 'node_modules'), 'dir');
+      git(quotedSource, 'init', '--quiet', '--initial-branch', 'main');
+      git(quotedSource, 'add', '--all');
+      git(quotedSource, 'commit', '--quiet', '--no-gpg-sign', '--message', 'quoted source');
+      const quotedSha = git(quotedSource, 'rev-parse', 'HEAD');
+
+      const quotedParamsDir = join(box.root, "params 'dir'");
+      mkdirSync(quotedParamsDir);
+      const quotedParamsAbs = join(quotedParamsDir, "my 'params'.env");
+      writeFileSync(quotedParamsAbs, 'TASKOID_HOST=taskoid.example.test\n');
+      const quotedParamsRel = "../params 'dir'/my 'params'.env";
+
+      const seed = run(join(quotedSource, 'ops/k8s/scripts/promote.sh'), ['--digest', DIGEST, '--sha', quotedSha, '--params', quotedParamsRel, '--auth-stage', 'baseline', '--with-tailnet'], gitEnv(), target, shell);
+      expect(seed.status, seed.stderr).toBe(0);
+
+      const rollbackArgs = ['--context', 'example', '--digest', DIGEST, '--sha', quotedSha, '--params', quotedParamsRel, '--own-accounts'];
+      const refused = run(join(quotedSource, 'ops/k8s/scripts/rollback-cutover.sh'), rollbackArgs, { ...gitEnv(), STUB_REMOTE: remote }, target, shell);
       expect(refused.status).toBe(1);
-      expect(refused.stderr).toContain(`${source}/ops/k8s/scripts/promote.sh --digest ${DIGEST} --sha ${RELEASE_SHA} --params ${params} --auth-stage own-accounts --stopped --without-tailnet`);
+      expect(refused.stderr).toContain('Run this in the production clone, then run the same rollback command again:');
       expect(refused.stderr).not.toContain('--with-tailnet');
       expect(refused.stderr).toContain(STOPPED);
       expect(existsSync(join(target, 'clusters/prod-1/taskoid/app/tailnet.yaml'))).toBe(true);
 
-      const removed = rollback(['--without-tailnet']);
-      expect(removed.status, removed.stderr).toBe(0);
+      const printed = refused.stderr.split('\n').find((line) => line.includes('promote.sh') && line.includes('--without-tailnet'))?.trim() ?? '';
+      expect(printed).toContain(quotedParamsAbs.replaceAll("'", "'\\''"));
+      const promoted = spawnSync(shell, ['-c', printed], { encoding: 'utf8', env: env({ ...gitEnv(), STUB_REMOTE: remote }), cwd: target });
+      expect(promoted.status, promoted.stderr).toBe(0);
       expect(existsSync(join(target, 'clusters/prod-1/taskoid/app/tailnet.yaml'))).toBe(false);
+      expect(rendered('app')).toContain('name: app-own-accounts-stopped\n');
+
+      const completed = run(join(quotedSource, 'ops/k8s/scripts/rollback-cutover.sh'), rollbackArgs, { ...gitEnv(), STUB_REMOTE: remote }, target, shell);
+      expect(completed.status, completed.stderr).toBe(0);
+      expect(completed.stdout).toContain('rollback-cutover: done');
+      expect(existsSync(join(target, 'clusters/prod-1/taskoid/app/tailnet.yaml'))).toBe(false);
+      expect(calls()).toContain(RESUME);
+      expect(sequence().at(-1)).toBe(`pnpm --dir ${quotedSource} run k8s:rollback-drill -- --auth-stage own-accounts --probe https://taskoid.example.test`);
     });
 
     it('keeps the app suspended after a failed push and finishes on a retry', () => {
@@ -1632,12 +1668,28 @@ describe('first-account.sh', () => {
     expect(jobEnv([...ARGS, '--host', 'app.taskoid.example'], { STUB_ACCOUNT_LOG: `${ACCOUNT_LOG}host=app.taskoid.example\n` })).toBe(`${owner}            - name: FIRST_ACCOUNT_HOST\n              value: "app.taskoid.example"\n`);
   });
 
-  it('fails with unconfirmed host attachment advice when --host was passed but the Job log lacks host=', () => {
-    const result = run(script, [...ARGS, '--host', 'app.taskoid.example']);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain('attachment of app.taskoid.example is not confirmed');
-    expect(result.stderr).toContain('database-shell.sh --context example');
-    expect(result.stderr).toContain('the same email and --host app.taskoid.example');
+  it('confirms lowercased host= lines, keeps the Job when unconfirmed, rejects partial matches and names a custom namespace', () => {
+    const matched = run(script, [...ARGS, '--host', 'App.Taskoid.Example'], { STUB_ACCOUNT_LOG: `${ACCOUNT_LOG}host=app.taskoid.example\n` });
+    expect(matched.status, matched.stderr).toBe(0);
+    expect(calls().at(-1)).toBe('kubectl --context example --namespace taskoid delete job taskoid-first-account');
+
+    writeFileSync(box.log, '');
+    const missing = run(script, [...ARGS, '--host', 'app.taskoid.example']);
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain('attachment of app.taskoid.example is not confirmed');
+    expect(missing.stderr).toContain('left in place');
+    expect(missing.stderr).toContain('database-shell.sh --context example,');
+    expect(missing.stderr).toContain('the same email and --host app.taskoid.example');
+    expect(calls().some((line) => line.includes(' delete '))).toBe(false);
+
+    writeFileSync(box.log, '');
+    const substring = run(script, [...ARGS, '--namespace', 'taskoid-custom', '--host', 'app.taskoid.example'], {
+      STUB_ACCOUNT_LOG: `${ACCOUNT_LOG}host=app.taskoid.example.other\n`,
+    });
+    expect(substring.status).toBe(1);
+    expect(substring.stderr).toContain('taskoid-custom/taskoid-first-account');
+    expect(substring.stderr).toContain('database-shell.sh --context example --namespace taskoid-custom,');
+    expect(calls().some((line) => line.includes(' delete '))).toBe(false);
   });
 
   it.each([
