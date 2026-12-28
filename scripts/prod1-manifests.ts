@@ -23,6 +23,16 @@ export const isPlaceholderSubject = (value: string): boolean =>
   value.toLowerCase().split(/[^a-z0-9]+/).some((word) => PLACEHOLDER_WORDS.has(word));
 export const AUTH_STAGE_ANNOTATION = 'taskoid/auth-stage';
 
+/** The stages that serve users; `baseline` is the stopped state of `cutover`. */
+export const SERVING_STAGES = ['cutover', 'own-accounts'] as const;
+export type ServingStage = (typeof SERVING_STAGES)[number];
+export const isServingStage = (value: string): value is ServingStage => SERVING_STAGES.some((stage) => stage === value);
+
+export const STAGE_SIGN_IN_POLICY = {
+  cutover: 'together-only',
+  'own-accounts': 'closed-registration',
+} as const satisfies Record<ServingStage, string>;
+
 export const SECRET_NAME = /SECRET|PASSWORD|PASSPHRASE|TOKEN|AUTHKEY|ACCESS_KEY|PEPPER|DSN|DATABASE_URL|ENCRYPTION_KEY|OAUTH_KEYS/;
 
 const stringMap = z.record(z.string(), z.string());

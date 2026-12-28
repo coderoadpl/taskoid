@@ -4,12 +4,13 @@ umask 077
 
 usage() {
   cat >&2 <<'USAGE'
-Usage: create-secrets.sh --context <kube context> [--with-tailnet] [--only <namespace>/<secret>]
-       create-secrets.sh --list [--with-tailnet]
+Usage: create-secrets.sh --context <kube context> [--with-tailnet | --own-accounts] [--only <namespace>/<secret>]
+       create-secrets.sh --list [--with-tailnet | --own-accounts]
 
 Reads every value through the password manager CLI and pipes it to kubectl on
 stdin. Item reference: op://$TASKOID_OP_VAULT/<prefix>.<namespace>.<secret>/<key>
 with <prefix> from TASKOID_OP_ITEM_PREFIX (default prod-1).
+--own-accounts leaves TOGETHER_OIDC_CLIENT_SECRET out, for --auth-stage own-accounts.
 TASKOID_APP_ENV_OPTIONAL_KEYS adds optional keys to taskoid-app-env (SENTRY_DSN).
 USAGE
   exit 2
@@ -21,7 +22,7 @@ die() {
 }
 
 contract() {
-  printf 'taskoid taskoid-app-env Opaque BETTER_AUTH_SECRET DATABASE_URL TOGETHER_OIDC_CLIENT_SECRET TOKEN_PEPPERS%s\n' "$optional_app_keys"
+  printf 'taskoid taskoid-app-env Opaque BETTER_AUTH_SECRET DATABASE_URL%s TOKEN_PEPPERS%s\n' "$together_key" "$optional_app_keys"
   printf 'taskoid taskoid-migrate-env Opaque DATABASE_URL\n'
   printf 'taskoid taskoid-registry kubernetes.io/dockerconfigjson .dockerconfigjson\n'
   printf 'taskoid-gitops taskoid-git Opaque identity identity.pub known_hosts\n'
@@ -63,15 +64,18 @@ context=''
 only=''
 list=''
 with_tailnet=''
+together_key=' TOGETHER_OIDC_CLIENT_SECRET'
 while [ $# -gt 0 ]; do
   case "$1" in
     --context) [ $# -ge 2 ] || usage; context="$2"; shift 2 ;;
     --only) [ $# -ge 2 ] || usage; only="$2"; shift 2 ;;
     --with-tailnet) with_tailnet=1; shift ;;
+    --own-accounts) together_key=''; shift ;;
     --list) list=1; shift ;;
     *) usage ;;
   esac
 done
+[ -z "$with_tailnet" ] || [ -n "$together_key" ] || usage
 
 optional_app_keys=''
 for key in ${TASKOID_APP_ENV_OPTIONAL_KEYS:-}; do
