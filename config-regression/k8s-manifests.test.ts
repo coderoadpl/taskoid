@@ -946,8 +946,9 @@ describe('ops/k8s manifests', () => {
     const [backup, upload] = job.template.spec.containers;
     expect(job.template.spec.containers.map((container) => container.name)).toEqual(['backup', 'upload']);
     expect(backup?.command).toEqual(['sh', '/scripts/run-backup.sh']);
+    expect(job.template.spec.volumes.find((volume) => volume.name === 'backup-tmp')).toMatchObject({ emptyDir: { medium: 'Memory', sizeLimit: '256Mi' } });
     expect(upload?.command).toEqual(['sh', '/scripts/upload.sh']);
-    expect(envOf(backup)).toMatchObject({ PGHOST: 'taskoid-postgres', PGUSER: 'taskoid_backup', BACKUP_PASSPHRASE_FILE: '/secrets/backup-passphrase', BACKUP_RETENTION_DAYS: '3' });
+    expect(envOf(backup)).toMatchObject({ PGHOST: 'taskoid-postgres', PGUSER: 'taskoid_backup', BACKUP_PASSPHRASE_FILE: '/secrets/backup-passphrase', BACKUP_RETENTION_DAYS: '3', BACKUP_MAX_KIB: '2097152' });
     expect(backup?.env.find((variable) => variable.name === 'PGPASSWORD')?.valueFrom?.secretKeyRef).toEqual({ name: 'taskoid-backup-secrets', key: 'PGPASSWORD' });
     expect(backup?.env.map((variable) => variable.name).filter((name) => name.startsWith('RCLONE') || name.startsWith('S3_'))).toEqual([]);
     expect(upload?.env.map((variable) => variable.name)).not.toContain('PGPASSWORD');

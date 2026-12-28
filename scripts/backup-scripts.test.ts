@@ -200,6 +200,100 @@ describe('backup.sh', GPG_TESTS, () => {
     expect(published()).toEqual([]);
   });
 
+  it('publishes after reclaiming space from a full backup volume (F-04)', GPG_TESTS, () => {
+    const first = runBackup();
+    const second = runBackup();
+    expect(first.status, first.stderr).toBe(0);
+    expect(second.status, second.stderr).toBe(0);
+    const oldest = [first.stdout.trim(), second.stdout.trim()].sort()[0];
+    expect(oldest).toBeDefined();
+    if (oldest === undefined) throw new Error('missing fixture');
+    // Two recent pairs represent a full volume: no artifact has expired yet.
+    // Encryption fails on /backups until the oldest pair is reclaimed.
+    stub(box.bin, 'gpg', [
+      'output=""; previous=""',
+      'for arg in "$@"; do [ "$previous" != --output ] || output="$arg"; previous="$arg"; done',
+      `case "$output" in "${box.backups}"/*) [ ! -e "${oldest}" ] || { echo 'No space left on device' >&2; exit 1; } ;; esac`,
+      `exec "${realGpg}" "$@"`,
+    ].join('\n'));
+    stub(box.bin, 'df', `printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'; if [ -e "${oldest}" ]; then printf 'test 2097152 2097152 0 100%% /backups\\n'; else printf 'test 2097152 2068480 28672 99%% /backups\\n'; fi`);
+    stub(box.bin, 'du', "printf '28672 simulated-file\\n'");
+    const result = runBackup();
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(oldest)).toBe(false);
+    expect(existsSync(`${oldest}.sha256`)).toBe(false);
+    expect(existsSync(result.stdout.trim())).toBe(true);
+    expect(published().filter((file) => file.endsWith('.dump.gpg'))).toHaveLength(2);
+  });
+
+  it('keeps the last recovery pair when the replacement cannot fit', GPG_TESTS, () => {
+    const previous = runBackup();
+    expect(previous.status, previous.stderr).toBe(0);
+    stub(box.bin, 'df', "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nfull 2097152 2097152 0 100%% /backups\\n'");
+    const result = runBackup();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('retaining the newest previous pair');
+    expect(existsSync(previous.stdout.trim())).toBe(true);
+    expect(existsSync(`${previous.stdout.trim()}.sha256`)).toBe(true);
+    expect(published().filter((file) => file.endsWith('.dump.gpg'))).toHaveLength(1);
+    expect(published().some((file) => file.endsWith('.partial'))).toBe(false);
+  });
+
+  it('refuses capacity pruning if the newest previous checksum is damaged', GPG_TESTS, () => {
+    const previous = runBackup();
+    expect(previous.status, previous.stderr).toBe(0);
+    writeFileSync(`${previous.stdout.trim()}.sha256`, 'broken checksum');
+    stub(box.bin, 'df', "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nfull 2097152 2097152 0 100%% /backups\\n'");
+    const result = runBackup();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('refusing capacity pruning');
+    expect(existsSync(previous.stdout.trim())).toBe(true);
+  });
+
+  it('keeps all history when even deleting older pairs cannot make room', GPG_TESTS, () => {
+    const previous = [runBackup(), runBackup(), runBackup()];
+    for (const result of previous) expect(result.status, result.stderr).toBe(0);
+    stub(box.bin, 'df', "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nfull 2097152 2097152 0 100%% /backups\\n'");
+    const result = runBackup();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('nothing pruned');
+    for (const backup of previous) {
+      expect(existsSync(backup.stdout.trim())).toBe(true);
+      expect(existsSync(`${backup.stdout.trim()}.sha256`)).toBe(true);
+    }
+  });
+
+  it('does not treat an overlapping prefix as the previous recovery point', GPG_TESTS, () => {
+    const previous = runBackup();
+    const other = runBackup({ BACKUP_PREFIX: 'taskoid-staging' });
+    expect(previous.status, previous.stderr).toBe(0);
+    expect(other.status, other.stderr).toBe(0);
+    stub(box.bin, 'df', "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nfull 2097152 2097152 0 100%% /backups\\n'");
+    stub(box.bin, 'du', "printf '28672 simulated-file\\n'");
+    const result = runBackup();
+    expect(result.status).toBe(1);
+    expect(existsSync(previous.stdout.trim())).toBe(true);
+    expect(existsSync(other.stdout.trim())).toBe(true);
+  });
+
+  it('does not publish a corrupted copy of a verified staged dump', GPG_TESTS, () => {
+    stub(box.bin, 'cp', 'last=""; for arg in "$@"; do last="$arg"; done; printf corrupt >"$last"');
+    const result = runBackup();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('differs from the verified dump');
+    expect(published()).toEqual([]);
+  });
+
+  it('enforces a directory budget even when the host disk has free space', GPG_TESTS, () => {
+    const previous = runBackup();
+    expect(previous.status, previous.stderr).toBe(0);
+    stub(box.bin, 'du', "printf '2097152 simulated-directory\\n'");
+    const result = runBackup({ BACKUP_MAX_KIB: '2097152' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('nothing pruned');
+    expect(existsSync(previous.stdout.trim())).toBe(true);
+  });
+
   it('rotates artifacts older than the retention window and keeps the new one', () => {
     mkdirSync(box.backups);
     const stale = join(box.backups, 'taskoid-20000101T000000Z.dump.gpg');
