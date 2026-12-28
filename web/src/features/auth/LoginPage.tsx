@@ -44,6 +44,8 @@ export const LoginPage = () => {
 
   const config = useQuery(actions.config);
   const togetherOnly = config.data?.signIn.policy === 'together-only';
+  const emailOffered = config.data?.emailEnabled !== false;
+  const demoOffered = config.data === undefined || config.data.signIn.policy === 'open';
   const togetherOffered = togetherOnly || config.data?.signIn.together === true;
 
   const finishSignIn = async () => {
@@ -241,15 +243,17 @@ export const LoginPage = () => {
               >
                 {signIn.isPending ? t('signingIn') : t('signIn')}
               </Button>
-              <Button
-                type="button"
-                variant="outlined"
-                fullWidth
-                disabled={magicLink.isPending || email.length === 0}
-                onClick={sendMagicLink}
-              >
-                {magicLink.isPending ? t('sendingLink') : t('sendSignInLink')}
-              </Button>
+              {emailOffered ? (
+                <Button
+                  type="button"
+                  variant="outlined"
+                  fullWidth
+                  disabled={magicLink.isPending || email.length === 0}
+                  onClick={sendMagicLink}
+                >
+                  {magicLink.isPending ? t('sendingLink') : t('sendSignInLink')}
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 variant="outlined"
@@ -282,9 +286,11 @@ export const LoginPage = () => {
                 </Button>
               ) : null}
             </Stack>
-            <Eyebrow variant="caption" component="p" sx={{ mt: '0.9rem' }}>
-              <Link href="/forgot-password">{t('forgotPassword')}</Link>
-            </Eyebrow>
+            {emailOffered ? (
+              <Eyebrow variant="caption" component="p" sx={{ mt: '0.9rem' }}>
+                <Link href="/forgot-password">{t('forgotPassword')}</Link>
+              </Eyebrow>
+            ) : null}
             {magicLink.isSuccess ? (
               <Alert severity="success" sx={{ mt: '0.6rem' }}>
                 {t('signInLinkSent')}
@@ -318,7 +324,7 @@ export const LoginPage = () => {
           </Alert>
         ) : null}
         <Divider sx={{ mt: '1.4rem', mb: '0.9rem' }} />
-        {togetherOnly ? null : (
+        {!demoOffered ? null : (
           <FinePrint variant="caption" component="p" sx={{ mb: '1em' }}>
             {t('demoAccount')} <DemoValue>demo@taskoid.test</DemoValue> /{' '}
             <DemoValue>demo-taskoid-1234</DemoValue>

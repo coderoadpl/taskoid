@@ -210,7 +210,15 @@ describe('buildApp routes', () => {
     expect(res.status).toBe(200);
     const body = looseEnvelopeSchema.parse(await res.json());
     expect(body.ok).toBe(true);
-    if (body.ok) expect(body.data).toEqual({ googleEnabled: false, signIn: { policy: 'together-only', together: true } });
+    if (body.ok) expect(body.data).toEqual({ googleEnabled: false, emailEnabled: true, signIn: { policy: 'together-only', together: true } });
+  });
+
+  it('says when no mail transport is configured', async () => {
+    const deps = baseDeps();
+    deps.email = null;
+    deps.signIn = { policy: 'closed-registration', together: false };
+    const body = looseEnvelopeSchema.parse(await (await buildApp(deps).request(API_PATHS.config)).json());
+    expect(body).toEqual({ ok: true, data: { googleEnabled: false, emailEnabled: false, signIn: { policy: 'closed-registration', together: false } } });
   });
 
   it('mounts the Vercel backfill route only with a secret and gates it on that secret', async () => {

@@ -4,13 +4,16 @@ umask 077
 
 usage() {
   cat >&2 <<'USAGE'
-Usage: first-account.sh --context <kube context> --email <email> --name <display name> [--namespace <namespace>]
+Usage: first-account.sh --context <kube context> --email <email> --name <display name> [--host <TASKOID_HOST>]
+                        [--namespace <namespace>]
 
 Creates the owner account and its workspace in an empty database, with the
 image of the taskoid-migrate Job. Prints the identifiers the tailnet listener
 needs and no secret. A second run with the same email changes nothing and
 prints the same identifiers. A database with any other account, or with a
-workspace but no account, is refused.
+workspace but no account, is refused. --host makes the public web app open this
+workspace on that host; --auth-stage own-accounts needs it, cutover sets it by
+itself. A later run with --host adds it to an existing first account.
 USAGE
   exit 2
 }
@@ -38,18 +41,23 @@ context=''
 namespace='taskoid'
 email=''
 name=''
+host=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --context) [ $# -ge 2 ] || usage; context="$2"; shift 2 ;;
     --namespace) [ $# -ge 2 ] || usage; namespace="$2"; shift 2 ;;
     --email) [ $# -ge 2 ] || usage; email="$2"; shift 2 ;;
     --name) [ $# -ge 2 ] || usage; name="$2"; shift 2 ;;
+    --host) [ $# -ge 2 ] || usage; host="$2"; shift 2 ;;
     *) usage ;;
   esac
 done
 [ -n "$context" ] && [ -n "$namespace" ] && [ -n "$email" ] && [ -n "$name" ] || usage
 case "$email$name" in
   *[\"\\$]* | *[[:cntrl:]]*) die 'quotes, backslashes, dollar signs and control characters are not accepted in --email or --name' ;;
+esac
+case "$host" in
+  *[!A-Za-z0-9.-]*) die '--host must be a bare host name, without a scheme, port or path' ;;
 esac
 command -v kubectl >/dev/null 2>&1 || die 'kubectl is missing'
 
@@ -61,6 +69,11 @@ case "$image" in
   *@sha256:*) ;;
   *) die "the Job ${namespace}/taskoid-migrate does not run an image pinned by digest" ;;
 esac
+
+host_variable=''
+[ -z "$host" ] || host_variable="
+            - name: FIRST_ACCOUNT_HOST
+              value: \"${host}\""
 
 in_namespace create --filename - >/dev/null <<EOF_JOB || die "cannot create the Job ${namespace}/${job}; if an earlier run left it behind, read its logs and delete it"
 apiVersion: batch/v1
@@ -102,7 +115,7 @@ spec:
             - name: FIRST_ACCOUNT_EMAIL
               value: "${email}"
             - name: FIRST_ACCOUNT_NAME
-              value: "${name}"
+              value: "${name}"${host_variable}
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:

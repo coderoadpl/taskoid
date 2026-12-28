@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { type Check, failed } from './prod1-checks.js';
 import {
   AUTHORIZATION_SERVER_METADATA,
+  liveAuthRouteProbe,
   livePasswordProbe,
   MCP_PATH,
   PROTECTED_RESOURCE_METADATA,
@@ -24,6 +25,9 @@ interface Behaviour {
   readonly mcpResourceMetadata: boolean;
   readonly trustIdentityHeaders: boolean;
   readonly passwordSignIn: boolean;
+  readonly openRoutes?: readonly string[];
+  readonly guessLimit?: number | undefined;
+  readonly emailEnabled?: boolean;
   readonly signIn: unknown;
   readonly apiChallenge: ((origin: string) => string) | undefined;
   readonly pkce: readonly string[];
@@ -62,7 +66,7 @@ const send = (response: ServerResponse, status: number, body: unknown, headers: 
   response.end(body === undefined ? '' : JSON.stringify(body));
 };
 
-const answer = (behaviour: Behaviour, origin: string, request: Received, response: ServerResponse): void => {
+const answer = (behaviour: Behaviour, origin: string, request: Received, response: ServerResponse, guesses: number): void => {
   const claimsIdentity = request.headers['tailscale-user-login'] !== undefined;
   const unauthorized = { type: 'about:blank', title: 'Unauthorized', status: 401 };
   const route = `${request.method} ${request.path}`;
@@ -72,7 +76,7 @@ const answer = (behaviour: Behaviour, origin: string, request: Received, respons
     case `GET ${API_PATHS.healthReady}`:
       return send(response, 200, { ok: true, data: { status: 'ok', database: 'up', version: '0.9.0', sha: SHA } });
     case `GET ${API_PATHS.config}`:
-      return send(response, 200, { ok: true, data: { googleEnabled: false, signIn: behaviour.signIn } });
+      return send(response, 200, { ok: true, data: { googleEnabled: false, emailEnabled: behaviour.emailEnabled, signIn: behaviour.signIn } });
     case `GET ${AUTHORIZATION_SERVER_METADATA}`:
       return behaviour.oauthServer
         ? send(response, 200, {
@@ -98,8 +102,10 @@ const answer = (behaviour: Behaviour, origin: string, request: Received, respons
     }
     default:
       if (request.method === 'POST' && request.path.endsWith('/sign-in/email') && behaviour.passwordSignIn) {
+        if (behaviour.guessLimit !== undefined && guesses > behaviour.guessLimit) return send(response, 429, {});
         return send(response, 401, { code: 'INVALID_EMAIL_OR_PASSWORD' });
       }
+      if (behaviour.openRoutes?.some((open) => request.path.endsWith(open)) === true) return send(response, 400, { code: 'PASSWORD_TOO_SHORT' });
       return send(response, 404, { ok: false });
   }
 };
@@ -112,7 +118,7 @@ const startMock = async (overrides: Partial<Behaviour> = {}): Promise<Mock> => {
     const entry: Received = { method: request.method ?? 'GET', path: request.url ?? '/', headers: request.headers };
     received.push(entry);
     request.resume();
-    request.on('end', () => answer(behaviour, origin, entry, response));
+    request.on('end', () => answer(behaviour, origin, entry, response, received.filter(({ path }) => path.endsWith('/sign-in/email')).length));
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -132,7 +138,7 @@ const startMock = async (overrides: Partial<Behaviour> = {}): Promise<Mock> => {
   return mock;
 };
 
-const LIVE: VerifyDeps = { fetch: async (input, init) => fetch(input, init), probePassword: livePasswordProbe };
+const LIVE: VerifyDeps = { fetch: async (input, init) => fetch(input, init), probePassword: livePasswordProbe, probeAuthRoute: liveAuthRouteProbe };
 
 const verifyAgainst = async (mock: Mock, expectSha?: string): Promise<Check[]> => runVerify({ baseUrl: mock.origin, expectSha }, LIVE);
 
@@ -233,6 +239,7 @@ describe('verify-cutover', () => {
     const unused: VerifyDeps = {
       fetch: async () => Promise.reject(new Error('no request may leave')),
       probePassword: async () => Promise.reject(new Error('no request may leave')),
+      probeAuthRoute: async () => Promise.reject(new Error('no request may leave')),
     };
     for (const [baseUrl, message] of [
       ['http://taskoid.example.test', 'the base URL must use https (plain http only on loopback)'],
@@ -253,5 +260,39 @@ describe('verify-cutover', () => {
     expect(Object.keys(spoofedHeaders('t.test'))).toEqual(
       ['Tailscale-User-Login', 'Tailscale-User-Name', 'Taskoid-Actor', 'Taskoid-Host', 'Taskoid-Session', 'x-tenant', 'x-forwarded-for'],
     );
+  });
+});
+
+describe('verify-cutover --auth-stage own-accounts', () => {
+  const OWN_ACCOUNTS: Partial<Behaviour> = {
+    signIn: { policy: 'closed-registration', together: false }, emailEnabled: false, passwordSignIn: true, guessLimit: 3,
+  };
+  const verifyOwnAccounts = async (overrides: Partial<Behaviour> = {}): Promise<{ checks: Check[]; received: Received[] }> => {
+    const mock = await startMock({ ...OWN_ACCOUNTS, ...overrides });
+    return { checks: await runVerify({ baseUrl: mock.origin, expectSha: SHA, authStage: 'own-accounts' }, LIVE), received: mock.received };
+  };
+
+  it('passes against a closed instance and guesses with a new forwarded address each time', async () => {
+    const { checks, received } = await verifyOwnAccounts();
+    expect(failing(checks)).toEqual([]);
+    expect(checks.map((check) => check.name).filter((name) => name.startsWith('auth.'))).toEqual([
+      'auth.password', 'auth.sign-up', 'auth.magic-link', 'auth.password-reset', 'auth.rate-limit',
+    ]);
+    expect(find(checks, 'config.sign-in').detail).toBe('policy closed-registration, mail off');
+    const guesses = received.filter(({ path }) => path.endsWith('/sign-in/email')).map(({ headers }) => headers['x-forwarded-for']);
+    expect(guesses).toEqual([undefined, '203.0.113.1', '203.0.113.2', '203.0.113.3']);
+  });
+
+  it.each<readonly [string, Partial<Behaviour>, string[]]>([
+    ['open registration', { signIn: { policy: 'open', together: false }, openRoutes: ['/sign-up/email', '/magic-link', '/request-password-reset'] },
+      ['config.sign-in', 'auth.sign-up', 'auth.magic-link', 'auth.password-reset']],
+    ['a together-only instance', { signIn: { policy: 'together-only', together: true }, passwordSignIn: false }, ['config.sign-in', 'auth.password', 'auth.rate-limit']],
+    ['no limit on guesses', { guessLimit: undefined }, ['auth.rate-limit']],
+  ])('fails on %s', async (_name, overrides, expected) => {
+    expect(failing((await verifyOwnAccounts(overrides)).checks)).toEqual(expected);
+  });
+
+  it('reports an unreachable sign-in as failed', async () => {
+    expect(await liveAuthRouteProbe('http://127.0.0.1:1', 'sign-up')).toMatchObject({ kind: 'error' });
   });
 });

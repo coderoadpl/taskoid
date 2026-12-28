@@ -13,6 +13,7 @@ import { passkey } from '@better-auth/passkey';
 import { z } from 'zod';
 
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '@taskoid/domain';
+import type { SignInPolicy } from '#core/config.js';
 import type { AuthPort, EmailPort, UpstreamOwnerPolicy, UpstreamSignInPort } from '#core/index.js';
 import type { Db } from '#adapters/db/client.js';
 
@@ -46,12 +47,12 @@ export interface AuthSettings {
   /** Off only in test harnesses (e2e drives many sign-ins from one bucket). */
   rateLimitEnabled: boolean;
   trustedProxies: readonly string[];
-  /** Delivers the transactional links (magic sign-in, password reset); dev/CI capture them in Mailpit. */
-  email: EmailPort;
+  /** Delivers the transactional links (magic sign-in, password reset); dev/CI capture them in Mailpit. Null: no mail, no mailed links. */
+  email: EmailPort | null;
   /** Wired only when both env keys are present (FR-26), like SENTRY_DSN gating. */
   google?: GoogleSettings;
   together?: TogetherSettings;
-  signInPolicy?: 'open' | 'together-only';
+  signInPolicy?: SignInPolicy;
   sessionCookieScope?: 'base-domain' | 'host';
 }
 
@@ -257,13 +258,48 @@ export const isTogetherOnlyAuthPath = (path: string): boolean =>
   TOGETHER_ONLY_AUTH_PATHS.some((allowed) => allowed === path) ||
   TOGETHER_ONLY_AUTH_PREFIXES.some((prefix) => path.startsWith(prefix));
 
-const togetherOnlyRoutes = () => ({
-  id: 'together-only-routes',
+/** Everything an existing account needs. No path that registers, links or unlinks an account is listed. */
+export const CLOSED_REGISTRATION_AUTH_PATHS = [
+  '/ok',
+  '/error',
+  '/get-session',
+  '/sign-in/email',
+  '/sign-out',
+  '/list-sessions',
+  '/revoke-session',
+  '/revoke-sessions',
+  '/revoke-other-sessions',
+  '/update-user',
+  '/verify-password',
+  '/change-password',
+  '/reset-password',
+] as const;
+
+const CLOSED_REGISTRATION_MAIL_PATHS = [
+  '/sign-in/magic-link',
+  '/magic-link/verify',
+  '/request-password-reset',
+  '/send-verification-email',
+  '/verify-email',
+] as const;
+
+export const isClosedRegistrationAuthPath = (path: string, offered: { email: boolean; together: boolean }): boolean => {
+  const exact: readonly string[] = [
+    ...CLOSED_REGISTRATION_AUTH_PATHS,
+    ...(offered.email ? CLOSED_REGISTRATION_MAIL_PATHS : []),
+    ...(offered.together ? [TOGETHER_SIGN_IN_PATH, TOGETHER_CALLBACK_PATH] : []),
+  ];
+  const prefixes = ['/two-factor/', '/passkey/', ...(offered.email ? ['/reset-password/'] : [])];
+  return exact.includes(path) || prefixes.some((prefix) => path.startsWith(prefix));
+};
+
+const allowedRoutes = (id: string, isAllowed: (path: string) => boolean) => ({
+  id,
   onRequest: async (request: Request, ctx: { baseURL: string }) => {
     const basePath = new URL(ctx.baseURL).pathname.replace(/\/+$/, '');
     const { pathname } = new URL(request.url);
     const path = pathname.startsWith(`${basePath}/`) ? pathname.slice(basePath.length) : pathname;
-    if (isTogetherOnlyAuthPath(path)) return;
+    if (isAllowed(path)) return;
     return { response: new Response(null, { status: 404 }) };
   },
 });
@@ -294,11 +330,22 @@ const capUpstreamSessionLifetime = async (
 
 type AuthDatabase = NonNullable<BetterAuthOptions['database']>;
 
-export const composeAuth = (database: AuthDatabase, settings: AuthSettings) =>
-  betterAuth({
+const refuseUserCreation = async (): Promise<never> => {
+  throw APIError.from('FORBIDDEN', { code: 'REGISTRATION_CLOSED', message: 'This instance does not accept new accounts' });
+};
+
+export const composeAuth = (database: AuthDatabase, settings: AuthSettings) => {
+  const { email } = settings;
+  const registrationClosed = settings.signInPolicy === 'closed-registration';
+  return betterAuth({
     database,
     databaseHooks: {
-      user: { create: { after: async (user) => { await settings.onUserCreated?.(user); } } },
+      user: {
+        create: {
+          ...(registrationClosed ? { before: refuseUserCreation } : {}),
+          after: async (user) => { await settings.onUserCreated?.(user); },
+        },
+      },
       ...(settings.together ? { session: { update: { before: capUpstreamSessionLifetime } } } : {}),
     },
     secret: settings.secret,
@@ -313,19 +360,22 @@ export const composeAuth = (database: AuthDatabase, settings: AuthSettings) =>
     // (core/domain/authorization.ts). Hence `requireEmailVerification` stays off
     // explicitly rather than by default, while the mail goes out on sign-up.
     emailVerification: {
-      sendOnSignUp: true,
+      sendOnSignUp: email !== null,
       autoSignInAfterVerification: true,
-      sendVerificationEmail: async ({ user, url }) => {
-        await settings.email.sendMail({
-          to: user.email,
-          subject: emailVerificationSubject,
-          text: `Confirm your Taskoid email address:\n\n${url}\n\nYour account already works without this — confirming only unlocks creating your own tenant.`,
-          link: url,
-        });
-      },
+      ...(email === null ? {} : {
+        sendVerificationEmail: async ({ user, url }) => {
+          await email.sendMail({
+            to: user.email,
+            subject: emailVerificationSubject,
+            text: `Confirm your Taskoid email address:\n\n${url}\n\nYour account already works without this — confirming only unlocks creating your own tenant.`,
+            link: url,
+          });
+        },
+      }),
     },
     emailAndPassword: {
       enabled: true,
+      disableSignUp: registrationClosed,
       requireEmailVerification: false,
       minPasswordLength: PASSWORD_MIN_LENGTH,
       maxPasswordLength: PASSWORD_MAX_LENGTH,
@@ -335,15 +385,19 @@ export const composeAuth = (database: AuthDatabase, settings: AuthSettings) =>
       revokeSessionsOnPasswordReset: true,
       // `url` is the provider's callback: it validates the token and redirects to
       // the caller's `redirectTo` (the app's /reset-password form) carrying it.
-      sendResetPassword: async ({ user, url }) => {
-        await settings.email.sendMail({
-          to: user.email,
-          subject: passwordResetSubject,
-          text: `Reset your Taskoid password:\n\n${url}\n\nThe link opens the reset form and expires in an hour. If you did not ask for it, ignore this email — nothing changes until the form is submitted.`,
-          link: url,
-        });
-      },
+      ...(email === null ? {} : {
+        sendResetPassword: async ({ user, url }) => {
+          await email.sendMail({
+            to: user.email,
+            subject: passwordResetSubject,
+            text: `Reset your Taskoid password:\n\n${url}\n\nThe link opens the reset form and expires in an hour. If you did not ask for it, ignore this email — nothing changes until the form is submitted.`,
+            link: url,
+          });
+        },
+      }),
     },
+    // A matching address proves nothing about who owns the upstream account.
+    ...(registrationClosed ? { account: { accountLinking: { disableImplicitLinking: true } } } : {}),
     ...(settings.google
       ? { socialProviders: { google: { clientId: settings.google.clientId, clientSecret: settings.google.clientSecret } } }
       : {}),
@@ -354,16 +408,21 @@ export const composeAuth = (database: AuthDatabase, settings: AuthSettings) =>
       ...(settings.signInPolicy === 'together-only' ? [] : [bearer()]),
       tenantScopedPasswordReset(),
       sensitivePasskeyManagement(),
-      magicLink({
-        sendMagicLink: async ({ email, url }) => {
-          await settings.email.sendMail({
-            to: email,
-            subject: magicLinkSubject,
-            text: `Sign in to Taskoid:\n\n${url}\n\nThis link signs you in and expires shortly.`,
-            link: url,
-          });
-        },
-      }),
+      ...(email === null ? [] : [
+        magicLink({
+          disableSignUp: registrationClosed,
+          sendMagicLink: async ({ email: to, url }, ctx) => {
+            const deliver = () => email.sendMail({
+              to,
+              subject: magicLinkSubject,
+              text: `Sign in to Taskoid:\n\n${url}\n\nThis link signs you in and expires shortly.`,
+              link: url,
+            });
+            if (!registrationClosed) return deliver();
+            if (ctx && (await ctx.context.internalAdapter.findUserByEmail(to))) await ctx.context.runInBackgroundOrAwait(deliver());
+          },
+        }),
+      ]),
       twoFactorForEverySignIn(),
       redirectTwoFactorNavigation(settings.baseUrl),
       // rpID is the registrable domain the credential is scoped to; keying it on
@@ -379,9 +438,17 @@ export const composeAuth = (database: AuthDatabase, settings: AuthSettings) =>
             }),
           ]
         : []),
-      ...(settings.signInPolicy === 'together-only' ? [togetherOnlyRoutes()] : []),
+      ...(settings.signInPolicy === 'together-only' ? [allowedRoutes('together-only-routes', isTogetherOnlyAuthPath)] : []),
+      ...(registrationClosed
+        ? [
+            allowedRoutes('closed-registration-routes', (path) =>
+              isClosedRegistrationAuthPath(path, { email: email !== null, together: settings.together !== undefined })),
+          ]
+        : []),
     ],
     advanced: {
+      // The time a relay takes would tell a caller that the address has an account.
+      ...(registrationClosed ? { backgroundTasks: { handler: (task: Promise<unknown>) => { task.catch(() => undefined); } } } : {}),
       useSecureCookies: settings.secureCookies,
       ipAddress: authIpAddressSettings(settings.rateLimitEnabled, settings.trustedProxies),
       // Browsers reject Domain=.localhost cookies, so sessions are per-subdomain
@@ -391,6 +458,7 @@ export const composeAuth = (database: AuthDatabase, settings: AuthSettings) =>
         : { crossSubDomainCookies: { enabled: true, domain: `.${settings.baseDomain}` } }),
     },
   });
+};
 
 export const createAuth = (db: Db, settings: AuthSettings) =>
   composeAuth(drizzleAdapter(db, { provider: 'pg' }), settings);

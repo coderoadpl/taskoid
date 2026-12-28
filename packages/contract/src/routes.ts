@@ -111,6 +111,9 @@ export const healthOutputSchema = attestationSchema.extend({
   migrations: migrationStatusSchema.optional(),
 });
 
+export const SIGN_IN_POLICIES = ['open', 'closed-registration', 'together-only'] as const;
+export type SignInPolicy = (typeof SIGN_IN_POLICIES)[number];
+
 /**
  * The unauthenticated client config read: which optional auth methods the server
  * has wired, so the login/register pages render the Google button only when the
@@ -119,11 +122,14 @@ export const healthOutputSchema = attestationSchema.extend({
  */
 export const authConfigOutputSchema = z.object({
   googleEnabled: z.boolean(),
+  /** False when the instance has no mail transport: no magic link, reset or verification mail. */
+  emailEnabled: z.boolean().default(true),
   signIn: z.object({
-    policy: z.enum(['open', 'together-only']),
+    policy: z.enum(SIGN_IN_POLICIES),
     together: z.boolean(),
   }),
 });
+export type AuthConfigOutput = z.infer<typeof authConfigOutputSchema>;
 
 export const meOutputSchema = z.object({
   userId: z.string(),
