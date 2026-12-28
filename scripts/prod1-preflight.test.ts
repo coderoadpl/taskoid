@@ -30,6 +30,8 @@ const PARAMS: Record<string, string> = {
   OWNER_USER_ID: 'usr_owner42',
   OWNER_WORKSPACE_ID: 'wsp_01kc000000e008000000000099',
   KUBE_API_ADDRESS: '192.0.2.11',
+  POD_CIDR: '10.42.0.0/16',
+  CLUSTER_ISSUER: 'letsencrypt-owner',
   DATABASE_HOST: 'managed-database',
   DATABASE_ENDPOINT: 'managed-database.owner.test',
   DATABASE_ADDRESS: '192.0.2.21',
@@ -167,8 +169,8 @@ const toYaml = (objects: readonly unknown[]): string => objects.map((object) => 
 
 const rendered = (objects: readonly unknown[]): CommandResult => ({ status: 0, stdout: toYaml(objects), stderr: '' });
 
-const realContract = (): CommandResult => {
-  const result = spawnSync('sh', [join(repoRoot, 'ops/k8s/scripts/create-secrets.sh'), '--list'], { encoding: 'utf8' });
+const realContract: PreflightDeps['listContract'] = (stage) => {
+  const result = spawnSync('sh', [join(repoRoot, 'ops/k8s/scripts/create-secrets.sh'), '--list', ...(stage === 'own-accounts' ? ['--own-accounts'] : [])], { encoding: 'utf8' });
   return { status: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
 };
 
@@ -222,6 +224,8 @@ describe('preflight-cutover', () => {
     expect(checks.map((check) => check.name)).toEqual([
       'params.file',
       'params.KUBE_API_ADDRESS',
+      'params.POD_CIDR',
+      'params.CLUSTER_ISSUER',
       'params.DATABASE_HOST',
       'params.DATABASE_ENDPOINT',
       'params.DATABASE_ADDRESS',
@@ -281,6 +285,13 @@ describe('preflight-cutover', () => {
     const checks = await preflight({ params: paramsText({ KUBE_API_ADDRESS: address }) });
     expect(failing(checks)).toEqual(['params.KUBE_API_ADDRESS']);
     expect(find(checks, 'params.KUBE_API_ADDRESS').detail).toBe('missing from the parameter file');
+  });
+
+  it.each([
+    ['POD_CIDR', undefined], ['POD_CIDR', '10.42.0.0'], ['POD_CIDR', '0.0.0.0/0'], ['POD_CIDR', 'fd00::/64'],
+    ['CLUSTER_ISSUER', undefined], ['CLUSTER_ISSUER', 'Not_A_Name'], ['CLUSTER_ISSUER', 'example-cluster-issuer'],
+  ])('refuses %s=%s, which promote.sh would stop on or the server would refuse', async (key, value) => {
+    expect(failing(await preflight({ params: paramsText({ [key]: value }) }))).toEqual([`params.${key}`]);
   });
 
   it('refuses the example KUBE_API_ADDRESS and accepts a canonical replacement without printing it', async () => {
@@ -353,7 +364,7 @@ describe('preflight-cutover', () => {
   });
 
   it('fails closed when TOKEN_PEPPERS is missing from the secret contract or the cluster', async () => {
-    const contract = realContract();
+    const contract = realContract('cutover');
     const withoutPeppers = { ...contract, stdout: contract.stdout.split('\n').filter((line) => !line.endsWith(' TOKEN_PEPPERS')).join('\n') };
     const listed = await preflight({}, { listContract: () => withoutPeppers });
     expect(failing(listed)).toEqual(['secrets.contract']);
@@ -448,7 +459,7 @@ describe('preflight-cutover', () => {
     const render = vi.fn(depsWith().render);
     const fetchImpl = issuerFetch();
     const checks = await preflight({ params: `${paramsText({ OWNER_SUBJECT: 'example-owner-subject' })}\nOWNER_SUBJECT=together:owner-42` }, { render, fetch: fetchImpl });
-    expect(checks).toEqual([{ name: 'params.file', status: 'fail', detail: 'OWNER_SUBJECT is set more than once (again on line 15); keep exactly one value' }]);
+    expect(checks).toEqual([{ name: 'params.file', status: 'fail', detail: 'OWNER_SUBJECT is set more than once (again on line 17); keep exactly one value' }]);
     expect(failed(checks)).toBe(true);
     expect(render).not.toHaveBeenCalled();
     expect(fetchImpl.calls).toEqual([]);
@@ -459,7 +470,7 @@ describe('preflight-cutover', () => {
     expect(failing(example)).toEqual(expect.arrayContaining(['params.TASKOID_HOST', 'params.TOGETHER_CLIENT_ID', 'params.OWNER_WORKSPACE_ID']));
     expect(find(example, 'params.TOGETHER_CLIENT_ID').detail).toBe('still holds the params.example.env value');
     const malformed = await preflight({ params: `${paramsText({ OWNER_USER_ID: undefined, OWNER_SUBJECT: 'owner subject', OWNER_WORKSPACE_ID: 'wsp_x', TASKOID_HOST: 'Taskoid.Owner' })}\nnot a pair` });
-    expect(find(malformed, 'params.file').detail).toBe('line 14 is not KEY=value');
+    expect(find(malformed, 'params.file').detail).toBe('line 16 is not KEY=value');
     expect(find(malformed, 'params.OWNER_USER_ID').detail).toBe('missing from the parameter file');
     expect(find(malformed, 'params.OWNER_SUBJECT').detail).toBe('holds a character promote.sh refuses');
     expect(find(malformed, 'params.OWNER_WORKSPACE_ID').detail).toBe('is not a wsp_ public id');
@@ -498,5 +509,56 @@ describe('preflight-cutover', () => {
   it('fails the backup gate when no artifact is given', async () => {
     const checks = await preflight({ backupPath: undefined });
     expect(find(checks, 'backup.fresh')).toEqual({ name: 'backup.fresh', status: 'fail', detail: 'no --backup given: download the newest off-site artifact and its .sha256 first' });
+  });
+});
+
+describe('preflight-cutover --auth-stage own-accounts', () => {
+  const OWN_CONFIG: Record<string, string> = {
+    TASKOID_AUTH_MODE: 'better-auth', SIGN_IN_POLICY: 'closed-registration', EMAIL_TRANSPORT: 'none', OAUTH_SERVER: 'on',
+    SECURE_COOKIES: 'true', TENANT_CREATION: 'closed', APP_BASE_URL: 'https://<TASKOID_HOST>',
+  };
+  const TOGETHER_FREE = paramsText({
+    TOGETHER_ISSUER_URL: undefined, TOGETHER_CLIENT_ID: undefined, OWNER_SUBJECT: undefined, OWNER_USER_ID: undefined, OWNER_WORKSPACE_ID: undefined,
+  });
+  const MIGRATE: MigrateJob = { env: [], command: MIGRATE_ONLY, config: { DB_DRIVER: 'node-postgres' } };
+  const render = (config: Record<string, string> = OWN_CONFIG, migrate: MigrateJob = MIGRATE, stage = 'own-accounts', replicas = 1): PreflightDeps['render'] => (overlay) => {
+    if (overlay === 'app-own-accounts') return rendered([webConfig(config), webDeployment(replicas, stage, WEB_ENV_FROM)]);
+    return overlay === 'migrate-own-accounts' ? rendered(migrateObjects(migrate)) : { status: 1, stdout: '', stderr: `no overlay ${overlay}` };
+  };
+  const withoutTogetherSecret: PreflightDeps['secretKeys'] = (context, namespace, name) => {
+    const result = clusterKeys(context, namespace, name);
+    return { ...result, stdout: result.stdout.replace('TOGETHER_OIDC_CLIENT_SECRET\n', '') };
+  };
+  const ownAccounts = async (deps: Partial<PreflightDeps> = {}, options: Partial<PreflightOptions> = {}): Promise<Check[]> =>
+    preflight({ authStage: 'own-accounts', params: TOGETHER_FREE, backupPath: undefined, ...options }, { render: render(), secretKeys: withoutTogetherSecret, ...deps });
+
+  it('passes an empty start without any Together or owner parameter, secret, request or backup', async () => {
+    const fetchImpl = issuerFetch();
+    const checks = await ownAccounts({ fetch: fetchImpl });
+    expect(failing(checks)).toEqual([]);
+    expect(fetchImpl.calls).toEqual([]);
+    expect(checks.filter((check) => /TOGETHER|OWNER|oidc|owner-link/.test(check.name))).toEqual([]);
+    expect(checks.filter((check) => check.status === 'skip').map((check) => check.name)).toEqual(['backup.fresh']);
+    expect(find(checks, 'migrate.job').status).toBe('ok');
+  });
+
+  it('still checks a backup that is given and every shared parameter', async () => {
+    const stale = await ownAccounts({ inspectBackup: async () => Promise.resolve(backup({ size: 0 })) }, { backupPath: `/tmp/${ARTIFACT}` });
+    expect(failing(stale)).toEqual(['backup.fresh']);
+    expect(failing(await ownAccounts({}, { params: TOGETHER_FREE.replace(/^DATABASE_APP_ROLE=.*$/m, '') }))).toEqual(['params.DATABASE_APP_ROLE']);
+  });
+
+  it.each<readonly [string, PreflightDeps['render'], string[]]>([
+    ['open registration', render({ ...OWN_CONFIG, SIGN_IN_POLICY: 'open' }), ['manifest.sign-in']],
+    ['a mail transport nobody configured', render({ ...OWN_CONFIG, EMAIL_TRANSPORT: 'smtp' }), ['manifest.sign-in']],
+    ['a leftover Together key', render({ ...OWN_CONFIG, TOGETHER_OIDC_ISSUER: ISSUER }), ['manifest.sign-in']],
+    ['another stage', render(OWN_CONFIG, MIGRATE, 'cutover'), ['manifest.web']],
+    ['a stopped web', render(OWN_CONFIG, MIGRATE, 'own-accounts', 0), ['manifest.web']],
+    ['a migrate Job that links an owner', render(OWN_CONFIG, { ...MIGRATE, command: LINK_COMMAND }), ['migrate.job']],
+    ['a migrate Job that needs the client secret', render(OWN_CONFIG, { ...MIGRATE, env: [CLIENT_SECRET_REF] }), ['migrate.job']],
+    ['a migrate ConfigMap with Together keys', render(OWN_CONFIG, { ...MIGRATE, config: MIGRATE_CONFIG }), ['migrate.job']],
+    ['a failed migrate render', (overlay) => (overlay === 'app-own-accounts' ? render()(overlay) : { status: 1, stdout: '', stderr: 'broken' }), ['migrate.job']],
+  ])('fails on %s', async (_name, broken, expected) => {
+    expect(failing(await ownAccounts({ render: broken }))).toEqual(expected);
   });
 });

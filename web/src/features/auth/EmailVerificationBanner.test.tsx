@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
@@ -26,6 +26,14 @@ describe('EmailVerificationBanner', () => {
     renderWithProviders(<EmailVerificationBanner account={null} />);
 
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('offers no confirmation mail an instance without a transport cannot send', async () => {
+    server.use(http.get('*/api/config', () =>
+      HttpResponse.json({ ok: true, data: { googleEnabled: false, emailEnabled: false, signIn: { policy: 'closed-registration', together: false } } })));
+    renderBanner(false);
+
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   });
 
   it('names the unconfirmed address and says the account still works', async () => {
