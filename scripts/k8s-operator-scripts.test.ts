@@ -16,7 +16,10 @@ const which = (name: string): string => spawnSync('sh', ['-c', `command -v ${nam
 const realSleep = which('sleep');
 const realMktemp = which('mktemp');
 const realRm = which('rm');
+const realTr = which('tr');
 const lifecycleShells = ['sh', ...['dash', '/bin/bash'].filter((shell) => which(shell) !== '')];
+const bashShells = [...new Set([which('bash'), '/bin/bash'].filter((shell) => shell !== '' && existsSync(shell)))];
+const SUBSHELL_LOCALE_ASSIGNMENT = /^\++SUB=[1-9]\d*:(?:LC_[A-Z_]+|LANG)=/m;
 const lifecycleSignals = ['HUP', 'INT', 'TERM'];
 const DIGEST = `sha256:${'ab12'.repeat(16)}`;
 const INITIAL_SHA = '0123456789abcdef0123456789abcdef01234567';
@@ -517,9 +520,23 @@ describe('promote.sh', { timeout: 20_000 }, () => {
     expect(git(target, 'diff', '--name-only', 'HEAD~1', 'HEAD').split('\n').filter((file) => !file.startsWith('clusters/prod-1/taskoid/'))).toEqual([]);
   });
 
+  it('renders the own-accounts stage without an owner subject and stops it in place', () => {
+    const serving = promoteWith([...required(), '--auth-stage', 'own-accounts', '--no-push']);
+    expect(serving.status, serving.stderr).toBe(0);
+    expect(kustomized()).toEqual(['data', 'migrate-own-accounts', 'app-own-accounts']);
+    expect(git(target, 'log', '-1', '--format=%B')).toMatch(/^Auth stage: own-accounts$/m);
+    const stopped = promoteWith([...required(), '--auth-stage', 'own-accounts', '--stopped', '--no-push']);
+    expect(stopped.status, stopped.stderr).toBe(0);
+    expect(rendered('app')).toContain('name: app-own-accounts-stopped\n');
+    expect(rendered('migrate')).toContain('name: migrate-own-accounts\n');
+    expect(git(target, 'log', '-1', '--format=%B')).toMatch(/^Auth stage: own-accounts \(stopped\)$/m);
+  });
+
   it.each([
     ['no auth stage', [], 2, 'Usage: promote.sh'],
-    ['an unknown auth stage', ['--auth-stage', 'tailnet-only'], 1, '--auth-stage must be baseline or cutover'],
+    ['an unknown auth stage', ['--auth-stage', 'tailnet-only'], 1, '--auth-stage must be baseline, cutover or own-accounts'],
+    ['own accounts with a tailnet listener', ['--auth-stage', 'own-accounts', '--with-tailnet'], 1, 'has no tailnet listener'],
+    ['a stopped cutover', ['--auth-stage', 'cutover', '--stopped'], 1, '--stopped is for --auth-stage own-accounts only'],
     ['an auth stage without a value', ['--auth-stage'], 2, 'Usage: promote.sh'],
   ])('refuses %s', (_name, stage, status, message) => {
     const result = promoteWith([...required(), ...stage]);
@@ -774,6 +791,21 @@ describe('promote.sh', { timeout: 20_000 }, () => {
     });
   });
 
+  it.each(bashShells)('validates parameters without mutating shell locale variables in subshells under %s (#197)', (bashShell) => {
+    stub('tr', `printf 'tr-lc-all=%s\\n' "\${LC_ALL:-}" >>"$STUB_LOG"\nexec "${realTr}" "$@"`);
+    const traced = spawnSync(bashShell, ['-x', promote, ...standard(), '--no-push'], {
+      encoding: 'utf8', env: env({ ...gitEnv(), PS4: '+SUB=${BASH_SUBSHELL}:' }), cwd: target, timeout: 20_000,
+    });
+    expect(traced.status, traced.stderr).toBe(0);
+    expect(traced.stderr).not.toMatch(SUBSHELL_LOCALE_ASSIGNMENT);
+    expect(calls()).toContain('tr-lc-all=C');
+
+    writeFileSync(params, 'TASKOID_HOST=taskoid.\u0000example.test\n');
+    const nul = promoteWith(standard(), {}, target, bashShell);
+    expect(nul.status).toBe(1);
+    expect(nul.stderr).toContain('promote: the parameter file contains a NUL byte or cannot be checked');
+  });
+
   it('refuses to run inside the Taskoid checkout or outside any repository', () => {
     const inside = promoteWith(standard(), {}, source);
     expect(inside.status).toBe(1);
@@ -848,6 +880,9 @@ describe('promote.sh', { timeout: 20_000 }, () => {
       beforeEach(() => {
         tmp = join(box.root, 'tmp');
         mkdirSync(tmp);
+        stub('sleep', 'exit 0');
+        writeFileSync(promote, '#!/bin/sh\nset -eu\ngit commit --allow-empty --quiet --no-gpg-sign --message promoted\ngit push --quiet origin HEAD:refs/heads/main\n');
+        chmodSync(promote, 0o755);
       });
 
       it.each(lifecycleSignals)('cleans up after %s at parameter copy creation', async (signal) => {
@@ -957,6 +992,25 @@ describe('promote.sh', { timeout: 20_000 }, () => {
       expect(existsSync(join(target, 'clusters'))).toBe(false);
       expect(git(target, 'rev-list', '--all')).toBe('');
       expect(git(remote, 'rev-list', '--all')).toBe('');
+    });
+
+    it.each(bashShells)('validates parameters without mutating shell locale variables in subshells under %s (#197)', (bashShell) => {
+      stub('tr', `printf 'tr-lc-all=%s\\n' "\${LC_ALL:-}" >>"$STUB_LOG"\nexec "${realTr}" "$@"`);
+      const scriptPath = join(source, 'ops/k8s/scripts/rollback-cutover.sh');
+      const traced = spawnSync(bashShell, ['-x', scriptPath, '--context', 'example', ...required()], {
+        encoding: 'utf8', env: env({ ...gitEnv(), STUB_REMOTE: remote, STUB_SUSPENDED: 'false', PS4: '+SUB=${BASH_SUBSHELL}:' }), cwd: target, timeout: 20_000,
+      });
+      expect(traced.status).toBe(1);
+      expect(traced.stderr).toContain('the Kustomization taskoid-app is not suspended');
+      expect(traced.stderr).not.toMatch(SUBSHELL_LOCALE_ASSIGNMENT);
+      expect(calls()).toContain('tr-lc-all=C');
+
+      writeFileSync(box.log, '');
+      writeFileSync(params, 'TASKOID_HOST=taskoid.\u0000example.test\n');
+      const nul = run(scriptPath, ['--context', 'example', ...required()], { ...gitEnv(), STUB_REMOTE: remote }, target, bashShell);
+      expect(nul.status).toBe(1);
+      expect(nul.stderr).toContain('rollback-cutover: the parameter file contains a NUL byte or cannot be checked');
+      expect(calls().filter((line) => /^(kubectl|flux|pnpm) /.test(line))).toEqual([]);
     });
 
     it.each(['-', '-foo'])('reads the parameter file named %s passed by exactly that name before checking suspension', (name) => {
@@ -1083,6 +1137,20 @@ describe('promote.sh', { timeout: 20_000 }, () => {
         'read taskoid-web',
         `pnpm --dir ${source} run k8s:rollback-drill -- --probe https://taskoid.example.test`,
       ]);
+    });
+
+    it('stops the own-accounts stage in place and probes that stage', () => {
+      const result = rollback(['--own-accounts']);
+      expect(result.status, result.stderr).toBe(0);
+      expect(kustomized()).toEqual(['data', 'migrate-own-accounts', 'app-own-accounts-stopped']);
+      expect(git(target, 'log', '-1', '--format=%B')).toContain('Auth stage: own-accounts (stopped)');
+      expect(sequence().at(-1)).toBe(`pnpm --dir ${source} run k8s:rollback-drill -- --auth-stage own-accounts --probe https://taskoid.example.test`);
+    });
+
+    it('refuses own accounts together with a tailnet listener before touching anything', () => {
+      expect(rollback(['--own-accounts', '--with-tailnet']).status).toBe(2);
+      expect(rollback(['--own-accounts', '--without-tailnet']).status).toBe(2);
+      expect(calls()).toEqual([]);
     });
 
     it('renders no tailnet listener without the flag', () => {
@@ -1303,6 +1371,16 @@ describe('create-secrets.sh', () => {
     const added = tailnet.stdout.trim().split('\n').filter((line) => !plain.stdout.split('\n').includes(line));
     expect(added.sort()).toEqual(['taskoid/taskoid-app-env SENTRY_DSN', 'taskoid/taskoid-tailscale-auth TS_AUTHKEY']);
     expect(calls()).toEqual([]);
+  });
+
+  it('leaves the Together client secret out for the own-accounts stage', () => {
+    const lines = (args: string[]): string[] => run(script, ['--list', ...args]).stdout.trim().split('\n');
+    const own = lines(['--own-accounts']);
+    expect(lines([]).filter((line) => !own.includes(line))).toEqual(['taskoid/taskoid-app-env TOGETHER_OIDC_CLIENT_SECRET']);
+    expect(run(script, ['--list', '--own-accounts', '--with-tailnet']).status).toBe(2);
+    const applied = run(script, ['--context', 'ctx', '--own-accounts', '--only', 'taskoid/taskoid-app-env'], VAULT);
+    expect(applied.stdout).toBe('applied taskoid/taskoid-app-env: BETTER_AUTH_SECRET DATABASE_URL TOKEN_PEPPERS\n');
+    expect(calls().filter((line) => line.includes('TOGETHER'))).toEqual([]);
   });
 
   it('pipes one Secret to kubectl on stdin and keeps the value out of every command line', () => {
@@ -1548,6 +1626,19 @@ describe('first-account.sh', () => {
     expect(calls().some((line) => line.includes('get secret'))).toBe(false);
   });
 
+  it('passes the public host to the Job only when it is given', () => {
+    const jobEnv = (args: string[]): string => {
+      writeFileSync(box.stdin, '');
+      expect(run(script, args).status).toBe(0);
+      const manifest = readFileSync(box.stdin, 'utf8');
+      return manifest.slice(manifest.indexOf('          env:\n'), manifest.indexOf('            - name: DATABASE_URL\n'));
+    };
+    const owner = '          env:\n            - name: FIRST_ACCOUNT_EMAIL\n              value: "owner@taskoid.example"\n            - name: FIRST_ACCOUNT_NAME\n              value: "Owner Example"\n';
+
+    expect(jobEnv(ARGS)).toBe(owner);
+    expect(jobEnv([...ARGS, '--host', 'app.taskoid.example'])).toBe(`${owner}            - name: FIRST_ACCOUNT_HOST\n              value: "app.taskoid.example"\n`);
+  });
+
   it('fails with the reason and removes the Job when the account is refused', () => {
     const result = run(script, ARGS, { STUB_OUTCOME: 'FailureTarget Failed', STUB_ACCOUNT_LOG: 'First account refused: conflict' });
 
@@ -1562,6 +1653,7 @@ describe('first-account.sh', () => {
     ['the image is not pinned', { STUB_IMAGE: 'ghcr.io/coderoadpl/taskoid:latest' }, ARGS, 'pinned by digest'],
     ['the name would break the manifest', {}, [...ARGS, '--name', 'Owner "Example'], 'not accepted'],
     ['Kubernetes would expand the name', {}, [...ARGS, '--name', '$(id)'], 'not accepted'],
+    ['the host is a URL', {}, [...ARGS, '--host', 'https://app.taskoid.example'], 'bare host name'],
   ])('creates nothing when %s', (_name, extra, args, message) => {
     const result = run(script, args, extra);
 
@@ -1616,9 +1708,59 @@ describe('first-account.sh', () => {
     expect(calls().some((line) => line.includes(' delete '))).toBe(false);
   });
 
+  it('includes --host in interruption recovery advice when --host was passed', async () => {
+    stub('sleep', 'kill -s TERM "$STUB_PGID" || exit 9; printf sent >"$STUB_STDIN.signal"');
+    const result = await runInProcessGroup(script, [...ARGS, '--host', 'app.taskoid.example'], { STUB_OUTCOME: '' }, box.root, 'sh');
+    expect(readFileSync(`${box.stdin}.signal`, 'utf8')).toBe('sent');
+    expect(result.status).toBe(143);
+    expect(result.stderr).toContain('running this again with the same email and --host app.taskoid.example');
+    expect(result.stderr).toContain('kubectl --context example --namespace taskoid delete job taskoid-first-account');
+    expect(calls().some((line) => line.includes(' delete '))).toBe(false);
+  });
+
   it('requires a context, a namespace, an email and a name', () => {
     expect(run(script, ['--context', 'example', '--name', 'Owner']).status).toBe(2);
     expect(run(script, [...ARGS, '--namespace', '']).status).toBe(2);
+    expect(calls()).toEqual([]);
+  });
+});
+
+describe('password-link.sh', () => {
+  const script = k8sScript('password-link.sh');
+  const LINK = 'https://taskoid.example.test/reset-password#token=one-time';
+  const ARGS = ['--context', 'ctx', '--email', 'owner@example.test'];
+
+  beforeEach(() => {
+    stub('kubectl', [
+      'case " $* " in',
+      '  *" get deployment taskoid-web "*) printf \'%s\' "${STUB_REPLICAS-1}" ;;',
+      `  *" exec "*) echo 'Open this link' >&2; printf '%s\\n' '${LINK}'; exit "\${STUB_EXEC_STATUS:-0}" ;;`,
+      'esac',
+    ].join('\n'));
+  });
+
+  it('runs the command inside the running web pod, so the link reaches no pod log', () => {
+    const result = run(script, ARGS);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe(`${LINK}\n`);
+    expect(calls().at(-1)).toBe('kubectl --context ctx --namespace taskoid exec deployment/taskoid-web --container app -- node server/adapters/db/password-link.js owner@example.test');
+    expect(calls().filter((line) => / (create|apply|logs) /.test(line))).toEqual([]);
+    expect(readFileSync(box.log, 'utf8')).not.toContain('token');
+  });
+
+  it('keeps the exit code of a refusal', () => {
+    expect(run(script, ARGS, { STUB_EXEC_STATUS: '1' }).status).toBe(1);
+  });
+
+  it.each(['', '0'])('refuses while no pod is ready (%j)', (replicas) => {
+    const result = run(script, ARGS, { STUB_REPLICAS: replicas });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('has no ready pod');
+    expect(calls().some((line) => line.includes(' exec '))).toBe(false);
+  });
+
+  it.each([[['--context', 'ctx']], [['--email', 'owner@example.test']], [[...ARGS, '--password', 'x']]])('refuses %j', (args) => {
+    expect(run(script, args).status).toBe(2);
     expect(calls()).toEqual([]);
   });
 });

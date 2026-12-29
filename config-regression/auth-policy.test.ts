@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { AUTH_POLICY, TOGETHER_ONLY_AUTH_PATHS, createAuth } from '../server/adapters/auth/create-auth.js';
+import { AUTH_POLICY, CLOSED_REGISTRATION_AUTH_PATHS, TOGETHER_ONLY_AUTH_PATHS, createAuth, isClosedRegistrationAuthPath } from '../server/adapters/auth/create-auth.js';
 import { togetherRedirectUri } from '../server/adapters/auth/together-plugin.js';
 import { createUpstreamOidc } from '../server/adapters/auth/upstream-oidc.js';
 import { createDb } from '../server/adapters/db/client.js';
@@ -46,6 +46,8 @@ const together = {
 
 const withTogether = createAuth(probeDb, { ...probeSettings, together });
 const togetherOnly = createAuth(probeDb, { ...probeSettings, together, signInPolicy: 'together-only' });
+
+const closedRegistration = createAuth(probeDb, { ...probeSettings, signInPolicy: 'closed-registration', email: null });
 
 const pluginIds = (composed: { options: { plugins: readonly { id: string }[] } }): string[] =>
   composed.options.plugins.map((plugin) => plugin.id);
@@ -176,5 +178,66 @@ describe('upstream sign-in policy', () => {
   it('refuses to boot together-only without the block and boots with it', () => {
     expect(refusedEnvKeys({ ...hardenedEnv, SIGN_IN_POLICY: 'together-only' })).toContain('SIGN_IN_POLICY');
     expect(refusedEnvKeys({ ...hardenedEnv, ...togetherBlock, SIGN_IN_POLICY: 'together-only' })).toEqual([]);
+  });
+});
+
+describe('closed registration policy (ADR-0023)', () => {
+  it('refuses new users in three independent places and links no upstream account by address', () => {
+    expect(pluginIds(closedRegistration)).toContain('closed-registration-routes');
+    expect(closedRegistration.options.emailAndPassword?.disableSignUp).toBe(true);
+    expect(closedRegistration.options.databaseHooks.user.create.before).toBeTypeOf('function');
+    expect(closedRegistration.options.account?.accountLinking.disableImplicitLinking).toBe(true);
+    expect(closedRegistration.options.emailAndPassword?.revokeSessionsOnPasswordReset).toBe(true);
+  });
+
+  it('leaves the open policy without any of them', () => {
+    expect(pluginIds(auth)).not.toContain('closed-registration-routes');
+    expect(auth.options.emailAndPassword?.disableSignUp).toBe(false);
+    expect(auth.options.databaseHooks.user.create.before).toBeUndefined();
+    expect(auth.options.account).toBeUndefined();
+  });
+
+  it('wires no mailed link without a transport', () => {
+    expect(pluginIds(closedRegistration)).not.toContain('magic-link');
+    expect(closedRegistration.options.emailAndPassword?.sendResetPassword).toBeUndefined();
+    expect(closedRegistration.options.emailVerification?.sendVerificationEmail).toBeUndefined();
+    expect(closedRegistration.options.emailVerification?.sendOnSignUp).toBe(false);
+  });
+
+  it('serves only what an existing account needs', () => {
+    expect(CLOSED_REGISTRATION_AUTH_PATHS).toEqual([
+      '/ok',
+      '/error',
+      '/get-session',
+      '/sign-in/email',
+      '/sign-out',
+      '/list-sessions',
+      '/revoke-session',
+      '/revoke-sessions',
+      '/revoke-other-sessions',
+      '/update-user',
+      '/verify-password',
+      '/change-password',
+      '/reset-password',
+    ]);
+    const offline = { email: false, together: false };
+    for (const path of ['/sign-in/magic-link', '/magic-link/verify', '/request-password-reset', '/reset-password/token', '/verify-email']) {
+      expect([path, isClosedRegistrationAuthPath(path, offline)]).toEqual([path, false]);
+      expect([path, isClosedRegistrationAuthPath(path, { ...offline, email: true })]).toEqual([path, true]);
+    }
+    for (const path of ['/sign-in/together', '/together/callback']) {
+      expect([path, isClosedRegistrationAuthPath(path, offline)]).toEqual([path, false]);
+      expect([path, isClosedRegistrationAuthPath(path, { ...offline, together: true })]).toEqual([path, true]);
+    }
+    for (const path of ['/sign-up/email', '/sign-in/social', '/callback/google', '/link-social', '/sign-in/email/', '/SIGN-UP/email']) {
+      expect([path, isClosedRegistrationAuthPath(path, { email: true, together: true })]).toEqual([path, false]);
+    }
+  });
+
+  it('boots only hardened, or as local play outside production', () => {
+    const closed = { ...hardenedEnv, SIGN_IN_POLICY: 'closed-registration', EMAIL_TRANSPORT: 'none' };
+    expect(refusedEnvKeys(closed)).toEqual([]);
+    expect(refusedEnvKeys({ ...closed, TENANT_CREATION: 'open' })).toEqual(['TENANT_CREATION']);
+    expect(refusedEnvKeys({ ...closed, AUTH_RATE_LIMIT: 'off' })).toEqual(['AUTH_RATE_LIMIT']);
   });
 });

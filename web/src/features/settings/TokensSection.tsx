@@ -28,14 +28,15 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError } from '@taskoid/client';
-import { apiTokenStatus, type ApiTokenStatus, type ApiTokenWire } from '@taskoid/contract';
+import { apiTokenCreateInputSchema, apiTokenStatus, type ApiTokenStatus, type ApiTokenWire } from '@taskoid/contract';
+import { ACTOR_AGENT_KINDS } from '@taskoid/domain';
 
 import { actions } from '../../api.js';
 import { errorMessage } from '../../i18n/errors.js';
 import { useI18n } from '../../i18n/locale.js';
 import { copyText } from '../../lib/clipboard.js';
 import { intlLocale, type Message } from '../../lib/copy.js';
-import { presetOf, TOKEN_EXPIRY_DAYS, TOKEN_PRESET_SCOPES, TOKEN_PRESETS, type TokenPreset } from './token-presets.js';
+import { agentKindOf, presetOf, TOKEN_EXPIRY_DAYS, TOKEN_PRESET_SCOPES, TOKEN_PRESETS, type TokenPreset } from './token-presets.js';
 
 const HIDDEN_CODES: ReadonlySet<string> = new Set(['not_found', 'unavailable']);
 
@@ -99,6 +100,8 @@ const CreateTokenForm = ({ onIssued }: { onIssued: (issued: Issued) => void }) =
   const [allProjects, setAllProjects] = useState(true);
   const [projectIds, setProjectIds] = useState<readonly string[]>([]);
   const [expiresInDays, setExpiresInDays] = useState<number>(90);
+  const [agentKind, setAgentKind] = useState<ReturnType<typeof agentKindOf>>(null);
+  const [agentHost, setAgentHost] = useState('');
 
   const create = useMutation({
     ...actions.createToken,
@@ -112,7 +115,9 @@ const CreateTokenForm = ({ onIssued }: { onIssued: (issued: Issued) => void }) =
   });
 
   const listed = (projects.data?.items ?? []).filter((project) => project.archivedAt === null);
-  const ready = name.trim().length > 0 && (allProjects || projectIds.length > 0);
+  const agent = agentKind === null ? null : { kind: agentKind, host: agentHost.trim() };
+  const agentReady = agent === null || apiTokenCreateInputSchema.shape.agent.safeParse(agent).success;
+  const ready = name.trim().length > 0 && (allProjects || projectIds.length > 0) && agentReady;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -122,6 +127,7 @@ const CreateTokenForm = ({ onIssued }: { onIssued: (issued: Issued) => void }) =
       scopes: [...TOKEN_PRESET_SCOPES[preset]],
       projectAccess: allProjects ? { mode: 'all_including_future' } : { mode: 'listed', projectIds: [...projectIds] },
       expiresInDays,
+      ...(agent === null ? {} : { agent }),
     });
   };
 
@@ -143,6 +149,29 @@ const CreateTokenForm = ({ onIssued }: { onIssued: (issued: Issued) => void }) =
             placeholder={t('tokenNameExample')}
           />
         </FormControl>
+        <TextField
+          select
+          size="small"
+          label={t('tokenUsedBy')}
+          value={agentKind ?? 'me'}
+          onChange={(event) => setAgentKind(agentKindOf(event.target.value))}
+          helperText={agentKind === null ? undefined : t('tokenAgentExplanation')}
+        >
+          <MenuItem value="me">{t('tokenUsedByMe')}</MenuItem>
+          {ACTOR_AGENT_KINDS.map((kind) => <MenuItem key={kind} value={kind}>{kind}</MenuItem>)}
+        </TextField>
+        {agentKind === null ? null : (
+          <FormControl>
+            <FormLabel htmlFor="token-agent-host">{t('tokenAgentHost')}</FormLabel>
+            <OutlinedInput
+              id="token-agent-host"
+              value={agentHost}
+              onChange={(event) => setAgentHost(event.target.value)}
+              placeholder={t('tokenAgentHostExample')}
+              error={agentHost !== '' && !agentReady}
+            />
+          </FormControl>
+        )}
         <TextField
           select
           size="small"
@@ -276,6 +305,7 @@ export const TokensSection = () => {
                   primary={token.name}
                   secondary={[
                     token.displayPrefix,
+                    ...(token.agent === null ? [] : [`${token.agent.kind} @ ${token.agent.host}`]),
                     scopeLabel(token),
                     projectLabel(token),
                     f.tokenExpiresOn(date(token.expiresAt)),

@@ -72,14 +72,15 @@ ops/k8s/
     tailnet/   deployment.yaml  serve-config.yaml            (optional component)
     drill/     (test-1 only) restore-verify-cronjob.yaml  networkpolicies.yaml  scripts/ (ConfigMap taskoid-drill-scripts)
   overlays/
-    prod-1/    data  migrate  migrate-cutover  app  app-cutover  tailnet  params.example.env
+    prod-1/    data  migrate  migrate-cutover  migrate-own-accounts  app  app-cutover
+               app-own-accounts  app-own-accounts-stopped  tailnet  params.example.env
     test-1/    stack (with the mock issuer)  drill  generate-throwaway-secrets.sh
   bootstrap/prod-1/
     stage-1-namespaces.yaml         owner applies
     stage-2-rbac-network.yaml       owner applies
     stage-3-gitops.yaml             owner applies, Kustomizations suspended
   scripts/
-    create-secrets.sh  first-account.sh  database-shell.sh  database-client.pl
+    create-secrets.sh  first-account.sh  password-link.sh  database-shell.sh  database-client.pl
     promote.sh  readback.sh  rollback-cutover.sh
     bootstrap-roles.sh  database-roles.sql  restore.sh       (in-cluster database only)
 ```
@@ -115,7 +116,9 @@ production clone. These local parser checks require no cluster access.
 
 `overlays/prod-1/app` and `overlays/prod-1/app-cutover` are the two auth stages
 of the app part, `overlays/prod-1/migrate` and `overlays/prod-1/migrate-cutover`
-those of the migrate part (§12). The cutover kit that checks them sits at the
+those of the migrate part (§12). The third stage, for an instance with Taskoid's
+own accounts and no identity provider, has `app-own-accounts`,
+`app-own-accounts-stopped` and `migrate-own-accounts`. The cutover kit that checks them sits at the
 repository root: [`scripts/prod1-cutover.ts`](../../scripts/prod1-cutover.ts) behind
 `pnpm run k8s:preflight-cutover`, `k8s:verify-cutover` and `k8s:rollback-drill`,
 with its modules `scripts/prod1-*.ts` and their tests, none of which needs a
@@ -464,7 +467,8 @@ ops/k8s/scripts/create-secrets.sh --list
 TASKOID_OP_VAULT=<vault> ops/k8s/scripts/create-secrets.sh --context <context>
 ```
 
-`--list` prints the contract and reads nothing. Each value lives at
+`--list` prints the contract and reads nothing. With `--own-accounts` both commands
+leave `TOGETHER_OIDC_CLIENT_SECRET` out, for `--auth-stage own-accounts`. Each value lives at
 `op://<vault>/<prefix>.<namespace>.<secret>/<key>` with the prefix `prod-1`
 unless `TASKOID_OP_ITEM_PREFIX` says otherwise. `--only <namespace>/<secret>`
 re-applies one Secret after a rotation. It rewrites every managed key of that
@@ -562,9 +566,14 @@ does not exist fails the Job.
    `baseline` renders `app` (web stopped, `OAUTH_SERVER` off) and `migrate`
    (migrations only), `cutover` renders `app-cutover` (web running,
    `OAUTH_SERVER=on`) and `migrate-cutover` (migrations, then
-   `db:link-owner`). Both carry the together-only sign-in settings. `cutover`
+   `db:link-owner`). Both carry the together-only sign-in settings. The third
+   stage, `own-accounts`, renders `app-own-accounts` (web running, registration
+   closed, no mail, `OAUTH_SERVER=on`) and `migrate-own-accounts` (migrations
+   only); with `--stopped` the web app has zero replicas. It needs no `TOGETHER_*`,
+   `OWNER_*`, `TAILNET_*` or `TAILSCALE_*` parameter and refuses
+   `--with-tailnet`. `cutover`
    refuses a missing or placeholder `OWNER_SUBJECT`, because `db:link-owner`
-   pins the subject for good. Both stages refuse a parameter file that sets
+   pins the subject for good. Every stage refuses a parameter file that sets
    any key twice, before anything is rendered. The commit message records the
    stage. When the listener is in use, run
    `pnpm --dir <taskoid checkout> run k8s:rollback-drill -- --expect-tailnet <production clone>/clusters/prod-1/taskoid/app`
@@ -779,6 +788,24 @@ still answers from an old pod fails when either probe reaches that pod. Unlike
 `k8s:verify-cutover` it also passes with `OAUTH_SERVER` off. Health does not
 report the image digest; the attestation (§9) ties the digest to the commit.
 
+**The stage `own-accounts`** serves the public web app with Taskoid's own
+accounts ([ADR-0023](../../docs/decisions/0023-closed-registration.md)):
+`SIGN_IN_POLICY=closed-registration`, `TENANT_CREATION=closed`,
+`EMAIL_TRANSPORT=none` and `OAUTH_SERVER=on`, without a `TOGETHER_OIDC_*` key and
+without a tailnet listener. All three commands above take
+`--auth-stage own-accounts`:
+
+- the preflight then ignores the issuer, `TOGETHER_*`, `OWNER_*` and tailnet
+  parameters, checks the rendered sign-in settings of this stage, and accepts a
+  missing `--backup`, which is right only for an empty database;
+- the verification sends one wrong password and expects `401`, expects `404` from
+  sign-up, magic link and mailed reset, and then guesses until it gets `429`. It
+  uses an address that has no account. Your own address then waits about 10
+  seconds before the next sign-in;
+- the drill compares `app-own-accounts` with `app-own-accounts-stopped`.
+
+For the attest-only smoke add `EXPECTED_SIGN_IN_POLICY=closed-registration`.
+
 Preconditions: nothing in §14 is missing any more, the `test-1` rehearsal is
 recorded, and the identity provider's issuer is live. An instance that starts
 empty and serves the tailnet only does not need the issuer; it follows
@@ -873,6 +900,44 @@ history stay.
 | T5 | **Owner** | Start the shared backup job by hand (§7). When it has finished, download the new dump and its `.sha256` from the off-site bucket and run step 12 with it. The preflight refuses a dump older than 90 minutes |
 | T6 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage cutover --with-tailnet`. Omitting the flag refuses promotion while a listener exists. The Kustomizations are already resumed |
 | T7 | Agent, **owner** | Steps 14 and 15 |
+
+**Empty start, public with own accounts (no data to move, no identity provider,
+no tailnet).** It replaces steps 3, 4 and 8 to 16.
+
+| # | Who | Step |
+| --- | --- | --- |
+| P1 | **Owner**, agent | Steps 1, 2, 5, 6 and the agent's step 7. The secrets command of step 5 is `TASKOID_OP_VAULT=<vault> ops/k8s/scripts/create-secrets.sh --context <context> --own-accounts`. It asks for no Together secret |
+| P2 | **Owner** | Fill the parameters file: `TASKOID_HOST`, `POD_CIDR`, `KUBE_API_ADDRESS` from the command in §6, `CLUSTER_ISSUER` and the `DATABASE_*` values. Leave out every `TOGETHER_*`, `OWNER_*`, `TAILNET_*` and `TAILSCALE_*` line |
+| P3 | **Owner** | `pnpm run k8s:preflight-cutover -- --auth-stage own-accounts --params <file> --context <context>`; continue only on `PASS` |
+| P4 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage own-accounts`. Resume `taskoid-data`, `taskoid-migrate` and `taskoid-app` in that order and compare the commit with `readback.sh` as described above. The database has no account yet and nobody can create one from outside |
+| P5 | **Owner** | `ops/k8s/scripts/first-account.sh --context <context> --email <email> --name <name> --host <TASKOID_HOST>`. It creates the account and its workspace and makes the web app open that workspace on this host. The account has no password yet |
+| P6 | **Owner** | `ops/k8s/scripts/password-link.sh --context <context> --email <email>`. Open the printed link within 15 minutes and set a password that you use nowhere else. The link works once |
+| P7 | **Owner** | Sign in at `https://<TASKOID_HOST>` and set up a passkey or an authenticator app in Settings at once. Keep the backup codes in the password manager |
+| P8 | Agent | `pnpm run k8s:verify-cutover -- --auth-stage own-accounts --base-url https://<TASKOID_HOST> --expect-sha <commit>`; post the output |
+| P9 | **Owner** | Check that the limiter sees real client addresses: right after P8 run `printf 'SELECT key FROM rate_limit;' \| ops/k8s/scripts/database-shell.sh --context <context>`. The keys must start with the public address P8 ran from. An address of a node, a pod or the load balancer means that all clients share one limit: make the load balancer keep the client address before you go on |
+| P10 | **Owner** | Clients: in Settings create one API token per agent, with the agent under "Used by". The CLI takes it with `taskoid login`; remote MCP and the Apple app can also sign in through the OAuth server |
+| P11 | **Owner** | Start the shared backup job and its restore check once (§7) before real data goes in |
+
+A forgotten password or a suspected takeover: run P6 again. It signs the account
+out everywhere, but leaves API tokens, connected apps, passkeys and the second
+factor in place. After a suspected takeover revoke unknown tokens, apps and
+passkeys in Settings and set up the second factor again. When somebody else's
+second factor or passkey keeps you out, or you lost your own, remove both and
+then run P6:
+
+```bash
+printf 'BEGIN; DELETE FROM two_factor; DELETE FROM passkey; UPDATE "user" SET two_factor_enabled = false; DELETE FROM session; COMMIT;' |
+  ops/k8s/scripts/database-shell.sh --context <context>
+```
+
+It clears them for every account, which is right only while the instance has one.
+
+To stop the public app, use the instant rollback below, then make it durable with
+`<taskoid checkout>/ops/k8s/scripts/rollback-cutover.sh --context <context> --digest sha256:<digest> --sha <commit> --params <params file> --own-accounts`.
+It promotes this stage with `--stopped` instead of the baseline. To serve again,
+repeat P4. An identity provider can join later: the account keeps its id, and
+steps T1 to T7 link it, without `--with-tailnet`. They need the `TOGETHER_*` and
+`OWNER_*` parameters and the Together secret.
 
 **Instant rollback, at any step after 13.** Seconds, nothing to render:
 
@@ -999,9 +1064,9 @@ and make it send sign-up mail to addresses they choose. It does not open other
 tenants' data.
 
 Every host reachable from the internet must therefore set
-`SIGN_IN_POLICY=together-only` and `TENANT_CREATION=closed`. Both `prod-1` app
-overlays already do. After every promotion of the web app confirm it from outside
-with the attest-only smoke (§12), which fails on any other sign-in policy, and
+`SIGN_IN_POLICY=together-only` or `SIGN_IN_POLICY=closed-registration`, and
+`TENANT_CREATION=closed`. Every `prod-1` app overlay already does. After every promotion of the web app confirm it from outside
+with the attest-only smoke (§12), which fails on any sign-in policy other than the expected one, and
 never replace `taskoid-web-config` with a hand-written one.
 
 ### On `main`
@@ -1010,7 +1075,7 @@ never replace `taskoid-web-config` with a hand-written one.
   `server/adapters/db/link-owner.js`, which the cutover migrate Job runs after
   the migrations;
 - the together-only sign-in and the OAuth 2.1 server (`OAUTH_SERVER`, `off` by
-  default, `on` only in `app-cutover`) with their settings from ADR-0022;
+  default, `on` in `app-cutover` and `app-own-accounts`) with their settings from ADR-0022;
   `config-regression` keeps the key names of `base/app/web-config.yaml`,
   `create-secrets.sh` and the cutover kit inside the server's settings schema;
 - `AUTH_TRUSTED_PROXIES`: IP addresses and CIDR subnets, checked at boot. A
@@ -1025,15 +1090,15 @@ never replace `taskoid-web-config` with a hand-written one.
 
 - `pnpm run db:first-account`, built into the image as
   `server/adapters/db/first-account.js`, and `scripts/first-account.sh`, which
-  runs it in the cluster (§12, "Empty start").
+  runs it in the cluster (§12, "Empty start");
+- `pnpm run db:password-link`, built into the image as
+  `server/adapters/db/password-link.js`, and `scripts/password-link.sh`, which
+  runs it in the web pod (§12, step P6).
 
 ### Still missing
 
-The first item blocks a promotion and a full rehearsal, the second the browser
-sign-in of the rehearsal:
+This item blocks the browser sign-in of the rehearsal:
 
-- **Owner:** move `.github/workflows-staged/release-image.yml` to
-  `.github/workflows/`. Until then no release image is published;
 - a routable callback on `test-1`. The app serves the SPA, `/api` and the callback
   `/api/auth/together/callback` at the host root, while the overlay's ingress
   owns only `/<REHEARSAL_PATH>` on a host shared with other apps. It needs either
@@ -1058,8 +1123,8 @@ sign-in of the rehearsal:
 - Pod templates carry release and configuration annotations (§6).
 - The provider creates the database roles before anything runs, and the migrate
   Job grants their rights.
-- The app and the migrate Job have two overlays each (`app`/`app-cutover`,
-  `migrate`/`migrate-cutover`), chosen by `promote.sh --auth-stage`, so the
+- The app and the migrate Job have overlays per auth stage (`app`/`app-cutover`,
+  `migrate`/`migrate-cutover`, and `…-own-accounts`), chosen by `promote.sh --auth-stage`, so the
   sign-in cutover and its rollback are one promotion each and only the cutover
   links the owner (§12).
 - `taskoid-app-env` requires `TOKEN_PEPPERS` from the first promotion, because

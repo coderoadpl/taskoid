@@ -1,4 +1,4 @@
 import { ForgotPasswordPage } from '../features/auth/ForgotPasswordPage.js';
-import { OpenSignInOnly } from '../features/auth/OpenSignInOnly.js';
+import { SignInPageGate } from '../features/auth/SignInPageGate.js';
 
-export const ForgotPasswordRoute = () => <OpenSignInOnly><ForgotPasswordPage /></OpenSignInOnly>;
+export const ForgotPasswordRoute = () => <SignInPageGate needs="email"><ForgotPasswordPage /></SignInPageGate>;

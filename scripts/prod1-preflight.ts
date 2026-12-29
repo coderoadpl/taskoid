@@ -23,6 +23,8 @@ import {
   parseManifests,
   parseParams,
   plainSecretViolations,
+  type ServingStage,
+  STAGE_SIGN_IN_POLICY,
   podTemplates,
   substitutePlaceholders,
   WEB_CONFIG,
@@ -45,12 +47,13 @@ export interface PreflightOptions {
   readonly backupPath: string | undefined;
   readonly maxBackupAgeMinutes: number;
   readonly context: string | undefined;
+  readonly authStage?: ServingStage;
 }
 
 export interface PreflightDeps {
   readonly fetch: Fetch;
   readonly render: (overlay: string) => CommandResult;
-  readonly listContract: () => CommandResult;
+  readonly listContract: (stage: ServingStage) => CommandResult;
   readonly secretKeys: (context: string, namespace: string, name: string) => CommandResult;
   readonly inspectBackup: (path: string) => Promise<BackupInspection>;
   readonly now: () => Date;
@@ -58,6 +61,9 @@ export interface PreflightDeps {
 
 export const CUTOVER_OVERLAY = 'app-cutover';
 export const BASELINE_OVERLAY = 'app';
+export const OWN_ACCOUNTS_OVERLAY = 'app-own-accounts';
+export const OWN_ACCOUNTS_STOPPED_OVERLAY = 'app-own-accounts-stopped';
+const MIGRATE_OWN_ACCOUNTS_OVERLAY = 'migrate-own-accounts';
 const MIGRATE_CUTOVER_OVERLAY = 'migrate-cutover';
 const MIGRATE_BASELINE_OVERLAY = 'migrate';
 
@@ -65,6 +71,11 @@ export const REQUIRED_SECRET_KEYS = {
   [`${APP_NAMESPACE}/${APP_ENV_SECRET}`]: ['BETTER_AUTH_SECRET', 'DATABASE_URL', 'TOGETHER_OIDC_CLIENT_SECRET', 'TOKEN_PEPPERS'],
   [`${APP_NAMESPACE}/taskoid-migrate-env`]: ['DATABASE_URL'],
 } as const satisfies Record<string, readonly string[]>;
+
+const TOGETHER_SECRET_KEY = 'TOGETHER_OIDC_CLIENT_SECRET';
+
+const requiredSecretKeys = (stage: ServingStage): [string, string[]][] =>
+  Object.entries(REQUIRED_SECRET_KEYS).map(([secret, keys]) => [secret, keys.filter((key) => stage === 'cutover' || key !== TOGETHER_SECRET_KEY)]);
 
 const PROMOTE_VALUE = /^[A-Za-z0-9._:/@=,+-]+$/;
 const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -93,6 +104,8 @@ const certificateProblem = (value: string): string | undefined => {
 
 const PARAM_RULES = {
   KUBE_API_ADDRESS: addressProblem,
+  POD_CIDR: (value: string) => (z.cidrv4().safeParse(value).success && !value.endsWith('/0') ? undefined : 'is not an IPv4 subnet narrower than /0'),
+  CLUSTER_ISSUER: (value: string) => (/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/.test(value) ? undefined : 'is not the name of a ClusterIssuer'),
   DATABASE_HOST: (value: string) => (/^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/.test(value) ? undefined : 'is not one lowercase DNS label'),
   DATABASE_ENDPOINT: (value: string) => (HOSTNAME.test(value) ? undefined : 'is not a lowercase DNS name'),
   DATABASE_ADDRESS: addressProblem,
@@ -115,11 +128,12 @@ const PARAM_RULES = {
 
 type ParamKey = keyof typeof PARAM_RULES;
 const PARAM_KEYS = Object.keys(PARAM_RULES).filter((key): key is ParamKey => key in PARAM_RULES);
-const EXAMPLE_MAY_BE_REAL = new Set<ParamKey>(['DATABASE_PORT']);
+const TOGETHER_PARAMS = new Set<ParamKey>(['TOGETHER_ISSUER_URL', 'TOGETHER_CLIENT_ID', 'OWNER_SUBJECT', 'OWNER_USER_ID', 'OWNER_WORKSPACE_ID']);
+const EXAMPLE_MAY_BE_REAL = new Set<ParamKey>(['DATABASE_PORT', 'POD_CIDR']);
 const SHOWN_PARAMS = new Set<ParamKey>(['TASKOID_HOST', 'TOGETHER_ISSUER_URL']);
 
-export const paramChecks = (params: ReadonlyMap<string, string>, example: ReadonlyMap<string, string>): Check[] =>
-  PARAM_KEYS.map((key) => {
+export const paramChecks = (params: ReadonlyMap<string, string>, example: ReadonlyMap<string, string>, stage: ServingStage = 'cutover'): Check[] =>
+  PARAM_KEYS.filter((key) => stage === 'cutover' || !TOGETHER_PARAMS.has(key)).map((key) => {
     const name = `params.${key}`;
     const value = params.get(key);
     if (value === undefined || value === '') return fail(name, 'missing from the parameter file');
@@ -225,34 +239,42 @@ export const renderOverlay = (render: PreflightDeps['render'], overlay: string, 
   return parsed.kind === 'ok' ? { kind: 'ok', text, manifests: parsed.manifests } : parsed;
 };
 
-export const cutoverConfigProblems = (manifests: readonly Manifest[], params: ReadonlyMap<string, string>): string[] => {
+const TOGETHER_PREFIX = 'TOGETHER_OIDC_';
+const togetherKeys = (data: Readonly<Record<string, string>>): string[] => Object.keys(data).filter((key) => key.startsWith(TOGETHER_PREFIX));
+
+export const stageConfigProblems = (manifests: readonly Manifest[], params: ReadonlyMap<string, string>, stage: ServingStage): string[] => {
   const data = configMapData(manifests, WEB_CONFIG);
   if (data === undefined) return [`ConfigMap/${WEB_CONFIG} is missing`];
   const expected: Record<string, string | undefined> = {
     TASKOID_AUTH_MODE: 'better-auth',
-    SIGN_IN_POLICY: 'together-only',
+    SIGN_IN_POLICY: STAGE_SIGN_IN_POLICY[stage],
     OAUTH_SERVER: 'on',
     SECURE_COOKIES: 'true',
     TENANT_CREATION: 'closed',
     APP_BASE_URL: `https://${params.get('TASKOID_HOST') ?? '<TASKOID_HOST>'}`,
-    TOGETHER_OIDC_ISSUER: params.get('TOGETHER_ISSUER_URL'),
-    TOGETHER_OIDC_CLIENT_ID: params.get('TOGETHER_CLIENT_ID'),
-    TOGETHER_OIDC_OWNER_SUBJECT: params.get('OWNER_SUBJECT'),
-    TOGETHER_OIDC_OWNER_USER_ID: params.get('OWNER_USER_ID'),
-    TOGETHER_OIDC_OWNER_WORKSPACE_ID: params.get('OWNER_WORKSPACE_ID'),
+    ...(stage === 'cutover' ? {
+      TOGETHER_OIDC_ISSUER: params.get('TOGETHER_ISSUER_URL'),
+      TOGETHER_OIDC_CLIENT_ID: params.get('TOGETHER_CLIENT_ID'),
+      TOGETHER_OIDC_OWNER_SUBJECT: params.get('OWNER_SUBJECT'),
+      TOGETHER_OIDC_OWNER_USER_ID: params.get('OWNER_USER_ID'),
+      TOGETHER_OIDC_OWNER_WORKSPACE_ID: params.get('OWNER_WORKSPACE_ID'),
+    } : { EMAIL_TRANSPORT: 'none' }),
   };
-  return Object.entries(expected)
-    .filter(([key, value]) => data[key] !== value)
-    .map(([key, value]) => `${key} is ${data[key] ?? 'unset'}, expected ${value ?? 'a parameter value'}`);
+  return [
+    ...Object.entries(expected)
+      .filter(([key, value]) => data[key] !== value)
+      .map(([key, value]) => `${key} is ${data[key] ?? 'unset'}, expected ${value ?? 'a parameter value'}`),
+    ...(stage === 'own-accounts' ? togetherKeys(data).map((key) => `${key} is set, expected no Together sign-in`) : []),
+  ];
 };
 
-export const cutoverWebProblems = (manifests: readonly Manifest[]): string[] => {
+export const webProblems = (manifests: readonly Manifest[], expectedStage: ServingStage): string[] => {
   const web = deploymentOf(manifests, WEB_DEPLOYMENT);
   if (web === undefined) return [`Deployment/${WEB_DEPLOYMENT} is missing`];
   const found: string[] = [];
   if (web.replicas < 1) found.push(`${WEB_DEPLOYMENT} runs ${web.replicas} replicas`);
   const stage = web.template.metadata?.annotations?.[AUTH_STAGE_ANNOTATION];
-  if (stage !== 'cutover') found.push(`the pod template auth stage is ${stage ?? 'unset'}, not cutover`);
+  if (stage !== expectedStage) found.push(`the pod template auth stage is ${stage ?? 'unset'}, not ${expectedStage}`);
   const app = web.template.spec.containers[0];
   const sources = (app?.envFrom ?? []).map((source) => source.configMapRef?.name ?? source.secretRef?.name);
   for (const required of [WEB_CONFIG, APP_ENV_SECRET]) {
@@ -261,18 +283,25 @@ export const cutoverWebProblems = (manifests: readonly Manifest[]): string[] => 
   return found;
 };
 
-const manifestChecks = (rendered: Rendered, params: ReadonlyMap<string, string>): Check[] => {
+const STAGE_OVERLAY = { cutover: CUTOVER_OVERLAY, 'own-accounts': OWN_ACCOUNTS_OVERLAY } as const satisfies Record<ServingStage, string>;
+
+const STAGE_SIGN_IN = {
+  cutover: 'together-only, OAUTH_SERVER=on, secure cookies, closed tenant creation, owner wired from the parameters',
+  'own-accounts': 'closed-registration, OAUTH_SERVER=on, secure cookies, closed tenant creation, no mail, no TOGETHER_OIDC_* key',
+} as const satisfies Record<ServingStage, string>;
+
+const manifestChecks = (rendered: Rendered, params: ReadonlyMap<string, string>, expectedStage: ServingStage): Check[] => {
   if (rendered.kind === 'error') return [fail('manifest.render', rendered.message)];
   const { manifests, text } = rendered;
   const stage = manifests.map(annotationsOf).find((annotations) => AUTH_STAGE_ANNOTATION in annotations)?.[AUTH_STAGE_ANNOTATION];
   return [
-    ok('manifest.render', `overlays/prod-1/${CUTOVER_OVERLAY} renders ${manifests.length} objects (auth stage ${stage ?? 'unset'})`),
-    problems('manifest.sign-in', cutoverConfigProblems(manifests, params), 'together-only, OAUTH_SERVER=on, secure cookies, closed tenant creation, owner wired from the parameters'),
+    ok('manifest.render', `overlays/prod-1/${STAGE_OVERLAY[expectedStage]} renders ${manifests.length} objects (auth stage ${stage ?? 'unset'})`),
+    problems('manifest.sign-in', stageConfigProblems(manifests, params, expectedStage), STAGE_SIGN_IN[expectedStage]),
     text.includes('tailscale-single-owner')
-      ? fail('manifest.tailscale', 'the cutover render mentions tailscale-single-owner')
-      : ok('manifest.tailscale', 'no tailscale-single-owner anywhere in the cutover render'),
+      ? fail('manifest.tailscale', `the ${expectedStage} render mentions tailscale-single-owner`)
+      : ok('manifest.tailscale', `no tailscale-single-owner anywhere in the ${expectedStage} render`),
     problems('manifest.plain-secrets', plainSecretViolations(manifests), 'no Secret object, no secret-named ConfigMap key or plain env value'),
-    problems('manifest.web', cutoverWebProblems(manifests), `${WEB_DEPLOYMENT} runs, annotated cutover, loads ${WEB_CONFIG} and ${APP_ENV_SECRET}`),
+    problems('manifest.web', webProblems(manifests, expectedStage), `${WEB_DEPLOYMENT} runs, annotated ${expectedStage}, loads ${WEB_CONFIG} and ${APP_ENV_SECRET}`),
     problems('manifest.hardening', podTemplates(manifests).flatMap(hardeningViolations), 'non-root, read-only root filesystem, no privilege escalation, all capabilities dropped'),
   ];
 };
@@ -330,6 +359,21 @@ const ownerLinkChecks = (cutover: Rendered, baseline: Rendered, params: Readonly
   skip('owner-link.enrolment', 'owner confirms: OWNER_SUBJECT is the subject Together issues for the owner account (§12 step 11)'),
 ];
 
+const ownAccountsMigrationProblems = (manifests: readonly Manifest[]): string[] => {
+  const container = migrateContainer(manifests);
+  if (typeof container === 'string') return [container];
+  const found = runsOwnerLink(container.command) ? ['the migrate Job runs db:link-owner'] : [];
+  if (container.env.some((variable) => variable.name.startsWith(TOGETHER_PREFIX))) found.push('the migrate Job reads a TOGETHER_OIDC_* value');
+  const data = configMapData(manifests, MIGRATE_CONFIG);
+  if (data === undefined) return [...found, `ConfigMap/${MIGRATE_CONFIG} is missing`];
+  return [...found, ...togetherKeys(data).map((key) => `${MIGRATE_CONFIG} sets ${key}`)];
+};
+
+const ownAccountsMigrationCheck = (rendered: Rendered): Check =>
+  rendered.kind === 'error'
+    ? fail('migrate.job', rendered.message)
+    : problems('migrate.job', ownAccountsMigrationProblems(rendered.manifests), 'the migrate Job runs the migrations only and needs no Together value');
+
 export const parseContract = (listing: string): Map<string, Set<string>> => {
   const contract = new Map<string, Set<string>>();
   for (const line of listing.split('\n')) {
@@ -342,20 +386,22 @@ export const parseContract = (listing: string): Map<string, Set<string>> => {
   return contract;
 };
 
-const missingKeys = (present: ReadonlySet<string>): [string, string[]][] =>
-  Object.entries(REQUIRED_SECRET_KEYS)
+const missingKeys = (present: ReadonlySet<string>, stage: ServingStage): [string, string[]][] =>
+  requiredSecretKeys(stage)
     .map(([secret, keys]): [string, string[]] => [secret, keys.filter((key) => !present.has(`${secret} ${key}`))])
     .filter(([, keys]) => keys.length > 0);
 
-const contractCheck = (listing: CommandResult): Check => {
+const contractCheck = (listing: CommandResult, stage: ServingStage): Check => {
   if (listing.status !== 0) return fail('secrets.contract', `create-secrets.sh --list failed: ${listing.stderr.trim()}`);
   const contract = parseContract(listing.stdout);
   const present = new Set([...contract].flatMap(([secret, keys]) => [...keys].map((key) => `${secret} ${key}`)));
-  const missing = missingKeys(present).map(([secret, keys]) => `${secret} lacks ${keys.join(', ')}`);
-  return problems('secrets.contract', missing, 'create-secrets.sh covers TOGETHER_OIDC_CLIENT_SECRET, TOKEN_PEPPERS, database and backup keys');
+  const missing = missingKeys(present, stage).map(([secret, keys]) => `${secret} lacks ${keys.join(', ')}`);
+  return problems('secrets.contract', missing, stage === 'cutover'
+    ? 'create-secrets.sh covers TOGETHER_OIDC_CLIENT_SECRET, TOKEN_PEPPERS, database and backup keys'
+    : 'create-secrets.sh --own-accounts covers BETTER_AUTH_SECRET, TOKEN_PEPPERS and the database keys');
 };
 
-const clusterSecretChecks = (context: string | undefined, secretKeys: PreflightDeps['secretKeys']): Check => {
+const clusterSecretChecks = (context: string | undefined, secretKeys: PreflightDeps['secretKeys'], stage: ServingStage): Check => {
   if (context === undefined) return skip('secrets.cluster', 'no --context: key names in the cluster not read');
   const present = new Set<string>();
   const unreadable: string[] = [];
@@ -368,7 +414,7 @@ const clusterSecretChecks = (context: string | undefined, secretKeys: PreflightD
     }
     for (const key of result.stdout.split('\n').filter((line) => line !== '')) present.add(`${secret} ${key}`);
   }
-  const missing = missingKeys(present)
+  const missing = missingKeys(present, stage)
     .filter(([secret]) => !unreadable.some((entry) => entry.startsWith(`${secret} `)))
     .map(([secret, keys]) => `${secret} lacks ${keys.join(', ')}`);
   return problems('secrets.cluster', [...unreadable, ...missing], `every required key exists in context ${context} (names only, values never read)`);
@@ -394,6 +440,9 @@ export const backupProblems = (backup: BackupInspection, maxAgeMinutes: number, 
 };
 
 const backupCheck = async (options: PreflightOptions, deps: PreflightDeps): Promise<Check> => {
+  if (options.backupPath === undefined && options.authStage === 'own-accounts') {
+    return skip('backup.fresh', 'no --backup given: right for an empty start only, otherwise download the newest off-site artifact and its .sha256 first');
+  }
   if (options.backupPath === undefined) return fail('backup.fresh', 'no --backup given: download the newest off-site artifact and its .sha256 first');
   const backup = await deps.inspectBackup(options.backupPath);
   const detail = backup.kind === 'found' ? `${backup.name} is younger than ${options.maxBackupAgeMinutes} minutes and matches its checksum` : '';
@@ -405,16 +454,29 @@ export const runPreflight = async (options: PreflightOptions, deps: PreflightDep
   const fileCheck = problems('params.file', errors, 'every line is KEY=value');
   if (duplicates.length > 0) return [fileCheck];
   const example = parseParams(options.exampleParams).params;
-  const paramResults = paramChecks(params, example);
+  const stage = options.authStage ?? 'cutover';
+  const paramResults = paramChecks(params, example, stage);
+  const clusterAndBackup = async (): Promise<Check[]> => [
+    contractCheck(deps.listContract(stage), stage),
+    clusterSecretChecks(options.context, deps.secretKeys, stage),
+    await backupCheck(options, deps),
+  ];
+  if (stage === 'own-accounts') {
+    return [
+      fileCheck,
+      ...paramResults,
+      ...manifestChecks(renderOverlay(deps.render, OWN_ACCOUNTS_OVERLAY, params), params, stage),
+      ownAccountsMigrationCheck(renderOverlay(deps.render, MIGRATE_OWN_ACCOUNTS_OVERLAY, params)),
+      ...(await clusterAndBackup()),
+    ];
+  }
   const issuerValid = paramResults.find((check) => check.name === 'params.TOGETHER_ISSUER_URL')?.status === 'ok';
   return [
     fileCheck,
     ...paramResults,
     ...(await oidcChecks(issuerValid ? params.get('TOGETHER_ISSUER_URL') : undefined, deps.fetch)),
-    ...manifestChecks(renderOverlay(deps.render, CUTOVER_OVERLAY, params), params),
+    ...manifestChecks(renderOverlay(deps.render, CUTOVER_OVERLAY, params), params, stage),
     ...ownerLinkChecks(renderOverlay(deps.render, MIGRATE_CUTOVER_OVERLAY, params), renderOverlay(deps.render, MIGRATE_BASELINE_OVERLAY, params), params),
-    contractCheck(deps.listContract()),
-    clusterSecretChecks(options.context, deps.secretKeys),
-    await backupCheck(options, deps),
+    ...(await clusterAndBackup()),
   ];
 };

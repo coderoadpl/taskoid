@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
@@ -217,6 +217,65 @@ it('deduplicates agent questions and attributes archived Review assignments to t
     { id: encodePublicId('tsk', taskId(3)), ref: 'PA-4', reasons: ['agentQuestion', 'agentReview'] },
     { id: encodePublicId('tsk', taskId(6)), ref: 'PA-7', reasons: ['agentReview'] },
   ]);
+});
+
+it('clears agentQuestion only on a later live human answer while keeping agentReview unchanged', async () => {
+  const t = (seconds: number) => new Date(recent.valueOf() + seconds * 1000);
+  const q1 = uuid(8100);
+  const agentAnswer = uuid(8101);
+  const humanNote = uuid(8102);
+  const humanAnswer1 = uuid(8103);
+  const humanAnswer2 = uuid(8104);
+  const q2 = uuid(8105);
+  const answerOnReviewTask = uuid(8106);
+  const inserted = [q1, agentAnswer, humanNote, humanAnswer1, humanAnswer2, q2, answerOnReviewTask];
+  const reasonsFor = async (n: number) => (await overviewFor('fixture')).needsDecision.find((item) => item.id === encodePublicId('tsk', taskId(n)))?.reasons;
+  try {
+    await db.insert(comments).values({ id: q1, tenantId, taskId: taskId(11), kind: 'question', body: 'Need a decision?', authorActorId: agentActorId, createdAt: t(1) });
+    expect(await reasonsFor(11)).toEqual(['agentQuestion']);
+
+    await db.insert(comments).values([
+      { id: agentAnswer, tenantId, taskId: taskId(11), kind: 'answer', body: 'Agent answer', authorActorId: agentActorId, createdAt: t(2) },
+      { id: humanNote, tenantId, taskId: taskId(11), kind: 'note', body: 'Human note', authorActorId: ownerActorId, createdAt: t(3) },
+    ]);
+    expect(await reasonsFor(11)).toEqual(['agentQuestion']);
+
+    await db.insert(comments).values([
+      { id: humanAnswer1, tenantId, taskId: taskId(11), kind: 'answer', body: 'Owner answer', authorActorId: ownerActorId, createdAt: t(4) },
+      { id: answerOnReviewTask, tenantId, taskId: taskId(3), kind: 'answer', body: 'Answered review task', authorActorId: ownerActorId, createdAt: t(4) },
+    ]);
+    expect(await reasonsFor(11)).toBeUndefined();
+    expect(await reasonsFor(3)).toEqual(['agentReview']);
+
+    await db.update(comments).set({ deletedAt: t(5) }).where(eq(comments.id, humanAnswer1));
+    expect(await reasonsFor(11)).toEqual(['agentQuestion']);
+
+    await db.insert(comments).values({ id: humanAnswer2, tenantId, taskId: taskId(11), kind: 'answer', body: 'Second owner answer', authorActorId: ownerActorId, createdAt: t(6) });
+    expect(await reasonsFor(11)).toBeUndefined();
+
+    await db.insert(comments).values({ id: q2, tenantId, taskId: taskId(11), kind: 'question', body: 'Follow-up question?', authorActorId: agentActorId, createdAt: t(7) });
+    expect(await reasonsFor(11)).toEqual(['agentQuestion']);
+  } finally {
+    await db.delete(comments).where(inArray(comments.id, inserted));
+  }
+});
+
+it('orders equal-timestamp agent questions and human answers deterministically by comment id', async () => {
+  const sameAt = new Date(recent.valueOf() + 60_000);
+  const inserted = [uuid(8200), uuid(8201), uuid(8210), uuid(8211)];
+  try {
+    await db.insert(comments).values([
+      { id: uuid(8200), tenantId, taskId: taskId(12), kind: 'question', body: 'Question first by id', authorActorId: agentActorId, createdAt: sameAt },
+      { id: uuid(8201), tenantId, taskId: taskId(12), kind: 'answer', body: 'Answer second by id', authorActorId: ownerActorId, createdAt: sameAt },
+      { id: uuid(8210), tenantId, taskId: taskId(13), kind: 'answer', body: 'Answer first by id', authorActorId: ownerActorId, createdAt: sameAt },
+      { id: uuid(8211), tenantId, taskId: taskId(13), kind: 'question', body: 'Question second by id', authorActorId: agentActorId, createdAt: sameAt },
+    ]);
+    const { needsDecision } = await overviewFor('fixture');
+    expect(needsDecision.find((item) => item.id === encodePublicId('tsk', taskId(12)))).toBeUndefined();
+    expect(needsDecision.find((item) => item.id === encodePublicId('tsk', taskId(13)))?.reasons).toEqual(['agentQuestion']);
+  } finally {
+    await db.delete(comments).where(inArray(comments.id, inserted));
+  }
 });
 
 it('orders representable legacy due dates locally and omits projections outside the wire date range', async () => {

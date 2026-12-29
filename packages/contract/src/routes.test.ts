@@ -94,10 +94,11 @@ describe('TENANT_HEADER', () => {
 
 describe('route schemas parse their example payloads', () => {
   it('authConfigOutputSchema carries the sign-in block', () => {
-    const dormant = { googleEnabled: false, signIn: { policy: 'open', together: false } };
+    const dormant = { googleEnabled: false, emailEnabled: true, signIn: { policy: 'open', together: false } };
     expect(authConfigOutputSchema.parse(dormant)).toEqual(dormant);
-    const pinned = { googleEnabled: false, signIn: { policy: 'together-only', together: true } };
+    const pinned = { googleEnabled: false, emailEnabled: false, signIn: { policy: 'together-only', together: true } };
     expect(authConfigOutputSchema.parse(pinned)).toEqual(pinned);
+    expect(authConfigOutputSchema.parse({ googleEnabled: false, signIn: dormant.signIn })).toEqual(dormant);
     expect(authConfigOutputSchema.safeParse({ googleEnabled: false }).success).toBe(false);
     expect(authConfigOutputSchema.safeParse({ ...dormant, signIn: { policy: 'closed', together: false } }).success).toBe(false);
   });
