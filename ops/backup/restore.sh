@@ -20,6 +20,9 @@ fi
 dump_file="$1"
 mode="${RESTORE_MODE:-compose}"
 pg_major="${RESTORE_PG_MAJOR:-16}"
+case "$pg_major" in
+  '' | 0* | *[!0-9]*) refuse 'RESTORE_PG_MAJOR must be a whole number, at least 1, without leading zeros' ;;
+esac
 [ -n "${PASSPHRASE_FILE:-}" ] || refuse 'PASSPHRASE_FILE is required'
 [ -n "${RESTORE_CONFIRM:-}" ] || refuse 'RESTORE_CONFIRM is required and must equal the target database name'
 
@@ -56,10 +59,154 @@ compose() {
     "$@"
 }
 
-configured_compose_database() {
-  configured="$(compose config --format json postgres | tr ',{}' '\n\n\n' | sed -n 's/^[[:space:]]*"POSTGRES_DB":[[:space:]]*"\([^"]*\)"[[:space:]]*$/\1/p')"
-  [ "$(printf '%s\n' "$configured" | grep -c .)" -eq 1 ] || refuse 'cannot read POSTGRES_DB of the postgres service from docker compose config'
-  printf '%s' "$configured"
+image_major_from() {
+  image_without_digest="${1%%@*}"
+  image_name="${image_without_digest##*/}"
+  case "$image_name" in
+    *:*)
+      image_tag="${image_name#*:}"
+      printf '%s\n' "$image_tag" | sed -n 's/^\([0-9][0-9]*\)\([.-].*\)\{0,1\}$/\1/p'
+      ;;
+  esac
+}
+
+parse_compose_postgres_config() {
+  awk '
+    { buf = buf $0 "\n" }
+    END {
+      n = length(buf)
+      i = 1
+      depth = 0
+      db_count = 0
+      project = ""
+      image = ""
+      db = ""
+      mount_type = ""
+      mount_source = ""
+      cur_type = ""
+      cur_source = ""
+      cur_target = ""
+      expect_val = 0
+
+      while (i <= n) {
+        c = substr(buf, i, 1)
+        if (c ~ /[ \t\r\n]/) { i++; continue }
+        if (c == "{") {
+          depth++
+          kind[depth] = "O"
+          key[depth] = ""
+          expect_val = 0
+          if (depth == 5 && key[1] == "services" && key[2] == "postgres" && key[3] == "volumes" && kind[4] == "A") {
+            cur_type = ""; cur_source = ""; cur_target = ""
+          }
+          i++; continue
+        }
+        if (c == "}") {
+          if (depth == 5 && key[1] == "services" && key[2] == "postgres" && key[3] == "volumes" && kind[4] == "A") {
+            if (cur_target == "/var/lib/postgresql/data") {
+              mount_type = cur_type
+              mount_source = cur_source
+            }
+          }
+          delete kind[depth]; delete key[depth]
+          depth--
+          expect_val = 0
+          i++; continue
+        }
+        if (c == "[") {
+          depth++
+          kind[depth] = "A"
+          key[depth] = ""
+          expect_val = 0
+          i++; continue
+        }
+        if (c == "]") {
+          delete kind[depth]; delete key[depth]
+          depth--
+          expect_val = 0
+          i++; continue
+        }
+        if (c == ":") { expect_val = 1; i++; continue }
+        if (c == ",") { expect_val = 0; i++; continue }
+        if (c == "\"") {
+          i++
+          val = ""
+          while (i <= n) {
+            ch = substr(buf, i, 1)
+            if (ch == "\\") {
+              i++
+              if (i <= n) { val = val substr(buf, i, 1); i++ }
+              continue
+            }
+            if (ch == "\"") { i++; break }
+            val = val ch
+            i++
+          }
+          if (kind[depth] == "O" && !expect_val) {
+            key[depth] = val
+          } else if (kind[depth] == "O" && expect_val) {
+            if (depth == 1 && key[1] == "name") project = val
+            else if (depth == 3 && key[1] == "services" && key[2] == "postgres" && key[3] == "image") image = val
+            else if (depth == 4 && key[1] == "services" && key[2] == "postgres" && key[3] == "environment" && key[4] == "POSTGRES_DB") {
+              db = val; db_count++
+            } else if (depth == 5 && key[1] == "services" && key[2] == "postgres" && key[3] == "volumes" && kind[4] == "A") {
+              if (key[5] == "type") cur_type = val
+              else if (key[5] == "source") cur_source = val
+              else if (key[5] == "target") cur_target = val
+            } else if (depth == 3 && key[1] == "volumes" && key[3] == "name") {
+              vol_name[key[2]] = val
+            }
+            expect_val = 0
+          }
+          continue
+        }
+        while (i <= n && substr(buf, i, 1) !~ /[] \t\r\n,}]/) i++
+        expect_val = 0
+      }
+
+      if (project == "") project = "taskoid"
+      data_volume = ""
+      if (mount_type == "bind") {
+        data_volume = mount_source
+      } else if (mount_source != "" && (mount_source in vol_name)) {
+        data_volume = vol_name[mount_source]
+      } else if (mount_source == "" && ("pgdata" in vol_name)) {
+        data_volume = vol_name["pgdata"]
+      }
+
+      printf "PROJECT\t%s\n", project
+      printf "DB_COUNT\t%d\n", db_count
+      printf "DB\t%s\n", db
+      printf "IMAGE\t%s\n", image
+      printf "MOUNT_TYPE\t%s\n", mount_type
+      printf "DATA_VOLUME\t%s\n", data_volume
+    }
+  '
+}
+
+read_compose_postgres_config() {
+  raw_config="$(compose config --format json postgres)" || refuse 'cannot read postgres service configuration from docker compose config'
+  parsed_config="$(printf '%s\n' "$raw_config" | parse_compose_postgres_config)"
+  compose_project="$(printf '%s\n' "$parsed_config" | awk -F '\t' '$1 == "PROJECT" { print $2 }')"
+  compose_db_count="$(printf '%s\n' "$parsed_config" | awk -F '\t' '$1 == "DB_COUNT" { print $2 }')"
+  compose_db="$(printf '%s\n' "$parsed_config" | awk -F '\t' '$1 == "DB" { print $2 }')"
+  compose_image="$(printf '%s\n' "$parsed_config" | awk -F '\t' '$1 == "IMAGE" { print $2 }')"
+  compose_mount_type="$(printf '%s\n' "$parsed_config" | awk -F '\t' '$1 == "MOUNT_TYPE" { print $2 }')"
+  compose_data_volume="$(printf '%s\n' "$parsed_config" | awk -F '\t' '$1 == "DATA_VOLUME" { print $2 }')"
+  [ "$compose_db_count" = 1 ] && [ -n "$compose_db" ] || refuse 'cannot read POSTGRES_DB of the postgres service from docker compose config'
+}
+
+check_compose_postgres_target() {
+  configured_image_major="$(image_major_from "$compose_image")"
+  if [ -n "$configured_image_major" ] && [ "$configured_image_major" != "$pg_major" ]; then
+    refuse "configured postgres image '$compose_image' is PostgreSQL $configured_image_major, not RESTORE_PG_MAJOR=$pg_major"
+  fi
+  if [ "$pg_major" != 16 ] && [ "$compose_mount_type" != bind ]; then
+    [ -n "$compose_data_volume" ] || refuse "cannot read the postgres data volume name from docker compose config; refusing to start PostgreSQL $pg_major without confirming it is not on the PostgreSQL 16 volume"
+    if [ "$compose_data_volume" = taskoid_pgdata ] || [ "$compose_data_volume" = "${compose_project}_pgdata" ]; then
+      refuse "refusing to start PostgreSQL $pg_major on the default PostgreSQL 16 volume '$compose_data_volume'; set POSTGRES_DATA_VOLUME to a new volume (for example ${compose_project}_pgdata_${pg_major})"
+    fi
+  fi
 }
 
 if [ "$mode" = direct ]; then
@@ -80,8 +227,10 @@ else
     *) compose_file="${compose_dir}/${compose_file}" ;;
   esac
   [ -f "$compose_file" ] || refuse "the compose file does not exist: $compose_file"
-  target_database="$(configured_compose_database)"
+  read_compose_postgres_config
+  target_database="$compose_db"
   confirm_target "$target_database"
+  check_compose_postgres_target
 fi
 
 if [ ! -r "$dump_file" ] || [ ! -r "$PASSPHRASE_FILE" ]; then
@@ -137,11 +286,17 @@ chmod 600 "$plain_dump"
 printf 'restore: decrypted into private temporary space\n'
 
 restore_direct() {
-  for command_name in pg_restore dropdb createdb vacuumdb; do
+  for command_name in pg_restore psql dropdb createdb vacuumdb; do
     command -v "$command_name" >/dev/null 2>&1 || refuse "required command is missing: $command_name"
   done
   found_major="$(pg_restore --version | sed -n 's/^pg_restore (PostgreSQL) \([0-9][0-9]*\).*/\1/p')"
   [ "$found_major" = "$pg_major" ] || fail "restore requires PostgreSQL client major $pg_major; found '${found_major}'"
+  server_version_num="$(psql --no-psqlrc --dbname "$maintenance_database" --tuples-only --no-align --command 'SHOW server_version_num;' | tr -d '\r[:space:]')" || fail 'cannot read target PostgreSQL server version'
+  case "$server_version_num" in
+    '' | *[!0-9]*) fail "cannot parse target PostgreSQL server version: '${server_version_num}'" ;;
+  esac
+  server_major=$((server_version_num / 10000))
+  [ "$server_major" = "$pg_major" ] || fail "restore requires PostgreSQL server major $pg_major; found '${server_major}'"
   pg_restore --list "$plain_dump" >/dev/null || fail 'pg_restore cannot read the dump catalog'
   dropdb --maintenance-db "$maintenance_database" --force --if-exists "$target_database"
   createdb --maintenance-db "$maintenance_database" "$target_database"
@@ -167,6 +322,12 @@ restore_compose() {
 
   found_major="$(compose exec -T postgres pg_restore --version | tr -d '\r' | sed -n 's/^pg_restore (PostgreSQL) \([0-9][0-9]*\).*/\1/p')"
   [ "$found_major" = "$pg_major" ] || fail "restore requires PostgreSQL client major $pg_major; found '${found_major}'"
+  server_version_num="$(compose exec -T postgres sh -eu -c 'psql --no-psqlrc --username "$POSTGRES_USER" --dbname postgres --tuples-only --no-align --command "SHOW server_version_num;"' | tr -d '\r[:space:]')" || fail 'cannot read target PostgreSQL server version'
+  case "$server_version_num" in
+    '' | *[!0-9]*) fail "cannot parse target PostgreSQL server version: '${server_version_num}'" ;;
+  esac
+  server_major=$((server_version_num / 10000))
+  [ "$server_major" = "$pg_major" ] || fail "restore requires PostgreSQL server major $pg_major; found '${server_major}'"
   compose exec -T postgres pg_restore --list <"$plain_dump" >/dev/null || fail 'pg_restore cannot read the dump catalog'
 
   database="$(compose exec -T postgres sh -eu -c 'printf "%s" "$POSTGRES_DB"' | tr -d '\r')"

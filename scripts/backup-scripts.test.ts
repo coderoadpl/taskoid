@@ -51,7 +51,7 @@ beforeEach(() => {
   stub(bin, 'gpg', `exec "${realGpg}" "$@"`);
   stub(bin, 'pg_dump', `${versionLine('pg_dump')}\nif [ -n "\${STUB_DUMP_FAIL:-}" ]; then exit 3; fi\nprintf 'PGDMP-stub-payload'`);
   stub(bin, 'pg_restore', [
-    versionLine('pg_restore'),
+    'if [ "$1" = --version ]; then echo "pg_restore (PostgreSQL) ${STUB_RESTORE_MAJOR:-${STUB_MAJOR:-16}}.9"; exit 0; fi',
     'last=""; for arg in "$@"; do last="$arg"; done',
     'if [ "$1" = --list ]; then',
     '  if [ -n "${STUB_LIST_FAIL:-}" ]; then exit 1; fi',
@@ -59,6 +59,15 @@ beforeEach(() => {
     '  echo "; Archive created by stub"; exit 0',
     'fi',
     'printf "restored-payload %s\\n" "$(cat "$last")" >>"$STUB_LOG"',
+  ].join('\n'));
+  stub(bin, 'psql', [
+    'case "$*" in',
+    '  *"SHOW server_version_num;"*)',
+    '    if [ -n "${STUB_SERVER_VERSION_FAIL:-}" ]; then exit 2; fi',
+    '    printf "%s\\n" "${STUB_SERVER_VERSION_NUM:-${STUB_MAJOR:-16}0009}"',
+    '    exit 0 ;;',
+    'esac',
+    'exit 0',
   ].join('\n'));
   for (const tool of ['dropdb', 'createdb', 'vacuumdb']) stub(bin, tool, 'exit 0');
   box = { root, bin, backups, passphraseFile, log: join(root, 'calls.log'), envLog: join(root, 'env.log') };
@@ -347,14 +356,29 @@ describe('backup.sh', GPG_TESTS, () => {
     expect(published()).toEqual([]);
   });
 
-  it('refuses a missing or empty passphrase file and a wrong pg_dump major', () => {
+  it('refuses a missing or empty passphrase file and a wrong pg_dump or pg_restore major', () => {
     writeFileSync(box.passphraseFile, '');
     expect(runBackup().stderr).toContain('passphrase file is missing, unreadable or empty');
     writeFileSync(box.passphraseFile, PASSPHRASE);
     const wrongMajor = runBackup({ STUB_MAJOR: '17' });
     expect(wrongMajor.status).not.toBe(0);
     expect(wrongMajor.stderr).toContain('pg_dump major 16 is required');
+    const wrongRestoreMajor = runBackup({ BACKUP_PG_MAJOR: '17', STUB_MAJOR: '17', STUB_RESTORE_MAJOR: '16' });
+    expect(wrongRestoreMajor.status).not.toBe(0);
+    expect(wrongRestoreMajor.stderr).toContain('pg_restore major 17 is required');
     expect(published()).toEqual([]);
+  });
+
+  it('publishes with BACKUP_PG_MAJOR=17 when pg_dump and pg_restore are 17 and rejects invalid majors before touching the database', () => {
+    for (const bad of ['0', '016', '-1', 'latest']) {
+      const rejected = runBackup({ BACKUP_PG_MAJOR: bad });
+      expect(rejected.status, bad).toBe(1);
+      expect(rejected.stderr).toContain('BACKUP_PG_MAJOR must be a whole number');
+    }
+    expect(readFileSync(box.log, 'utf8')).toBe('');
+    const ok = runBackup({ BACKUP_PG_MAJOR: '17', STUB_MAJOR: '17' });
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(published().filter((file) => file.endsWith('.dump.gpg'))).toHaveLength(1);
   });
 
   it('publishes after reclaiming space from a full backup volume (F-04)', GPG_TESTS, () => {
@@ -764,6 +788,36 @@ describe('restore.sh', GPG_TESTS, () => {
     expect(result.stderr).toContain('not an integrity-protected GPG-encrypted artifact');
     expect(readFileSync(box.log, 'utf8')).not.toContain('dropdb');
   });
+
+  it('validates RESTORE_PG_MAJOR, client major and target server major before dropping the database', () => {
+    const artifact = backupArtifact();
+    for (const bad of ['0', '017', '-1', 'latest']) {
+      const invalid = runRestore(artifact, { RESTORE_PG_MAJOR: bad });
+      expect(invalid.status, bad).toBe(2);
+      expect(invalid.stderr).toContain('RESTORE_PG_MAJOR must be a whole number');
+    }
+    expect(readFileSync(box.log, 'utf8')).toBe('');
+
+    const wrongClient = runRestore(artifact, { RESTORE_PG_MAJOR: '17', STUB_MAJOR: '16', STUB_SERVER_VERSION_NUM: '170012' });
+    expect(wrongClient.status).toBe(1);
+    expect(wrongClient.stderr).toContain("restore requires PostgreSQL client major 17; found '16'");
+    expect(readFileSync(box.log, 'utf8')).not.toContain('dropdb');
+
+    writeFileSync(box.log, '');
+    const wrongServer = runRestore(artifact, { RESTORE_PG_MAJOR: '17', STUB_MAJOR: '17', STUB_SERVER_VERSION_NUM: '160016' });
+    expect(wrongServer.status).toBe(1);
+    expect(wrongServer.stderr).toContain("restore requires PostgreSQL server major 17; found '16'");
+    expect(readFileSync(box.log, 'utf8')).not.toContain('dropdb');
+
+    writeFileSync(box.log, '');
+    const sharedJobName = join(box.root, 'taskoid--20261229T000000Z.dump.gpg');
+    writeFileSync(sharedJobName, readFileSync(artifact));
+    const digest = spawnSync('sha256sum', [sharedJobName], { encoding: 'utf8' }).stdout.split(' ')[0] ?? '';
+    writeFileSync(`${sharedJobName}.sha256`, `${digest}  taskoid--20261229T000000Z.dump.gpg\n`);
+    const ok17 = runRestore(sharedJobName, { RESTORE_PG_MAJOR: '17', STUB_MAJOR: '17', STUB_SERVER_VERSION_NUM: '170012' });
+    expect(ok17.status, ok17.stderr).toBe(0);
+    expect(readFileSync(box.log, 'utf8')).toContain('restored-payload PGDMP-stub-payload');
+  });
 });
 
 describe('restore.sh in compose mode', GPG_TESTS, () => {
@@ -771,11 +825,17 @@ describe('restore.sh in compose mode', GPG_TESTS, () => {
   beforeEach(() => {
     stub(box.bin, 'docker', [
       'case "$*" in',
-      `  *" config --format json postgres") printf '{\\n  "services": {\\n    "postgres": {\\n      "environment": {\\n        "POSTGRES_DB": "%s",\\n        "POSTGRES_USER": "taskoid"\\n      }\\n    }\\n  }\\n}\\n' "\${STUB_COMPOSE_DB:-taskoid}" ;;`,
+      '  *" config --format json postgres")',
+      '    if [ -n "${STUB_COMPOSE_NO_VOLUMES:-}" ]; then',
+      `      printf '{\\n  "name": "%s",\\n  "services": {\\n    "postgres": {\\n      "image": "%s",\\n      "environment": {\\n        "POSTGRES_DB": "%s",\\n        "POSTGRES_USER": "taskoid"\\n      }\\n    }\\n  }\\n}\\n' "\${STUB_COMPOSE_PROJECT:-taskoid}" "\${STUB_COMPOSE_IMAGE:-postgres:16}" "\${STUB_COMPOSE_DB:-taskoid}"`,
+      '    else',
+      `      printf '{\\n  "name": "%s",\\n  "services": {\\n    "postgres": {\\n      "image": "%s",\\n      "environment": {\\n        "POSTGRES_DB": "%s",\\n        "POSTGRES_USER": "taskoid"\\n      },\\n      "volumes": [\\n        {\\n          "type": "%s",\\n          "source": "pgdata",\\n          "target": "/var/lib/postgresql/data",\\n          "volume": {}\\n        }\\n      ]\\n    }\\n  },\\n  "volumes": {\\n    "pgdata": {\\n      "name": "%s"\\n    }\\n  }\\n}\\n' "\${STUB_COMPOSE_PROJECT:-taskoid}" "\${STUB_COMPOSE_IMAGE:-postgres:16}" "\${STUB_COMPOSE_DB:-taskoid}" "\${STUB_COMPOSE_MOUNT_TYPE:-volume}" "\${STUB_COMPOSE_VOLUME:-taskoid_pgdata}"`,
+      '    fi ;;',
       `  *" config --services") printf '%s\\n' ${services.join(' ')} ;;`,
+      '  *" exec -T postgres sh -eu -c "*server_version_num*) printf "%s\\n" "${STUB_SERVER_VERSION_NUM:-${STUB_CONTAINER_MAJOR:-16}0009}" ;;',
       `  *" exec -T postgres sh -eu -c "*POSTGRES_DB*) printf '%s' "\${STUB_RUNNING_DB:-taskoid}" ;;`,
       `  *" exec -T postgres sh -eu -c "*POSTGRES_USER*) printf taskoid ;;`,
-      '  *" exec -T postgres pg_restore --version") echo "pg_restore (PostgreSQL) 16.9" ;;',
+      '  *" exec -T postgres pg_restore --version") echo "pg_restore (PostgreSQL) ${STUB_CONTAINER_MAJOR:-16}.9" ;;',
       '  *" exec -T postgres pg_restore "*) cat >/dev/null ;;',
       'esac',
     ].join('\n'));
@@ -821,6 +881,89 @@ describe('restore.sh in compose mode', GPG_TESTS, () => {
     const result = runComposeRestore(artifact, { RESTORE_CONFIRM: 'taskoid', STUB_RUNNING_DB: 'other' });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("uses database 'other'");
+    expect(dockerCalls().some((call) => / (stop|exec -T postgres dropdb) /.test(call))).toBe(false);
+  });
+
+  it('refuses a configured image major mismatch or PostgreSQL 17 on the default PostgreSQL 16 volume before starting Postgres', () => {
+    const artifact = composeArtifact();
+    const image17DefaultRestore = runComposeRestore(artifact, {
+      RESTORE_CONFIRM: 'taskoid',
+      STUB_COMPOSE_IMAGE: 'postgres:17',
+      STUB_COMPOSE_VOLUME: 'taskoid_pgdata_17',
+    });
+    expect(image17DefaultRestore.status).toBe(2);
+    expect(image17DefaultRestore.stderr).toContain("configured postgres image 'postgres:17' is PostgreSQL 17, not RESTORE_PG_MAJOR=16");
+    expect(dockerCalls().some((call) => / (up|stop|exec) /.test(call))).toBe(false);
+
+    writeFileSync(box.log, '');
+    const image16Restore17 = runComposeRestore(artifact, {
+      RESTORE_CONFIRM: 'taskoid',
+      RESTORE_PG_MAJOR: '17',
+      STUB_COMPOSE_IMAGE: 'postgres:16',
+      STUB_COMPOSE_VOLUME: 'taskoid_pgdata_17',
+    });
+    expect(image16Restore17.status).toBe(2);
+    expect(image16Restore17.stderr).toContain("configured postgres image 'postgres:16' is PostgreSQL 16, not RESTORE_PG_MAJOR=17");
+    expect(dockerCalls().some((call) => / (up|stop|exec) /.test(call))).toBe(false);
+
+    writeFileSync(box.log, '');
+    const pg17OnPg16Vol = runComposeRestore(artifact, {
+      RESTORE_CONFIRM: 'taskoid',
+      RESTORE_PG_MAJOR: '17',
+      STUB_COMPOSE_IMAGE: 'postgres:17',
+      STUB_COMPOSE_VOLUME: 'taskoid_pgdata',
+    });
+    expect(pg17OnPg16Vol.status).toBe(2);
+    expect(pg17OnPg16Vol.stderr).toContain("refusing to start PostgreSQL 17 on the default PostgreSQL 16 volume 'taskoid_pgdata'");
+    expect(dockerCalls().some((call) => / (up|stop|exec) /.test(call))).toBe(false);
+
+    writeFileSync(box.log, '');
+    const pg17MissingVol = runComposeRestore(artifact, {
+      RESTORE_CONFIRM: 'taskoid',
+      RESTORE_PG_MAJOR: '17',
+      STUB_COMPOSE_IMAGE: 'postgres:17',
+      STUB_COMPOSE_NO_VOLUMES: '1',
+    });
+    expect(pg17MissingVol.status).toBe(2);
+    expect(pg17MissingVol.stderr).toContain('cannot read the postgres data volume name');
+    expect(dockerCalls().some((call) => / (up|stop|exec) /.test(call))).toBe(false);
+  });
+
+  it('restores with RESTORE_PG_MAJOR=17 onto a new volume and still enforces container client and server majors', () => {
+    const artifact = composeArtifact();
+    const ok17 = runComposeRestore(artifact, {
+      RESTORE_CONFIRM: 'taskoid',
+      RESTORE_PG_MAJOR: '17',
+      STUB_COMPOSE_IMAGE: 'postgres:17',
+      STUB_COMPOSE_VOLUME: 'taskoid_pgdata_17',
+      STUB_CONTAINER_MAJOR: '17',
+    });
+    expect(ok17.status, ok17.stderr).toBe(0);
+    expect(dockerCalls().some((call) => / exec -T postgres pg_restore --username taskoid --dbname taskoid /.test(call))).toBe(true);
+
+    writeFileSync(box.log, '');
+    const digestMismatchClient = runComposeRestore(artifact, {
+      RESTORE_CONFIRM: 'taskoid',
+      RESTORE_PG_MAJOR: '17',
+      STUB_COMPOSE_IMAGE: 'postgres@sha256:deadbeef',
+      STUB_COMPOSE_VOLUME: 'taskoid_pgdata_17',
+      STUB_CONTAINER_MAJOR: '16',
+    });
+    expect(digestMismatchClient.status).toBe(1);
+    expect(digestMismatchClient.stderr).toContain("restore requires PostgreSQL client major 17; found '16'");
+    expect(dockerCalls().some((call) => / (stop|exec -T postgres dropdb) /.test(call))).toBe(false);
+
+    writeFileSync(box.log, '');
+    const serverMismatch = runComposeRestore(artifact, {
+      RESTORE_CONFIRM: 'taskoid',
+      RESTORE_PG_MAJOR: '17',
+      STUB_COMPOSE_IMAGE: 'postgres:17',
+      STUB_COMPOSE_VOLUME: 'taskoid_pgdata_17',
+      STUB_CONTAINER_MAJOR: '17',
+      STUB_SERVER_VERSION_NUM: '160016',
+    });
+    expect(serverMismatch.status).toBe(1);
+    expect(serverMismatch.stderr).toContain("restore requires PostgreSQL server major 17; found '16'");
     expect(dockerCalls().some((call) => / (stop|exec -T postgres dropdb) /.test(call))).toBe(false);
   });
 });
