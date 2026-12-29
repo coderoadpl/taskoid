@@ -951,6 +951,53 @@ describe('brief review fixes (findings 1-9)', () => {
     expect(sanitizeUntrustedText('क\u094D\u200Dष ක\u200D\u0DCAර')).toBe('क\u094D\u200Dष ක\u200D\u0DCAර');
   });
 
+  it('N2: cleans long joiner text in bounded per-character regex work and caps oversized invalid .taskoid.json issues before sanitizing', async () => {
+    let maxRegexInputLength = 0;
+    const origTest = RegExp.prototype.test;
+    const spy = vi.spyOn(RegExp.prototype, 'test').mockImplementation(function (this: RegExp, input: string) {
+      if (input.length > maxRegexInputLength) maxRegexInputLength = input.length;
+      return origTest.call(this, input);
+    });
+    try {
+      const longPersian = 'می\u200C'.repeat(400);
+      expect(sanitizeUntrustedText(longPersian)).toBe('می\u200C'.repeat(399) + 'می');
+      expect(maxRegexInputLength).toBeLessThanOrEqual(16);
+
+      let totalCharsTestedOnIssue = 0;
+      spy.mockImplementation(function (this: RegExp, input: string) {
+        totalCharsTestedOnIssue += input.length;
+        return origTest.call(this, input);
+      });
+      const projects = vi.fn<ApiClient['projects']>();
+      const base = { cwd: '/repo', repoRoot: '/repo', mainRepoRoot: '/repo', linkedWorktree: false };
+      const hugeIssue = `Unrecognized key: ${'می\u200C'.repeat(20_000)}`;
+      const invalid = await resolveBriefProject(
+        { projects },
+        { cwd: '/repo', origin: 'https://taskoid.example', workspace: 'acme' },
+        () => ({
+          ...base, status: 'invalid', reason: 'config', configPath: '/repo/.taskoid.json',
+          issues: [hugeIssue],
+        }),
+      );
+      expect(invalid.ok).toBe(false);
+      expect(totalCharsTestedOnIssue).toBeLessThan(40_000);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('N3/N8: preserves ZWJ after Indic virama at word ends, and keeps ZWNJ before Indic marks and after Persian digits', () => {
+    expect(sanitizeUntrustedText('അവ\u0D28\u0D4D\u200D')).toBe('അവ\u0D28\u0D4D\u200D');
+    expect(sanitizeUntrustedText('അവ\u0D28\u0D4D\u200D ആണ്')).toBe('അവ\u0D28\u0D4D\u200D ആണ്');
+    expect(sanitizeUntrustedText('ত\u09CD\u200D')).toBe('ত\u09CD\u200D');
+    expect(sanitizeUntrustedText('क\u094D\u200D')).toBe('क\u094D\u200D');
+    expect(sanitizeUntrustedText('क\u094D\u200D\u200D')).toBe('क\u094D\u200D');
+    expect(sanitizeUntrustedText('क\u094D\u200D\u200C')).toBe('क\u094D');
+    expect(sanitizeUntrustedText('\u094D\u200D')).toBe('\u094D');
+    expect(sanitizeUntrustedText('র\u200C\u09CDয')).toBe('র\u200C\u09CDয');
+    expect(sanitizeUntrustedText('۱۰\u200Cام ۱۰\u200C۲')).toBe('۱۰\u200Cام ۱۰۲');
+  });
+
   it('r3-L3: accepts only prj_ ids from .taskoid.json and never resolves keys from a repo config', async () => {
     const projects = vi.fn<ApiClient['projects']>().mockResolvedValue(ok({
       items: [{

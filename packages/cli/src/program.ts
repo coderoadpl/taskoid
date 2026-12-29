@@ -2597,11 +2597,23 @@ const writeStderr = (text: string, timeoutMs: number) => new Promise<void>((reso
   }
 });
 
-const exitAfterOverflow = async (inflightRefreshes: ReadonlySet<Promise<void>>): Promise<never> => {
+const MCP_EXIT_FLUSH_TIMEOUT_MS = 1_000;
+
+const flushPendingSaves = async (sessions: ReadonlySet<OAuthSession>): Promise<void> => {
+  if (sessions.size === 0) return;
+  const deadline = AbortSignal.timeout(MCP_EXIT_FLUSH_TIMEOUT_MS);
+  await Promise.allSettled([...sessions].map((session) => session.flushPendingSave(deadline)));
+};
+
+const exitAfterOverflow = async (
+  inflightRefreshes: ReadonlySet<Promise<void>>,
+  oauthSessions: ReadonlySet<OAuthSession>,
+): Promise<never> => {
   await writeStderr('taskoid mcp: replies backed up behind a stdout nobody reads; shutting down\n', 200);
   while (inflightRefreshes.size > 0) {
     await Promise.allSettled([...inflightRefreshes]);
   }
+  await flushPendingSaves(oauthSessions);
   process.exit(EXIT_CODE_BY_ERROR_CODE.unavailable);
 };
 
@@ -2609,6 +2621,7 @@ const mcpConnection = (
   globals: GlobalOptions,
   env: NodeJS.ProcessEnv,
   onInflight: (done: Promise<void>) => void,
+  onSession: (session: OAuthSession) => void,
 ): Result<McpApi, AppError> => {
   let config: CliConfig;
   try {
@@ -2625,6 +2638,7 @@ const mcpConnection = (
   if (!attribution.ok) return attribution;
   const transport = resilientFetch();
   const oauth = oauthSessionFor(profile, settings.value.origin, transport, onInflight);
+  if (oauth !== null) onSession(oauth);
   return ok(createMcpApi({
     baseUrl: apiUrl,
     fetchImpl: oauth === null ? transport : oauthFetch(oauth, transport),
@@ -2641,14 +2655,18 @@ program.command('mcp').description('Serve the Taskoid MCP tools over stdio (newl
   const globals = globalOptionsSchema.safeParse(program.opts());
   const env = process.env;
   const inflightRefreshes = new Set<Promise<void>>();
+  const oauthSessions = new Set<OAuthSession>();
   const trackRefresh = (done: Promise<void>): void => {
     inflightRefreshes.add(done);
     void done.finally(() => {
       inflightRefreshes.delete(done);
     });
   };
+  const trackSession = (session: OAuthSession): void => {
+    oauthSessions.add(session);
+  };
   const server = createMcpServer({
-    connect: async () => globals.success ? mcpConnection(globals.data, env, trackRefresh) : err(validation('Invalid CLI arguments', z.treeifyError(globals.error))),
+    connect: async () => globals.success ? mcpConnection(globals.data, env, trackRefresh, trackSession) : err(validation('Invalid CLI arguments', z.treeifyError(globals.error))),
     resolveRepoConfig: (cwd) => findRepoConfig(cwd ?? process.cwd(), repoFs),
     workLogId: () => env['TASKOID_WORKLOG_ID'],
     serverInfo: { name: 'taskoid', version: CLI_VERSION },
@@ -2662,7 +2680,11 @@ program.command('mcp').description('Serve the Taskoid MCP tools over stdio (newl
       releaseStdio();
     },
   });
-  if (stdio.released) await exitAfterOverflow(inflightRefreshes);
+  if (stdio.released) await exitAfterOverflow(inflightRefreshes, oauthSessions);
+  while (inflightRefreshes.size > 0) {
+    await Promise.allSettled([...inflightRefreshes]);
+  }
+  await flushPendingSaves(oauthSessions);
 });
 
 const leafPaths = (command: Command): string[] =>

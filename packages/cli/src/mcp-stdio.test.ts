@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
@@ -312,5 +312,84 @@ describe('taskoid mcp over stdio', () => {
     }).parse(JSON.parse(execFileSync('cat', [join(configDir, 'config.json')], { encoding: 'utf8' })));
     expect(saved.profiles[origin]?.oauth?.refreshToken).toBe('tkrt_mcp_rotated_1');
     expect(saved.profiles[origin]?.oauth?.accessToken).toBe('tkat_mcp_rotated_1');
+  }, 30_000);
+
+  it('N4: flushes a pending unsaved OAuth pair before exiting when stdin closes after disk recovery', async () => {
+    const home = tempHome();
+    const configDir = join(home, '.config', 'taskoid');
+    mkdirSync(configDir, { recursive: true, mode: 0o700 });
+    cleanups.push(() => { chmodSync(configDir, 0o700); });
+    const configPath = join(configDir, 'config.json');
+    let currentAccess = 'tkat_mcp_n4_expired_0';
+    const api = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', () => {
+        const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+        if (path === '/oauth/token') {
+          currentAccess = 'tkat_mcp_n4_rotated_1';
+          chmodSync(configPath, 0o400);
+          chmodSync(configDir, 0o500);
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({
+            access_token: currentAccess,
+            token_type: 'Bearer',
+            expires_in: 600,
+            refresh_token: 'tkrt_mcp_n4_rotated_1',
+            scope: 'projects:read tasks:read',
+          }));
+          return;
+        }
+        if (req.headers.authorization !== `Bearer ${currentAccess}`) {
+          res.writeHead(401, { 'content-type': 'application/problem+json' });
+          res.end(JSON.stringify({ type: 'about:blank', title: 'unauthorized', status: 401, detail: 'Unauthorized', instance: path, ok: false, code: 'unauthorized', requestId: 'r1', retryable: false }));
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, data: { items: [], nextCursor: null } }));
+      });
+    });
+    const port = await listen(api);
+    cleanups.push(() => close(api));
+
+    const origin = `http://127.0.0.1:${String(port)}`;
+    writeFileSync(configPath, JSON.stringify({
+      version: 2,
+      currentOrigin: origin,
+      profiles: {
+        [origin]: {
+          token: null,
+          tenant: 'acme',
+          oauth: {
+            accessToken: currentAccess,
+            refreshToken: 'tkrt_mcp_n4_initial_0',
+            expiresAt: new Date(Date.now() - 60_000).toISOString(),
+            clientId: 'taskoid-cli',
+            issuer: origin,
+            resource: origin,
+            scopes: ['projects:read', 'tasks:read'],
+            tokenEndpoint: `${origin}/oauth/token`,
+            revocationEndpoint: null,
+          },
+        },
+      },
+    }), { mode: 0o600 });
+
+    const { child, exited, exchange } = startMcp(rootDir, home, port);
+    const result = await exchange({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'find_tasks', arguments: {} } });
+    expect(result).toMatchObject({ id: 1, result: { structuredContent: { ok: true } } });
+
+    chmodSync(configDir, 0o700);
+    chmodSync(configPath, 0o600);
+    rmSync(join(configDir, 'oauth-refresh.lock'), { force: true });
+
+    child.stdin.end();
+    expect(await exited).toBe(0);
+
+    const saved = z.object({
+      profiles: z.record(z.string(), z.object({ oauth: z.object({ accessToken: z.string(), refreshToken: z.string() }).nullable().optional() })),
+    }).parse(JSON.parse(execFileSync('cat', [configPath], { encoding: 'utf8' })));
+    expect(saved.profiles[origin]?.oauth?.refreshToken).toBe('tkrt_mcp_n4_rotated_1');
+    expect(saved.profiles[origin]?.oauth?.accessToken).toBe('tkat_mcp_n4_rotated_1');
   }, 30_000);
 });

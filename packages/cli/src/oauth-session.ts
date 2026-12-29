@@ -162,6 +162,7 @@ export interface OAuthSession {
   credentials: () => OAuthCredentials | null;
   signedOutClearFailed: () => boolean;
   ensureFresh: (signal?: AbortSignal) => Promise<RefreshOutcome | 'fresh'>;
+  flushPendingSave: (signal?: AbortSignal) => Promise<RefreshOutcome | 'fresh'>;
   refresh: (staleAccessToken: string, signal?: AbortSignal) => Promise<RefreshOutcome>;
   signOut: () => Promise<boolean>;
 }
@@ -216,6 +217,17 @@ export const createOAuthSession = ({
     );
   };
 
+  const persistPendingUnderLock = (stored: OAuthCredentials, candidate: OAuthCredentials): void => {
+    if (!pendingSave || current !== candidate || !spentRefreshTokens.has(stored.refreshToken)) return;
+    try {
+      store.write(candidate);
+      pendingSave = false;
+      saveWarningPrinted = false;
+    } catch (error) {
+      warnSaveFailure(error);
+    }
+  };
+
   const rotate = (stale: string, signal?: AbortSignal): Promise<RefreshOutcome> => store.withLock(async () => {
     const stored = store.read();
     if (stored === null) {
@@ -236,13 +248,22 @@ export const createOAuthSession = ({
       clearFailed = false;
       return 'refreshed';
     }
-    if (signal?.aborted) return 'failed';
-    if (!sameOrigin(source.tokenEndpoint, source.issuer)) return 'failed';
+    if (signal?.aborted) {
+      persistPendingUnderLock(stored, source);
+      return 'failed';
+    }
+    if (!sameOrigin(source.tokenEndpoint, source.issuer)) {
+      persistPendingUnderLock(stored, source);
+      return 'failed';
+    }
     const granted = await requestTokens(source.tokenEndpoint, {
       grant_type: 'refresh_token', refresh_token: source.refreshToken, client_id: source.clientId, resource: source.resource,
     }, fetchImpl);
     if (!granted.ok) {
-      if (granted.error.kind !== 'invalid_grant') return 'failed';
+      if (granted.error.kind !== 'invalid_grant') {
+        persistPendingUnderLock(stored, source);
+        return 'failed';
+      }
       spentRefreshTokens.add(source.refreshToken);
       current = null;
       pendingSave = false;
@@ -306,8 +327,7 @@ export const createOAuthSession = ({
       saveWarningPrinted = false;
       return 'fresh';
     }, { signal: lockSignal }).catch((error: unknown): RefreshOutcome | 'fresh' => {
-      if (signal?.aborted) throw abortError(signal);
-      if (pendingSave && !lockTimeout.aborted) warnSaveFailure(error);
+      if (pendingSave && !lockTimeout.aborted && !signal?.aborted) warnSaveFailure(error);
       return 'fresh';
     }).finally(() => {
       pendingFlush = null;
@@ -337,6 +357,7 @@ export const createOAuthSession = ({
       if (nearExpiry(current)) return refresh(current.accessToken, signal);
       return pendingSave ? flushPendingSave(signal) : 'fresh';
     },
+    flushPendingSave,
     refresh,
     signOut: () => store.withLock(async () => {
       const stored = store.read();

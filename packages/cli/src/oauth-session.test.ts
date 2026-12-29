@@ -852,6 +852,145 @@ describe('interrupted OAuth refresh safety', () => {
     expect(warnings[0]).not.toContain('tkat_');
   });
 
+  it('N1: aborting one caller waiting on flushPendingSave does not reject a second concurrent caller', async () => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    let stored: OAuthCredentials | null = initial;
+    let writable = false;
+    let holdLock = false;
+    let lockEntered: () => void = () => undefined;
+    const onLockEntered = new Promise<void>((resolve) => { lockEntered = resolve; });
+    const store: OAuthCredentialStore = {
+      read: () => stored,
+      write: (next) => {
+        if (!writable) throw new Error('ENOSPC');
+        stored = next;
+      },
+      withLock: async (work, options) => {
+        if (!holdLock) return work();
+        lockEntered();
+        await new Promise<void>((_resolve, reject) => {
+          const sig = options?.signal;
+          if (sig?.aborted) { reject(sig.reason ?? new Error('aborted')); return; }
+          sig?.addEventListener('abort', () => reject(sig.reason ?? new Error('aborted')), { once: true });
+        });
+        return work();
+      },
+    };
+    const live = createOAuthSession({
+      initial,
+      store,
+      fetchImpl: fetch,
+      now: () => NOW,
+      onPersistError: () => undefined,
+    });
+    expect(await live.ensureFresh()).toBe('refreshed');
+    const rotated = live.credentials();
+    expect(rotated).not.toBeNull();
+
+    writable = true;
+    holdLock = true;
+    const controller1 = new AbortController();
+    const first = live.ensureFresh(controller1.signal);
+    await onLockEntered;
+    const second = live.ensureFresh();
+    controller1.abort();
+
+    await expect(first).rejects.toThrow();
+    await expect(second).resolves.toBe('fresh');
+
+    holdLock = false;
+    expect(await live.ensureFresh()).toBe('fresh');
+    expect(stored?.refreshToken).toBe(rotated?.refreshToken);
+  });
+
+  it('N5: persists a pending unsaved pair when a subsequent near-expiry refresh fails with a non-invalid_grant error', async () => {
+    const server = await start();
+    let nowMs = NOW;
+    const initial = credentialsFor(server, new Date(nowMs + 30_000).toISOString());
+    let stored: OAuthCredentials | null = initial;
+    let writable = false;
+    const store: OAuthCredentialStore = {
+      read: () => stored,
+      write: (next) => {
+        if (!writable) throw new Error('ENOSPC');
+        stored = next;
+      },
+      withLock: (work) => work(),
+    };
+    const live = createOAuthSession({
+      initial,
+      store,
+      fetchImpl: fetch,
+      now: () => nowMs,
+      onPersistError: () => undefined,
+    });
+
+    expect(await live.ensureFresh()).toBe('refreshed');
+    const rotated = live.credentials();
+    expect(rotated).not.toBeNull();
+    expect(stored?.refreshToken).toBe(initial.refreshToken);
+
+    writable = true;
+    server.tokenStatusOverride = 500;
+    nowMs = Date.parse(rotated?.expiresAt ?? new Date(NOW).toISOString()) - 10_000;
+    expect(await live.ensureFresh()).toBe('failed');
+    expect(stored?.refreshToken).toBe(rotated?.refreshToken);
+    expect(stored?.accessToken).toBe(rotated?.accessToken);
+  });
+
+  it('N7: caps the lock wait during flushPendingSave so a held lock does not stall subsequent requests', async () => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    let stored: OAuthCredentials | null = initial;
+    let writable = false;
+    let holdLock = false;
+    let lockSignalAborted = false;
+    const store: OAuthCredentialStore = {
+      read: () => stored,
+      write: (next) => {
+        if (!writable) throw new Error('ENOSPC');
+        stored = next;
+      },
+      withLock: async (work, options) => {
+        if (!holdLock) return work();
+        await new Promise<void>((_resolve, reject) => {
+          const sig = options?.signal;
+          if (sig === undefined) return;
+          if (sig.aborted) {
+            lockSignalAborted = true;
+            reject(sig.reason ?? new Error('aborted'));
+            return;
+          }
+          sig.addEventListener('abort', () => {
+            lockSignalAborted = true;
+            reject(sig.reason ?? new Error('aborted'));
+          }, { once: true });
+        });
+        return work();
+      },
+    };
+    const live = createOAuthSession({
+      initial,
+      store,
+      fetchImpl: fetch,
+      now: () => NOW,
+      onPersistError: () => undefined,
+    });
+    expect(await live.ensureFresh()).toBe('refreshed');
+
+    writable = true;
+    holdLock = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const outcome = await Promise.race([
+      live.ensureFresh(),
+      new Promise<'timed_out'>((resolve) => { timer = setTimeout(() => resolve('timed_out'), 2_000); }),
+    ]);
+    clearTimeout(timer);
+    expect(outcome).toBe('fresh');
+    expect(lockSignalAborted).toBe(true);
+  });
+
   it('real CLI status --json warns once on stderr without tokens, keeps one JSON envelope on stdout, and never reuses the spent refresh token when saving fails', async () => {
     const cliMain = resolve(dirname(fileURLToPath(import.meta.url)), 'main.ts');
     const tsxBin = resolve(dirname(fileURLToPath(import.meta.url)), '../../../node_modules/.bin/tsx');
