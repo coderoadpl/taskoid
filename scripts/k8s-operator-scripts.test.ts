@@ -17,7 +17,10 @@ const which = (name: string): string => spawnSync('sh', ['-c', `command -v ${nam
 const realSleep = which('sleep');
 const realMktemp = which('mktemp');
 const realRm = which('rm');
+const realTr = which('tr');
 const lifecycleShells = ['sh', ...['dash', '/bin/bash'].filter((shell) => which(shell) !== '')];
+const bashShells = [...new Set([which('bash'), '/bin/bash'].filter((shell) => shell !== '' && existsSync(shell)))];
+const SUBSHELL_LOCALE_ASSIGNMENT = /^\++SUB=[1-9]\d*:(?:LC_[A-Z_]+|LANG)=/m;
 const lifecycleSignals = ['HUP', 'INT', 'TERM'];
 const DIGEST = `sha256:${'ab12'.repeat(16)}`;
 const INITIAL_SHA = '0123456789abcdef0123456789abcdef01234567';
@@ -87,22 +90,42 @@ interface Outcome {
   stderr: string;
 }
 
-const run = (script: string, args: string[], extra: Record<string, string> = {}, cwd = box.root, shell = 'sh'): Outcome => {
-  const result = spawnSync(shell, [script, ...args], { encoding: 'utf8', env: env(extra), cwd, timeout: 20_000 });
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+const errorCodeOf = (error: Error | undefined): string => {
+  if (error === undefined) return 'none';
+  if ('code' in error && typeof error.code === 'string') return error.code;
+  return error.message;
 };
 
-const runInProcessGroup = (script: string, args: string[], extra: Record<string, string>, cwd: string, shell: string, mask = '077'): Promise<Outcome> =>
+const withTerminationDiagnostic = (
+  script: string, stderr: string, signal: NodeJS.Signals | null, error: Error | undefined, elapsedMs: number,
+): string => {
+  if (signal === null && error === undefined) return stderr;
+  const name = script.split('/').at(-1) ?? script;
+  const line = `[process ${name} signal=${signal ?? 'none'} error=${errorCodeOf(error)} elapsed=${Math.round(elapsedMs)}ms]\n`;
+  return stderr === '' || stderr.endsWith('\n') ? `${stderr}${line}` : `${stderr}\n${line}`;
+};
+
+const run = (script: string, args: string[], extra: Record<string, string> = {}, cwd = box.root, shell = 'sh', timeout = 20_000): Outcome => {
+  const started = performance.now();
+  const result = spawnSync(shell, [script, ...args], { encoding: 'utf8', env: env(extra), cwd, timeout });
+  const stderr = withTerminationDiagnostic(script, result.stderr ?? '', result.signal, result.error, performance.now() - started);
+  return { status: result.status, stdout: result.stdout ?? '', stderr };
+};
+
+const runInProcessGroup = (script: string, args: string[], extra: Record<string, string>, cwd: string, shell: string, mask = '077', timeout = 20_000): Promise<Outcome> =>
   new Promise((resolve, reject) => {
+    const started = performance.now();
     const child = spawn(shell, ['-c', 'umask "$1"; shift; export STUB_PGID=$$; exec "$@"', 'operator-group', mask, shell, script, ...args], {
-      env: env(extra), cwd, detached: true, timeout: 20_000, stdio: ['ignore', 'pipe', 'pipe'],
+      env: env(extra), cwd, detached: true, timeout, stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8').on('data', (data: string) => { stdout += data; });
     child.stderr.setEncoding('utf8').on('data', (data: string) => { stderr += data; });
     child.once('error', reject);
-    child.once('close', (status) => { resolve({ status, stdout, stderr }); });
+    child.once('close', (status, signal) => {
+      resolve({ status, stdout, stderr: withTerminationDiagnostic(script, stderr, signal, undefined, performance.now() - started) });
+    });
   });
 
 // Inject the signal immediately before the first EXIT-handler command. This
@@ -280,16 +303,23 @@ describe('promote.sh', { timeout: 20_000 }, () => {
     });
   });
 
-  it('refuses a source HEAD different from --sha (F-03)', () => {
-    const result = promoteWith([...standard(), '--sha', 'f'.repeat(40)]);
+  it.each([
+    ['baseline', ['--auth-stage', 'baseline']],
+    ['own-accounts', ['--auth-stage', 'own-accounts']],
+  ])('refuses a source HEAD different from --sha on %s (F-03)', (_label, stageArgs) => {
+    const result = promoteWith([...required(), ...stageArgs, '--sha', 'f'.repeat(40)]);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('source HEAD must equal --sha');
     expect(existsSync(join(target, 'clusters'))).toBe(false);
   });
 
-  it('refuses an unverified image digest (F-03)', () => {
+  it.each([
+    ['baseline', ['--auth-stage', 'baseline']],
+    ['own-accounts', ['--auth-stage', 'own-accounts']],
+    ['own-accounts --stopped', ['--auth-stage', 'own-accounts', '--stopped']],
+  ])('refuses an unverified image digest on %s (F-03)', (_label, stageArgs) => {
     stub('gh', 'exit 1');
-    const result = promoteWith(standard());
+    const result = promoteWith([...required(), ...stageArgs]);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('attestation');
   });
@@ -315,11 +345,20 @@ describe('promote.sh', { timeout: 20_000 }, () => {
     expect(result.stderr).toContain('production manifests have uncommitted changes');
   });
 
-  it('refuses implicit removal of an existing tailnet listener (F-03)', () => {
+  it.each([
+    ['baseline', ['--auth-stage', 'baseline'], true],
+    ['own-accounts', ['--auth-stage', 'own-accounts'], false],
+    ['own-accounts --stopped', ['--auth-stage', 'own-accounts', '--stopped'], false],
+  ])('refuses implicit removal of an existing tailnet listener on %s (F-03)', (_label, stageArgs, allowWithTailnet) => {
     expect(promoteWith([...standard(), '--with-tailnet']).status).toBe(0);
-    const result = promoteWith(standard());
+    const result = promoteWith([...required(), ...stageArgs]);
     expect(result.status).toBe(1);
+    expect(result.stderr).toContain('--without-tailnet');
+    expect(result.stderr.includes('--with-tailnet')).toBe(allowWithTailnet);
     expect(existsSync(join(target, 'clusters/prod-1/taskoid/app/tailnet.yaml'))).toBe(true);
+    const explicit = promoteWith([...required(), ...stageArgs, '--without-tailnet', '--no-push']);
+    expect(explicit.status, explicit.stderr).toBe(0);
+    expect(existsSync(join(target, 'clusters/prod-1/taskoid/app/tailnet.yaml'))).toBe(false);
   });
 
   it('renders the four parts, makes one signed commit and pushes it', () => {
@@ -535,6 +574,7 @@ describe('promote.sh', { timeout: 20_000 }, () => {
     ['an unknown auth stage', ['--auth-stage', 'tailnet-only'], 1, '--auth-stage must be baseline, cutover or own-accounts'],
     ['own accounts with a tailnet listener', ['--auth-stage', 'own-accounts', '--with-tailnet'], 1, 'has no tailnet listener'],
     ['a stopped cutover', ['--auth-stage', 'cutover', '--stopped'], 1, '--stopped is for --auth-stage own-accounts only'],
+    ['both tailnet flags', ['--auth-stage', 'baseline', '--with-tailnet', '--without-tailnet'], 1, 'choose only one tailnet flag'],
     ['an auth stage without a value', ['--auth-stage'], 2, 'Usage: promote.sh'],
   ])('refuses %s', (_name, stage, status, message) => {
     const result = promoteWith([...required(), ...stage]);
@@ -831,6 +871,21 @@ describe('promote.sh', { timeout: 20_000 }, () => {
     });
   });
 
+  it.each(bashShells)('validates parameters without mutating shell locale variables in subshells under %s (#197)', (bashShell) => {
+    stub('tr', `printf 'tr-lc-all=%s\\n' "\${LC_ALL:-}" >>"$STUB_LOG"\nexec "${realTr}" "$@"`);
+    const traced = spawnSync(bashShell, ['-x', promote, ...standard(), '--no-push'], {
+      encoding: 'utf8', env: env({ ...gitEnv(), PS4: '+SUB=${BASH_SUBSHELL}:' }), cwd: target, timeout: 20_000,
+    });
+    expect(traced.status, traced.stderr).toBe(0);
+    expect(traced.stderr).not.toMatch(SUBSHELL_LOCALE_ASSIGNMENT);
+    expect(calls()).toContain('tr-lc-all=C');
+
+    writeFileSync(params, 'TASKOID_HOST=taskoid.\u0000example.test\n');
+    const nul = promoteWith(standard(), {}, target, bashShell);
+    expect(nul.status).toBe(1);
+    expect(nul.stderr).toContain('promote: the parameter file contains a NUL byte or cannot be checked');
+  });
+
   it('refuses to run inside the Taskoid checkout or outside any repository', () => {
     const inside = promoteWith(standard(), {}, source);
     expect(inside.status).toBe(1);
@@ -905,6 +960,9 @@ describe('promote.sh', { timeout: 20_000 }, () => {
       beforeEach(() => {
         tmp = join(box.root, 'tmp');
         mkdirSync(tmp);
+        stub('sleep', 'exit 0');
+        writeFileSync(promote, '#!/bin/sh\nset -eu\ngit commit --allow-empty --quiet --no-gpg-sign --message promoted\ngit push --quiet origin HEAD:refs/heads/main\n');
+        chmodSync(promote, 0o755);
       });
 
       it.each(lifecycleSignals)('cleans up after %s at parameter copy creation', async (signal) => {
@@ -1014,6 +1072,25 @@ describe('promote.sh', { timeout: 20_000 }, () => {
       expect(existsSync(join(target, 'clusters'))).toBe(false);
       expect(git(target, 'rev-list', '--all')).toBe('');
       expect(git(remote, 'rev-list', '--all')).toBe('');
+    });
+
+    it.each(bashShells)('validates parameters without mutating shell locale variables in subshells under %s (#197)', (bashShell) => {
+      stub('tr', `printf 'tr-lc-all=%s\\n' "\${LC_ALL:-}" >>"$STUB_LOG"\nexec "${realTr}" "$@"`);
+      const scriptPath = join(source, 'ops/k8s/scripts/rollback-cutover.sh');
+      const traced = spawnSync(bashShell, ['-x', scriptPath, '--context', 'example', ...required()], {
+        encoding: 'utf8', env: env({ ...gitEnv(), STUB_REMOTE: remote, STUB_SUSPENDED: 'false', PS4: '+SUB=${BASH_SUBSHELL}:' }), cwd: target, timeout: 20_000,
+      });
+      expect(traced.status).toBe(1);
+      expect(traced.stderr).toContain('the Kustomization taskoid-app is not suspended');
+      expect(traced.stderr).not.toMatch(SUBSHELL_LOCALE_ASSIGNMENT);
+      expect(calls()).toContain('tr-lc-all=C');
+
+      writeFileSync(box.log, '');
+      writeFileSync(params, 'TASKOID_HOST=taskoid.\u0000example.test\n');
+      const nul = run(scriptPath, ['--context', 'example', ...required()], { ...gitEnv(), STUB_REMOTE: remote }, target, bashShell);
+      expect(nul.status).toBe(1);
+      expect(nul.stderr).toContain('rollback-cutover: the parameter file contains a NUL byte or cannot be checked');
+      expect(calls().filter((line) => /^(kubectl|flux|pnpm) /.test(line))).toEqual([]);
     });
 
     it.each(['-', '-foo'])('reads the parameter file named %s passed by exactly that name before checking suspension', (name) => {
@@ -1153,12 +1230,63 @@ describe('promote.sh', { timeout: 20_000 }, () => {
     it('refuses own accounts together with a tailnet listener before touching anything', () => {
       expect(rollback(['--own-accounts', '--with-tailnet']).status).toBe(2);
       expect(rollback(['--own-accounts', '--without-tailnet']).status).toBe(2);
+      expect(rollback(['--with-tailnet', '--without-tailnet']).status).toBe(2);
       expect(calls()).toEqual([]);
     });
 
     it('renders no tailnet listener without the flag', () => {
       expect(rollback().status).toBe(0);
       expect(kustomized()).toEqual(['data', 'migrate', 'app']);
+    });
+
+    it('forwards --without-tailnet to remove an existing listener', () => {
+      expect(promoteWith([...standard(), '--with-tailnet']).status).toBe(0);
+      const removed = rollback(['--without-tailnet']);
+      expect(removed.status, removed.stderr).toBe(0);
+      expect(existsSync(join(target, 'clusters/prod-1/taskoid/app/tailnet.yaml'))).toBe(false);
+    });
+
+    it.each(['sh', ...(which('/bin/dash') === '' ? [] : ['/bin/dash'])])('prints an executable, shell-quoted promote command for --own-accounts with spaces and quotes in paths under %s', (shell) => {
+      const quotedSource = join(box.root, "source 'with space'");
+      for (const dir of ['ops/k8s', 'ops/backup']) cpSync(join(repoRoot, dir), join(quotedSource, dir), { recursive: true });
+      mkdirSync(join(quotedSource, 'scripts'));
+      cpSync(join(repoRoot, 'scripts/promote-render.ts'), join(quotedSource, 'scripts/promote-render.ts'));
+      symlinkSync(join(repoRoot, 'node_modules'), join(quotedSource, 'node_modules'), 'dir');
+      git(quotedSource, 'init', '--quiet', '--initial-branch', 'main');
+      git(quotedSource, 'add', '--all');
+      git(quotedSource, 'commit', '--quiet', '--no-gpg-sign', '--message', 'quoted source');
+      const quotedSha = git(quotedSource, 'rev-parse', 'HEAD');
+
+      const quotedParamsDir = join(box.root, "params 'dir'");
+      mkdirSync(quotedParamsDir);
+      const quotedParamsAbs = join(quotedParamsDir, "my 'params'.env");
+      writeFileSync(quotedParamsAbs, 'TASKOID_HOST=taskoid.example.test\n');
+      const quotedParamsRel = "../params 'dir'/my 'params'.env";
+
+      const seed = run(join(quotedSource, 'ops/k8s/scripts/promote.sh'), ['--digest', DIGEST, '--sha', quotedSha, '--params', quotedParamsRel, '--auth-stage', 'baseline', '--with-tailnet'], gitEnv(), target, shell);
+      expect(seed.status, seed.stderr).toBe(0);
+
+      const rollbackArgs = ['--context', 'example', '--digest', DIGEST, '--sha', quotedSha, '--params', quotedParamsRel, '--own-accounts'];
+      const refused = run(join(quotedSource, 'ops/k8s/scripts/rollback-cutover.sh'), rollbackArgs, { ...gitEnv(), STUB_REMOTE: remote }, target, shell);
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain('Run this in the production clone, then run the same rollback command again:');
+      expect(refused.stderr).not.toContain('--with-tailnet');
+      expect(refused.stderr).toContain(STOPPED);
+      expect(existsSync(join(target, 'clusters/prod-1/taskoid/app/tailnet.yaml'))).toBe(true);
+
+      const printed = refused.stderr.split('\n').find((line) => line.includes('promote.sh') && line.includes('--without-tailnet'))?.trim() ?? '';
+      expect(printed).toContain(quotedParamsAbs.replaceAll("'", "'\\''"));
+      const promoted = spawnSync(shell, ['-c', printed], { encoding: 'utf8', env: env({ ...gitEnv(), STUB_REMOTE: remote }), cwd: target });
+      expect(promoted.status, promoted.stderr).toBe(0);
+      expect(existsSync(join(target, 'clusters/prod-1/taskoid/app/tailnet.yaml'))).toBe(false);
+      expect(rendered('app')).toContain('name: app-own-accounts-stopped\n');
+
+      const completed = run(join(quotedSource, 'ops/k8s/scripts/rollback-cutover.sh'), rollbackArgs, { ...gitEnv(), STUB_REMOTE: remote }, target, shell);
+      expect(completed.status, completed.stderr).toBe(0);
+      expect(completed.stdout).toContain('rollback-cutover: done');
+      expect(existsSync(join(target, 'clusters/prod-1/taskoid/app/tailnet.yaml'))).toBe(false);
+      expect(calls()).toContain(RESUME);
+      expect(sequence().at(-1)).toBe(`pnpm --dir ${quotedSource} run k8s:rollback-drill -- --auth-stage own-accounts --probe https://taskoid.example.test`);
     });
 
     it('keeps the app suspended after a failed push and finishes on a retry', () => {
@@ -1777,10 +1905,15 @@ describe('database-shell.sh', () => {
 
 describe('database-client.pl', () => {
   const helper = k8sScript('database-client.pl');
-  const invoke = (uri: string, client = 'psql'): Outcome => {
+  const invoke = (uri: string, client = 'psql', timeout = 20_000): Outcome => {
     const source = join(box.root, 'connection');
     writeFileSync(source, uri, { mode: 0o600 });
-    return run(helper, [client, '--quiet'], { DATABASE_URL_FILE: source, DATABASE_URL: 'inherited', PGPASSWORD: 'inherited' }, box.root, 'perl');
+    return run(helper, [client, '--quiet'], { DATABASE_URL_FILE: source, DATABASE_URL: 'inherited', PGPASSWORD: 'inherited' }, box.root, 'perl', timeout);
+  };
+  const clientDiagnostic = (result: Outcome): string => {
+    const present = ['.args', '.env', '.pass', '.mode'].filter((suffix) => existsSync(`${box.stdin}${suffix}`));
+    const files = `[stub files: ${present.length > 0 ? present.join(', ') : 'none'}]`;
+    return result.stderr === '' ? files : `${result.stderr.trimEnd()}\n${files}`;
   };
 
   beforeEach(() => {
@@ -1796,7 +1929,7 @@ describe('database-client.pl', () => {
 
   it.each(['psql', 'pg_restore'])('keeps credentials out of %s argv and environment with a private passfile', (client) => {
     const result = invoke('postgresql://migration:synthetic%3Apass%5Cword@database.test/taskoid?sslmode=verify-full', client);
-    expect(result.status, result.stderr).toBe(0);
+    expect(result.status, clientDiagnostic(result)).toBe(0);
     expect(readFileSync(`${box.stdin}.args`, 'utf8')).toBe('--dbname\npostgresql://migration@database.test/taskoid?sslmode=verify-full\n--quiet\n');
     expect(readFileSync(`${box.stdin}.pass`, 'utf8')).toBe('*:*:*:*:synthetic\\:pass\\\\word\n');
     expect(readFileSync(`${box.stdin}.mode`, 'utf8')).toMatch(/^-rw-------/);
@@ -1806,8 +1939,28 @@ describe('database-client.pl', () => {
   });
 
   it('supports a URI without a password', () => {
-    expect(invoke('postgresql://migration@database.test/taskoid?sslmode=verify-full').status).toBe(0);
+    const result = invoke('postgresql://migration@database.test/taskoid?sslmode=verify-full');
+    expect(result.status, clientDiagnostic(result)).toBe(0);
     expect(existsSync(`${box.stdin}.pass`)).toBe(false);
+  });
+
+  it('reports signal, error code, elapsed time and existing stub file names on failure', async () => {
+    stub('pg_restore', 'printf "%s\\n" "$@" >"$STUB_STDIN.args"\nexit 7');
+    const failed = invoke('postgresql://migration:synthetic@database.test/taskoid?sslmode=verify-full', 'pg_restore');
+    expect(failed.status).toBe(7);
+    expect(failed.stderr).toBe('');
+    expect(clientDiagnostic(failed)).toBe('[stub files: .args]');
+
+    stub('pg_restore', `exec "${realSleep}" 5`);
+    const timedOut = invoke('postgresql://migration:synthetic@database.test/taskoid?sslmode=verify-full', 'pg_restore', 150);
+    expect(timedOut.status).toBeNull();
+    expect(timedOut.stderr).toMatch(/\[process database-client\.pl signal=SIGTERM error=ETIMEDOUT elapsed=\d+ms\]\n$/);
+    expect(clientDiagnostic(timedOut)).toContain('[stub files: ');
+    expect(clientDiagnostic(timedOut)).not.toContain('synthetic');
+
+    const grouped = await runInProcessGroup(join(box.bin, 'pg_restore'), [], {}, box.root, 'sh', '077', 150);
+    expect(grouped.status).toBeNull();
+    expect(grouped.stderr).toMatch(/\[process pg_restore signal=SIGTERM error=none elapsed=\d+ms\]\n$/);
   });
 
   it.each([
@@ -1819,7 +1972,7 @@ describe('database-client.pl', () => {
     'host=database.test password=synthetic',
   ])('refuses unsupported credentials without exposing them', (uri) => {
     const result = invoke(uri);
-    expect(result.status).not.toBe(0);
+    expect(result.status, clientDiagnostic(result)).not.toBe(0);
     expect(`${result.stdout}${result.stderr}${readFileSync(box.log, 'utf8')}`).not.toContain('synthetic');
     expect(existsSync(`${box.stdin}.args`)).toBe(false);
   });
@@ -1860,24 +2013,52 @@ describe('first-account.sh', () => {
   });
 
   it('passes the public host to the Job only when it is given', () => {
-    const jobEnv = (args: string[]): string => {
+    const jobEnv = (args: string[], extra: Record<string, string> = {}): string => {
       writeFileSync(box.stdin, '');
-      expect(run(script, args).status).toBe(0);
+      const result = run(script, args, extra);
+      expect(result.status, result.stderr).toBe(0);
       const manifest = readFileSync(box.stdin, 'utf8');
       return manifest.slice(manifest.indexOf('          env:\n'), manifest.indexOf('            - name: DATABASE_URL\n'));
     };
     const owner = '          env:\n            - name: FIRST_ACCOUNT_EMAIL\n              value: "owner@taskoid.example"\n            - name: FIRST_ACCOUNT_NAME\n              value: "Owner Example"\n';
 
     expect(jobEnv(ARGS)).toBe(owner);
-    expect(jobEnv([...ARGS, '--host', 'app.taskoid.example'])).toBe(`${owner}            - name: FIRST_ACCOUNT_HOST\n              value: "app.taskoid.example"\n`);
+    expect(jobEnv([...ARGS, '--host', 'app.taskoid.example'], { STUB_ACCOUNT_LOG: `${ACCOUNT_LOG}host=app.taskoid.example\n` })).toBe(`${owner}            - name: FIRST_ACCOUNT_HOST\n              value: "app.taskoid.example"\n`);
   });
 
-  it('fails with the reason and removes the Job when the account is refused', () => {
-    const result = run(script, ARGS, { STUB_OUTCOME: 'FailureTarget Failed', STUB_ACCOUNT_LOG: 'First account refused: conflict' });
+  it('confirms lowercased host= lines, keeps the Job when unconfirmed, rejects partial matches and names a custom namespace', () => {
+    const matched = run(script, [...ARGS, '--host', 'App.Taskoid.Example'], { STUB_ACCOUNT_LOG: `${ACCOUNT_LOG}host=app.taskoid.example\n` });
+    expect(matched.status, matched.stderr).toBe(0);
+    expect(calls().at(-1)).toBe('kubectl --context example --namespace taskoid delete job taskoid-first-account');
+
+    writeFileSync(box.log, '');
+    const missing = run(script, [...ARGS, '--host', 'app.taskoid.example']);
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain('attachment of app.taskoid.example is not confirmed');
+    expect(missing.stderr).toContain('left in place');
+    expect(missing.stderr).toContain('database-shell.sh --context example,');
+    expect(missing.stderr).toContain('the same email and --host app.taskoid.example');
+    expect(calls().some((line) => line.includes(' delete '))).toBe(false);
+
+    writeFileSync(box.log, '');
+    const substring = run(script, [...ARGS, '--namespace', 'taskoid-custom', '--host', 'app.taskoid.example'], {
+      STUB_ACCOUNT_LOG: `${ACCOUNT_LOG}host=app.taskoid.example.other\n`,
+    });
+    expect(substring.status).toBe(1);
+    expect(substring.stderr).toContain('taskoid-custom/taskoid-first-account');
+    expect(substring.stderr).toContain('database-shell.sh --context example --namespace taskoid-custom,');
+    expect(calls().some((line) => line.includes(' delete '))).toBe(false);
+  });
+
+  it.each([
+    ['without --host', ARGS, 'run this again with the same email:'],
+    ['with --host', [...ARGS, '--host', 'app.taskoid.example'], 'run this again with the same email and --host app.taskoid.example:'],
+  ])('fails with the reason and removes the Job when the account is refused (%s)', (_label, args, advice) => {
+    const result = run(script, args, { STUB_OUTCOME: 'FailureTarget Failed', STUB_ACCOUNT_LOG: 'First account refused: conflict' });
 
     expect(result.status).toBe(1);
     expect(result.stdout).toBe('First account refused: conflict\n');
-    expect(result.stderr).toContain('run this again with the same email');
+    expect(result.stderr).toContain(advice);
     expect(calls().at(-1)).toContain('delete job taskoid-first-account');
   });
 
@@ -1912,16 +2093,17 @@ describe('first-account.sh', () => {
   });
 
   it.each([
-    ['its log cannot be read', { STUB_LOGS_FAIL: '1' }, 'its log could not be read'],
-    ['a failed run leaves no readable log', { STUB_LOGS_FAIL: '1', STUB_OUTCOME: 'Failed' }, 'its log could not be read'],
-    ['its log is empty', { STUB_ACCOUNT_LOG: '' }, 'is empty or lacks the ids'],
-    ['a failed run leaves an empty log', { STUB_ACCOUNT_LOG: '', STUB_OUTCOME: 'Failed' }, 'is empty or lacks the ids'],
-    ['its log lacks the workspace id', { STUB_ACCOUNT_LOG: 'TASKOID_TAILSCALE_OWNER_USER_ID=user-1\n' }, 'is empty or lacks the ids'],
-    ['its log lacks the user id', { STUB_ACCOUNT_LOG: 'TASKOID_TAILSCALE_WORKSPACE_ID=wsp_1\n' }, 'is empty or lacks the ids'],
-    ['it does not finish in time', { STUB_OUTCOME: '' }, 'did not finish in time'],
-  ])('leaves the Job in place when %s', (_name, extra, message) => {
+    ['its log cannot be read', ARGS, { STUB_LOGS_FAIL: '1' }, 'its log could not be read'],
+    ['its log cannot be read with --host', [...ARGS, '--host', 'app.taskoid.example'], { STUB_LOGS_FAIL: '1' }, 'run this again with the same email and --host app.taskoid.example'],
+    ['a failed run leaves no readable log', ARGS, { STUB_LOGS_FAIL: '1', STUB_OUTCOME: 'Failed' }, 'its log could not be read'],
+    ['its log is empty', ARGS, { STUB_ACCOUNT_LOG: '' }, 'is empty or lacks the ids'],
+    ['a failed run leaves an empty log', ARGS, { STUB_ACCOUNT_LOG: '', STUB_OUTCOME: 'Failed' }, 'is empty or lacks the ids'],
+    ['its log lacks the workspace id', ARGS, { STUB_ACCOUNT_LOG: 'TASKOID_TAILSCALE_OWNER_USER_ID=user-1\n' }, 'is empty or lacks the ids'],
+    ['its log lacks the user id', ARGS, { STUB_ACCOUNT_LOG: 'TASKOID_TAILSCALE_WORKSPACE_ID=wsp_1\n' }, 'is empty or lacks the ids'],
+    ['it does not finish in time', ARGS, { STUB_OUTCOME: '' }, 'did not finish in time'],
+  ])('leaves the Job in place when %s', (_name, args, extra, message) => {
     stub('sleep', 'exit 0');
-    const result = run(script, ARGS, extra);
+    const result = run(script, args, extra);
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(message);
@@ -1954,6 +2136,7 @@ describe('first-account.sh', () => {
   it('requires a context, a namespace, an email and a name', () => {
     expect(run(script, ['--context', 'example', '--name', 'Owner']).status).toBe(2);
     expect(run(script, [...ARGS, '--namespace', '']).status).toBe(2);
+    expect(run(script, [...ARGS, '--host', '']).status).toBe(2);
     expect(calls()).toEqual([]);
   });
 });

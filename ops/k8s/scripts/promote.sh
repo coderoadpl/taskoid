@@ -99,7 +99,7 @@ pending_copy="$(trap '' HUP INT TERM; mktemp -d "${TMPDIR:-/tmp}/taskoid-promote
 params_copy="$(trap '' HUP INT TERM; mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
 cat <"$params" >"$params_copy" || die "cannot read the parameter file ${params}"
 params="$params_copy"
-params_text="$(LC_ALL=C tr -d '\000' <"$params" && printf 'x')" &&
+params_text="$(env LC_ALL=C tr -d '\000' <"$params" && printf 'x')" &&
   printf '%s' "${params_text%x}" | cmp -s - "$params" ||
   die 'the parameter file contains a NUL byte or cannot be checked'
 
@@ -229,6 +229,9 @@ gh attestation verify "oci://ghcr.io/coderoadpl/taskoid@${digest}" \
   --signer-workflow coderoadpl/taskoid/.github/workflows/release-image.yml \
   --source-digest "$release_sha" >/dev/null || die 'image attestation does not verify for --digest and --sha; nothing was promoted'
 if [ -z "$with_tailnet" ] && [ -z "$without_tailnet" ] && [ -f "${target_root}/clusters/prod-1/taskoid/app/tailnet.yaml" ]; then
+  if [ "$auth_stage" = own-accounts ]; then
+    die 'an existing tailnet listener would be pruned; --auth-stage own-accounts has no tailnet listener, so pass --without-tailnet to remove it'
+  fi
   die 'an existing tailnet listener would be pruned; choose --with-tailnet or explicitly --without-tailnet'
 fi
 
@@ -274,14 +277,14 @@ if [ -n "$with_tailnet" ]; then
   render tailnet app/tailnet.yaml
 fi
 
-config_revision="$(find "$staging" -type f | LC_ALL=C sort | xargs cat | hash_of | cut -c 1-16)"
+config_revision="$(find "$staging" -type f | env LC_ALL=C sort | xargs cat | hash_of | cut -c 1-16)"
 find "$staging" -type f | while IFS= read -r rendered; do
   node "${source_root}/scripts/promote-render.ts" "$rendered" "$params" "$app_digest" "$release_sha" "$config_revision" >"${rendered}.next" ||
     die 'cannot validate YAML with the final configuration revision'
   mv -- "${rendered}.next" "$rendered"
 done
 
-if leftover="$(grep -rhoE '<[A-Z0-9_]+>' "$staging" | LC_ALL=C sort -u | tr '\n' ' ')" && [ -n "$leftover" ]; then
+if leftover="$(grep -rhoE '<[A-Z0-9_]+>' "$staging" | env LC_ALL=C sort -u | tr '\n' ' ')" && [ -n "$leftover" ]; then
   die "the parameter file leaves these placeholders unset: ${leftover}"
 fi
 if grep -rqE '^kind: Secret$' "$staging"; then

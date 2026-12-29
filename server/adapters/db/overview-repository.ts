@@ -130,9 +130,15 @@ export const createOverviewRepository = (db: Db): OverviewRepository => ({
       ), question_candidates AS (
         SELECT t.id, t.ref, t.title, t.project_id FROM open_tasks t
         WHERE ${access.withComments} AND (t.id IN (
-          SELECT c.task_id FROM comments c
-          JOIN actors a ON a.id = c.author_actor_id AND a.tenant_id = c.tenant_id AND a.kind = 'agent'
-          WHERE c.tenant_id = ${tenantId} AND c.kind = 'question' AND c.deleted_at IS NULL
+          SELECT latest.task_id FROM (
+            SELECT DISTINCT ON (c.task_id) c.task_id, c.kind
+            FROM comments c
+            JOIN actors a ON a.id = c.author_actor_id AND a.tenant_id = c.tenant_id
+            WHERE c.tenant_id = ${tenantId} AND c.deleted_at IS NULL
+              AND ((c.kind = 'question' AND a.kind = 'agent') OR (c.kind = 'answer' AND a.kind = 'human'))
+            ORDER BY c.task_id DESC, c.created_at DESC, c.id DESC
+          ) latest
+          WHERE latest.kind = 'question'
         )) IS TRUE
       ), review_tasks AS MATERIALIZED (
         SELECT t.id, t.ref, t.title, t.project_id, t.status_id FROM open_tasks t
