@@ -30,7 +30,20 @@ const signedIn = (overrides: { role?: 'owner' | 'admin' | 'member' | 'visitor'; 
   deps.tenantAccess = {
     ...deps.tenantAccess,
     findStaffGrant: async () => (role === 'owner' || role === 'admin' ? { tenant: acme, staffRole: role } : null),
-    findMember: async () => (role === 'member' ? { tenant: acme, memberId: 'member-1' } : null),
+    findMember: async () => (role === 'member'
+      ? {
+          id: 'member-1',
+          tenantId: acme.id,
+          userId: user.userId,
+          email: user.email,
+          displayName: user.name,
+          tags: [],
+          marketingConsents: [],
+          externalCustomerIds: [],
+          createdAt: '2026-07-01T00:00:00.000Z',
+          lastSeenAt: null,
+        }
+      : null),
   };
   if (overrides.disabled === true) {
     deps.workspaces = {
