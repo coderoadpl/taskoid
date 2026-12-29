@@ -66,7 +66,7 @@ trap 'trap "" HUP INT TERM; rm -f -- "$params_copy"; exit 1' HUP INT TERM
 params_copy="$(trap '' HUP INT TERM; mktemp "${TMPDIR:-/tmp}/taskoid-rollback.XXXXXX")"
 cat <"$params" >"$params_copy" || die "cannot read the parameter file ${params}"
 params="$params_copy"
-params_text="$(LC_ALL=C tr -d '\000' <"$params" && printf 'x')" &&
+params_text="$(env LC_ALL=C tr -d '\000' <"$params" && printf 'x')" &&
   printf '%s' "${params_text%x}" | cmp -s - "$params" ||
   die 'the parameter file contains a NUL byte or cannot be checked'
 host="$(sed -n 's/^TASKOID_HOST=//p' "$params")"
