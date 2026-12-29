@@ -3,7 +3,7 @@ import { closeSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } fro
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { appError, err, type AppError, type Result } from '@taskoid/domain';
-import { z } from 'zod';
+import type { z } from 'zod';
 import { assertRealDirectory, osCode, readRegularFile, UnsafeFileError } from './safe-file.js';
 
 export const importDigest = (value: string): string => createHash('sha256').update(value).digest('hex');

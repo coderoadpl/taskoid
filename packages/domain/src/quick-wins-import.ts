@@ -4,7 +4,7 @@ import { newLabelSchema } from './label.js';
 import { newProjectSchema } from './project.js';
 import { err, ok, type Result } from './result.js';
 import { defaultStatuses } from './status.js';
-import { dateSpecSchema, newTaskSchema } from './task.js';
+import { newTaskSchema, type dateSpecSchema } from './task.js';
 
 export const QUICK_WINS_EXTERNAL_SOURCE = 'quick-wins' as const;
 export const QUICK_WINS_KEY_PREFIX = 'quick-wins:v1:' as const;
