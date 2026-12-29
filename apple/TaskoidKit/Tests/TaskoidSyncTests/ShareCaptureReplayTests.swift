@@ -64,7 +64,7 @@ struct SplitReplayTransport: SyncTransport {
     func snapshot() async throws -> SyncSnapshot { try await reads.snapshot() }
     func overview() async throws -> SyncOverview { await reads.overview() }
     func portfolio(_ query: PortfolioQuery) async throws -> SyncPortfolio { await reads.portfolio(query) }
-    func previewQuick(_ request: QuickRequest) async throws -> QuickPreview { await reads.previewQuick(request) }
+    func previewQuick(_ request: QuickRequest) async throws -> QuickPreview { try await reads.previewQuick(request) }
     func send(_ command: SyncCommand, idempotencyKey: String) async throws -> SyncReceipt {
         try await writes.send(command, idempotencyKey: idempotencyKey)
     }

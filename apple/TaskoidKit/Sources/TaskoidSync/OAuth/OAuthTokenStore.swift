@@ -6,8 +6,9 @@ import Synchronization
 package protocol OAuthTokenStore: Sendable {
     func load(issuer: URL) throws -> OAuthGrant?
     @discardableResult func save(_ grant: OAuthGrant) throws -> OAuthGrant?
-    @discardableResult func updateExisting(_ grant: OAuthGrant) throws -> OAuthGrant?
+    func updateExisting(_ grant: OAuthGrant) throws
     func delete(issuer: URL) throws
+    func delete(issuer: URL, grantID: UUID?) throws
 }
 
 package struct KeychainBackend: Sendable {
@@ -82,19 +83,24 @@ package struct KeychainOAuthTokenStore: OAuthTokenStore {
         }
     }
 
-    @discardableResult
-    package func updateExisting(_ grant: OAuthGrant) throws -> OAuthGrant? {
+    package func updateExisting(_ grant: OAuthGrant) throws {
         try withAccess {
             guard let saved = try loadGrant(issuer: grant.endpoints.issuer), saved.id == grant.id else {
                 throw OAuthFailure.signInRequired
             }
             try write(grant, allowingInsert: false)
-            return saved
         }
     }
 
     package func delete(issuer: URL) throws {
         try withAccess { try remove(issuer: issuer) }
+    }
+
+    package func delete(issuer: URL, grantID: UUID?) throws {
+        try withAccess {
+            guard let saved = try loadGrant(issuer: issuer), saved.id == grantID else { return }
+            try remove(issuer: issuer)
+        }
     }
 
     private func loadGrant(issuer: URL) throws -> OAuthGrant? {

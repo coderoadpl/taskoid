@@ -178,12 +178,14 @@ struct TransientKeychainTests {
         #expect(store.saves.isEmpty && store.deletes == 0)
     }
 
-    @Test func explicitSignOutStillDeletesAnUnreadableKeychainItem() async throws {
+    @Test func explicitSignOutPreservesAnUnreadableKeychainItem() async throws {
         let store = TransientTokenStore(OAuthFixture.grant(1), readFailures: 1)
         let server = FakeOAuthServer { _, _ in (200, "{}") }
         await OAuthSession.signOut(origin: OAuthFixture.issuer, store: store, http: server.http)
-        #expect(store.stored == nil)
-        #expect(store.deletes == 1)
+        // Without an ID comparison, deletion could remove a newer sign-in.
+        // The leave prompt explains manual revocation under Connected apps.
+        #expect(store.stored == OAuthFixture.grant(1))
+        #expect(store.deletes == 0)
         #expect(server.requests.isEmpty)
     }
 

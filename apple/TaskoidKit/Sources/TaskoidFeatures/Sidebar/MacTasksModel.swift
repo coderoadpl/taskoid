@@ -46,6 +46,8 @@ public final class MacTasksModel {
     private(set) var overview: WorkspaceOverview?
     private(set) var overviewError: String?
     private(set) var connectionMessage: String?
+    public private(set) var accessUnconfirmed = false
+    public var accessConfirmationMessage: String? { accessUnconfirmed ? connectionMessage : nil }
     private(set) var writing = false
     private(set) var syncing = false
     var actionError: String?
@@ -348,6 +350,10 @@ public final class MacTasksModel {
         startSync(poll: false)
     }
 
+    public func retryAccessConfirmation() async {
+        await synchronize(waitForCurrent: true)
+    }
+
     func synchronize(poll: Bool = false, waitForCurrent: Bool = false) async {
         guard !Task.isCancelled else { return }
         let inFlight = syncTask != nil
@@ -444,7 +450,20 @@ public final class MacTasksModel {
             } catch {
                 connectionMessage = ConnectionFeedback.message(for: error)
             }
+            accessUnconfirmed = await repository.engine.accessUnconfirmed
             await reload()
+            accessUnconfirmed = accessUnconfirmed && contents?.accessRevoked != true
+            if accessUnconfirmed, contents?.hasSnapshot != true {
+                connectionMessage = String(localized: "Access could not be confirmed. No offline copy is available yet. Your unsent changes are kept.")
+            } else if accessUnconfirmed {
+                let lastSync: String
+                if let date = contents?.snapshotAt {
+                    lastSync = String(localized: "Last synced: \(date.formatted(date: .abbreviated, time: .shortened)).")
+                } else {
+                    lastSync = String(localized: "Last sync time is unknown.")
+                }
+                connectionMessage = String(localized: "Access could not be confirmed. You are viewing the offline copy, which may be out of date. Your unsent changes are kept.") + " " + lastSync
+            }
             if destination == .overview { await loadCachedOverview() }
             polling = false
         } while needsSync && !stopped && !Task.isCancelled

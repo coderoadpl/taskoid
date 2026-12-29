@@ -26,8 +26,8 @@ export const DEFAULT_MAX_BACKUP_AGE_MINUTES = 90;
 export const USAGE = [
   'Usage: pnpm run k8s:preflight-cutover -- --params <file> --backup <file.dump.gpg> [--max-backup-age-minutes <n>] [--context <kube context>] [--json]',
   '       pnpm run k8s:verify-cutover -- --base-url https://<host> [--expect-sha <commit>] [--json]',
-  '       pnpm run k8s:rollback-drill -- [--probe https://<host>] [--json]',
-  'Each command takes --auth-stage cutover (the default) or own-accounts; own-accounts needs no --backup for an empty start.',
+  '       pnpm run k8s:rollback-drill -- [--probe https://<host>] [--expect-tailnet <promoted app directory>] [--json]',
+  'Each command takes --auth-stage cutover (the default) or own-accounts; own-accounts needs no --backup for an empty start and has no tailnet listener.',
   'Every check reads; none of them changes the cluster.',
 ].join('\n');
 
@@ -48,6 +48,7 @@ const OPTIONS = {
   },
   'rollback-drill': {
     probe: { type: 'string' },
+    'expect-tailnet': { type: 'string' },
     'auth-stage': { type: 'string' },
     json: { type: 'boolean' },
   },
@@ -108,7 +109,14 @@ const rollbackDrill = async (args: readonly string[], deps: CliDeps): Promise<Cl
   const { values } = parseArgs({ args: [...args], options: OPTIONS['rollback-drill'], strict: true, allowPositionals: false });
   const authStage = stageOf(values['auth-stage']);
   if (authStage === undefined) return stageUsage('rollback-drill');
-  const checks = await runRollbackDrill({ probeUrl: values.probe, authStage }, deps);
+  if (authStage === 'own-accounts' && values['expect-tailnet'] !== undefined) {
+    return usage('rollback-drill: --expect-tailnet is for --auth-stage cutover only; own-accounts has no tailnet listener');
+  }
+  const checks = await runRollbackDrill({
+    probeUrl: values.probe,
+    authStage,
+    ...(values['expect-tailnet'] === undefined ? {} : { expectTailnet: values['expect-tailnet'] }),
+  }, deps);
   return report('rollback-drill', checks, values.json === true, authStage === 'cutover' ? ROLLBACK_STEPS : OWN_ACCOUNTS_ROLLBACK_STEPS);
 };
 

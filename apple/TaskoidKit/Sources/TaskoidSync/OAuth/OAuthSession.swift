@@ -40,7 +40,7 @@ package actor OAuthSession: TaskoidBearerAuthorizer {
     package static func signIn(
         endpoints: OAuthEndpoints,
         authenticate: @Sendable (URL) async throws -> URL,
-        store: any OAuthTokenStore = KeychainOAuthTokenStore(),
+        store: any OAuthTokenStore,
         http: OAuthHTTP = .live(),
         now: @escaping @Sendable () -> Date = { .now }
     ) async throws -> OAuthSession {
@@ -64,7 +64,6 @@ package actor OAuthSession: TaskoidBearerAuthorizer {
             guard let session = try restore(origin: origin, grantID: grantID, store: store, http: http) else { return }
             await session.signOut()
         } catch {
-            if let issuer = try? HTTPSyncTransport.origin(origin.absoluteString) { try? store.delete(issuer: issuer) }
             logger.error("OAuth sign-out could not read the stored grant")
         }
     }
@@ -145,7 +144,7 @@ package actor OAuthSession: TaskoidBearerAuthorizer {
 
     private func wipe() {
         do {
-            try store.delete(issuer: issuer)
+            try store.delete(issuer: issuer, grantID: grantID)
         } catch {
             Self.logger.error("OAuth sign-out could not remove the Keychain grant")
         }

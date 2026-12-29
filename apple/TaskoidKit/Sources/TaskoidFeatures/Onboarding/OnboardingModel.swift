@@ -200,6 +200,7 @@ public final class MacWorkspaceModel {
     private var checkingUnsentChanges = false
     private var pendingCleanup: [PendingCleanup] = []
     private var unreadableConnectionLeftData = false
+    private var unreadableCleanupRecord = false
     public var connectionSettingsPresented = false {
         didSet { if oldValue && !connectionSettingsPresented { endOnboarding() } }
     }
@@ -286,7 +287,7 @@ public final class MacWorkspaceModel {
             do {
                 pendingCleanup = try JSONDecoder().decode([PendingCleanup].self, from: pending)
             } catch {
-                unreadableConnectionLeftData = true
+                unreadableCleanupRecord = true
             }
         }
         var interruptedSignOut: WorkspaceConnection?
@@ -321,6 +322,9 @@ public final class MacWorkspaceModel {
 
     public var offlineDataNotice: String? {
         var notices = pendingCleanup.compactMap(\.notice)
+        if unreadableCleanupRecord {
+            notices.append(String(localized: "Taskoid could not read the pending cleanup record, so some offline data may still be on this device. Taskoid cannot identify that data for cleanup. If you recently installed an older version, update Taskoid before signing out or changing connections."))
+        }
         if unreadableConnectionLeftData {
             notices.append(String(localized: "Taskoid could not read which workspace was connected, so its offline data may still be on this device. Reminders and widgets are cleared. To remove the data, connect to that workspace again and sign out. If you signed in to it with Taskoid, also revoke the old sign-in under Connected apps in Taskoid settings on the web."))
         }
@@ -353,7 +357,13 @@ public final class MacWorkspaceModel {
         await waitUntilStarted()
         let warning = await unsentChangesWarning()
         guard canSignOut, !signOutInProgress, !pinInProgress, (connection ?? storedConnection)?.identity == left?.identity else { return nil }
-        return LeavePrompt(warning: warning)
+        let notices = [warning, manualRevocationNotice].compactMap { $0 }
+        return LeavePrompt(warning: notices.isEmpty ? nil : notices.joined(separator: "\n\n"))
+    }
+
+    private var manualRevocationNotice: String? {
+        guard (connection ?? storedConnection)?.authorization == .oauth else { return nil }
+        return String(localized: "If Taskoid cannot read the saved sign-in, cannot reach the server, or is interrupted during sign-out or a workspace switch, remove the old sign-in under Connected apps in Taskoid settings on the web.")
     }
 
     private func unsentChangesWarning() async -> String? {
@@ -844,7 +854,8 @@ enum ConnectionFeedback {
         case .problem(.tailnetIdentityUnavailable): return String(localized: "The server could not verify your Tailscale identity. Try again when the service is available.")
         case .problem(.signInDenied): return String(localized: "This Together account is not the owner of this Taskoid server. Sign in with the owner's account.")
         case .problem(.signInUnavailable): return String(localized: "Together sign-in is unavailable on this server. Its operator has to restore it before anyone can sign in.")
-        case .accessLost, .scopeMismatch, .httpDenial, .problem(.unauthorized), .problem(.authRequired), .problem(.forbidden),
+        case .httpDenial: return String(localized: "The server response could not confirm workspace access. Try again or check the connection settings.")
+        case .accessLost, .scopeMismatch, .problem(.unauthorized), .problem(.authRequired), .problem(.forbidden),
              .problem(.insufficientScope), .problem(.workspaceNotFound):
             return String(localized: "The server did not grant access to this workspace. Check the Tailscale owner and pinned connection.")
         case .credentialsUnavailable: return String(localized: "Taskoid cannot read your sign-in from the Keychain right now. Unlock your device or Keychain, then try again. Your offline data and unsent changes are kept.")

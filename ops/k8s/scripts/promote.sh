@@ -6,7 +6,7 @@ usage() {
   cat >&2 <<'USAGE'
 Usage: promote.sh --digest sha256:<64 hex> --sha <40 hex commit> --params <file>
                   --auth-stage baseline|cutover|own-accounts [--stopped]
-                  [--with-tailnet] [--no-push]
+                  [--with-tailnet | --without-tailnet] [--no-push]
 
 Run it inside a clone of the production repository, on main and level with
 origin. It renders the prod-1 overlay of this checkout into
@@ -45,6 +45,7 @@ release_sha=''
 params=''
 auth_stage=''
 with_tailnet=''
+without_tailnet=''
 stopped=''
 push=1
 while [ $# -gt 0 ]; do
@@ -54,6 +55,7 @@ while [ $# -gt 0 ]; do
     --params) [ $# -ge 2 ] || usage; params="$2"; shift 2 ;;
     --auth-stage) [ $# -ge 2 ] || usage; auth_stage="$2"; shift 2 ;;
     --with-tailnet) with_tailnet=1; shift ;;
+    --without-tailnet) without_tailnet=1; shift ;;
     --stopped) stopped=1; shift ;;
     --no-push) push=''; shift ;;
     *) usage ;;
@@ -73,6 +75,8 @@ elif [ -n "$stopped" ]; then
   die '--stopped is for --auth-stage own-accounts only; the other stages stop with --auth-stage baseline'
 fi
 
+[ -z "$with_tailnet" ] || [ -z "$without_tailnet" ] || die 'choose only one tailnet flag'
+
 app_digest="${digest#sha256:}"
 [ "$app_digest" != "$digest" ] || die '--digest must look like sha256:<64 hex>'
 case "$app_digest" in
@@ -86,10 +90,9 @@ esac
 case "$params" in -*) params="./${params}" ;; esac
 [ -f "$params" ] && [ -r "$params" ] || die "cannot read the parameter file ${params}; it must be a regular file"
 
-substitutions='' rendered_raw='' staging='' pending_copy='' params_copy=''
-trap 'trap "" HUP INT TERM; rm -rf -- "$substitutions" "$rendered_raw" "$staging" "$pending_copy" "$params_copy"' EXIT
-trap 'exit 1' HUP INT TERM
-substitutions="$(trap '' HUP INT TERM; mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
+rendered_raw='' staging='' pending_copy='' params_copy=''
+trap 'trap "" HUP INT TERM; rm -rf -- "$rendered_raw" "$staging" "$pending_copy" "$params_copy"' EXIT
+trap 'trap "" HUP INT TERM; rm -rf -- "$rendered_raw" "$staging" "$pending_copy" "$params_copy"; exit 1' HUP INT TERM
 rendered_raw="$(trap '' HUP INT TERM; mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
 staging="$(trap '' HUP INT TERM; mktemp -d "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
 pending_copy="$(trap '' HUP INT TERM; mktemp -d "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
@@ -153,7 +156,6 @@ while IFS= read -r line || [ -n "$line" ]; do
   [ "$key" != OWNER_SUBJECT ] || owner_subject="$value"
   [ "$key" != DATABASE_APP_ROLE ] || app_role="$value"
   [ "$key" != DATABASE_BACKUP_ROLE ] || backup_role="$value"
-  printf 's|<%s>|%s|g\n' "$key" "$value" >>"$substitutions"
 done <"$params"
 [ -z "$app_role" ] || [ "$app_role" != "$backup_role" ] || die 'DATABASE_BACKUP_ROLE must differ from DATABASE_APP_ROLE: the backup role would receive write access'
 if [ "$auth_stage" = cutover ]; then
@@ -162,17 +164,29 @@ if [ "$auth_stage" = cutover ]; then
     die 'OWNER_SUBJECT looks like a placeholder; db:link-owner would pin it for good. Read the real subject first (ops/k8s/README.md §12 step 11)'
   fi
 fi
-printf 's|<APP_DIGEST>|%s|g\ns|<RELEASE_SHA>|%s|g\n' "$app_digest" "$release_sha" >>"$substitutions"
 
 command -v kubectl >/dev/null 2>&1 || die 'kubectl is missing'
 command -v git >/dev/null 2>&1 || die 'git is missing'
+command -v gh >/dev/null 2>&1 || die 'gh is missing (required to verify image provenance)'
+command -v node >/dev/null 2>&1 || die 'Node 24 is missing (required for YAML rendering)'
 
 script_dir="$(cd "$(dirname -- "$0")" && pwd)"
 source_root="$(git -C "$script_dir" rev-parse --show-toplevel)"
 target_root="$(git rev-parse --show-toplevel 2>/dev/null)" || die 'run promote.sh inside a clone of the production repository'
 [ "$target_root" != "$source_root" ] || die 'run promote.sh inside a clone of the production repository, not inside the Taskoid checkout'
 [ -z "$(git -C "$source_root" status --porcelain -- ops/k8s ops/backup)" ] || die 'the Taskoid checkout has uncommitted changes under ops/k8s or ops/backup'
+[ -z "$(git -C "$target_root" status --porcelain -- clusters/prod-1/taskoid)" ] || die 'production manifests have uncommitted changes; use a clean production clone before promoting'
 source_commit="$(git -C "$source_root" rev-parse HEAD)"
+[ "$source_commit" = "$release_sha" ] || die 'source HEAD must equal --sha; check out the requested release before promoting'
+[ -z "$(git -C "$source_root" status --porcelain -- scripts/promote-render.ts)" ] || die 'the YAML renderer has uncommitted changes'
+# The owner runs this check against the registry. Tests replace gh on PATH.
+gh attestation verify "oci://ghcr.io/coderoadpl/taskoid@${digest}" \
+  --repo coderoadpl/taskoid \
+  --signer-workflow coderoadpl/taskoid/.github/workflows/release-image.yml \
+  --source-digest "$release_sha" >/dev/null || die 'image attestation does not verify for --digest and --sha; nothing was promoted'
+if [ -z "$with_tailnet" ] && [ -z "$without_tailnet" ] && [ -f "${target_root}/clusters/prod-1/taskoid/app/tailnet.yaml" ]; then
+  die 'an existing tailnet listener would be pruned; choose --with-tailnet or explicitly --without-tailnet'
+fi
 
 fresh_clone='use a fresh clone of main of the production repository and run the same command there'
 [ "$(git -C "$target_root" symbolic-ref --quiet --short HEAD)" = main ] || die "the production clone is not on main; ${fresh_clone}"
@@ -200,7 +214,8 @@ render() {
   kubectl kustomize --load-restrictor LoadRestrictionsNone "${source_root}/ops/k8s/overlays/prod-1/$1" >"$rendered_raw" ||
     die "cannot render overlays/prod-1/$1"
   [ -s "$rendered_raw" ] || die "overlays/prod-1/$1 rendered nothing"
-  sed -f "$substitutions" "$rendered_raw" >"${staging}/$2"
+  node "${source_root}/scripts/promote-render.ts" "$rendered_raw" "$params" "$app_digest" "$release_sha" >"${staging}/$2" ||
+    die "cannot validate or substitute YAML for overlays/prod-1/$1; install the frozen Taskoid dependencies with Node 24 first"
 }
 
 parts='data migrate app'
@@ -217,7 +232,8 @@ fi
 
 config_revision="$(find "$staging" -type f | LC_ALL=C sort | xargs cat | hash_of | cut -c 1-16)"
 find "$staging" -type f | while IFS= read -r rendered; do
-  sed "s|<CONFIG_REVISION>|${config_revision}|g" "$rendered" >"${rendered}.next"
+  node "${source_root}/scripts/promote-render.ts" "$rendered" "$params" "$app_digest" "$release_sha" "$config_revision" >"${rendered}.next" ||
+    die 'cannot validate YAML with the final configuration revision'
   mv -- "${rendered}.next" "$rendered"
 done
 

@@ -48,14 +48,12 @@ final class TransientTokenStore: OAuthTokenStore {
         }
     }
 
-    @discardableResult
-    func updateExisting(_ grant: OAuthGrant) throws -> OAuthGrant? {
+    func updateExisting(_ grant: OAuthGrant) throws {
         try state.withLock { state in
             guard let saved = try Self.load(issuer: grant.endpoints.issuer, in: &state), saved.id == grant.id else {
                 throw OAuthFailure.signInRequired
             }
             try Self.save(grant, in: &state)
-            return saved
         }
     }
 
@@ -66,6 +64,14 @@ final class TransientTokenStore: OAuthTokenStore {
             throw OAuthFailure.keychain(-25_308)
         }
         state.grant = grant
+    }
+
+    func delete(issuer: URL, grantID: UUID?) throws {
+        try state.withLock { state in
+            guard let saved = try Self.load(issuer: issuer, in: &state), saved.id == grantID else { return }
+            state.deletes += 1
+            state.grant = nil
+        }
     }
 
     func delete(issuer: URL) throws {

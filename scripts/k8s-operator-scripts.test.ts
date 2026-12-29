@@ -1,11 +1,15 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
 import { setImmediate as letVitestReport } from 'node:timers/promises';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
+
+const yaml = z.object({ parse: z.custom<(source: string) => unknown>((value) => typeof value === 'function') })
+  .parse(createRequire(createRequire(import.meta.url).resolve('knip'))('yaml'));
 
 const repoRoot = join(import.meta.dirname, '..');
 const which = (name: string): string => spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout.trim();
@@ -15,7 +19,8 @@ const realRm = which('rm');
 const lifecycleShells = ['sh', ...['dash', '/bin/bash'].filter((shell) => which(shell) !== '')];
 const lifecycleSignals = ['HUP', 'INT', 'TERM'];
 const DIGEST = `sha256:${'ab12'.repeat(16)}`;
-const RELEASE_SHA = '0123456789abcdef0123456789abcdef01234567';
+const INITIAL_SHA = '0123456789abcdef0123456789abcdef01234567';
+let RELEASE_SHA = INITIAL_SHA;
 const ARTIFACT = 'taskoid-20261219T030000Z-a1b2c3.dump.gpg';
 
 interface Sandbox {
@@ -51,7 +56,7 @@ const KUBECTL_STUB = [
 ].join('\n');
 
 beforeEach(() => {
-  const root = mkdtempSync('/tmp/taskoid-k8s-');
+  const root = realpathSync(mkdtempSync('/tmp/taskoid-k8s-'));
   const bin = join(root, 'bin');
   mkdirSync(bin);
   box = { root, bin, log: join(root, 'calls.log'), stdin: join(root, 'stdin.log') };
@@ -99,20 +104,33 @@ const runInProcessGroup = (script: string, args: string[], extra: Record<string,
     child.once('close', (status) => { resolve({ status, stdout, stderr }); });
   });
 
+// Inject the signal immediately before the first EXIT-handler command. This
+// makes the otherwise tiny scheduling window deterministic, without sleeps.
+const signalAtExitBoundary = (script: string, late = false): void => {
+  stub('exit-boundary', '[ ! -e "$STUB_STDIN.signal" ] || exit 0; kill -s TERM "$1" || exit 9; printf sent >"$STUB_STDIN.signal"');
+  const source = readFileSync(script, 'utf8');
+  const instrumented = late
+    ? source.replace('on_exit() {\n', () => 'on_exit() {\n  exit-boundary "$$"\n')
+    : source.replace("trap 'trap", () => "trap 'exit-boundary \"$$\"; trap");
+  expect(instrumented).not.toBe(source);
+  writeFileSync(script, instrumented);
+};
+
 const interruptCreation = (creation: number, signal: string): void => {
   stub('mktemp', [
     'count=0',
     '[ ! -f "$STUB_STDIN.mktemp" ] || read -r count <"$STUB_STDIN.mktemp"',
     'count=$((count + 1))',
     'printf \'%s\\n\' "$count" >"$STUB_STDIN.mktemp"',
-    `"${realMktemp}" "$@" || exit $?`,
-    `[ "$count" -ne ${creation} ] || kill -s ${signal} -- "-$STUB_PGID"`,
+    `created="$("${realMktemp}" "$@")" || exit $?`,
+    `if [ "$count" -eq ${creation} ]; then kill -s ${signal} -- "-$STUB_PGID" || exit 9; printf sent >"$STUB_STDIN.signal"; fi`,
+    'printf "%s\\n" "$created"',
   ].join('\n'));
 };
 
 const interruptCleanup = (prefix: string, signal: string): void => {
   stub('rm', [
-    `case " $* " in *"$TMPDIR/${prefix}."*) kill -s ${signal} -- "-$STUB_PGID" ;; esac`,
+    `case " $* " in *"$TMPDIR/${prefix}."*) kill -s ${signal} -- "-$STUB_PGID" || exit 9; printf sent >"$STUB_STDIN.signal" ;; esac`,
     `exec "${realRm}" "$@"`,
   ].join('\n'));
 };
@@ -132,7 +150,7 @@ const decoded = (secret: z.infer<typeof secretSchema> | undefined, key: string):
 
 const k8sScript = (name: string): string => join(repoRoot, 'ops/k8s/scripts', name);
 
-describe('promote.sh', () => {
+describe('promote.sh', { timeout: 20_000 }, () => {
   const GIT_ENV = {
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_NOSYSTEM: '1',
@@ -158,7 +176,7 @@ describe('promote.sh', () => {
     return result.stdout.trim();
   };
   const promoteWith = (args: string[], extra: Record<string, string> = {}, cwd = target, shell = 'sh'): Outcome =>
-    run(promote, args, { ...gitEnv(), ...extra }, cwd, shell);
+    run(promote, args.map((arg) => arg === INITIAL_SHA ? RELEASE_SHA : arg), { ...gitEnv(), ...extra }, cwd, shell);
   const required = (): string[] => ['--digest', DIGEST, '--sha', RELEASE_SHA, '--params', params];
   const standard = (): string[] => [...required(), '--auth-stage', 'baseline'];
   const rejectPushes = (before = ''): void => {
@@ -186,10 +204,15 @@ describe('promote.sh', () => {
     remote = join(box.root, 'remote.git');
     params = join(box.root, 'params.env');
     for (const dir of ['ops/k8s', 'ops/backup']) cpSync(join(repoRoot, dir), join(source, dir), { recursive: true });
+    mkdirSync(join(source, 'scripts'));
+    cpSync(join(repoRoot, 'scripts/promote-render.ts'), join(source, 'scripts/promote-render.ts'));
+    symlinkSync(join(repoRoot, 'node_modules'), join(source, 'node_modules'), 'dir');
+    stub('gh', 'exit 0');
     promote = join(source, 'ops/k8s/scripts/promote.sh');
     git(source, 'init', '--quiet', '--initial-branch', 'main');
     git(source, 'add', '--all');
     git(source, 'commit', '--quiet', '--no-gpg-sign', '--message', 'source');
+    RELEASE_SHA = git(source, 'rev-parse', 'HEAD');
     git(box.root, 'init', '--quiet', '--bare', '--initial-branch', 'main', remote);
     mkdirSync(target);
     git(target, 'init', '--quiet', '--initial-branch', 'main');
@@ -205,9 +228,11 @@ describe('promote.sh', () => {
       mkdirSync(tmp);
     });
 
-    it.each(lifecycleSignals.flatMap((signal) => [1, 5].map((creation) => [signal, creation] as const)))('cleans up after %s at creation %i', async (signal, creation) => {
+    it.each(lifecycleSignals.flatMap((signal) => [1, 4].map((creation) => [signal, creation] as const)))('cleans up after %s at creation %i', async (signal, creation) => {
       interruptCreation(creation, signal);
       const result = await runInProcessGroup(promote, standard(), { ...gitEnv(), TMPDIR: tmp }, target, shell);
+      expect(existsSync(`${box.stdin}.signal`), result.stderr).toBe(true);
+      expect(readFileSync(`${box.stdin}.signal`, 'utf8')).toBe('sent');
       expect(readdirSync(tmp)).toEqual([]);
       expect(result.status, result.stderr).toBe(1);
       expect(readFileSync(`${box.stdin}.mktemp`, 'utf8')).toBe(`${creation}\n`);
@@ -221,8 +246,20 @@ describe('promote.sh', () => {
       expect(readdirSync(tmp)).toEqual([]);
       expect(result.status, result.stderr).toBe(1);
       expect(result.stderr).toContain(`promote: cannot read the parameter file ${params}`);
+      expect(existsSync(`${box.stdin}.signal`), result.stderr).toBe(true);
+      expect(readFileSync(`${box.stdin}.signal`, 'utf8')).toBe('sent');
       expect(calls().filter((line) => line.startsWith('rm '))).toHaveLength(1);
       expect(existsSync(join(target, 'clusters'))).toBe(false);
+    });
+
+    it('cleans up when signalled at the EXIT boundary', async () => {
+      signalAtExitBoundary(promote);
+      stub('cat', 'exit 9');
+      const result = await runInProcessGroup(promote, standard(), { ...gitEnv(), TMPDIR: tmp }, target, shell);
+      expect(existsSync(`${box.stdin}.signal`), result.stderr).toBe(true);
+      expect(readFileSync(`${box.stdin}.signal`, 'utf8')).toBe('sent');
+      expect(result.status, result.stderr).toBe(1);
+      expect(readdirSync(tmp)).toEqual([]);
     });
 
     it('cleans up when the last mktemp fails', async () => {
@@ -231,15 +268,57 @@ describe('promote.sh', () => {
         '[ ! -f "$STUB_STDIN.mktemp" ] || read -r count <"$STUB_STDIN.mktemp"',
         'count=$((count + 1))',
         'printf \'%s\\n\' "$count" >"$STUB_STDIN.mktemp"',
-        '[ "$count" -ne 5 ] || exit 9',
+        '[ "$count" -ne 4 ] || exit 9',
         `exec "${realMktemp}" "$@"`,
       ].join('\n'));
       const result = await runInProcessGroup(promote, standard(), { ...gitEnv(), TMPDIR: tmp }, target, shell);
       expect(readdirSync(tmp)).toEqual([]);
       expect(result.status, result.stderr).toBe(9);
-      expect(readFileSync(`${box.stdin}.mktemp`, 'utf8')).toBe('5\n');
+      expect(readFileSync(`${box.stdin}.mktemp`, 'utf8')).toBe('4\n');
       expect(existsSync(join(target, 'clusters'))).toBe(false);
     });
+  });
+
+  it('refuses a source HEAD different from --sha (F-03)', () => {
+    const result = promoteWith([...standard(), '--sha', 'f'.repeat(40)]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('source HEAD must equal --sha');
+    expect(existsSync(join(target, 'clusters'))).toBe(false);
+  });
+
+  it('refuses an unverified image digest (F-03)', () => {
+    stub('gh', 'exit 1');
+    const result = promoteWith(standard());
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('attestation');
+  });
+
+  it('refuses malformed rendered YAML before signing (F-03)', () => {
+    const result = promoteWith(standard(), { STUB_RENDER_EXTRA: 'broken: [\n' });
+    expect(result.status).toBe(1);
+    expect(existsSync(join(target, 'clusters'))).toBe(false);
+  });
+
+  it('keeps YAML-looking subjects as strings (F-03)', () => {
+    writeFileSync(params, 'TASKOID_HOST=taskoid.example.test\nOWNER_SUBJECT=123456\n');
+    const result = promoteWith(standard(), { STUB_RENDER_EXTRA: '  owner: <OWNER_SUBJECT>\n' });
+    expect(result.status, result.stderr).toBe(0);
+    expect(rendered('app')).toMatch(/owner: ["']123456["']/);
+  });
+
+  it('refuses a dirty production tree that hides a tracked tailnet listener (F-03)', () => {
+    expect(promoteWith([...standard(), '--with-tailnet']).status).toBe(0);
+    rmSync(join(target, 'clusters/prod-1/taskoid/app/tailnet.yaml'));
+    const result = promoteWith(standard());
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('production manifests have uncommitted changes');
+  });
+
+  it('refuses implicit removal of an existing tailnet listener (F-03)', () => {
+    expect(promoteWith([...standard(), '--with-tailnet']).status).toBe(0);
+    const result = promoteWith(standard());
+    expect(result.status).toBe(1);
+    expect(existsSync(join(target, 'clusters/prod-1/taskoid/app/tailnet.yaml'))).toBe(true);
   });
 
   it('renders the four parts, makes one signed commit and pushes it', () => {
@@ -268,6 +347,7 @@ describe('promote.sh', () => {
     expect(message).toContain('Auth stage: baseline');
     expect(message).toContain(`Manifests from: ${git(source, 'rev-parse', 'HEAD')}`);
     expect(git(remote, 'rev-parse', 'refs/heads/main')).toBe(head);
+    expect(calls()).toContain(`gh attestation verify oci://ghcr.io/coderoadpl/taskoid@${DIGEST} --repo coderoadpl/taskoid --signer-workflow coderoadpl/taskoid/.github/workflows/release-image.yml --source-digest ${RELEASE_SHA}`);
     expect(kustomized()).toEqual(['data', 'migrate', 'app']);
     expect(readdirSync(box.root).filter((name) => name.startsWith('taskoid-promote.'))).toEqual([]);
 
@@ -371,7 +451,8 @@ describe('promote.sh', () => {
 
     it('refuses a pending promotion with other settings', () => {
       expect(promoteWith([...standard(), '--with-tailnet', '--no-push']).status).toBe(0);
-      refuse([...required(), '--sha', RELEASE_SHA.replace('0', '1'), '--auth-stage', 'baseline'], 'is not this promotion');
+      writeFileSync(params, 'TASKOID_HOST=other.example.test\n');
+      refuse([...standard(), '--with-tailnet'], 'is not this promotion');
     });
 
     it('refuses two local commits, even when the last one is a promotion', () => {
@@ -495,7 +576,7 @@ describe('promote.sh', () => {
 
   it('replaces a part instead of leaving stale files behind', () => {
     expect(promoteWith([...standard(), '--with-tailnet', '--no-push']).status).toBe(0);
-    expect(promoteWith([...standard(), '--no-push']).status).toBe(0);
+    expect(promoteWith([...standard(), '--without-tailnet', '--no-push']).status).toBe(0);
     expect(readdirSync(join(target, 'clusters/prod-1/taskoid/app'))).toEqual(['manifests.yaml']);
     expect(git(target, 'status', '--porcelain')).toBe('');
   });
@@ -788,6 +869,8 @@ describe('promote.sh', () => {
         const result = await groupedRollback();
         expect(readdirSync(tmp)).toEqual([]);
         expect(result.status, result.stderr).toBe(1);
+        expect(existsSync(`${box.stdin}.signal`), result.stderr).toBe(true);
+        expect(readFileSync(`${box.stdin}.signal`, 'utf8')).toBe('sent');
         expect(readFileSync(`${box.stdin}.mktemp`, 'utf8')).toBe('1\n');
         expect(calls().filter((line) => /^(kubectl|flux|pnpm) /.test(line))).toEqual([]);
       });
@@ -797,9 +880,50 @@ describe('promote.sh', () => {
         const result = await groupedRollback({ STUB_SUSPENDED: String(suspended) });
         expect(readdirSync(tmp)).toEqual([]);
         expect(result.status, result.stderr).toBe(suspended ? 0 : 1);
+        expect(existsSync(`${box.stdin}.signal`), result.stderr).toBe(true);
+        expect(readFileSync(`${box.stdin}.signal`, 'utf8')).toBe('sent');
         expect(calls().filter((line) => line.startsWith('rm ') && line.includes('/taskoid-rollback.'))).toHaveLength(1);
         if (suspended) expect(result.stdout).toContain('rollback-cutover: done');
         else expect(result.stderr).toContain('the Kustomization taskoid-app is not suspended');
+      });
+
+      it('cleans up when signalled at the early EXIT boundary', async () => {
+        signalAtExitBoundary(join(source, 'ops/k8s/scripts/rollback-cutover.sh'));
+        const result = await groupedRollback({ STUB_SUSPENDED: 'false' });
+        expect(existsSync(`${box.stdin}.signal`), result.stderr).toBe(true);
+        expect(readFileSync(`${box.stdin}.signal`, 'utf8')).toBe('sent');
+        expect(result.status, result.stderr).toBe(1);
+        expect(readdirSync(tmp)).toEqual([]);
+      });
+
+      it('stops the app when signalled at the on_exit boundary after resume', async () => {
+        signalAtExitBoundary(join(source, 'ops/k8s/scripts/rollback-cutover.sh'), true);
+        git(source, 'add', '--all');
+        git(source, 'commit', '--quiet', '--no-gpg-sign', '--message', 'instrument exit boundary');
+        RELEASE_SHA = git(source, 'rev-parse', 'HEAD');
+        const result = await groupedRollback({ STUB_PROBE_STATUS: '1' });
+        expect(existsSync(`${box.stdin}.signal`), result.stderr).toBe(true);
+        expect(readFileSync(`${box.stdin}.signal`, 'utf8')).toBe('sent');
+        expect(result.status, result.stderr).toBe(1);
+        expect(result.stderr).toContain(STOPPED);
+        expect(calls()).toContain(RESUME);
+        expect(calls().filter((line) => line === SUSPEND)).toHaveLength(2);
+        expect(readdirSync(tmp)).toEqual([]);
+      });
+
+      it('restores normal signal handling before the emergency app stop', async () => {
+        stub('flux', [
+          'case " $* " in',
+          '  *" resume "*) : >"$STUB_STDIN.resumed" ;;',
+          '  *" suspend "*) if [ -e "$STUB_STDIN.resumed" ]; then kill -s TERM "$STUB_PGID" || exit 9; printf sent >"$STUB_STDIN.signal"; fi ;;',
+          'esac',
+        ].join('\n'));
+        const result = await groupedRollback({ STUB_PROBE_STATUS: '1' });
+        expect(readFileSync(`${box.stdin}.signal`, 'utf8')).toBe('sent');
+        expect(result.status).not.toBe(0);
+        expect(result.status).not.toBe(1);
+        expect(result.stderr).toContain('its state is unverified');
+        expect(result.stderr).not.toContain(STOPPED);
       });
 
       it('reads good parameters with caller umask 277 just as with umask 077', async () => {
@@ -985,6 +1109,7 @@ describe('promote.sh', () => {
 
     it('refuses own accounts together with a tailnet listener before touching anything', () => {
       expect(rollback(['--own-accounts', '--with-tailnet']).status).toBe(2);
+      expect(rollback(['--own-accounts', '--without-tailnet']).status).toBe(2);
       expect(calls()).toEqual([]);
     });
 
@@ -1170,7 +1295,8 @@ describe('runbook command blocks', () => {
 
 describe('restore into a managed database (runbook §7)', () => {
   it.each(['', 'sha256sum', 'gpg', 'kubectl'])('fails when %j fails and leaves no decrypted dump behind', (broken) => {
-    const block = /^```bash\n(\([\s\S]*?pg_restore[\s\S]*?^\)\n)```$/m.exec(readFileSync(join(repoRoot, 'ops/k8s/README.md'), 'utf8'))?.[1] ?? '';
+    const block = /^```bash\n(\([\s\S]*?database-shell\.sh[^\n]*--restore[\s\S]*?^\)\n)```$/m.exec(readFileSync(join(repoRoot, 'ops/k8s/README.md'), 'utf8'))?.[1] ?? '';
+    expect(block).not.toBe('');
     const script = join(box.root, 'restore.sh');
     writeFileSync(script, block.replaceAll('<file>', 'dump.gpg').replace('<context>', 'ctx'));
     for (const name of ['sha256sum', 'gpg', 'kubectl']) stub(name, name === broken ? 'exit 7' : '');
@@ -1311,7 +1437,7 @@ describe('database-shell.sh', () => {
       'case " $* " in',
       `  *" create "*) cat >"$STUB_STDIN.pod"; [ -z "\${STUB_CREATE_FAILS:-}" ] || exit 1; printf '%s\\n' '${POD}' ;;`,
       '  *" wait "*) exit "${STUB_WAIT_STATUS:-0}" ;;',
-      '  *" exec "*) cat >"$STUB_STDIN"; exit "${STUB_EXEC_STATUS:-0}" ;;',
+      '  *" exec "*) if [ ! -e "$STUB_STDIN.install" ] && [ -z "${STUB_EXEC_STATUS:-}" ]; then cat >"$STUB_STDIN.install"; else cat >"$STUB_STDIN"; fi; exit "${STUB_EXEC_STATUS:-0}" ;;',
       'esac',
     ].join('\n'));
   });
@@ -1324,15 +1450,38 @@ describe('database-shell.sh', () => {
     const manifest = readFileSync(`${box.stdin}.pod`, 'utf8');
     expect(manifest).toMatch(/image: docker\.io\/library\/postgres@sha256:[0-9a-f]{64}\n/);
     expect(manifest).toContain('taskoid/db-client: "true"');
-    expect(calls().find((line) => line.includes(' exec '))).toContain(`exec --stdin ${POD} --container client -- sh -c exec psql --no-psqlrc --set ON_ERROR_STOP=1 --dbname "$DATABASE_URL"`);
+    expect(manifest).toContain('value: /database-auth/DATABASE_URL');
+    const pod = z.object({ spec: z.object({
+      securityContext: z.object({ fsGroup: z.number() }),
+      containers: z.array(z.object({ volumeMounts: z.array(z.object({ name: z.string(), mountPath: z.string(), readOnly: z.boolean().optional() })) })),
+      volumes: z.array(z.looseObject({ name: z.string() })),
+    }) }).parse(yaml.parse(manifest));
+    expect(pod.spec.securityContext.fsGroup).toBe(999);
+    expect(pod.spec.containers[0]?.volumeMounts).toContainEqual({ name: 'database-auth', mountPath: '/database-auth', readOnly: true });
+    expect(pod.spec.volumes).toContainEqual({ name: 'database-auth', secret: { secretName: 'taskoid-migrate-env', defaultMode: 288, items: [{ key: 'DATABASE_URL', path: 'DATABASE_URL' }] } });
+    expect(readFileSync(`${box.stdin}.install`, 'utf8')).toBe(readFileSync(k8sScript('database-client.pl'), 'utf8'));
+    expect(calls().filter((line) => line.includes(' exec '))[0]).toContain(`-- sh -c umask 077; cat > /tmp/taskoid-database-client.pl`);
+    expect(manifest).not.toContain('secretKeyRef:');
+    expect(calls().filter((line) => line.includes(' exec ')).at(-1)).toContain(`exec --stdin ${POD} --container client -- perl /tmp/taskoid-database-client.pl psql --no-psqlrc --set ON_ERROR_STOP=1`);
     expect(calls().at(-1)).toContain(`delete ${POD}`);
+  });
+
+  it('runs pg_restore with the same credential helper', () => {
+    const result = spawnSync('sh', [script, '--context', 'ctx', '--restore'], { encoding: 'utf8', env: env(), input: 'PGDMP synthetic bytes' });
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(`${box.stdin}.install`, 'utf8')).toBe(readFileSync(k8sScript('database-client.pl'), 'utf8'));
+    expect(readFileSync(box.stdin, 'utf8')).toBe('PGDMP synthetic bytes');
+    expect(calls().filter((line) => line.includes(' exec '))).toHaveLength(2);
+    expect(calls().filter((line) => line.includes(' exec ')).at(-1)).toContain('perl /tmp/taskoid-database-client.pl pg_restore --no-owner --no-privileges --exit-on-error --single-transaction');
   });
 
   it('passes a command through and keeps its exit code', () => {
     const result = run(script, ['--context', 'ctx', '--', 'pg_isready', '--timeout=3'], { STUB_EXEC_STATUS: '7' });
 
     expect(result.status).toBe(7);
-    expect(calls().find((line) => line.includes(' exec '))).toMatch(/-- pg_isready --timeout=3$/);
+    expect(calls().filter((line) => line.includes(' exec '))).toHaveLength(1);
+    expect(existsSync(`${box.stdin}.install`)).toBe(false);
+    expect(calls().filter((line) => line.includes(' exec ')).at(-1)).toMatch(/-- pg_isready --timeout=3$/);
     expect(calls().at(-1)).toContain(`delete ${POD}`);
   });
 
@@ -1350,6 +1499,56 @@ describe('database-shell.sh', () => {
 
     expect(result.status).toBe(1);
     expect(calls().some((line) => line.includes(' delete '))).toBe(false);
+  });
+});
+
+describe('database-client.pl', () => {
+  const helper = k8sScript('database-client.pl');
+  const invoke = (uri: string, client = 'psql'): Outcome => {
+    const source = join(box.root, 'connection');
+    writeFileSync(source, uri, { mode: 0o600 });
+    return run(helper, [client, '--quiet'], { DATABASE_URL_FILE: source, DATABASE_URL: 'inherited', PGPASSWORD: 'inherited' }, box.root, 'perl');
+  };
+
+  beforeEach(() => {
+    const client = [
+      'printf "%s\\n" "$@" >"$STUB_STDIN.args"',
+      'env >"$STUB_STDIN.env"',
+      '[ -z "${PGPASSFILE:-}" ] || { cat "$PGPASSFILE" >"$STUB_STDIN.pass"; ls -l "$PGPASSFILE" >"$STUB_STDIN.mode"; }',
+      'exit "${STUB_CLIENT_STATUS:-0}"',
+    ].join('\n');
+    stub('psql', client);
+    stub('pg_restore', client);
+  });
+
+  it.each(['psql', 'pg_restore'])('keeps credentials out of %s argv and environment with a private passfile', (client) => {
+    const result = invoke('postgresql://migration:synthetic%3Apass%5Cword@database.test/taskoid?sslmode=verify-full', client);
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(`${box.stdin}.args`, 'utf8')).toBe('--dbname\npostgresql://migration@database.test/taskoid?sslmode=verify-full\n--quiet\n');
+    expect(readFileSync(`${box.stdin}.pass`, 'utf8')).toBe('*:*:*:*:synthetic\\:pass\\\\word\n');
+    expect(readFileSync(`${box.stdin}.mode`, 'utf8')).toMatch(/^-rw-------/);
+    const environment = readFileSync(`${box.stdin}.env`, 'utf8');
+    expect(environment).not.toMatch(/^(DATABASE_URL|PGPASSWORD|PGDATABASE)=/m);
+    expect(environment).not.toContain('synthetic');
+  });
+
+  it('supports a URI without a password', () => {
+    expect(invoke('postgresql://migration@database.test/taskoid?sslmode=verify-full').status).toBe(0);
+    expect(existsSync(`${box.stdin}.pass`)).toBe(false);
+  });
+
+  it.each([
+    'postgresql://migration:synthetic@database.test/taskoid?password=hidden',
+    'postgresql://migration:synthetic@database.test/taskoid?%70assfile=hidden',
+    'postgresql://migration:synthetic%0Ahidden@database.test/taskoid',
+    'postgresql://migration:synthetic%00hidden@database.test/taskoid',
+    'postgresql://migration:synthetic%xx@database.test/taskoid',
+    'host=database.test password=synthetic',
+  ])('refuses unsupported credentials without exposing them', (uri) => {
+    const result = invoke(uri);
+    expect(result.status).not.toBe(0);
+    expect(`${result.stdout}${result.stderr}${readFileSync(box.log, 'utf8')}`).not.toContain('synthetic');
+    expect(existsSync(`${box.stdin}.args`)).toBe(false);
   });
 });
 
@@ -1456,6 +1655,29 @@ describe('first-account.sh', () => {
     expect(calls().some((line) => line.includes(' delete '))).toBe(false);
   }, 30_000);
 
+  it.each([['HUP', 129], ['INT', 130], ['TERM', 143]])('explains recovery after %s interrupts the wait', async (signal, code) => {
+    stub('sleep', `kill -s ${signal} "$STUB_PGID" || exit 9; printf sent >"$STUB_STDIN.signal"`);
+    const result = await runInProcessGroup(script, ARGS, { STUB_OUTCOME: '' }, box.root, 'sh');
+    expect(readFileSync(`${box.stdin}.signal`, 'utf8')).toBe('sent');
+    expect(result.status).not.toBe(0);
+    expect(result.status).toBe(code);
+    expect(result.stderr).toContain('Job taskoid/taskoid-first-account may still be in place');
+    expect(result.stderr).toContain('delete it before running this again with the same email');
+    expect(result.stderr).toContain('kubectl --context example --namespace taskoid logs job/taskoid-first-account');
+    expect(result.stderr).toContain('kubectl --context example --namespace taskoid delete job taskoid-first-account');
+    expect(calls().some((line) => line.includes(' delete '))).toBe(false);
+  });
+
+  it('includes --host in interruption recovery advice when --host was passed', async () => {
+    stub('sleep', 'kill -s TERM "$STUB_PGID" || exit 9; printf sent >"$STUB_STDIN.signal"');
+    const result = await runInProcessGroup(script, [...ARGS, '--host', 'app.taskoid.example'], { STUB_OUTCOME: '' }, box.root, 'sh');
+    expect(readFileSync(`${box.stdin}.signal`, 'utf8')).toBe('sent');
+    expect(result.status).toBe(143);
+    expect(result.stderr).toContain('running this again with the same email and --host app.taskoid.example');
+    expect(result.stderr).toContain('kubectl --context example --namespace taskoid delete job taskoid-first-account');
+    expect(calls().some((line) => line.includes(' delete '))).toBe(false);
+  });
+
   it('requires a context, a namespace, an email and a name', () => {
     expect(run(script, ['--context', 'example', '--name', 'Owner']).status).toBe(2);
     expect(run(script, [...ARGS, '--namespace', '']).status).toBe(2);
@@ -1515,6 +1737,14 @@ describe('restore.sh', () => {
     cpSync(k8sScript('restore.sh'), script);
     writeFileSync(join(tree, 'ops/backup/table-counts.sql'), 'SELECT 1;\n');
     writeFileSync(join(tree, 'ops/backup/restore.sh'), 'cat "$PGPASSFILE" >"$STUB_PGPASS"\nprintf \'inner-restore %s %s %s %s %s\\n\' "$RESTORE_MODE" "$RESTORE_DATABASE" "$PGHOST:$PGPORT" "$PGUSER" "$1" >>"$STUB_LOG"\n');
+    stub('kubectl', [
+      'case " $* " in',
+      '  *" get kustomizations."*) printf \'%s\' "${STUB_FLUX_STATE:-true False }"; exit 0 ;;',
+      '  *" get cronjob "*) printf true; exit 0 ;;',
+      '  *" get jobs "* | *" get pods "*) exit 0 ;;',
+      'esac',
+      KUBECTL_STUB,
+    ].join('\n'));
     for (const tool of ['psql', 'pg_restore', 'pg_isready']) stub(tool, 'exit 0');
   });
 
@@ -1550,10 +1780,69 @@ describe('restore.sh', () => {
     expect(calls().filter((line) => line.startsWith('inner-restore') || line.includes('port-forward'))).toEqual([]);
   });
 
+  it.each([
+    ['Flux is running', { STUB_SUSPENDED: 'false' }, 'suspend taskoid-app'],
+    ['a Job waiting to start or retry', { STUB_ACTIVE_JOBS: 'backup|0||' }, 'not terminal'],
+    ['Flux is reconciling', { STUB_FLUX_STATE: 'true True Progressing' }, 'suspend taskoid-app'],
+    ['old pods still run', { STUB_STATUS_REPLICAS: '1' }, 'still has running replicas'],
+    ['backup scheduling is enabled', { STUB_CRON_SUSPENDED: 'false' }, 'suspend CronJob'],
+    ['a backup Job is still active', { STUB_ACTIVE_JOBS: 'backup|1||' }, 'active Jobs'],
+    ['a terminating database client remains', { STUB_CLIENT_PODS: 'terminating-web' }, 'database client pods'],
+  ])('refuses live restore when %s (F-02)', { timeout: 20_000 }, (_name, extra, message) => {
+    stub('kubectl', [
+      'case " $* " in',
+      '  *" get kustomizations."*) printf \'%s\' "${STUB_FLUX_STATE:-${STUB_SUSPENDED:-true} False }"; exit 0 ;;',
+      '  *" get cronjob "*) printf \'%s\' "${STUB_CRON_SUSPENDED:-true}"; exit 0 ;;',
+      '  *" get jobs "*) printf \'%s\' "${STUB_ACTIVE_JOBS:-}"; exit 0 ;;',
+      '  *" get pods "*) printf \'%s\' "${STUB_CLIENT_PODS:-}"; exit 0 ;;',
+      '  *".status.replicas"*) printf \'%s\' "${STUB_STATUS_REPLICAS:-0}"; exit 0 ;;',
+      'esac',
+      KUBECTL_STUB,
+    ].join('\n'));
+    const result = run(script, ['--context', 'ctx', '--dump', dump, '--database', 'taskoid'], restoreEnv({ RESTORE_CONFIRM: 'taskoid', STUB_REPLICAS: '0', ...extra }));
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toContain(message);
+    expect(calls().some((line) => line.startsWith('inner-restore') || line.includes('get secret') || line.includes('port-forward'))).toBe(false);
+  });
+
+  it('accepts a suspended Flux retry state without an in-flight reconcile', () => {
+    const result = run(script, ['--context', 'ctx', '--dump', dump, '--database', 'taskoid'], restoreEnv({ RESTORE_CONFIRM: 'taskoid', STUB_REPLICAS: '0', STUB_FLUX_STATE: 'true True ProgressingWithRetry' }));
+    expect(result.status, result.stderr).toBe(0);
+  });
+
+  it('supports an explicit directly applied rehearsal stack without Flux', () => {
+    const result = run(script, ['--context', 'ctx', '--dump', dump, '--database', 'taskoid', '--namespace', 'taskoid-rehearsal', '--without-flux'], restoreEnv({ RESTORE_CONFIRM: 'taskoid', STUB_REPLICAS: '0' }));
+    expect(result.status, result.stderr).toBe(0);
+    expect(calls().some((line) => line.includes('get kustomizations.'))).toBe(false);
+    expect(calls().some((line) => line.includes('get cronjob'))).toBe(true);
+  });
+
+  it('refuses bypassing Flux for the production namespace', () => {
+    const result = run(script, ['--context', 'ctx', '--dump', dump, '--database', 'taskoid', '--without-flux'], restoreEnv({ RESTORE_CONFIRM: 'taskoid' }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('restricted to taskoid-rehearsal');
+    expect(calls()).toEqual([]);
+  });
+
+  it('refuses a failed second-pass Job read before restoring', () => {
+    stub('kubectl', [
+      'case " $* " in',
+      '  *" get kustomizations."*) printf \'true False \'; exit 0 ;;',
+      '  *" get cronjob "*) printf true; exit 0 ;;',
+      '  *" get jobs "*) [ ! -e "$STUB_STDIN.jobs" ] || exit 9; : >"$STUB_STDIN.jobs"; exit 0 ;;',
+      '  *" get pods "*) exit 0 ;;',
+      'esac',
+      KUBECTL_STUB,
+    ].join('\n'));
+    const result = run(script, ['--context', 'ctx', '--dump', dump, '--database', 'taskoid'], restoreEnv({ RESTORE_CONFIRM: 'taskoid', STUB_REPLICAS: '0' }));
+    expect(result.status).toBe(9);
+    expect(calls().some((line) => line.startsWith('inner-restore'))).toBe(false);
+  });
+
   it('restores into the live database once both workloads are at zero', () => {
     const result = run(script, ['--context', 'ctx', '--dump', dump, '--database', 'taskoid'], restoreEnv({ RESTORE_CONFIRM: 'taskoid', STUB_REPLICAS: '0' }));
     expect(result.status, result.stderr).toBe(0);
-    expect(calls().filter((line) => line.includes(' get deployment ')).map((line) => line.split(' ')[7])).toEqual(['taskoid-web', 'taskoid-tailnet']);
+    expect(calls().filter((line) => line.includes(' get deployment ') && line.includes('.spec.replicas')).map((line) => line.split(' ')[7])).toEqual(['taskoid-web', 'taskoid-tailnet', 'taskoid-web', 'taskoid-tailnet']);
     expect(result.stdout).toContain('run bootstrap-roles.sh --grants-only');
   });
 });
@@ -1601,22 +1890,24 @@ describe('backup hand-off between the dump and the uploader', () => {
     mkdirSync(scripts);
     mkdirSync(handoff);
     for (const name of ['run-backup.sh', 'upload.sh']) cpSync(join(repoRoot, 'ops/k8s/base/data/scripts', name), join(scripts, name));
-    writeFileSync(join(scripts, 'backup.sh'), `[ -z "\${STUB_BACKUP_FAIL:-}" ] || exit 3\nprintf '/backups/%s\\n' '${ARTIFACT}'\n`);
+    writeFileSync(join(scripts, 'backup.sh'), `printf 'counts-sql=%s\\n' "$BACKUP_TABLE_COUNTS_SQL" >>"$STUB_LOG"\n[ -z "\${STUB_BACKUP_FAIL:-}" ] || exit 3\nprintf '/backups/%s\\n' '${ARTIFACT}'\n`);
     stub('rclone', '[ -z "${STUB_RCLONE_FAIL:-}" ] || exit 5');
   });
 
   const handoffEnv = (extra: Record<string, string> = {}): Record<string, string> =>
     ({ BACKUP_HANDOFF_DIR: handoff, BACKUP_DIR: '/backups', S3_BUCKET: 'bucket', S3_PREFIX: 'taskoid/prod/', ...extra });
 
-  it('uploads the dump and its checksum once, without overwriting, and both sides finish', async () => {
+  it('uploads source counts and the checksum before the dump, without overwriting, and both sides finish', async () => {
     const backup = spawn('sh', [join(scripts, 'run-backup.sh')], { env: env(handoffEnv()), stdio: 'ignore' });
     const finished = once(backup, 'exit');
     const upload = run(join(scripts, 'upload.sh'), [], handoffEnv());
     expect(upload.status, upload.stderr).toBe(0);
     expect(await finished).toEqual([0, null]);
+    expect(calls()).toContain(`counts-sql=${scripts}/table-counts.sql`);
     expect(calls().filter((line) => line.startsWith('rclone'))).toEqual([
-      `rclone copyto /backups/${ARTIFACT} offsite:bucket/taskoid/prod/${ARTIFACT} --immutable --s3-no-check-bucket --transfers 1`,
+      `rclone copyto /backups/${ARTIFACT}.counts offsite:bucket/taskoid/prod/${ARTIFACT}.counts --immutable --s3-no-check-bucket --transfers 1`,
       `rclone copyto /backups/${ARTIFACT}.sha256 offsite:bucket/taskoid/prod/${ARTIFACT}.sha256 --immutable --s3-no-check-bucket --transfers 1`,
+      `rclone copyto /backups/${ARTIFACT} offsite:bucket/taskoid/prod/${ARTIFACT} --immutable --s3-no-check-bucket --transfers 1`,
     ]);
     expect(readdirSync(handoff).sort()).toEqual(['artifact', 'ready', 'uploaded']);
   });
@@ -1649,8 +1940,14 @@ describe('restore drill steps', () => {
     mkdirSync(scripts);
     cpSync(drillScript('verify-restore.sh'), join(scripts, 'verify-restore.sh'));
     writeFileSync(join(scripts, 'restore.sh'), 'printf \'inner-restore %s\\n\' "$1" >>"$STUB_LOG"\n');
-    stub('rclone', 'if [ "$1" = lsf ]; then printf \'%s\' "${STUB_LISTING:-}"; fi');
-    stub('psql', 'case "$*" in *table-counts.sql) printf \'%s\\n\' "$STUB_COUNTS" ;; *freshness.sql) printf \'%s\\n\' "$STUB_VERDICT" ;; esac');
+    stub('rclone', [
+      'case "$*" in *.counts*)',
+      '  [ -z "${STUB_METADATA_FAIL:-}" ] || exit 5',
+      '  if [ "$1" = lsf ]; then printf \'%s\' "${STUB_METADATA_LISTING:-}"; fi ;;',
+      '*) if [ "$1" = lsf ]; then printf \'%s\' "${STUB_LISTING:-}"; fi ;;',
+      'esac',
+    ].join('\n'));
+    stub('psql', 'case "$*" in *table-counts.sql) printf \'%s\\n\' "$STUB_COUNTS" ;; *owner.sql) printf \'%s\\n\' "$STUB_OWNER_STATUS" ;; *freshness.sql) printf \'%s\\n\' "$STUB_VERDICT" ;; esac');
   });
 
   const COUNTS = 'public.tasks 3\npublic.audit_events 29\npublic.labels 0\npublic.members 0';
@@ -1661,6 +1958,7 @@ describe('restore drill steps', () => {
     DRILL_PRESENT_TABLES: 'members',
     STUB_COUNTS: COUNTS,
     STUB_VERDICT: 'dump-fresh audit-fresh',
+    STUB_OWNER_STATUS: 'owner-usable',
     ...extra,
   });
 
@@ -1673,7 +1971,34 @@ describe('restore drill steps', () => {
       'rclone lsf offsite:bucket/taskoid/prod --files-only --include /taskoid-*.dump.gpg',
       `rclone copyto offsite:bucket/taskoid/prod/${ARTIFACT} ${restoreDir}/${ARTIFACT} --transfers 1`,
       `rclone copyto offsite:bucket/taskoid/prod/${ARTIFACT}.sha256 ${restoreDir}/${ARTIFACT}.sha256 --transfers 1`,
+      `rclone lsf offsite:bucket/taskoid/prod --files-only --include /${ARTIFACT}.counts`,
     ]);
+  });
+
+  it('fetches the source expectation when listed next to the selected dump', () => {
+    const result = run(drillScript('fetch.sh'), [], {
+      DRILL_RESTORE_DIR: restoreDir, S3_BUCKET: 'bucket', STUB_LISTING: `${ARTIFACT}\n`, STUB_METADATA_LISTING: `${ARTIFACT}.counts\n`,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(calls().at(-1)).toBe(`rclone copyto offsite:bucket/${ARTIFACT}.counts ${restoreDir}/${ARTIFACT}.counts --transfers 1`);
+  });
+
+  it('fails rather than treating a metadata lookup failure as a legacy backup', () => {
+    const result = run(drillScript('fetch.sh'), [], {
+      DRILL_RESTORE_DIR: restoreDir, S3_BUCKET: 'bucket', STUB_LISTING: `${ARTIFACT}\n`, STUB_METADATA_FAIL: '1',
+    });
+    expect(result.status).toBe(5);
+    expect(existsSync(join(restoreDir, 'artifact'))).toBe(false);
+  });
+
+  it('fails rather than ignoring an existing expectation that cannot be downloaded', () => {
+    stub('rclone', [
+      `if [ "$1" = lsf ]; then case "$*" in *.counts*) printf '%s\\n' '${ARTIFACT}.counts' ;; *) printf '%s\\n' '${ARTIFACT}' ;; esac`,
+      'else case "$*" in *.counts*) exit 5 ;; esac; fi',
+    ].join('\n'));
+    const result = run(drillScript('fetch.sh'), [], { DRILL_RESTORE_DIR: restoreDir, S3_BUCKET: 'bucket' });
+    expect(result.status).toBe(5);
+    expect(existsSync(join(restoreDir, 'artifact'))).toBe(false);
   });
 
   it('fails the fetch when the off-site prefix holds no dump', () => {
@@ -1681,6 +2006,14 @@ describe('restore drill steps', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('holds no taskoid-*.dump.gpg object');
     expect(existsSync(join(restoreDir, 'artifact'))).toBe(false);
+  });
+
+  it('accepts a fresh Sunday dump after an idle Saturday (F-01)', () => {
+    writeFileSync(join(restoreDir, 'artifact'), `${ARTIFACT}\n`);
+    // A Saturday last write and a Sunday dump yield audit-stale even when
+    // the dump contains every write. Inactivity cannot establish data loss.
+    const result = run(join(scripts, 'verify-restore.sh'), [], verifyEnv({ STUB_VERDICT: 'dump-fresh audit-stale' }));
+    expect(result.status, result.stderr).toBe(0);
   });
 
   it('passes a restored dump with populated core tables, no members and fresh data', () => {
@@ -1691,6 +2024,46 @@ describe('restore drill steps', () => {
     const freshness = calls().find((line) => line.endsWith('freshness.sql')) ?? '';
     expect(freshness).toContain('--set dump_stamp=20261219T030000 --set max_dump_age_seconds=7200 --set audit_window_seconds=900');
     expect(result.stdout).toContain('passed the row and freshness checks');
+    expect(result.stdout).toContain('no source row-count expectation for this legacy backup');
+    expect(calls().some((call) => call.endsWith('owner.sql'))).toBe(true);
+    expect(result.stdout).toContain('every restored workspace has a usable owner');
+  });
+
+  it.each(['owner-unusable', ''])('rejects a restored instance without a usable owner (%s)', (owner) => {
+    writeFileSync(join(restoreDir, 'artifact'), `${ARTIFACT}\n`);
+    const result = run(join(scripts, 'verify-restore.sh'), [], verifyEnv({ STUB_OWNER_STATUS: owner }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('a restored workspace has no usable owner');
+    expect(calls().some((call) => call.endsWith('freshness.sql'))).toBe(false);
+  });
+
+  it.each([0, 2])('passes when all counts match the source snapshot, including %s members', (members) => {
+    const source = COUNTS.replace('public.members 0', `public.members ${members}`);
+    writeFileSync(join(restoreDir, 'artifact'), `${ARTIFACT}\n`);
+    writeFileSync(join(restoreDir, `${ARTIFACT}.counts`), `${source}\n`);
+    const result = run(join(scripts, 'verify-restore.sh'), [], verifyEnv({ STUB_COUNTS: source.split('\n').reverse().join('\n') }));
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('row counts match the source snapshot');
+    expect(result.stdout).not.toContain('legacy backup');
+  });
+
+  it.each([
+    ['all members lost', COUNTS.replace('public.members 0', 'public.members 2'), COUNTS],
+    ['some task rows lost', COUNTS.replace('public.tasks 3', 'public.tasks 4'), COUNTS],
+    ['an expected empty table missing', `${COUNTS}\npublic.projects 0`, COUNTS],
+    ['an unexpected table', COUNTS, `${COUNTS}\npublic.projects 0`],
+    ['empty metadata', '', COUNTS],
+    ['malformed metadata', 'row content must not be logged', COUNTS],
+    ['duplicate metadata entries', `${COUNTS}\npublic.members 0`, COUNTS],
+    ['a nonnumeric source count', COUNTS.replace('public.members 0', 'public.members nope'), COUNTS],
+  ])('fails the source expectation check on %s', (_name, expected, actual) => {
+    writeFileSync(join(restoreDir, 'artifact'), `${ARTIFACT}\n`);
+    writeFileSync(join(restoreDir, `${ARTIFACT}.counts`), expected);
+    const result = run(join(scripts, 'verify-restore.sh'), [], verifyEnv({ STUB_COUNTS: actual }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('row counts differ from the source expectation');
+    expect(`${result.stdout}${result.stderr}`).not.toContain('row content must not be logged');
+    expect(calls().some((call) => call.endsWith('freshness.sql'))).toBe(false);
   });
 
   it.each([
@@ -1698,8 +2071,7 @@ describe('restore drill steps', () => {
     ['a missing members table', { STUB_COUNTS: COUNTS.replace('\npublic.members 0', '') }, 'the table members is missing'],
     ['an empty core table', { DRILL_CORE_TABLES: 'tasks labels' }, 'the core table labels is empty'],
     ['a stale off-site dump', { STUB_VERDICT: 'dump-stale audit-fresh' }, 'is older than 7200s'],
-    ['audit rows that stop long before the dump', { STUB_VERDICT: 'dump-fresh audit-stale' }, 'more than 3600s older than the dump'],
-    ['no verdict at all', { STUB_VERDICT: '' }, 'more than 3600s older than the dump'],
+    ['no verdict at all', { STUB_VERDICT: '' }, 'unexpected freshness verdict'],
   ])('fails the drill on %s', (_name, extra, message) => {
     writeFileSync(join(restoreDir, 'artifact'), `${ARTIFACT}\n`);
     const result = run(join(scripts, 'verify-restore.sh'), [], verifyEnv(extra));
