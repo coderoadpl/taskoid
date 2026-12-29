@@ -149,8 +149,52 @@ while IFS= read -r line || [ -n "$line" ]; do
       ;;
     DATABASE_CA_BASE64)
       command -v openssl >/dev/null 2>&1 || die 'openssl is missing'
-      printf '%s\n' "$value" | openssl base64 -d -A 2>/dev/null | openssl x509 -inform PEM -noout 2>/dev/null ||
-        die 'DATABASE_CA_BASE64 must be a PEM certificate in base64 on one line (ops/k8s/README.md §6)'
+      printf '%s\n' "$value" | openssl base64 -d -A >"$rendered_raw" 2>/dev/null ||
+        die 'DATABASE_CA_BASE64 must be a PEM certificate bundle in base64 on one line (ops/k8s/README.md §6)'
+      [ -s "$rendered_raw" ] ||
+        die 'DATABASE_CA_BASE64 must be a PEM certificate bundle in base64 on one line (ops/k8s/README.md §6)'
+      cert_count=0
+      in_cert=0
+      cert_pem=''
+      bom="$(printf '\357\273\277')"
+      cr="$(printf '\r')"
+      ws="$(printf ' \t')"
+      while IFS= read -r pem_line || [ -n "$pem_line" ]; do
+        clean_line="${pem_line%"$cr"}"
+        clean_line="${clean_line#"$bom"}"
+        clean_line="${clean_line%"${clean_line##*[!$ws]}"}"
+        if [ "$in_cert" -eq 0 ]; then
+          case "$clean_line" in
+            '-----BEGIN CERTIFICATE-----')
+              in_cert=1
+              cert_pem="${clean_line}
+"
+              ;;
+            '-----BEGIN'*)
+              die 'DATABASE_CA_BASE64 must be a PEM certificate bundle with CERTIFICATE blocks only in base64 on one line (ops/k8s/README.md §6)'
+              ;;
+          esac
+        else
+          cert_pem="${cert_pem}${clean_line}
+"
+          if [ "$clean_line" = '-----END CERTIFICATE-----' ]; then
+            in_cert=0
+            cert_count=$((cert_count + 1))
+            printf '%s' "$cert_pem" | openssl x509 -inform PEM -noout 2>/dev/null ||
+              die 'DATABASE_CA_BASE64 must be a PEM certificate bundle in base64 on one line (ops/k8s/README.md §6)'
+            printf '%s' "$cert_pem" | openssl x509 -inform PEM -noout -checkend 0 >/dev/null 2>&1 ||
+              die 'DATABASE_CA_BASE64 must be a non-expired CA PEM certificate bundle in base64 on one line (ops/k8s/README.md §6)'
+            purposes="$(printf '%s' "$cert_pem" | openssl x509 -inform PEM -noout -purpose 2>/dev/null)" ||
+              die 'DATABASE_CA_BASE64 must be a CA PEM certificate bundle in base64 on one line (ops/k8s/README.md §6)'
+            printf '%s\n' "$purposes" | grep -qx 'SSL server CA : Yes' ||
+              die 'DATABASE_CA_BASE64 must be a CA PEM certificate bundle in base64 on one line (ops/k8s/README.md §6)'
+            cert_pem=''
+          fi
+        fi
+      done <"$rendered_raw"
+      : >"$rendered_raw"
+      [ "$in_cert" -eq 0 ] && [ "$cert_count" -ge 1 ] ||
+        die 'DATABASE_CA_BASE64 must be a PEM certificate bundle in base64 on one line (ops/k8s/README.md §6)'
       ;;
   esac
   [ "$key" != OWNER_SUBJECT ] || owner_subject="$value"
