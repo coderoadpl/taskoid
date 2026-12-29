@@ -49,37 +49,37 @@ confirm_target() {
   [ "$RESTORE_CONFIRM" = "$1" ] || refuse "RESTORE_CONFIRM must equal the target database name '$1'"
 }
 
-compose() {
-  orig_count=$#
-  rem="$compose_files"
-  while :; do
-    case "$rem" in
-      *"$compose_sep"*)
-        entry="${rem%%"$compose_sep"*}"
-        rem="${rem#*"$compose_sep"}"
-        set -- "$@" -f "$entry"
-        ;;
-      *)
-        set -- "$@" -f "$rem"
-        break
-        ;;
-    esac
-  done
-  set -- "$@" --profile edge --profile backup --profile backup-offsite
-  rotated=0
-  while [ "$rotated" -lt "$orig_count" ]; do
-    arg="$1"
-    shift
-    set -- "$@" "$arg"
-    rotated=$((rotated + 1))
-  done
-  docker compose --project-directory "$compose_dir" "$@"
+dotenv_compose_file() {
+  [ -r "${compose_dir}/.env" ] || return 0
+  awk -v sq="'" '
+    /^[[:space:]]*(export[[:space:]]+)?COMPOSE_FILE[[:space:]]*=/ {
+      val = $0
+      sub(/^[[:space:]]*(export[[:space:]]+)?COMPOSE_FILE[[:space:]]*=[[:space:]]*/, "", val)
+      sub(/\r$/, "", val)
+      sub(/[[:space:]]+$/, "", val)
+      if ((substr(val, 1, 1) == "\"" && substr(val, length(val), 1) == "\"") || (substr(val, 1, 1) == sq && substr(val, length(val), 1) == sq)) {
+        val = substr(val, 2, length(val) - 2)
+      }
+      last = val
+    }
+    END { if (last != "") printf "%s", last }
+  ' "${compose_dir}/.env"
 }
 
-configured_compose_database() {
-  configured="$(compose config --format json postgres | tr ',{}' '\n\n\n' | sed -n 's/^[[:space:]]*"POSTGRES_DB":[[:space:]]*"\([^"]*\)"[[:space:]]*$/\1/p')"
-  [ "$(printf '%s\n' "$configured" | grep -c .)" -eq 1 ] || refuse 'cannot read POSTGRES_DB of the postgres service from docker compose config'
-  printf '%s' "$configured"
+compose() {
+  (
+    cd "$compose_dir" &&
+    COMPOSE_FILE="$compose_file" docker compose \
+      --project-directory "$compose_dir" \
+      --profile edge \
+      --profile backup \
+      --profile backup-offsite \
+      "$@"
+  )
+}
+
+configured_compose_field() {
+  printf '%s\n' "$compose_postgres_config" | tr ',{}' '\n\n\n' | sed -n "s/^[[:space:]]*\"$1\":[[:space:]]*\"\\([^\"]*\\)\"[[:space:]]*\$/\\1/p"
 }
 
 if [ "$mode" = direct ]; then
@@ -96,36 +96,43 @@ else
   compose_dir="$(cd "${COMPOSE_DIR:-${script_dir}/../..}" && pwd)"
   compose_sep="${COMPOSE_PATH_SEPARATOR:-:}"
   [ "${#compose_sep}" -eq 1 ] || refuse 'COMPOSE_PATH_SEPARATOR must be a single character'
-  raw_compose_files="${COMPOSE_FILE:-docker-compose.prod.yml}"
-  compose_files=''
-  rem="$raw_compose_files"
-  while :; do
-    case "$rem" in
-      *"$compose_sep"*)
-        entry="${rem%%"$compose_sep"*}"
-        rem="${rem#*"$compose_sep"}"
-        has_more=1
-        ;;
-      *)
-        entry="$rem"
-        has_more=0
-        ;;
-    esac
-    [ -n "$entry" ] || refuse 'COMPOSE_FILE must not contain an empty entry'
-    case "$entry" in
-      /*) resolved="$entry" ;;
-      *) resolved="${compose_dir}/${entry}" ;;
-    esac
-    [ -f "$resolved" ] || refuse "the compose file does not exist: $resolved"
-    if [ -z "$compose_files" ]; then
-      compose_files="$resolved"
-    else
-      compose_files="${compose_files}${compose_sep}${resolved}"
+  if [ -z "${COMPOSE_FILE:-}" ]; then
+    env_compose_file="$(dotenv_compose_file)"
+    if [ -n "$env_compose_file" ]; then
+      refuse "${compose_dir}/.env sets COMPOSE_FILE=${env_compose_file}, but COMPOSE_FILE is not set in this shell; re-run with COMPOSE_FILE='${env_compose_file}'"
     fi
-    [ "$has_more" -eq 1 ] || break
-  done
-  target_database="$(configured_compose_database)"
+  fi
+  compose_file="${COMPOSE_FILE:-docker-compose.prod.yml}"
+  (
+    cd "$compose_dir"
+    case "$compose_file" in
+      "${compose_sep}"* | *"${compose_sep}" | *"${compose_sep}${compose_sep}"*)
+        refuse 'COMPOSE_FILE must not contain an empty entry'
+        ;;
+    esac
+    set -f
+    IFS="$compose_sep"
+    for entry in $compose_file; do
+      [ -f "$entry" ] || refuse "the compose file does not exist: $entry"
+    done
+  ) || exit $?
+  compose_postgres_config="$(compose config --format json postgres)" || refuse 'cannot read postgres service configuration from docker compose config'
+  target_database="$(configured_compose_field POSTGRES_DB)"
+  [ "$(printf '%s\n' "$target_database" | grep -c .)" -eq 1 ] || refuse 'cannot read POSTGRES_DB of the postgres service from docker compose config'
   confirm_target "$target_database"
+  configured_image="$(configured_compose_field image)"
+  if [ "$(printf '%s\n' "$configured_image" | grep -c .)" -eq 1 ]; then
+    image_ref="${configured_image%%@*}"
+    image_ref="${image_ref##*/}"
+    case "$image_ref" in
+      *:*)
+        image_major="$(printf '%s\n' "${image_ref#*:}" | sed -n 's/^\([0-9][0-9]*\)\([.-].*\)\{0,1\}$/\1/p')"
+        if [ -n "$image_major" ] && [ "$image_major" != "$pg_major" ]; then
+          refuse "configured postgres image '$configured_image' is PostgreSQL $image_major, not RESTORE_PG_MAJOR=$pg_major"
+        fi
+        ;;
+    esac
+  fi
 fi
 
 if [ ! -r "$dump_file" ] || [ ! -r "$PASSPHRASE_FILE" ]; then
@@ -186,7 +193,8 @@ restore_direct() {
   done
   found_major="$(pg_restore --version | sed -n 's/^pg_restore (PostgreSQL) \([0-9][0-9]*\).*/\1/p')"
   [ "$found_major" = "$pg_major" ] || fail "restore requires PostgreSQL client major $pg_major; found '${found_major}'"
-  server_version_num="$(psql --no-psqlrc --dbname "$maintenance_database" --tuples-only --no-align --command 'SHOW server_version_num;' | tr -d '\r[:space:]')" || fail 'cannot read target PostgreSQL server version'
+  raw_server_version="$(psql --no-psqlrc --dbname "$maintenance_database" --tuples-only --no-align --command 'SHOW server_version_num;')" || fail 'cannot read target PostgreSQL server version'
+  server_version_num="$(printf '%s' "$raw_server_version" | tr -d '\r[:space:]')"
   case "$server_version_num" in
     '' | *[!0-9]*) fail "cannot parse target PostgreSQL server version: '${server_version_num}'" ;;
   esac
@@ -202,10 +210,6 @@ restore_direct() {
 
 restore_compose() {
   services="$(compose config --services)"
-  postgres_was_running=0
-  if [ -n "$(compose ps --status running --quiet postgres 2>/dev/null || true)" ]; then
-    postgres_was_running=1
-  fi
   compose up -d postgres >/dev/null
   ready=0
   attempt=0
@@ -217,16 +221,12 @@ restore_compose() {
     attempt=$((attempt + 1))
     sleep 2
   done
-  if [ "$ready" -ne 1 ]; then
-    if [ "$postgres_was_running" -eq 0 ]; then
-      compose stop postgres >/dev/null 2>&1 || true
-    fi
-    fail "Postgres did not become ready. Check 'docker compose logs postgres': if the data volume was created by another PostgreSQL major, the existing volume was not changed; use docker-compose.pg17.yml (COMPOSE_FILE=docker-compose.prod.yml:docker-compose.pg17.yml and RESTORE_PG_MAJOR=17) so PostgreSQL 17 uses a separate volume"
-  fi
+  [ "$ready" -eq 1 ] || fail "Postgres did not become ready. Check 'docker compose logs postgres': if the data volume was created by another PostgreSQL major, the existing volume was not changed; use docker-compose.pg17.yml (COMPOSE_FILE=docker-compose.prod.yml:docker-compose.pg17.yml and RESTORE_PG_MAJOR=17) so PostgreSQL 17 uses a separate volume"
 
   found_major="$(compose exec -T postgres pg_restore --version | tr -d '\r' | sed -n 's/^pg_restore (PostgreSQL) \([0-9][0-9]*\).*/\1/p')"
   [ "$found_major" = "$pg_major" ] || fail "restore requires PostgreSQL client major $pg_major; found '${found_major}'"
-  server_version_num="$(compose exec -T postgres sh -eu -c 'psql --no-psqlrc --username "$POSTGRES_USER" --dbname postgres --tuples-only --no-align --command "SHOW server_version_num;"' | tr -d '\r[:space:]')" || fail 'cannot read target PostgreSQL server version'
+  raw_server_version="$(compose exec -T postgres sh -eu -c 'psql --no-psqlrc --username "$POSTGRES_USER" --dbname postgres --tuples-only --no-align --command "SHOW server_version_num;"')" || fail 'cannot read target PostgreSQL server version'
+  server_version_num="$(printf '%s' "$raw_server_version" | tr -d '\r[:space:]')"
   case "$server_version_num" in
     '' | *[!0-9]*) fail "cannot parse target PostgreSQL server version: '${server_version_num}'" ;;
   esac

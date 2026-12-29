@@ -56,7 +56,7 @@ describe('backup snapshot backend cancellation', () => {
     const bin = join(root, 'bin');
     mkdirSync(bin);
     writeFileSync(join(bin, 'pg_dump'), '#!/bin/sh\nif [ "$1" = --version ]; then printf "pg_dump (PostgreSQL) 16.16\\n"; exit 0; fi\nexit 9\n', { mode: 0o700 });
-    writeFileSync(join(bin, 'pg_restore'), '#!/bin/sh\nexit 9\n', { mode: 0o700 });
+    writeFileSync(join(bin, 'pg_restore'), '#!/bin/sh\nif [ "$1" = --version ]; then printf "pg_restore (PostgreSQL) 16.16\\n"; exit 0; fi\nexit 9\n', { mode: 0o700 });
     const passphrase = join(root, 'passphrase');
     writeFileSync(passphrase, randomUUID(), { mode: 0o600 });
     const countsSql = join(root, 'counts.sql');

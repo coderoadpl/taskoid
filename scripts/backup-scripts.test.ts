@@ -810,6 +810,12 @@ describe('restore.sh', GPG_TESTS, () => {
     expect(readFileSync(box.log, 'utf8')).not.toContain('dropdb');
 
     writeFileSync(box.log, '');
+    const unreadableServer = runRestore(artifact, { RESTORE_PG_MAJOR: '17', STUB_MAJOR: '17', STUB_SERVER_VERSION_FAIL: '1' });
+    expect(unreadableServer.status).toBe(1);
+    expect(unreadableServer.stderr).toContain('cannot read target PostgreSQL server version');
+    expect(readFileSync(box.log, 'utf8')).not.toContain('dropdb');
+
+    writeFileSync(box.log, '');
     const sharedJobName = join(box.root, 'taskoid--20261229T000000Z.dump.gpg');
     writeFileSync(sharedJobName, readFileSync(artifact));
     const digest = spawnSync('sha256sum', [sharedJobName], { encoding: 'utf8' }).stdout.split(' ')[0] ?? '';
@@ -822,14 +828,16 @@ describe('restore.sh', GPG_TESTS, () => {
 
 describe('restore.sh in compose mode', GPG_TESTS, () => {
   const services = ['postgres', 'app', 'caddy', 'backup', 'backup-offsite'];
+  let composeLog: string;
   beforeEach(() => {
+    composeLog = join(box.root, 'docker-compose-files.log');
+    writeFileSync(composeLog, '');
     stub(box.bin, 'docker', [
+      'printf "%s\\t%s\\n" "${COMPOSE_FILE:-}" "$*" >>"$STUB_COMPOSE_LOG"',
       'case "$*" in',
-      `  *" config --format json postgres") printf '{\\n  "services": {\\n    "postgres": {\\n      "environment": {\\n        "POSTGRES_DB": "%s",\\n        "POSTGRES_USER": "taskoid"\\n      }\\n    }\\n  }\\n}\\n' "\${STUB_COMPOSE_DB:-taskoid}" ;;`,
+      `  *" config --format json postgres") printf '{\\n  "services": {\\n    "postgres": {\\n      "image": "%s",\\n      "environment": {\\n        "POSTGRES_DB": "%s",\\n        "POSTGRES_USER": "taskoid"\\n      }\\n    }\\n  }\\n}\\n' "\${STUB_COMPOSE_IMAGE:-postgres:16}" "\${STUB_COMPOSE_DB:-taskoid}" ;;`,
       `  *" config --services") printf '%s\\n' ${services.join(' ')} ;;`,
-      '  *" ps --status running --quiet postgres") [ -z "${STUB_POSTGRES_WAS_RUNNING:-}" ] || printf "pg-container-id\\n" ;;',
-      '  *" exec -T postgres sh -c "*pg_isready*) [ -z "${STUB_PG_NOT_READY:-}" ] || exit 1 ;;',
-      '  *" exec -T postgres sh -eu -c "*server_version_num*) printf "%s\\n" "${STUB_SERVER_VERSION_NUM:-${STUB_CONTAINER_MAJOR:-16}0009}" ;;',
+      '  *" exec -T postgres sh -eu -c "*server_version_num*) if [ -n "${STUB_SERVER_VERSION_FAIL:-}" ]; then exit 2; fi; printf "%s\\n" "${STUB_SERVER_VERSION_NUM:-${STUB_CONTAINER_MAJOR:-16}0009}" ;;',
       `  *" exec -T postgres sh -eu -c "*POSTGRES_DB*) printf '%s' "\${STUB_RUNNING_DB:-taskoid}" ;;`,
       `  *" exec -T postgres sh -eu -c "*POSTGRES_USER*) printf taskoid ;;`,
       '  *" exec -T postgres pg_restore --version") echo "pg_restore (PostgreSQL) ${STUB_CONTAINER_MAJOR:-16}.9" ;;',
@@ -842,10 +850,14 @@ describe('restore.sh in compose mode', GPG_TESTS, () => {
     const result = runBackup();
     expect(result.status, result.stderr).toBe(0);
     writeFileSync(box.log, '');
+    writeFileSync(composeLog, '');
     return result.stdout.trim();
   };
-  const runComposeRestore = (dump: string, env: NodeJS.ProcessEnv) => runRestore(dump, { RESTORE_MODE: 'compose', RESTORE_DATABASE: '', ...env });
+  const runComposeRestore = (dump: string, env: NodeJS.ProcessEnv) =>
+    runRestore(dump, { RESTORE_MODE: 'compose', RESTORE_DATABASE: '', STUB_COMPOSE_LOG: composeLog, ...env });
   const dockerCalls = (): string[] => readFileSync(box.log, 'utf8').split('\n').filter((line) => line.startsWith('docker '));
+  const recordedComposeFiles = (): string[] =>
+    readFileSync(composeLog, 'utf8').split('\n').filter(Boolean).map((line) => line.split('\t')[0] ?? '');
 
   it('confirms the configured database before any state-changing Docker call', () => {
     const artifact = composeArtifact();
@@ -881,19 +893,30 @@ describe('restore.sh in compose mode', GPG_TESTS, () => {
     expect(dockerCalls().some((call) => / (stop|exec -T postgres dropdb) /.test(call))).toBe(false);
   });
 
-  it('passes multi-file COMPOSE_FILE entries as separate -f flags and rejects invalid COMPOSE_FILE values', () => {
+  it('passes COMPOSE_FILE to every docker call (including paths containing colons) and rejects invalid COMPOSE_FILE values', () => {
     const artifact = composeArtifact();
+    const composeDirWithColon = join(box.root, 'repo:with:colon');
+    mkdirSync(composeDirWithColon);
+    writeFileSync(join(composeDirWithColon, 'docker-compose.prod.yml'), 'services: {}\n');
+    writeFileSync(join(composeDirWithColon, 'docker-compose.pg17.yml'), 'services: {}\n');
+
+    const expectedComposeFile = 'docker-compose.prod.yml:docker-compose.pg17.yml';
     const ok17 = runComposeRestore(artifact, {
-      COMPOSE_FILE: 'docker-compose.prod.yml:docker-compose.pg17.yml',
+      COMPOSE_DIR: composeDirWithColon,
+      COMPOSE_FILE: expectedComposeFile,
       RESTORE_CONFIRM: 'taskoid',
       RESTORE_PG_MAJOR: '17',
+      STUB_COMPOSE_IMAGE: 'postgres:17',
       STUB_CONTAINER_MAJOR: '17',
     });
     expect(ok17.status, ok17.stderr).toBe(0);
-    expect(dockerCalls()[0]).toContain(`-f ${join(repoRoot, 'docker-compose.prod.yml')} -f ${join(repoRoot, 'docker-compose.pg17.yml')}`);
+    const seenFiles = recordedComposeFiles();
+    expect(seenFiles.length).toBeGreaterThanOrEqual(10);
+    for (const seen of seenFiles) expect(seen).toBe(expectedComposeFile);
     expect(dockerCalls().some((call) => / exec -T postgres pg_restore --username taskoid --dbname taskoid /.test(call))).toBe(true);
 
     writeFileSync(box.log, '');
+    writeFileSync(composeLog, '');
     const missingFile = runComposeRestore(artifact, {
       COMPOSE_FILE: 'docker-compose.prod.yml:does-not-exist.yml',
       RESTORE_CONFIRM: 'taskoid',
@@ -919,11 +942,52 @@ describe('restore.sh in compose mode', GPG_TESTS, () => {
     expect(dockerCalls()).toEqual([]);
   });
 
-  it('enforces container client and server majors before stopping services or dropping the database', () => {
+  it('refuses before any container action when .env sets COMPOSE_FILE without shell COMPOSE_FILE or when the configured image major mismatches', () => {
+    const artifact = composeArtifact();
+    const composeDir = join(box.root, 'dotenv-repo');
+    mkdirSync(composeDir);
+    writeFileSync(join(composeDir, 'docker-compose.prod.yml'), 'services: {}\n');
+    writeFileSync(join(composeDir, 'docker-compose.pg17.yml'), 'services: {}\n');
+    writeFileSync(join(composeDir, '.env'), 'POSTGRES_DB=taskoid\nCOMPOSE_FILE=docker-compose.prod.yml:docker-compose.pg17.yml\n');
+
+    const dotenvOnly = runComposeRestore(artifact, {
+      COMPOSE_DIR: composeDir,
+      RESTORE_CONFIRM: 'taskoid',
+    });
+    expect(dotenvOnly.status).toBe(2);
+    expect(dotenvOnly.stderr).toContain("COMPOSE_FILE='docker-compose.prod.yml:docker-compose.pg17.yml'");
+    expect(dockerCalls()).toEqual([]);
+
+    writeFileSync(box.log, '');
+    const imageMismatch17 = runComposeRestore(artifact, {
+      COMPOSE_DIR: composeDir,
+      COMPOSE_FILE: 'docker-compose.prod.yml:docker-compose.pg17.yml',
+      RESTORE_CONFIRM: 'taskoid',
+      STUB_COMPOSE_IMAGE: 'postgres:17',
+    });
+    expect(imageMismatch17.status).toBe(2);
+    expect(imageMismatch17.stderr).toContain("configured postgres image 'postgres:17' is PostgreSQL 17, not RESTORE_PG_MAJOR=16");
+    expect(dockerCalls().some((call) => / (up|stop|exec) /.test(call))).toBe(false);
+
+    writeFileSync(box.log, '');
+    const imageMismatch16 = runComposeRestore(artifact, {
+      COMPOSE_DIR: composeDir,
+      COMPOSE_FILE: 'docker-compose.prod.yml',
+      RESTORE_CONFIRM: 'taskoid',
+      RESTORE_PG_MAJOR: '17',
+      STUB_COMPOSE_IMAGE: 'postgres:16',
+    });
+    expect(imageMismatch16.status).toBe(2);
+    expect(imageMismatch16.stderr).toContain("configured postgres image 'postgres:16' is PostgreSQL 16, not RESTORE_PG_MAJOR=17");
+    expect(dockerCalls().some((call) => / (up|stop|exec) /.test(call))).toBe(false);
+  });
+
+  it('enforces container client, server major and unreadable server version before stopping services or dropping the database', () => {
     const artifact = composeArtifact();
     const clientMismatch = runComposeRestore(artifact, {
       RESTORE_CONFIRM: 'taskoid',
       RESTORE_PG_MAJOR: '17',
+      STUB_COMPOSE_IMAGE: 'postgres@sha256:deadbeef',
       STUB_CONTAINER_MAJOR: '16',
     });
     expect(clientMismatch.status).toBe(1);
@@ -934,38 +998,25 @@ describe('restore.sh in compose mode', GPG_TESTS, () => {
     const serverMismatch = runComposeRestore(artifact, {
       RESTORE_CONFIRM: 'taskoid',
       RESTORE_PG_MAJOR: '17',
+      STUB_COMPOSE_IMAGE: 'postgres:17',
       STUB_CONTAINER_MAJOR: '17',
       STUB_SERVER_VERSION_NUM: '160016',
     });
     expect(serverMismatch.status).toBe(1);
     expect(serverMismatch.stderr).toContain("restore requires PostgreSQL server major 17; found '16'");
     expect(dockerCalls().some((call) => / (stop|exec -T postgres dropdb) /.test(call))).toBe(false);
-  });
-
-  it('stops postgres again on readiness timeout only when it was not running before, and explains the likely major mismatch', () => {
-    const artifact = composeArtifact();
-    stub(box.bin, 'sleep', 'exit 0');
-
-    const startedByRestore = runComposeRestore(artifact, {
-      RESTORE_CONFIRM: 'taskoid',
-      STUB_PG_NOT_READY: '1',
-    });
-    expect(startedByRestore.status).toBe(1);
-    expect(startedByRestore.stderr).toContain('docker compose logs postgres');
-    expect(startedByRestore.stderr).toContain('another PostgreSQL major');
-    expect(startedByRestore.stderr).toContain('existing volume was not changed');
-    expect(startedByRestore.stderr).toContain('docker-compose.pg17.yml');
-    expect(dockerCalls().some((call) => / stop postgres$/.test(call))).toBe(true);
 
     writeFileSync(box.log, '');
-    const alreadyRunning = runComposeRestore(artifact, {
+    const unreadableServer = runComposeRestore(artifact, {
       RESTORE_CONFIRM: 'taskoid',
-      STUB_PG_NOT_READY: '1',
-      STUB_POSTGRES_WAS_RUNNING: '1',
+      RESTORE_PG_MAJOR: '17',
+      STUB_COMPOSE_IMAGE: 'postgres:17',
+      STUB_CONTAINER_MAJOR: '17',
+      STUB_SERVER_VERSION_FAIL: '1',
     });
-    expect(alreadyRunning.status).toBe(1);
-    expect(alreadyRunning.stderr).toContain('docker compose logs postgres');
-    expect(dockerCalls().some((call) => / stop postgres$/.test(call))).toBe(false);
+    expect(unreadableServer.status).toBe(1);
+    expect(unreadableServer.stderr).toContain('cannot read target PostgreSQL server version');
+    expect(dockerCalls().some((call) => / (stop|exec -T postgres dropdb) /.test(call))).toBe(false);
   });
 });
 

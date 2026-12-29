@@ -212,10 +212,16 @@ jobs:
             sleep 2
           done
           docker volume ls --quiet | grep -qx 'taskoid_pgdata'
-          if COMPOSE_FILE=docker-compose.prod.yml PASSPHRASE_FILE="$RUNNER_TEMP/dr-key/backup-passphrase" RESTORE_CONFIRM=taskoid ./ops/backup/restore.sh "$DR_ARTIFACT"; then
+          docker compose -f docker-compose.prod.yml exec -T postgres psql -U taskoid -d taskoid -v ON_ERROR_STOP=1 \
+            -c "CREATE TABLE pg16_marker (v text); INSERT INTO pg16_marker VALUES ('untouched-pg16');"
+          if COMPOSE_FILE=docker-compose.prod.yml PASSPHRASE_FILE="$RUNNER_TEMP/dr-key/backup-passphrase" RESTORE_CONFIRM=taskoid ./ops/backup/restore.sh "$DR_ARTIFACT" 2>"$RUNNER_TEMP/refusal.err"; then
             echo "expected PostgreSQL 16 restore.sh to reject a PostgreSQL 17 dump"; exit 1
           fi
+          cat "$RUNNER_TEMP/refusal.err"
+          grep -q 'unsupported version (1.16) in file header' "$RUNNER_TEMP/refusal.err"
           docker compose -f docker-compose.prod.yml stop
+          pg16_hash_before="$(docker run --rm -v taskoid_pgdata:/data:ro postgres:16 sh -c 'cd /data && find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d " " -f 1')"
+          echo "PG16_HASH_BEFORE=$pg16_hash_before" >> "$GITHUB_ENV"
 
       - name: Restore PostgreSQL 17 dump onto pgdata_17 while keeping taskoid_pgdata untouched
         run: |
@@ -237,6 +243,16 @@ jobs:
           pnpm run dr:acceptance verify "$RUNNER_TEMP/dr-snapshot.json"
           pnpm run smoke:remote
           docker compose --profile backup run --rm -T backup once >/dev/null
+          pg16_hash_after="$(docker run --rm -v taskoid_pgdata:/data:ro postgres:16 sh -c 'cd /data && find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d " " -f 1')"
+          test "$pg16_hash_after" = "$PG16_HASH_BEFORE"
+          docker compose stop
+          docker compose -f docker-compose.prod.yml up -d postgres
+          for _ in $(seq 1 60); do
+            if docker compose -f docker-compose.prod.yml exec -T postgres pg_isready -U taskoid >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          marker="$(docker compose -f docker-compose.prod.yml exec -T postgres psql -U taskoid -d taskoid -At -v ON_ERROR_STOP=1 -c 'SELECT v FROM pg16_marker;')"
+          test "$marker" = 'untouched-pg16'
         env:
           EXPECTED_SHA: ${{ github.sha }}
 
