@@ -489,7 +489,11 @@ it('executes the project-filtered overview in linear total rows across all plan 
   const planPrjB = uuid(9101);
   const planStsA = uuid(9200);
   const planStsB = uuid(9201);
+  const emitDiag = (entry: Record<string, unknown>): void => {
+    process.stdout.write(`${JSON.stringify({ diag: 'overview-plan', ...entry })}\n`);
+  };
   try {
+    const tSetup = performance.now();
     await db.insert(tenants).values({ id: planTenant, publicId: planWsp, slug: 'plan-t', name: 'Plan Tenant', timezone: 'UTC', createdAt: createdAt.toISOString() });
     await db.insert(actors).values({ id: planActor, tenantId: planTenant, kind: 'human', displayName: 'Owner', userId: 'u-plan' });
     await db.insert(projects).values([
@@ -517,21 +521,25 @@ it('executes the project-filtered overview in linear total rows across all plan 
         ${createdAt}, ${createdAt}, 'u-plan', ${planActor}::uuid, ${planActor}::uuid
       FROM generate_series(1, 4000) AS g(i)
     `);
+    emitDiag({ phase: 'setupInserts', ms: Math.round(performance.now() - tSetup) });
+
+    const tAnalyze = performance.now();
     await pool.query('ANALYZE tasks, projects, statuses, task_relations');
+    emitDiag({ phase: 'analyze', ms: Math.round(performance.now() - tAnalyze) });
+
+    const jitShow = z.object({ rows: z.array(z.object({ jit: z.string() })) }).parse(await db.execute(sql`SHOW jit`)).rows[0]?.jit ?? null;
+    const jitAvailable = z.object({ rows: z.array(z.object({ available: z.boolean() })) }).parse(await db.execute(sql`SELECT pg_jit_available() AS available`)).rows[0]?.available ?? null;
 
     const query = overviewQuery(planTenant, {
       projectIds: null, filterProjectId: planPrjA, includeSensitive: true,
       withTasks: true, withComments: true, withEpics: true, withWorkLogs: true,
       withUnrouted: true, unroutedLimit: 50,
     });
-    const explained = await db.transaction(async (tx) => {
-      await tx.execute(sql`SET LOCAL max_parallel_workers_per_gather = 0`);
-      return tx.execute(sql`EXPLAIN (ANALYZE, FORMAT JSON) ${query}`);
-    });
     interface PlanNode {
       'Node Type': string;
       'Relation Name'?: string | undefined;
       'CTE Name'?: string | undefined;
+      'Total Cost'?: number | undefined;
       'Actual Rows'?: number | undefined;
       'Actual Loops'?: number | undefined;
       'Rows Removed by Filter'?: number | undefined;
@@ -542,15 +550,59 @@ it('executes the project-filtered overview in linear total rows across all plan 
       'Node Type': z.string(),
       'Relation Name': z.string().optional(),
       'CTE Name': z.string().optional(),
+      'Total Cost': z.number().optional(),
       'Actual Rows': z.number().optional(),
       'Actual Loops': z.number().optional(),
       'Rows Removed by Filter': z.number().optional(),
       'Rows Removed by Join Filter': z.number().optional(),
       Plans: z.lazy(() => z.array(planNodeSchema)).optional(),
     });
-    const parsed = z.object({
-      rows: z.array(z.object({ 'QUERY PLAN': z.array(z.object({ Plan: planNodeSchema })) })).length(1),
-    }).parse(explained);
+    const explainEnvelopeSchema = z.object({
+      rows: z.array(z.object({
+        'QUERY PLAN': z.array(z.object({
+          Plan: planNodeSchema,
+          'Planning Time': z.number().optional(),
+          'Execution Time': z.number().optional(),
+          JIT: z.record(z.string(), z.unknown()).optional(),
+        })),
+      })).length(1),
+    });
+
+    const tExplainDefault = performance.now();
+    const explained = await db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL max_parallel_workers_per_gather = 0`);
+      return tx.execute(sql`EXPLAIN (ANALYZE, FORMAT JSON) ${query}`);
+    });
+    const explainDefaultMs = Math.round(performance.now() - tExplainDefault);
+    const parsed = explainEnvelopeSchema.parse(explained);
+    const defaultEntry = parsed.rows[0]?.['QUERY PLAN'][0];
+    emitDiag({
+      phase: 'explainDefault',
+      ms: explainDefaultMs,
+      jit: jitShow,
+      pgJitAvailable: jitAvailable,
+      planningTimeMs: defaultEntry?.['Planning Time'] ?? null,
+      executionTimeMs: defaultEntry?.['Execution Time'] ?? null,
+      rootTotalCost: defaultEntry?.Plan['Total Cost'] ?? null,
+      JIT: defaultEntry?.JIT ?? null,
+    });
+
+    const tExplainJitOff = performance.now();
+    const explainedJitOff = await db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL max_parallel_workers_per_gather = 0`);
+      await tx.execute(sql`SET LOCAL jit = off`);
+      return tx.execute(sql`EXPLAIN (ANALYZE, FORMAT JSON) ${query}`);
+    });
+    const explainJitOffMs = Math.round(performance.now() - tExplainJitOff);
+    const jitOffEntry = explainEnvelopeSchema.parse(explainedJitOff).rows[0]?.['QUERY PLAN'][0];
+    emitDiag({
+      phase: 'explainJitOff',
+      ms: explainJitOffMs,
+      planningTimeMs: jitOffEntry?.['Planning Time'] ?? null,
+      executionTimeMs: jitOffEntry?.['Execution Time'] ?? null,
+      rootTotalCost: jitOffEntry?.Plan['Total Cost'] ?? null,
+      JIT: jitOffEntry?.JIT ?? null,
+    });
 
     let totalRowsAcrossAllNodes = 0;
     const scanNodes: { label: string; loops: number; rows: number; removed: number; touched: number }[] = [];
@@ -568,7 +620,7 @@ it('executes the project-filtered overview in linear total rows across all plan 
       }
       for (const child of node.Plans ?? []) visit(child);
     };
-    const root = parsed.rows[0]?.['QUERY PLAN'][0]?.Plan;
+    const root = defaultEntry?.Plan;
     expect(root).toBeDefined();
     if (root !== undefined) visit(root);
     expect(scanNodes.length).toBeGreaterThan(0);
@@ -580,10 +632,14 @@ it('executes the project-filtered overview in linear total rows across all plan 
       ).toBeLessThan(20_000);
     }
   } finally {
+    const tDelTasks = performance.now();
     await db.delete(tasks).where(eq(tasks.tenantId, planTenant));
+    emitDiag({ phase: 'deleteTasks', ms: Math.round(performance.now() - tDelTasks) });
+    const tDelTenant = performance.now();
     await db.delete(tenants).where(eq(tenants.id, planTenant));
+    emitDiag({ phase: 'deleteTenant', ms: Math.round(performance.now() - tDelTenant) });
   }
-});
+}, 60_000);
 
 it('keeps cross-project visible epic progress when project-filtered and ignores soft-deleted blockers', async () => {
   const paId = encodePublicId('prj', projectId(0));
