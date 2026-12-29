@@ -126,32 +126,32 @@ validate_database_url() {
       spos = index(before_q, "/")
       if (spos <= 1 || spos >= length(before_q)) { bad = 1; exit 1 }
       dbname = substr(before_q, spos + 1)
-      if (index(dbname, "/") > 0) { bad = 1; exit 1 }
+      if (index(dbname, "/") > 0 || index(tolower(dbname), "%2f") > 0) { bad = 1; exit 1 }
       authority = substr(before_q, 1, spos - 1)
-      hostport = authority
       atpos = index(authority, "@")
-      if (atpos > 0) {
-        hostport = substr(authority, atpos + 1)
-      }
+      if (atpos <= 1) { bad = 1; exit 1 }
+      userinfo = substr(authority, 1, atpos - 1)
+      hostport = substr(authority, atpos + 1)
+      ucolon = index(userinfo, ":")
+      user = (ucolon > 0) ? substr(userinfo, 1, ucolon - 1) : userinfo
+      if (user == "") { bad = 1; exit 1 }
       if (hostport ~ /[,%@]/) { bad = 1; exit 1 }
-      if (substr(hostport, 1, 1) == "[") {
-        cpos = index(hostport, "]")
-        if (cpos <= 2) { bad = 1; exit 1 }
-        portpart = substr(hostport, cpos + 1)
-        if (portpart != "" && portpart !~ /^:[0-9]+$/) { bad = 1; exit 1 }
+      colon = index(hostport, ":")
+      if (colon > 0) {
+        host = substr(hostport, 1, colon - 1)
+        port = substr(hostport, colon + 1)
+        if (port !~ /^[1-9][0-9]*$/ || length(port) > 5 || (port + 0) > 65535) { bad = 1; exit 1 }
       } else {
-        colon = index(hostport, ":")
-        if (colon > 0) {
-          host = substr(hostport, 1, colon - 1)
-          port = substr(hostport, colon + 1)
-          if (host == "" || port !~ /^[0-9]+$/) { bad = 1; exit 1 }
-        } else if (hostport == "") {
-          bad = 1; exit 1
-        }
+        host = hostport
       }
+      if (host !~ /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$/) { bad = 1; exit 1 }
+      last_label = host
+      while ((dpos = index(last_label, ".")) > 0) {
+        last_label = substr(last_label, dpos + 1)
+      }
+      if (last_label ~ /^([0-9]+|0[xX][0-9a-fA-F]+)$/) { bad = 1; exit 1 }
       n = split(query, pairs, "&")
       for (i = 1; i <= n; i++) {
-        if (pairs[i] == "") continue
         eq = index(pairs[i], "=")
         if (eq <= 1) { bad = 1; exit 1 }
         k = substr(pairs[i], 1, eq - 1)

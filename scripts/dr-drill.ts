@@ -109,7 +109,14 @@ try {
     writeFileSync(join(webDistDir, 'index.html'), '<!doctype html><title>taskoid</title>\n');
     const port = await ephemeralPort();
     const server = await bootServer({ port, databaseUrl: restoredUrl, webDistDir, env: { AUTH_RATE_LIMIT: 'off' } });
-    stops.push(() => killServer(server));
+    const untrackServer = scratch.trackChild(server);
+    stops.push(async () => {
+      try {
+        await killServer(server);
+      } finally {
+        untrackServer();
+      }
+    });
     const agent = createCliAgent({ baseUrl: `http://localhost:${String(port)}`, tenant: TENANT, home: scratch.dir('rcli') });
     await signIn(agent);
     return captureDrState(agent);

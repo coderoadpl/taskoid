@@ -797,6 +797,9 @@ describe('promote.sh', { timeout: 20_000 }, () => {
         ['a bundle whose second certificate is malformed', `${VALID_CA_PEM}-----BEGIN CERTIFICATE-----\nQQ==\n-----END CERTIFICATE-----\n`],
         ['a truncated bundle without a closing marker', `${VALID_CA_PEM}-----BEGIN CERTIFICATE-----\nMIIBWTCCAQCg\n`],
         ['non-empty text with zero certificates', '# comment with no certificate block\n'],
+        ['a second certificate with an X509 CERTIFICATE header', `${VALID_CA_PEM}${EXPIRED_CA_PEM.replace('BEGIN CERTIFICATE', 'BEGIN X509 CERTIFICATE').replace('END CERTIFICATE', 'END X509 CERTIFICATE')}`],
+        ['a second certificate with a TRUSTED CERTIFICATE header', `${VALID_CA_PEM}${EXPIRED_CA_PEM.replace('BEGIN CERTIFICATE', 'BEGIN TRUSTED CERTIFICATE').replace('END CERTIFICATE', 'END TRUSTED CERTIFICATE')}`],
+        ['a second expired certificate with trailing tabs on its markers', `${VALID_CA_PEM}${EXPIRED_CA_PEM.replace('-----BEGIN CERTIFICATE-----', '-----BEGIN CERTIFICATE-----\t').replace('-----END CERTIFICATE-----', '-----END CERTIFICATE-----\t')}`],
       ])('refuses %s before rendering anything', (_name, pem) => {
         writeFileSync(params, `TASKOID_HOST=taskoid.example.test\nDATABASE_CA_BASE64=${base64(pem)}\n`);
         stub('git', `exec "${which('git')}" "$@"`);
@@ -810,7 +813,7 @@ describe('promote.sh', { timeout: 20_000 }, () => {
       it.each([
         ['a single valid CA certificate', VALID_CA_PEM],
         ['a bundle of two valid CA certificates', `${VALID_CA_PEM}\n${VALID_CA_2_PEM}`],
-        ['a bundle with comments, openssl text, BOM and trailing spaces', `\uFEFF# Issuer: example\nCertificate:\n    Subject: CN=valid-ca\n${VALID_CA_PEM.replace('-----BEGIN CERTIFICATE-----', '-----BEGIN CERTIFICATE-----   ').replace('-----END CERTIFICATE-----', '-----END CERTIFICATE-----   ')}\n# second cert\n${VALID_CA_2_PEM}`],
+        ['a bundle with comments, openssl text, BOM and trailing spaces or tabs', `\uFEFF# Issuer: example\nCertificate:\n    Subject: CN=valid-ca\n${VALID_CA_PEM.replace('-----BEGIN CERTIFICATE-----', '-----BEGIN CERTIFICATE----- \t ').replace('-----END CERTIFICATE-----', '-----END CERTIFICATE-----\t ')}\n# second cert\n${VALID_CA_2_PEM}`],
       ])('accepts %s', (_name, pem) => {
         writeFileSync(params, `TASKOID_HOST=taskoid.example.test\nDATABASE_CA_BASE64=${base64(pem)}\n`);
         const result = promoteWith([...standard(), '--no-push'], {}, target, shell);
@@ -1505,6 +1508,8 @@ describe('create-secrets.sh', () => {
       ['standard postgres URL', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
       ['postgresql scheme with allowed options', 'postgresql://u:secret-pw@db.internal:5432/taskoid?connect_timeout=5&application_name=taskoid&sslrootcert=/database-ca/ca.crt&sslmode=verify-full'],
       ['percent-encoded sslrootcert value with literal keys', 'postgresql://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=%2Fdatabase-ca%2Fca.crt'],
+      ['DNS host starting with digits and without a port', 'postgres://u:secret-pw@1db.2prod.internal/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['single-label DNS host starting with a digit and without a port', 'postgresql://u:secret-pw@1db/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
     ] as const;
 
     const verifyLibpqSslRequest = async (url: string, missingCa: string): Promise<void> => {
@@ -1523,7 +1528,7 @@ describe('create-secrets.sh', () => {
         const address = server.address();
         const port = typeof address === 'object' && address !== null ? address.port : 0;
         const targetUrl = url
-          .replace('@db.internal:5432/', `@127.0.0.1:${String(port)}/`)
+          .replace(/@[^/]+\//, `@127.0.0.1:${String(port)}/`)
           .replaceAll('/database-ca/ca.crt', missingCa)
           .replaceAll('%2Fdatabase-ca%2Fca.crt', encodeURIComponent(missingCa));
         const child = spawn(psql, ['--dbname', targetUrl], { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -1560,6 +1565,22 @@ describe('create-secrets.sh', () => {
 
     it.each([
       ['no query string', 'postgres://u:secret-pw@db.internal:5432/taskoid'],
+      ['IPv4 literal host', 'postgres://u:secret-pw@127.0.0.1:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['IPv4 decimal shorthand host', 'postgres://u:secret-pw@2130706433:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['IPv4 hex literal host', 'postgres://u:secret-pw@0x7f000001:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['IPv6 literal host', 'postgres://u:secret-pw@[::1]:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['empty user before password', 'postgres://:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['empty userinfo before @', 'postgres://@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['missing userinfo', 'postgres://db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['second @ in authority', 'postgres://u:secret-pw@extra@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['port 0', 'postgres://u:secret-pw@db.internal:0/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['port above 65535', 'postgres://u:secret-pw@db.internal:65536/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['port with leading zero', 'postgres://u:secret-pw@db.internal:05432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['empty query part (&&)', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&&sslrootcert=/database-ca/ca.crt'],
+      ['leading & in query', 'postgres://u:secret-pw@db.internal:5432/taskoid?&sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['trailing & in query', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslmode=verify-full&sslrootcert=/database-ca/ca.crt&'],
+      ['percent-encoded slash (%2F) in database name', 'postgres://u:secret-pw@db.internal:5432/taskoid%2Fother?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
+      ['lowercase percent-encoded slash (%2f) in database name', 'postgres://u:secret-pw@db.internal:5432/taskoid%2fother?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
       ['missing database name with slash', 'postgres://u:secret-pw@db.internal:5432/?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
       ['missing database name without slash', 'postgres://u:secret-pw@db.internal:5432?sslmode=verify-full&sslrootcert=/database-ca/ca.crt'],
       ['missing sslmode', 'postgres://u:secret-pw@db.internal:5432/taskoid?sslrootcert=/database-ca/ca.crt'],

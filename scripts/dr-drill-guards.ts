@@ -77,9 +77,16 @@ export const createNfr9Budget = (startedAt: number, limitMs: number, now: () => 
   };
 };
 
+interface TrackedChild {
+  readonly pid?: number | undefined;
+  readonly exitCode: number | null;
+  readonly signalCode: NodeJS.Signals | null;
+}
+
 export interface DrillScratch {
   readonly root: string;
   readonly dir: (name: string) => string;
+  readonly trackChild: (child: TrackedChild) => () => void;
   readonly cleanup: () => void;
 }
 
@@ -92,20 +99,39 @@ export const createDrillScratch = (preferredTmpDir: string = tmpdir()): DrillScr
   const base = fitsUnixSocketBudget(preferredTmpDir) ? preferredTmpDir : '/tmp';
   const root = mkdtempSync(join(base, 'tdr-'));
   chmodSync(root, 0o700);
-  const removeRoot = (): void => {
+  const children = new Set<TrackedChild>();
+  const stopChildren = (): void => {
+    for (const child of children) {
+      if (child.exitCode !== null || child.signalCode !== null) continue;
+      const { pid } = child;
+      if (pid === undefined) continue;
+      try {
+        process.kill(-pid, 'SIGKILL');
+      } catch {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {
+          // Process already exited.
+        }
+      }
+    }
+    children.clear();
+  };
+  const cleanupAll = (): void => {
+    stopChildren();
     rmSync(root, { recursive: true, force: true });
   };
   const detachListeners = (): void => {
-    process.off('exit', removeRoot);
+    process.off('exit', cleanupAll);
     for (const signal of CLEANUP_SIGNALS) process.off(signal, onSignal);
   };
   const onSignal = (signal: NodeJS.Signals): void => {
     if (process.listenerCount(signal) > 1) return;
     detachListeners();
-    removeRoot();
+    cleanupAll();
     process.kill(process.pid, signal);
   };
-  process.on('exit', removeRoot);
+  process.on('exit', cleanupAll);
   for (const signal of CLEANUP_SIGNALS) process.on(signal, onSignal);
   return {
     root,
@@ -115,9 +141,15 @@ export const createDrillScratch = (preferredTmpDir: string = tmpdir()): DrillScr
       chmodSync(path, 0o700);
       return path;
     },
+    trackChild: (child: TrackedChild) => {
+      children.add(child);
+      return () => {
+        children.delete(child);
+      };
+    },
     cleanup: () => {
       detachListeners();
-      removeRoot();
+      cleanupAll();
     },
   };
 };

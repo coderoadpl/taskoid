@@ -151,7 +151,24 @@ describe('drill scratch directory', () => {
     }
   });
 
-  it.each(['SIGHUP', 'SIGINT', 'SIGTERM'] as const)('removes the scratch directory and passphrase on %s', async (signal) => {
+  const isAlive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const waitGone = async (pid: number): Promise<boolean> => {
+    for (let i = 0; i < 40; i++) {
+      if (!isAlive(pid)) return true;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    return !isAlive(pid);
+  };
+
+  it.each(['SIGHUP', 'SIGINT', 'SIGTERM'] as const)('removes the scratch directory, passphrase and tracked server process on %s', async (signal) => {
     const guardsUrl = new URL('./dr-drill-guards.ts', import.meta.url).href;
     const child = spawn(
       process.execPath,
@@ -160,27 +177,117 @@ describe('drill scratch directory', () => {
         'tsx',
         '--input-type=module',
         '-e',
-        `import { writeFileSync } from 'node:fs'; import { join } from 'node:path'; import { createDrillScratch } from ${JSON.stringify(guardsUrl)}; const s = createDrillScratch('/tmp'); writeFileSync(join(s.dir('key'), 'backup-passphrase'), 'synthetic\\n', { mode: 0o600 }); console.log(s.root); setInterval(() => {}, 1000);`,
+        [
+          "import { spawn } from 'node:child_process';",
+          "import { writeFileSync } from 'node:fs';",
+          "import { join } from 'node:path';",
+          `import { createDrillScratch } from ${JSON.stringify(guardsUrl)};`,
+          "const s = createDrillScratch('/tmp');",
+          "writeFileSync(join(s.dir('key'), 'backup-passphrase'), 'synthetic\\n', { mode: 0o600 });",
+          "const srv = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });",
+          's.trackChild(srv);',
+          'console.log(`${s.root} ${String(srv.pid)}`);',
+          'setInterval(() => {}, 1000);',
+        ].join(' '),
       ],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     );
-    let root = '';
+    let output = '';
     let stderr = '';
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; });
     await new Promise<void>((resolve, reject) => {
       child.once('error', reject);
       child.once('close', (code, sig) => { reject(new Error(`child exited early (code=${String(code)}, signal=${String(sig)}): ${stderr}`)); });
       child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-        root += chunk;
-        if (root.includes('\n')) resolve();
+        output += chunk;
+        if (output.includes('\n')) resolve();
       });
     });
-    const scratchRoot = root.trim();
+    const [scratchRoot = '', pidText = ''] = output.trim().split(' ');
+    const serverPid = Number(pidText);
+    expect(Number.isInteger(serverPid) && serverPid > 0).toBe(true);
     expect(existsSync(join(scratchRoot, 'key', 'backup-passphrase'))).toBe(true);
+    expect(isAlive(serverPid)).toBe(true);
+    try {
+      const closed = once(child, 'close');
+      child.kill(signal);
+      const [, exitSignal] = await closed;
+      expect(exitSignal).toBe(signal);
+      expect(existsSync(scratchRoot)).toBe(false);
+      expect(await waitGone(serverPid)).toBe(true);
+    } finally {
+      if (isAlive(serverPid)) {
+        try {
+          process.kill(-serverPid, 'SIGKILL');
+        } catch {
+          try {
+            process.kill(serverPid, 'SIGKILL');
+          } catch {
+            // Already exited.
+          }
+        }
+      }
+    }
+  }, 15_000);
+
+  it('defers cleanup when another signal handler is active and cleans up once it detaches', async () => {
+    const guardsUrl = new URL('./dr-drill-guards.ts', import.meta.url).href;
+    const child = spawn(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        '--input-type=module',
+        '-e',
+        [
+          `import { createDrillScratch } from ${JSON.stringify(guardsUrl)};`,
+          "const s = createDrillScratch('/tmp');",
+          'const other = () => {',
+          "  console.log('other-handled');",
+          "  process.off('SIGINT', other);",
+          "  console.log('detached');",
+          '};',
+          "process.on('SIGINT', other);",
+          'console.log(`ready ${s.root}`);',
+          'setInterval(() => {}, 1000);',
+        ].join(' '),
+      ],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    let stdout = '';
+    let stderr = '';
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; });
+    const waitForLine = (marker: string): Promise<void> =>
+      new Promise<void>((resolve, reject) => {
+        if (stdout.includes(marker)) { resolve(); return; }
+        const onData = (chunk: string): void => {
+          stdout += chunk;
+          if (stdout.includes(marker)) {
+            child.stdout.off('data', onData);
+            child.off('close', onClose);
+            resolve();
+          }
+        };
+        const onClose = (code: number | null, sig: NodeJS.Signals | null): void => {
+          child.stdout.off('data', onData);
+          reject(new Error(`child exited before ${marker} (code=${String(code)}, signal=${String(sig)}): ${stderr}`));
+        };
+        child.stdout.setEncoding('utf8').on('data', onData);
+        child.once('close', onClose);
+      });
+    await waitForLine('\n');
+    const scratchRoot = stdout.trim().replace(/^ready /, '');
+    expect(existsSync(scratchRoot)).toBe(true);
+
+    child.kill('SIGINT');
+    await waitForLine('detached\n');
+    expect(stdout).toContain('other-handled\n');
+    expect(existsSync(scratchRoot)).toBe(true);
+
     const closed = once(child, 'close');
-    child.kill(signal);
+    child.kill('SIGINT');
     const [, exitSignal] = await closed;
-    expect(exitSignal).toBe(signal);
+    expect(exitSignal).toBe('SIGINT');
     expect(existsSync(scratchRoot)).toBe(false);
   }, 15_000);
 });

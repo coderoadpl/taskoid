@@ -158,16 +158,22 @@ while IFS= read -r line || [ -n "$line" ]; do
       cert_pem=''
       bom="$(printf '\357\273\277')"
       cr="$(printf '\r')"
+      ws="$(printf ' \t')"
       while IFS= read -r pem_line || [ -n "$pem_line" ]; do
         clean_line="${pem_line%"$cr"}"
         clean_line="${clean_line#"$bom"}"
-        clean_line="${clean_line%"${clean_line##*[! ]}"}"
+        clean_line="${clean_line%"${clean_line##*[!$ws]}"}"
         if [ "$in_cert" -eq 0 ]; then
-          if [ "$clean_line" = '-----BEGIN CERTIFICATE-----' ]; then
-            in_cert=1
-            cert_pem="${clean_line}
+          case "$clean_line" in
+            '-----BEGIN CERTIFICATE-----')
+              in_cert=1
+              cert_pem="${clean_line}
 "
-          fi
+              ;;
+            '-----BEGIN'*)
+              die 'DATABASE_CA_BASE64 must be a PEM certificate bundle with CERTIFICATE blocks only in base64 on one line (ops/k8s/README.md §6)'
+              ;;
+          esac
         else
           cert_pem="${cert_pem}${clean_line}
 "
