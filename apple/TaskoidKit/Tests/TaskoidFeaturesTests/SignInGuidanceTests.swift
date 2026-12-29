@@ -23,11 +23,11 @@ import Testing
         return model
     }
 
-    @Test func dormantServersKeepTodaysDenial() async {
+    @Test func dormantServersKeepBareResponsesUnconfirmed() async {
         for options in [SignInOptions.dormant, nil] {
             let model = onboarding(failing: .httpDenial(status: 401), options: options)
             await model.verify()
-            #expect(model.phase == .failed(Self.denied))
+            #expect(model.phase == .failed("The server response could not confirm workspace access. Try again or check the connection settings."))
             #expect(model.browserSignIn == nil)
         }
     }

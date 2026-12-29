@@ -75,6 +75,13 @@ struct IOSRootView: View {
                 }
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let tasks = workspace.tasks {
+                WorkspaceAccessNotice(tasks: tasks, retry: { await navigation.syncNow() }) {
+                    navigation.connect()
+                }
+            }
+        }
         .sheet(item: Binding(get: { sheet }, set: { if $0 == nil { dismissSheet() } })) { sheet in
             sheetContent(sheet)
                 .safeAreaInset(edge: .top, spacing: 0) { DeepLinkNoticeView(router: workspace.deepLinkRouter) }

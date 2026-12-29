@@ -310,6 +310,9 @@ const plainSecretViolations = (manifests: Manifest[]): string[] => {
       for (const variable of container.env) {
         if (variable.value === undefined || !SECRET_NAME.test(variable.name) || variable.name.endsWith('_FILE') || PLAIN_VALUE_ALLOWED.has(variable.name)) continue;
         if (variable.name === 'DATABASE_URL' && PASSWORDLESS_LOOPBACK_URL.test(variable.value)) continue;
+        if (variable.name === 'TS_AUTHKEY' && variable.value === 'file:/tailscale-auth/TS_AUTHKEY'
+          && container.volumeMounts.some((mount) => mount.name === 'tailscale-auth' && mount['mountPath'] === '/tailscale-auth' && mount['readOnly'] === true)
+          && pod.template.spec.volumes.some((volume) => volume.name === 'tailscale-auth' && volume.secret?.secretName === 'taskoid-tailscale-auth')) continue;
         found.push(`${pod.owner}: container ${container.name} sets ${variable.name} as a plain value`);
       }
     }
@@ -505,6 +508,15 @@ const egressOf = (pod: Pod, policies: readonly z.infer<typeof networkPolicySchem
 };
 
 describe('ops/k8s manifests', () => {
+  it('gives a fresh tailnet listener its registration key through a mounted file', () => {
+    const manifest = parseYaml(readFileSync(join(k8sRoot, 'base/tailnet/deployment.yaml'), 'utf8'))[0];
+    const spec = workloadSchema.parse(manifest).spec.template.spec;
+    const sidecar = spec.containers.find((container) => container.name === 'tailscaled');
+    expect(sidecar?.env.find((entry) => entry.name === 'TS_AUTHKEY')).toEqual({ name: 'TS_AUTHKEY', value: 'file:/tailscale-auth/TS_AUTHKEY' });
+    expect(sidecar?.volumeMounts).toContainEqual({ name: 'tailscale-auth', mountPath: '/tailscale-auth', readOnly: true });
+    expect(spec.volumes).toContainEqual({ name: 'tailscale-auth', secret: { secretName: 'taskoid-tailscale-auth', defaultMode: 288, items: [{ key: 'TS_AUTHKEY', path: 'TS_AUTHKEY' }] } });
+  });
+
   it('parses every YAML file into named objects', () => {
     expect(yamlFiles.length).toBeGreaterThan(25);
     for (const file of yamlFiles) {
@@ -977,15 +989,16 @@ describe('ops/k8s manifests', () => {
     const [backup, upload] = job.template.spec.containers;
     expect(job.template.spec.containers.map((container) => container.name)).toEqual(['backup', 'upload']);
     expect(backup?.command).toEqual(['sh', '/scripts/run-backup.sh']);
+    expect(job.template.spec.volumes.find((volume) => volume.name === 'backup-tmp')).toMatchObject({ emptyDir: { medium: 'Memory', sizeLimit: '256Mi' } });
     expect(upload?.command).toEqual(['sh', '/scripts/upload.sh']);
-    expect(envOf(backup)).toMatchObject({ PGHOST: 'taskoid-postgres', PGUSER: 'taskoid_backup', BACKUP_PASSPHRASE_FILE: '/secrets/backup-passphrase', BACKUP_RETENTION_DAYS: '3' });
+    expect(envOf(backup)).toMatchObject({ PGHOST: 'taskoid-postgres', PGUSER: 'taskoid_backup', BACKUP_PASSPHRASE_FILE: '/secrets/backup-passphrase', BACKUP_RETENTION_DAYS: '3', BACKUP_MAX_KIB: '2097152' });
     expect(backup?.env.find((variable) => variable.name === 'PGPASSWORD')?.valueFrom?.secretKeyRef).toEqual({ name: 'taskoid-backup-secrets', key: 'PGPASSWORD' });
     expect(backup?.env.map((variable) => variable.name).filter((name) => name.startsWith('RCLONE') || name.startsWith('S3_'))).toEqual([]);
     expect(upload?.env.map((variable) => variable.name)).not.toContain('PGPASSWORD');
     expect(upload?.volumeMounts.map((mount) => mount.name)).not.toContain('secrets');
     expect(job.template.metadata.labels).toMatchObject({ 'app.kubernetes.io/component': 'backup', 'taskoid/db-client': 'true' });
     const generator = readKustomization(join(k8sRoot, 'base/data')).configMapGenerator.find(({ name }) => name === 'taskoid-backup-scripts');
-    expect(generator?.files).toContain('backup.sh=../../../backup/backup.sh');
+    expect(generator?.files).toEqual(expect.arrayContaining(['backup.sh=../../../backup/backup.sh', 'table-counts.sql=../../../backup/table-counts.sql']));
     const uploader = readFileSync(join(k8sRoot, 'base/data/scripts/upload.sh'), 'utf8');
     expect(uploader).toContain('--immutable');
     expect(uploader).toContain('.sha256');
@@ -1017,9 +1030,9 @@ describe('ops/k8s manifests', () => {
     expect([...coreTables, ...presentTables].filter((table) => !createdTables.has(table))).toEqual([]);
 
     const files = readKustomization(join(k8sRoot, 'base/drill')).configMapGenerator.flatMap((generator) => generator.files);
-    expect(files).toEqual(expect.arrayContaining(['restore.sh=../../../backup/restore.sh', 'table-counts.sql=../../../backup/table-counts.sql']));
+    expect(files).toEqual(expect.arrayContaining(['restore.sh=../../../backup/restore.sh', 'table-counts.sql=../../../backup/table-counts.sql', 'owner.sql=scripts/owner.sql']));
     const verify = readFileSync(join(k8sRoot, 'base/drill/scripts/verify-restore.sh'), 'utf8');
-    for (const step of ['restore.sh', 'table-counts.sql', 'freshness.sql']) expect(verify).toContain(step);
+    for (const step of ['restore.sh', 'table-counts.sql', 'owner.sql', 'freshness.sql']) expect(verify).toContain(step);
     expect(readFileSync(join(k8sRoot, 'base/drill/scripts/app-check.sh'), 'utf8')).toContain('/api/health/ready');
   });
 

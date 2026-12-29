@@ -44,7 +44,7 @@ struct OAuthPersistenceRegressionTests {
             defer { changed.signal(); waiting.signal() }
             do {
                 switch change {
-                case .signOut: try second.delete(issuer: OAuthFixture.issuer)
+                case .signOut: try second.delete(issuer: OAuthFixture.issuer, grantID: nil)
                 case .newSignIn: _ = try next.commit()
                 }
             } catch { Issue.record(error) }
@@ -193,16 +193,17 @@ struct OAuthPersistenceRegressionTests {
     }
 
     @Test(arguments: [false, true])
-    func aDeleteRunsWithinOneStoreAccess(existing: Bool) throws {
+    func aConditionalDeleteComparesAndRemovesWithinOneStoreAccess(existing: Bool) throws {
         let steps = Mutex<[String]>([])
         let backend = PausingKeychain(existing ? OAuthFixture.grant(1) : nil, observe: { step in steps.withLock { $0.append(step) } })
         let store = KeychainOAuthTokenStore(backend: backend.backend, observeAccess: { event in
             steps.withLock { $0.append(String(describing: event)) }
         })
 
-        try store.delete(issuer: OAuthFixture.issuer)
+        try store.delete(issuer: OAuthFixture.issuer, grantID: nil)
 
-        #expect(steps.withLock { $0 } == ["waiting", "acquired", "delete", "released"])
+        let operation = existing ? ["copy", "delete"] : ["copy"]
+        #expect(steps.withLock { $0 } == ["waiting", "acquired"] + operation + ["released"])
         #expect(try store.load(issuer: OAuthFixture.issuer) == nil)
     }
 
@@ -312,8 +313,8 @@ private final class SharedTokenStore: OAuthTokenStore {
     func load(issuer: URL) throws -> OAuthGrant? { try store.load(issuer: issuer) }
     @discardableResult
     func save(_ grant: OAuthGrant) throws -> OAuthGrant? { try store.save(grant) }
-    @discardableResult
-    func updateExisting(_ grant: OAuthGrant) throws -> OAuthGrant? { try store.updateExisting(grant) }
+    func updateExisting(_ grant: OAuthGrant) throws { try store.updateExisting(grant) }
+    func delete(issuer: URL, grantID: UUID?) throws { try store.delete(issuer: issuer, grantID: grantID) }
     func delete(issuer: URL) throws { try store.delete(issuer: issuer) }
 }
 

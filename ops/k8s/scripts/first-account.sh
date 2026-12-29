@@ -70,6 +70,22 @@ case "$image" in
   *) die "the Job ${namespace}/taskoid-migrate does not run an image pinned by digest" ;;
 esac
 
+retry_args='the same email'
+[ -z "$host" ] || retry_args="the same email and --host ${host}"
+interrupted() {
+  trap '' HUP INT TERM
+  cat >&2 <<RECOVERY || true
+first-account: interrupted; Job ${namespace}/${job} may still be in place and may finish if creation succeeded.
+Read its log, then delete it before running this again with ${retry_args}:
+  kubectl --context ${context} --namespace ${namespace} logs job/${job}
+  kubectl --context ${context} --namespace ${namespace} delete job ${job}
+RECOVERY
+  exit "$1"
+}
+trap 'interrupted 129' HUP
+trap 'interrupted 130' INT
+trap 'interrupted 143' TERM
+
 host_variable=''
 [ -z "$host" ] || host_variable="
             - name: FIRST_ACCOUNT_HOST
@@ -160,8 +176,8 @@ esac
 log="$(in_namespace logs "job/${job}")" || log=''
 [ -z "$log" ] || printf '%s\n' "$log"
 log_is_complete ||
-  die "the Job ${namespace}/${job} ended (${outcome}) but its log could not be read, is empty or lacks the ids; it is left in place for an hour. Read the log, or delete the Job and run this again with the same email"
+  die "the Job ${namespace}/${job} ended (${outcome}) but its log could not be read, is empty or lacks the ids; it is left in place for an hour. Read the log, or delete the Job and run this again with ${retry_args}"
 in_namespace delete job "$job" >/dev/null
 case " $outcome " in
-  *' Failed '*) die 'the Job failed; its log is above. Unless the log says "refused", run this again with the same email: it never creates a second account' ;;
+  *' Failed '*) die "the Job failed; its log is above. Unless the log says \"refused\", run this again with ${retry_args}: it never creates a second account" ;;
 esac

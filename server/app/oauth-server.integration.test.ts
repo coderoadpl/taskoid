@@ -143,7 +143,7 @@ const liveSuccessors = async (refreshToken: string) => {
   return z.object({ access: z.number(), refresh: z.number() }).parse(result.rows[0]);
 };
 
-const whileLocked = async (statement: string, selector: string, contender: () => Response | Promise<Response>): Promise<Response> => {
+const whileLocked = async <T>(statement: string, selector: string, contender: () => T | Promise<T>, waiters = 1): Promise<T> => {
   const holder = await pool.connect();
   try {
     await holder.query('BEGIN');
@@ -151,7 +151,7 @@ const whileLocked = async (statement: string, selector: string, contender: () =>
     const pending = Promise.resolve(contender());
     await vi.waitFor(async () => {
       const waiting = await admin.query("SELECT 1 FROM pg_stat_activity WHERE datname = $1 AND wait_event_type = 'Lock'", [database]);
-      expect(waiting.rowCount).toBe(1);
+      expect(waiting.rowCount).toBe(waiters);
     }, { timeout: 5_000, interval: 20 });
     await holder.query('COMMIT');
     return await pending;
@@ -445,6 +445,24 @@ describe('OAuth token endpoint', () => {
     }
     expect(await oauthError(await refresh(issued.refresh_token))).toBe('invalid_grant');
     expect((await grantOf(issued.access_token)).revoked_at).not.toBeNull();
+  });
+
+  it('revokes the grant after two waiting parallel refreshes while the grace is off (SEC-43)', async () => {
+    const issued = await tokens();
+    const responses = await withGraceOff(() => whileLocked(
+      'SELECT id FROM oauth_refresh_tokens WHERE selector = $1 FOR UPDATE',
+      selectorOf(issued.refresh_token),
+      () => Promise.all([refresh(issued.refresh_token), refresh(issued.refresh_token)]),
+      2,
+    ));
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 400]);
+    const winner = required(responses.find((response) => response.status === 200), 'winner');
+    const loser = required(responses.find((response) => response.status === 400), 'loser');
+    expect(await oauthError(loser)).toBe('invalid_grant');
+    const next = tokenSchema.parse(await winner.json());
+    expect(await grantOf(issued.access_token)).toMatchObject({ revoked_reason: 'refresh_reuse' });
+    expect((await withGraceOff(() => projects(next.access_token))).status).toBe(401);
+    expect(await oauthError(await withGraceOff(() => refresh(next.refresh_token)))).toBe('invalid_grant');
   });
 
   it('leaves one valid successor after parallel refreshes and parallel retries (SEC-43)', async () => {

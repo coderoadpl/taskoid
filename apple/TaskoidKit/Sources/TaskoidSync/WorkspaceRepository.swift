@@ -180,7 +180,7 @@ package struct WorkspaceRepository: Sendable {
         let text = try validatedText(text, maximum: plain ? 500 : 2000)
         let command: SyncCommand
         if let item {
-            guard item.record.state == .needsReview, case .quickCapture(let original) = try SyncCommand(item.record) else {
+            guard item.canEditCapture, case .quickCapture(let original) = try SyncCommand(item.record) else {
                 throw SyncError.invalidCommand
             }
             command = plain ? .createTask(.init(title: text)) : .quickCapture(.init(
@@ -192,6 +192,10 @@ package struct WorkspaceRepository: Sendable {
                                               projectId: projectID))
         }
         try await engine.enqueue(command, replacing: item?.record)
+    }
+
+    package func retry(_ item: WorkspacePending) async throws {
+        try await engine.retryUnsent(item.record)
     }
 
     package func discard(_ item: WorkspacePending, whileCurrent task: WorkspaceTask? = nil) async throws {
@@ -253,6 +257,7 @@ package struct WorkspaceContents: Sendable {
     package let pending: [WorkspacePending]
     package let accessEpoch: String?
     package let accessRevoked: Bool
+    package let snapshotAt: Date?
     package let hasSnapshot: Bool
 
     package func normalProject(forTaskID id: String) -> ProjectRecord? {
@@ -316,6 +321,7 @@ package struct WorkspaceContents: Sendable {
         pending = snapshot.outbox.filter { $0.state != .acknowledged }.map(WorkspacePending.init(record:))
         accessEpoch = snapshot.accessEpoch
         accessRevoked = snapshot.accessRevoked
+        snapshotAt = snapshot.snapshotAt.flatMap { try? DateTranscoding().decode($0) }
         hasSnapshot = snapshot.hasSnapshot
         let projects = Set(snapshot.projects.map(\.id))
         let confirmed = try snapshot.tasks.filter { projects.contains($0.projectId) }.map(WorkspaceTask.init)
@@ -431,7 +437,8 @@ package struct WorkspacePending: Identifiable, Sendable {
     package var isConflict: Bool { state == .blocked && record.blockReason == "rejected:precondition_failed" }
     package var isRetryable: Bool { state == .queued || state == .attempted }
     package var canDiscard: Bool { state == .blocked || state == .needsReview || state == .queued }
-    package var canEditCapture: Bool { state == .needsReview && kind == .quickCapture && rawText != nil }
+    package var canRetryUnsent: Bool { record.canRetryUnsent }
+    package var canEditCapture: Bool { (state == .needsReview || canRetryUnsent) && kind == .quickCapture && rawText != nil }
     package var rawText: String? { record.rawText }
 
     private var command: SyncCommand? { try? SyncCommand(record) }
@@ -494,10 +501,13 @@ package struct WorkspacePending: Identifiable, Sendable {
         }
     }
 
-    package var copyText: String {
+    package var copyText: String { copyText(bundle: .main) }
+
+    package func copyText(bundle: Bundle) -> String {
         if let rawText { return rawText }
         if let createdTitle { return createdTitle }
         if let proposedCommentBody { return proposedCommentBody }
+        if let text = command?.readableUpdate(bundle: bundle) { return text }
         return String(decoding: record.payload, as: UTF8.self)
     }
 
@@ -515,6 +525,8 @@ package struct WorkspacePending: Identifiable, Sendable {
         case (_, "rejected:conflict") where kind == .transitionEpic:
             return String(localized: "The epic still has open tasks. Choose what happens to them and try again.")
         case (_, "rejected:validation"): return String(localized: "The server did not accept these fields.")
+        case (_, "retry_exhausted") where canRetryUnsent:
+            return String(localized: "Taskoid could not prepare this change. It has not been sent. Retry it or edit the quick-add text.")
         case (_, "retry_exhausted"): return String(localized: "The server kept failing to apply this change. Check the current task before entering it again.")
         case (.blocked, _): return String(localized: "The server rejected this change. Check the current task before trying again.")
         case (.attempted, _): return String(localized: "Sending or waiting for the original attempt to finish.")

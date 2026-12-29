@@ -147,6 +147,7 @@ actor WorkspaceStub: WorkspaceReadTransport {
     private var currentSnapshot: SyncSnapshot
     private var currentOverview: SyncOverview
     private var verification: SyncError?
+    private var snapshotError: SyncError?
     private var reject: SyncError?
     private var blockers = false
     private var snapshotHook: (@Sendable () async -> Void)?
@@ -169,6 +170,7 @@ actor WorkspaceStub: WorkspaceReadTransport {
         currentOverview = try WorkspaceFixture.overview("Saved App")
     }
 
+    func setSnapshotError(_ error: SyncError?) { snapshotError = error }
     func setVerification(_ error: SyncError?) { verification = error }
     func setWriteError(_ error: SyncError?) { reject = error }
     func setBlockers(_ value: Bool) { blockers = value }
@@ -185,7 +187,8 @@ actor WorkspaceStub: WorkspaceReadTransport {
     }
 
     func hasChanges(since: String) -> Bool { currentSnapshot.seq != since }
-    func snapshot() async -> SyncSnapshot {
+    func snapshot() async throws -> SyncSnapshot {
+        if let snapshotError { throw snapshotError }
         snapshots += 1
         let hook = snapshotHook
         snapshotHook = nil

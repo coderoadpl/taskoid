@@ -29,7 +29,28 @@ docker compose -f docker-compose.prod.yml --profile backup up -d
 docker compose -f docker-compose.prod.yml --profile backup logs backup
 ```
 
-The `backup` service (the stack's own `postgres:16` image, so `pg_dump` matches the server) takes one backup at start and then starts one every `BACKUP_INTERVAL_SECONDS` (default 3600), measured from the start of the previous run, so snapshots stay an interval apart whatever a dump takes; a run that outlasts the interval is followed by the next one a second later. Snapshots are therefore one interval apart (the RPO ≤ 1 h of NFR-9); the honest worst-case data loss is the interval plus the time one run needs to publish, so lower the interval if that margin matters for a large database. Each run is a separate `backup.sh once` process, so any failing step aborts that run. Each run streams `pg_dump --format=custom` into `gpg --symmetric --cipher-algo AES256`, writes `.taskoid-<UTC>-<random>.dump.gpg.partial`, decrypts it into the container's private tmpfs, reads the catalog with `pg_restore --list`, deletes the plaintext, writes the sidecar and renames it into place first and the artifact last, so a visible `.dump.gpg` always has its `.sha256`; a stop signal that arrives during the two renames, whether it reaches the script alone or its whole process group (a Ctrl-C or a timeout), is held until both are done, then the run exits without rotating. If any step fails the partial file is removed and nothing is published; the loop logs the failure and tries again on the next interval. A successful run also writes `.last-success` (UTC time) for monitoring.
+The `backup` service (the stack's own `postgres:16` image, so `pg_dump` matches the server) takes one backup at start and then starts one every `BACKUP_INTERVAL_SECONDS` (default 3600), measured from the start of the previous run, so snapshots stay an interval apart whatever a dump takes; a run that outlasts the interval is followed by the next one a second later. Snapshots are therefore one interval apart (the RPO ≤ 1 h of NFR-9); the honest worst-case data loss is the interval plus the time one run needs to publish, so lower the interval if that margin matters for a large database. Each run is a separate `backup.sh once` process, so any failing step aborts that run. Each run streams `pg_dump --format=custom` into `gpg --symmetric --cipher-algo AES256`, stages the encrypted dump in the private temporary directory, decrypts it into the container's private tmpfs, reads the catalog with `pg_restore --list`, deletes the plaintext, makes room on the backup volume, copies the verified encrypted dump to `.taskoid-<UTC>-<random>.dump.gpg.partial`, writes the sidecar and renames it into place first and the artifact last, so a visible `.dump.gpg` always has its `.sha256`; a stop signal that arrives during the two renames, whether it reaches the script alone or its whole process group (a Ctrl-C or a timeout), is held until both are done, then the run exits without rotating. If any step fails the partial file is removed and nothing is published; the loop logs the failure and tries again on the next interval. A successful run also writes `.last-success` (UTC time) for monitoring.
+
+Direct callers can set `BACKUP_TABLE_COUNTS_SQL` to the absolute path of
+[`table-counts.sql`](table-counts.sql). This opt-in requires `psql`: a read-only
+repeatable-read transaction supplies both the counts and the exported snapshot
+used by `pg_dump --snapshot`. Count readiness waits at most
+`BACKUP_COUNTS_TIMEOUT_SECONDS` (default `60`; a positive whole number without
+leading zeros). Set it in the backup process environment for larger databases.
+The same duration is set as PostgreSQL `SET LOCAL statement_timeout` immediately
+after `BEGIN`: it bounds each counting statement's execution, including lock
+waits, and aborts the transaction and releases its locks even if the `psql`
+client has already exited. The readiness deadline also bounds the total wait
+for all counts; terminating the client alone is not backend cancellation.
+The snapshot-importing dump uses `--lock-wait-timeout=10s`: a queued schema
+change must fail the backup promptly rather than keep application reads queued
+behind it. A timeout publishes nothing and releases the counting transaction.
+The backup publishes `<dump>.counts` (table names
+and counts only, mode 600) before the checksum and dump, cleans it on a failed
+publish, and rotates it with the artifact. Without the option the format and
+requirements stay unchanged. The [in-cluster backup wrapper](../k8s/README.md#in-cluster-database-test-1-only)
+enables it and uploads the metadata before exposing the off-site dump; other
+callers must arrange that upload themselves.
 
 Settings, all from `.env` (compose interpolation) except the bucket credentials:
 
@@ -38,13 +59,14 @@ Settings, all from `.env` (compose interpolation) except the bucket credentials:
 | `BACKUP_HOST_DIR` | `./backups` | Host directory for the encrypted artifacts. Keep it outside the compose volumes so `docker compose down -v` cannot take it. |
 | `BACKUP_PASSPHRASE_HOST_FILE` | `./secrets/backup-passphrase` | Host path of the passphrase file. |
 | `BACKUP_INTERVAL_SECONDS` | `3600` | Time between runs, in whole seconds without leading zeros (`0600` is refused, never read as octal). |
-| `BACKUP_RETENTION_DAYS` | `14` | Local artifacts older than this are deleted after each successful run; whole days without leading zeros. |
+| `BACKUP_RETENTION_DAYS` | `14` | Local artifacts older than this are deleted after each successful run; capacity pressure may remove older pairs sooner, keeping the newest previous checksum-verified pair. Whole days without leading zeros. |
+| `BACKUP_MAX_KIB` | unset | Optional cap on local directory usage in KiB; the in-cluster job sets 2097152 because local-path PVC requests are not quotas. |
 | `BACKUP_PREFIX` | `taskoid` | Artifact name prefix (letters, digits, `_`, `-`). |
 | `BACKUP_UID` / `BACKUP_GID` | `0` / `0` | User the backup containers run as; set them to an unprivileged owner of `BACKUP_HOST_DIR` and the passphrase file. |
 | `BACKUP_S3_BUCKET`, `BACKUP_S3_PREFIX`, `BACKUP_S3_PROVIDER`, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION` | unset | The optional offsite copy (no secrets). |
 | `BACKUP_S3_ENV_FILE` | `./secrets/backup-offsite.env` | Host path of the mode-600 file holding the bucket credentials (below); only `backup-offsite` reads it. |
 
-The decrypted verification copy lives in the container's tmpfs `/tmp`, so the host needs free RAM for one decrypted dump; when the database outgrows that, mount a private disk-backed volume into the `backup` service and point `BACKUP_TMPDIR` at it.
+The encrypted staging copy and decrypted verification copy live in the private temporary directory (`/tmp` by default), so it needs space for both at once, on storage independent of `/backups`. Compose uses tmpfs; the in-cluster 2 GiB job uses a 256 MiB memory-backed `/tmp` under its existing 512 MiB memory limit. Both copies and GPG overhead must fit there; dumps near 128 MiB need larger staging and memory limits. Capacity retention starts only after verification, checks that the full reclaim plan can fit the replacement before deleting history, keeps the newest previous checksum-verified pair and reserves the new encrypted size plus 1 MiB for publication. It refuses to delete that last recovery point if the replacement cannot fit; enlarge the volume in that case. The compose container uses tmpfs `/tmp`, so the host needs free RAM for both copies; when the database outgrows that, mount a private disk-backed volume into the `backup` service and point `BACKUP_TMPDIR` at it.
 
 The offsite copy is optional and never needed for a restore drill. The bucket credentials never go in `.env`: the internet-facing `app` service loads that file whole. Put them in their own file, which only `backup-offsite` reads (Compose 2.24 or newer, for the optional `env_file`), set the non-secret `BACKUP_S3_*` keys in `.env`, then add the profile:
 
@@ -325,3 +347,10 @@ Do not overwrite or delete the incident dump, source sidecar, old DNS values, or
 - [ ] Confirm a new backup succeeds after the restored stack is active.
 - [ ] Restore original DNS, stop public standby services, and securely erase drill data.
 - [ ] Record evidence, timings, gaps, owners, and due dates; treat any failed restore or missed hourly backup as an incident.
+
+The capacity behavior above belongs to `backup.sh` (Compose and
+`ops/k8s/base/data`, the 2 GiB in-cluster database). The legacy hosted-Neon
+`ops/backup/cronjob.yaml` has a separate inline implementation and a 20 GiB PVC;
+it does not use this script or capacity policy. It still requires free disk
+space and age-based rotation can stall when full. It is not the managed
+PostgreSQL backup service used by current prod-1.
