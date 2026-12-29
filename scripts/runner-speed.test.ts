@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   assertWithinBudget,
   formatCpuReference,
-  GITHUB_REFERENCE_RANGE_MS,
   measureCpuReference,
   type CpuReference,
 } from './runner-speed.js';
@@ -20,7 +19,7 @@ describe('runner-speed', () => {
     expect(formatted).toContain('wall=');
     expect(formatted).toContain('cpu=');
     expect(formatted).toContain('wall/cpu=');
-    expect(formatted).toContain(GITHUB_REFERENCE_RANGE_MS);
+    expect(formatted).toContain('compare with the "CPU reference" notice of a green check job');
     expect(formatted).not.toContain('normal runner');
   });
 
@@ -44,7 +43,7 @@ describe('runner-speed', () => {
     const message = thrown instanceof Error ? thrown.message : '';
     expect(message).toContain('Budget exceeded (Overview): observed 1250.4 ms >= 1000 ms.');
     expect(message).toContain('wall=520.0 ms, cpu=65.0 ms, wall/cpu=8.00x');
-    expect(message).toContain(GITHUB_REFERENCE_RANGE_MS);
+    expect(message).toContain('compare with the "CPU reference" notice of a green check job');
     expect(message).toContain('Overview took 1250.4 ms');
     expect(message).not.toContain('normal runner');
   });

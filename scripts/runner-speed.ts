@@ -1,8 +1,6 @@
 const CPU_WARMUP_ITERATIONS = 1_000_000;
 const CPU_REFERENCE_ITERATIONS = 10_000_000;
 
-export const GITHUB_REFERENCE_RANGE_MS = '35-95';
-
 export interface CpuReference {
   readonly wallMs: number;
   readonly cpuMs: number;
@@ -29,7 +27,7 @@ export const measureCpuReference = (): CpuReference => {
 
 export const formatCpuReference = (sample: CpuReference): string => {
   const ratio = sample.wallMs / Math.max(1, sample.cpuMs);
-  return `CPU reference (10M JS ops): wall=${sample.wallMs.toFixed(1)} ms, cpu=${sample.cpuMs.toFixed(1)} ms, wall/cpu=${ratio.toFixed(2)}x (GitHub ubuntu-latest typical: ${GITHUB_REFERENCE_RANGE_MS} ms)`;
+  return `CPU reference (10M JS ops): wall=${sample.wallMs.toFixed(1)} ms, cpu=${sample.cpuMs.toFixed(1)} ms, wall/cpu=${ratio.toFixed(2)}x (compare with the "CPU reference" notice of a green check job)`;
 };
 
 export const assertWithinBudget = (
