@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: taskoid-migrate-config
+data:
+  TOGETHER_OIDC_ISSUER: null
+  TOGETHER_OIDC_CLIENT_ID: null
+  TOGETHER_OIDC_OWNER_SUBJECT: null
+  TOGETHER_OIDC_OWNER_USER_ID: null
+  TOGETHER_OIDC_OWNER_WORKSPACE_ID: null
