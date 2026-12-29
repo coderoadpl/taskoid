@@ -500,6 +500,7 @@ it('executes the project-filtered overview in linear total rows across all plan 
       { id: planStsA, tenantId: planTenant, projectId: planPrjA, name: 'Doing', rank: 'a1', category: 'started' },
       { id: planStsB, tenantId: planTenant, projectId: planPrjB, name: 'Doing', rank: 'a1', category: 'started' },
     ]);
+    await pool.query('ANALYZE tasks');
     await db.execute(sql`
       INSERT INTO tasks (
         id, tenant_id, workspace_id, project_id, status_id, status_category,
