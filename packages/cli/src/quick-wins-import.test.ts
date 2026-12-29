@@ -107,10 +107,26 @@ const createMockServer = (opts: MockOptions = {}) => {
   const tasks = new Map<string, ReturnType<typeof taskToWire>>(
     (opts.initialTasks ?? []).map((task) => [task.id, task]),
   );
-  const projectMap = new Map([
-    [P_WEB, { id: P_WEB, key: 'WEB', name: 'Website', description: 'The public site', color: 'gray', icon: null, sensitivity: 'normal' as const, parentId: null, estimateScheme: 'count' as const, isInbox: false, archivedAt: null, createdAt: at, updatedAt: at, version: 1 }],
-    [P_OPS, { id: P_OPS, key: 'OPS', name: 'Operations', description: '', color: 'gray', icon: null, sensitivity: 'normal' as const, parentId: null, estimateScheme: 'count' as const, isInbox: false, archivedAt: null, createdAt: at, updatedAt: at, version: 1 }],
-    [P_INB, { id: P_INB, key: 'INB', name: 'Inbox', description: '', color: 'gray', icon: null, sensitivity: 'normal' as const, parentId: null, estimateScheme: 'count' as const, isInbox: true, archivedAt: null, createdAt: at, updatedAt: at, version: 1 }],
+  interface MockProjectRow {
+    id: string;
+    key: string;
+    name: string;
+    description: string;
+    color: string;
+    icon: string | null;
+    sensitivity: 'normal' | 'sensitive';
+    parentId: string | null;
+    estimateScheme: 'count' | 'points' | 'minutes';
+    isInbox: boolean;
+    archivedAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+    version: number;
+  }
+  const projectMap = new Map<string, MockProjectRow>([
+    [P_WEB, { id: P_WEB, key: 'WEB', name: 'Website', description: 'The public site', color: 'gray', icon: null, sensitivity: 'normal', parentId: null, estimateScheme: 'count', isInbox: false, archivedAt: null, createdAt: at, updatedAt: at, version: 1 }],
+    [P_OPS, { id: P_OPS, key: 'OPS', name: 'Operations', description: '', color: 'gray', icon: null, sensitivity: 'normal', parentId: null, estimateScheme: 'count', isInbox: false, archivedAt: null, createdAt: at, updatedAt: at, version: 1 }],
+    [P_INB, { id: P_INB, key: 'INB', name: 'Inbox', description: '', color: 'gray', icon: null, sensitivity: 'normal', parentId: null, estimateScheme: 'count', isInbox: true, archivedAt: null, createdAt: at, updatedAt: at, version: 1 }],
   ]);
   const statusRows: { id: string; projectId: string; name: string; category: string; color: string; rank: string; isDefault: boolean; wipLimit: null; archivedAt: null; version: number }[] = [
     { id: ST_WEB_TODO, projectId: P_WEB, name: 'Todo', category: 'unstarted', color: 'gray', rank: 'V', isDefault: true, wipLimit: null, archivedAt: null, version: 1 },
