@@ -16,7 +16,10 @@ const which = (name: string): string => spawnSync('sh', ['-c', `command -v ${nam
 const realSleep = which('sleep');
 const realMktemp = which('mktemp');
 const realRm = which('rm');
+const realTr = which('tr');
 const lifecycleShells = ['sh', ...['dash', '/bin/bash'].filter((shell) => which(shell) !== '')];
+const bashShells = [...new Set([which('bash'), '/bin/bash'].filter((shell) => shell !== '' && existsSync(shell)))];
+const SUBSHELL_LOCALE_ASSIGNMENT = /^\++SUB=[1-9]\d*:(?:LC_[A-Z_]+|LANG)=/m;
 const lifecycleSignals = ['HUP', 'INT', 'TERM'];
 const DIGEST = `sha256:${'ab12'.repeat(16)}`;
 const INITIAL_SHA = '0123456789abcdef0123456789abcdef01234567';
@@ -788,6 +791,21 @@ describe('promote.sh', { timeout: 20_000 }, () => {
     });
   });
 
+  it.each(bashShells)('validates parameters without mutating shell locale variables in subshells under %s (#197)', (bashShell) => {
+    stub('tr', `printf 'tr-lc-all=%s\\n' "\${LC_ALL:-}" >>"$STUB_LOG"\nexec "${realTr}" "$@"`);
+    const traced = spawnSync(bashShell, ['-x', promote, ...standard(), '--no-push'], {
+      encoding: 'utf8', env: env({ ...gitEnv(), PS4: '+SUB=${BASH_SUBSHELL}:' }), cwd: target, timeout: 20_000,
+    });
+    expect(traced.status, traced.stderr).toBe(0);
+    expect(traced.stderr).not.toMatch(SUBSHELL_LOCALE_ASSIGNMENT);
+    expect(calls()).toContain('tr-lc-all=C');
+
+    writeFileSync(params, 'TASKOID_HOST=taskoid.\u0000example.test\n');
+    const nul = promoteWith(standard(), {}, target, bashShell);
+    expect(nul.status).toBe(1);
+    expect(nul.stderr).toContain('promote: the parameter file contains a NUL byte or cannot be checked');
+  });
+
   it('refuses to run inside the Taskoid checkout or outside any repository', () => {
     const inside = promoteWith(standard(), {}, source);
     expect(inside.status).toBe(1);
@@ -971,6 +989,25 @@ describe('promote.sh', { timeout: 20_000 }, () => {
       expect(existsSync(join(target, 'clusters'))).toBe(false);
       expect(git(target, 'rev-list', '--all')).toBe('');
       expect(git(remote, 'rev-list', '--all')).toBe('');
+    });
+
+    it.each(bashShells)('validates parameters without mutating shell locale variables in subshells under %s (#197)', (bashShell) => {
+      stub('tr', `printf 'tr-lc-all=%s\\n' "\${LC_ALL:-}" >>"$STUB_LOG"\nexec "${realTr}" "$@"`);
+      const scriptPath = join(source, 'ops/k8s/scripts/rollback-cutover.sh');
+      const traced = spawnSync(bashShell, ['-x', scriptPath, '--context', 'example', ...required()], {
+        encoding: 'utf8', env: env({ ...gitEnv(), STUB_REMOTE: remote, STUB_SUSPENDED: 'false', PS4: '+SUB=${BASH_SUBSHELL}:' }), cwd: target, timeout: 20_000,
+      });
+      expect(traced.status).toBe(1);
+      expect(traced.stderr).toContain('the Kustomization taskoid-app is not suspended');
+      expect(traced.stderr).not.toMatch(SUBSHELL_LOCALE_ASSIGNMENT);
+      expect(calls()).toContain('tr-lc-all=C');
+
+      writeFileSync(box.log, '');
+      writeFileSync(params, 'TASKOID_HOST=taskoid.\u0000example.test\n');
+      const nul = run(scriptPath, ['--context', 'example', ...required()], { ...gitEnv(), STUB_REMOTE: remote }, target, bashShell);
+      expect(nul.status).toBe(1);
+      expect(nul.stderr).toContain('rollback-cutover: the parameter file contains a NUL byte or cannot be checked');
+      expect(calls().filter((line) => /^(kubectl|flux|pnpm) /.test(line))).toEqual([]);
     });
 
     it.each(['-', '-foo'])('reads the parameter file named %s passed by exactly that name before checking suspension', (name) => {
