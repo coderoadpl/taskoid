@@ -36,4 +36,14 @@ describe('catalog client', () => {
     expect(fetchImpl.mock.calls[1]?.[0]).toBe('https://example.test' + API_ROUTES.projectUpdate.path.replace(':id', projectWire.id) + '?dryRun=true');
     expect(new Headers(fetchImpl.mock.calls[1]?.[1]?.headers).has('If-Match')).toBe(false);
   });
+
+  it('sends optional projectId on overview requests', async () => {
+    const emptyOverview = { projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [] };
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ ok: true, data: emptyOverview }), { headers: { 'content-type': 'application/json' } }));
+    const api = createApiClient({ baseUrl: 'https://example.test', fetchImpl });
+    expect((await api.overview()).ok).toBe(true);
+    expect((await api.overview({ projectId: projectWire.id })).ok).toBe(true);
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://example.test' + API_ROUTES.overview.path);
+    expect(fetchImpl.mock.calls[1]?.[0]).toBe('https://example.test' + API_ROUTES.overview.path + '?projectId=' + encodeURIComponent(projectWire.id));
+  });
 });

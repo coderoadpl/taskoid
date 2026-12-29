@@ -346,7 +346,7 @@ export const deleteProjectMutation = (api: ApiClient) =>
   });
 
 export const overviewQuery = (api: ApiClient) =>
-  defineQuery({ queryKey: overviewScopes.all(), call: ({ signal }) => api.overview(signal) });
+  defineQuery({ queryKey: overviewScopes.all(), call: ({ signal }) => api.overview({}, signal) });
 
 export const overviewInvalidates = () => ({ queryKey: overviewScopes.all() });
 

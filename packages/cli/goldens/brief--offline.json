@@ -1,0 +1,22 @@
+{
+  "argv": [
+    "--json",
+    "--origin",
+    "http://127.0.0.1:9",
+    "brief",
+    "--project",
+    "{{web}}"
+  ],
+  "exitCode": 8,
+  "stdout": {
+    "type": "https://github.com/coderoadpl/taskoid/blob/main/docs/errors.md#unavailable",
+    "title": "unavailable",
+    "status": 503,
+    "detail": "Taskoid server is unreachable: Network error calling /api/v1/overview?projectId=<prj#2>: TypeError: fetch failed",
+    "instance": "urn:taskoid:cli",
+    "ok": false,
+    "code": "unavailable",
+    "requestId": "<request-id>",
+    "retryable": true
+  }
+}

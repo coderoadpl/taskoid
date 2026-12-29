@@ -99,7 +99,7 @@ pending_copy="$(trap '' HUP INT TERM; mktemp -d "${TMPDIR:-/tmp}/taskoid-promote
 params_copy="$(trap '' HUP INT TERM; mktemp "${TMPDIR:-/tmp}/taskoid-promote.XXXXXX")"
 cat <"$params" >"$params_copy" || die "cannot read the parameter file ${params}"
 params="$params_copy"
-params_text="$(LC_ALL=C tr -d '\000' <"$params" && printf 'x')" &&
+params_text="$(env LC_ALL=C tr -d '\000' <"$params" && printf 'x')" &&
   printf '%s' "${params_text%x}" | cmp -s - "$params" ||
   die 'the parameter file contains a NUL byte or cannot be checked'
 
@@ -149,8 +149,52 @@ while IFS= read -r line || [ -n "$line" ]; do
       ;;
     DATABASE_CA_BASE64)
       command -v openssl >/dev/null 2>&1 || die 'openssl is missing'
-      printf '%s\n' "$value" | openssl base64 -d -A 2>/dev/null | openssl x509 -inform PEM -noout 2>/dev/null ||
-        die 'DATABASE_CA_BASE64 must be a PEM certificate in base64 on one line (ops/k8s/README.md §6)'
+      printf '%s\n' "$value" | openssl base64 -d -A >"$rendered_raw" 2>/dev/null ||
+        die 'DATABASE_CA_BASE64 must be a PEM certificate bundle in base64 on one line (ops/k8s/README.md §6)'
+      [ -s "$rendered_raw" ] ||
+        die 'DATABASE_CA_BASE64 must be a PEM certificate bundle in base64 on one line (ops/k8s/README.md §6)'
+      cert_count=0
+      in_cert=0
+      cert_pem=''
+      bom="$(printf '\357\273\277')"
+      cr="$(printf '\r')"
+      ws="$(printf ' \t')"
+      while IFS= read -r pem_line || [ -n "$pem_line" ]; do
+        clean_line="${pem_line%"$cr"}"
+        clean_line="${clean_line#"$bom"}"
+        clean_line="${clean_line%"${clean_line##*[!$ws]}"}"
+        if [ "$in_cert" -eq 0 ]; then
+          case "$clean_line" in
+            '-----BEGIN CERTIFICATE-----')
+              in_cert=1
+              cert_pem="${clean_line}
+"
+              ;;
+            '-----BEGIN'*)
+              die 'DATABASE_CA_BASE64 must be a PEM certificate bundle with CERTIFICATE blocks only in base64 on one line (ops/k8s/README.md §6)'
+              ;;
+          esac
+        else
+          cert_pem="${cert_pem}${clean_line}
+"
+          if [ "$clean_line" = '-----END CERTIFICATE-----' ]; then
+            in_cert=0
+            cert_count=$((cert_count + 1))
+            printf '%s' "$cert_pem" | openssl x509 -inform PEM -noout 2>/dev/null ||
+              die 'DATABASE_CA_BASE64 must be a PEM certificate bundle in base64 on one line (ops/k8s/README.md §6)'
+            printf '%s' "$cert_pem" | openssl x509 -inform PEM -noout -checkend 0 >/dev/null 2>&1 ||
+              die 'DATABASE_CA_BASE64 must be a non-expired CA PEM certificate bundle in base64 on one line (ops/k8s/README.md §6)'
+            purposes="$(printf '%s' "$cert_pem" | openssl x509 -inform PEM -noout -purpose 2>/dev/null)" ||
+              die 'DATABASE_CA_BASE64 must be a CA PEM certificate bundle in base64 on one line (ops/k8s/README.md §6)'
+            printf '%s\n' "$purposes" | grep -qx 'SSL server CA : Yes' ||
+              die 'DATABASE_CA_BASE64 must be a CA PEM certificate bundle in base64 on one line (ops/k8s/README.md §6)'
+            cert_pem=''
+          fi
+        fi
+      done <"$rendered_raw"
+      : >"$rendered_raw"
+      [ "$in_cert" -eq 0 ] && [ "$cert_count" -ge 1 ] ||
+        die 'DATABASE_CA_BASE64 must be a PEM certificate bundle in base64 on one line (ops/k8s/README.md §6)'
       ;;
   esac
   [ "$key" != OWNER_SUBJECT ] || owner_subject="$value"
@@ -185,6 +229,9 @@ gh attestation verify "oci://ghcr.io/coderoadpl/taskoid@${digest}" \
   --signer-workflow coderoadpl/taskoid/.github/workflows/release-image.yml \
   --source-digest "$release_sha" >/dev/null || die 'image attestation does not verify for --digest and --sha; nothing was promoted'
 if [ -z "$with_tailnet" ] && [ -z "$without_tailnet" ] && [ -f "${target_root}/clusters/prod-1/taskoid/app/tailnet.yaml" ]; then
+  if [ "$auth_stage" = own-accounts ]; then
+    die 'an existing tailnet listener would be pruned; --auth-stage own-accounts has no tailnet listener, so pass --without-tailnet to remove it'
+  fi
   die 'an existing tailnet listener would be pruned; choose --with-tailnet or explicitly --without-tailnet'
 fi
 
@@ -230,14 +277,14 @@ if [ -n "$with_tailnet" ]; then
   render tailnet app/tailnet.yaml
 fi
 
-config_revision="$(find "$staging" -type f | LC_ALL=C sort | xargs cat | hash_of | cut -c 1-16)"
+config_revision="$(find "$staging" -type f | env LC_ALL=C sort | xargs cat | hash_of | cut -c 1-16)"
 find "$staging" -type f | while IFS= read -r rendered; do
   node "${source_root}/scripts/promote-render.ts" "$rendered" "$params" "$app_digest" "$release_sha" "$config_revision" >"${rendered}.next" ||
     die 'cannot validate YAML with the final configuration revision'
   mv -- "${rendered}.next" "$rendered"
 done
 
-if leftover="$(grep -rhoE '<[A-Z0-9_]+>' "$staging" | LC_ALL=C sort -u | tr '\n' ' ')" && [ -n "$leftover" ]; then
+if leftover="$(grep -rhoE '<[A-Z0-9_]+>' "$staging" | env LC_ALL=C sort -u | tr '\n' ' ')" && [ -n "$leftover" ]; then
   die "the parameter file leaves these placeholders unset: ${leftover}"
 fi
 if grep -rqE '^kind: Secret$' "$staging"; then

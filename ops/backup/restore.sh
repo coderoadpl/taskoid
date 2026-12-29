@@ -20,6 +20,9 @@ fi
 dump_file="$1"
 mode="${RESTORE_MODE:-compose}"
 pg_major="${RESTORE_PG_MAJOR:-16}"
+case "$pg_major" in
+  '' | 0* | *[!0-9]*) refuse 'RESTORE_PG_MAJOR must be a whole number, at least 1, without leading zeros' ;;
+esac
 [ -n "${PASSPHRASE_FILE:-}" ] || refuse 'PASSPHRASE_FILE is required'
 [ -n "${RESTORE_CONFIRM:-}" ] || refuse 'RESTORE_CONFIRM is required and must equal the target database name'
 
@@ -46,20 +49,92 @@ confirm_target() {
   [ "$RESTORE_CONFIRM" = "$1" ] || refuse "RESTORE_CONFIRM must equal the target database name '$1'"
 }
 
-compose() {
-  docker compose \
-    --project-directory "$compose_dir" \
-    -f "$compose_file" \
-    --profile edge \
-    --profile backup \
-    --profile backup-offsite \
-    "$@"
+read_dotenv_compose_file() {
+  LC_ALL=C awk -v sq="'" '
+    BEGIN { has_value = 0; last = ""; bad_line = 0 }
+    {
+      line = $0
+      if (NR == 1) sub(/^\357\273\277/, "", line)
+      sub(/\r$/, "", line)
+      if (line ~ /^[[:space:]]*(#|$)/) next
+      if (line ~ /^[[:space:]]*(export[[:space:]]+)?COMPOSE_FILE([^A-Za-z0-9_]|$)/) {
+        if (line !~ /^[[:space:]]*(export[[:space:]]+)?COMPOSE_FILE[[:space:]]*[=:]/) {
+          if (bad_line == 0) bad_line = NR
+          next
+        }
+        val = line
+        sub(/^[[:space:]]*(export[[:space:]]+)?COMPOSE_FILE[[:space:]]*[=:][[:space:]]*/, "", val)
+        sub(/[[:space:]]+$/, "", val)
+        if (val == "" || val ~ /^#/) {
+          if (bad_line == 0) bad_line = NR
+          next
+        }
+        first = substr(val, 1, 1)
+        if (first == "\"" || first == sq) {
+          rest = substr(val, 2)
+          close_idx = index(rest, first)
+          if (close_idx == 0) {
+            if (bad_line == 0) bad_line = NR
+            next
+          }
+          inner = substr(rest, 1, close_idx - 1)
+          after = substr(rest, close_idx + 1)
+          if (after !~ /^[[:space:]]*$/ && after !~ /^[[:space:]]+#/) {
+            if (bad_line == 0) bad_line = NR
+            next
+          }
+          if (first == "\"" && (index(inner, "\\") > 0 || index(inner, "$") > 0 || index(inner, "`") > 0)) {
+            if (bad_line == 0) bad_line = NR
+            next
+          }
+          if (inner == "") {
+            if (bad_line == 0) bad_line = NR
+            next
+          }
+          has_value = 1
+          last = inner
+        } else {
+          sub(/[[:space:]]+#.*$/, "", val)
+          sub(/[[:space:]]+$/, "", val)
+          if (val == "" || index(val, "\\") > 0 || index(val, "$") > 0 || index(val, "`") > 0 || index(val, "\"") > 0 || index(val, sq) > 0) {
+            if (bad_line == 0) bad_line = NR
+            next
+          }
+          has_value = 1
+          last = val
+        }
+      }
+    }
+    END {
+      if (bad_line > 0) printf "UNCERTAIN:%d", bad_line
+      else if (has_value) printf "VALUE:%s", last
+    }
+  ' "${compose_dir}/.env"
 }
 
-configured_compose_database() {
-  configured="$(compose config --format json postgres | tr ',{}' '\n\n\n' | sed -n 's/^[[:space:]]*"POSTGRES_DB":[[:space:]]*"\([^"]*\)"[[:space:]]*$/\1/p')"
-  [ "$(printf '%s\n' "$configured" | grep -c .)" -eq 1 ] || refuse 'cannot read POSTGRES_DB of the postgres service from docker compose config'
-  printf '%s' "$configured"
+check_server_major() {
+  server_version_num="$(printf '%s' "$1" | tr -d '\r[:space:]')"
+  case "$server_version_num" in
+    '' | *[!0-9]*) fail "cannot parse target PostgreSQL server version: '${server_version_num}'" ;;
+  esac
+  server_major=$((server_version_num / 10000))
+  [ "$server_major" = "$pg_major" ] || fail "restore requires PostgreSQL server major $pg_major; found '${server_major}'"
+}
+
+compose() {
+  (
+    cd "$compose_dir" &&
+    COMPOSE_FILE="$compose_file" docker compose \
+      --project-directory "$compose_dir" \
+      --profile edge \
+      --profile backup \
+      --profile backup-offsite \
+      "$@"
+  )
+}
+
+configured_compose_field() {
+  printf '%s\n' "$compose_postgres_config" | tr ',{}' '\n\n\n' | sed -n "s/^[[:space:]]*\"$1\":[[:space:]]*\"\\([^\"]*\\)\"[[:space:]]*\$/\\1/p"
 }
 
 if [ "$mode" = direct ]; then
@@ -74,14 +149,64 @@ else
   command -v docker >/dev/null 2>&1 || refuse 'required command is missing: docker'
   script_dir="$(cd "$(dirname -- "$0")" && pwd)"
   compose_dir="$(cd "${COMPOSE_DIR:-${script_dir}/../..}" && pwd)"
+  compose_sep="${COMPOSE_PATH_SEPARATOR:-:}"
+  [ "${#compose_sep}" -eq 1 ] || refuse 'COMPOSE_PATH_SEPARATOR must be a single character'
+  if [ -n "${COMPOSE_ENV_FILES:-}" ]; then
+    refuse 'COMPOSE_ENV_FILES is not supported; pass COMPOSE_FILE directly in the shell instead'
+  fi
+  if [ -e "${compose_dir}/.env" ]; then
+    [ -r "${compose_dir}/.env" ] || refuse "cannot read ${compose_dir}/.env"
+    dotenv_status="$(read_dotenv_compose_file)" || refuse "cannot read COMPOSE_FILE from ${compose_dir}/.env"
+    case "$dotenv_status" in
+      '') ;;
+      UNCERTAIN:*)
+        refuse "${compose_dir}/.env sets COMPOSE_FILE on line ${dotenv_status#UNCERTAIN:} in a form restore.sh cannot verify; set a plain COMPOSE_FILE=<files> value and pass the same COMPOSE_FILE in the shell"
+        ;;
+      VALUE:*)
+        env_compose_file="${dotenv_status#VALUE:}"
+        if [ -z "${COMPOSE_FILE:-}" ]; then
+          refuse "${compose_dir}/.env sets COMPOSE_FILE=${env_compose_file}, but COMPOSE_FILE is not set in this shell; re-run with COMPOSE_FILE='${env_compose_file}'"
+        fi
+        if [ "$COMPOSE_FILE" != "$env_compose_file" ]; then
+          refuse "${compose_dir}/.env sets COMPOSE_FILE=${env_compose_file}, which differs from shell COMPOSE_FILE=${COMPOSE_FILE}; re-run with COMPOSE_FILE='${env_compose_file}' or update ${compose_dir}/.env"
+        fi
+        ;;
+      *)
+        refuse "cannot read COMPOSE_FILE from ${compose_dir}/.env"
+        ;;
+    esac
+  fi
   compose_file="${COMPOSE_FILE:-docker-compose.prod.yml}"
-  case "$compose_file" in
-    /*) ;;
-    *) compose_file="${compose_dir}/${compose_file}" ;;
-  esac
-  [ -f "$compose_file" ] || refuse "the compose file does not exist: $compose_file"
-  target_database="$(configured_compose_database)"
+  (
+    cd "$compose_dir"
+    case "$compose_file" in
+      "${compose_sep}"* | *"${compose_sep}" | *"${compose_sep}${compose_sep}"*)
+        refuse 'COMPOSE_FILE must not contain an empty entry'
+        ;;
+    esac
+    set -f
+    IFS="$compose_sep"
+    for entry in $compose_file; do
+      [ -f "$entry" ] || refuse "the compose file does not exist: $entry"
+    done
+  ) || exit $?
+  compose_postgres_config="$(compose config --format json postgres)" || refuse 'cannot read postgres service configuration from docker compose config'
+  target_database="$(configured_compose_field POSTGRES_DB)"
+  [ "$(printf '%s\n' "$target_database" | grep -c .)" -eq 1 ] || refuse 'cannot read POSTGRES_DB of the postgres service from docker compose config'
   confirm_target "$target_database"
+  configured_image="$(configured_compose_field image)"
+  if [ "$(printf '%s\n' "$configured_image" | grep -c .)" -eq 1 ]; then
+    image_ref="${configured_image%%@*}"
+    image_ref="${image_ref##*/}"
+    case "$image_ref" in
+      *:*)
+        image_major="$(printf '%s\n' "${image_ref#*:}" | sed -n 's/^\([0-9][0-9]*\)\([.-].*\)\{0,1\}$/\1/p')"
+        if [ -n "$image_major" ] && [ "$image_major" != "$pg_major" ]; then
+          refuse "configured postgres image '$configured_image' is PostgreSQL $image_major, not RESTORE_PG_MAJOR=$pg_major"
+        fi
+        ;;
+    esac
+  fi
 fi
 
 if [ ! -r "$dump_file" ] || [ ! -r "$PASSPHRASE_FILE" ]; then
@@ -137,11 +262,13 @@ chmod 600 "$plain_dump"
 printf 'restore: decrypted into private temporary space\n'
 
 restore_direct() {
-  for command_name in pg_restore dropdb createdb vacuumdb; do
+  for command_name in pg_restore psql dropdb createdb vacuumdb; do
     command -v "$command_name" >/dev/null 2>&1 || refuse "required command is missing: $command_name"
   done
   found_major="$(pg_restore --version | sed -n 's/^pg_restore (PostgreSQL) \([0-9][0-9]*\).*/\1/p')"
   [ "$found_major" = "$pg_major" ] || fail "restore requires PostgreSQL client major $pg_major; found '${found_major}'"
+  raw_server_version="$(psql --no-psqlrc --dbname "$maintenance_database" --tuples-only --no-align --command 'SHOW server_version_num;')" || fail 'cannot read target PostgreSQL server version'
+  check_server_major "$raw_server_version"
   pg_restore --list "$plain_dump" >/dev/null || fail 'pg_restore cannot read the dump catalog'
   dropdb --maintenance-db "$maintenance_database" --force --if-exists "$target_database"
   createdb --maintenance-db "$maintenance_database" "$target_database"
@@ -163,10 +290,12 @@ restore_compose() {
     attempt=$((attempt + 1))
     sleep 2
   done
-  [ "$ready" -eq 1 ] || fail 'Postgres did not become ready'
+  [ "$ready" -eq 1 ] || fail "Postgres did not become ready. Check 'docker compose logs postgres': if the data volume was created by another PostgreSQL major, the existing volume was not changed; use docker-compose.pg17.yml (COMPOSE_FILE=docker-compose.prod.yml:docker-compose.pg17.yml and RESTORE_PG_MAJOR=17) so PostgreSQL 17 uses a separate volume"
 
   found_major="$(compose exec -T postgres pg_restore --version | tr -d '\r' | sed -n 's/^pg_restore (PostgreSQL) \([0-9][0-9]*\).*/\1/p')"
   [ "$found_major" = "$pg_major" ] || fail "restore requires PostgreSQL client major $pg_major; found '${found_major}'"
+  raw_server_version="$(compose exec -T postgres sh -eu -c 'psql --no-psqlrc --username "$POSTGRES_USER" --dbname postgres --tuples-only --no-align --command "SHOW server_version_num;"')" || fail 'cannot read target PostgreSQL server version'
+  check_server_major "$raw_server_version"
   compose exec -T postgres pg_restore --list <"$plain_dump" >/dev/null || fail 'pg_restore cannot read the dump catalog'
 
   database="$(compose exec -T postgres sh -eu -c 'printf "%s" "$POSTGRES_DB"' | tr -d '\r')"

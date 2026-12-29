@@ -34,7 +34,7 @@ it('requests the current quarter and combines both responses into deterministic 
   const client = views();
   const signal = new AbortController().signal;
   const model = await loadOverview(client, new Date(STAMP), signal);
-  expect(client.overview).toHaveBeenCalledExactlyOnceWith(signal);
+  expect(client.overview).toHaveBeenCalledExactlyOnceWith({}, signal);
   expect(client.portfolio).toHaveBeenCalledExactlyOnceWith({ from: '2026-10-01', to: '2026-12-31' }, signal);
   expect(model.epics.map(({ ref, risk }) => [ref, risk])).toEqual([
     ['E-2', 'Overdue'], ['E-3', 'Blocked'], ['E-6', 'Due soon'], ['E-1', 'Due soon'], ['E-7', 'Due soon'], ['E-4', 'On track'], ['E-5', 'No target'],

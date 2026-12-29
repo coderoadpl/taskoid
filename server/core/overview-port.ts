@@ -3,6 +3,7 @@ import type { EpicProgressBucket } from '@taskoid/domain';
 import type { WorkLogVisibility } from './work-log-visibility.js';
 
 interface OverviewAccess extends WorkLogVisibility {
+  filterProjectId: string | null;
   withTasks: boolean;
   withComments: boolean;
   withEpics: boolean;

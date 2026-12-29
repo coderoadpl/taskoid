@@ -7,8 +7,8 @@ a secret value: only Secret names and key names.
 **Status: not deployed to `prod-1`.** The database lives outside the cluster, on
 a managed PostgreSQL server that several applications share. The rehearsals of
 2026-12-25 (§11) ran with the earlier in-cluster database, which `test-1` still
-uses. The owner decisions (§13), the cluster requirements
-and the missing prerequisites of §14 come before the first promotion.
+uses. The owner decisions (§13) and the cluster requirements (§14) come before
+the first promotion.
 
 ## 1. Ground rules
 
@@ -281,18 +281,25 @@ forge a forwarded address.
 
 ## 7. Backup and restore
 
-**On `prod-1`** nothing in this directory makes a backup. The operator runs one
-job for the whole database server, outside this repository, and it must cover
-the Taskoid database before real data goes in. What this instance needs from it:
+**On `prod-1`** nothing in this directory makes a backup. One shared backup job
+and its restore check run outside this repository for the managed PostgreSQL 17
+server and are a required precondition before cutover writes
+([Shared backup gate](#shared-backup-gate), §14). Requirements on that job:
 
-- a login that `DATABASE_BACKUP_ROLE` names. The migrate Job grants it read
-  access to every table and sequence after each migration, so a new table never
-  falls out of the dump;
-- a dump made with `pg_dump --no-owner --no-privileges`, encrypted, with a
-  `.sha256` file, stored outside the cluster and outside the database provider;
-- an automatic restore of the newest dump into an empty database;
-- a way to start it by hand: `k8s:preflight-cutover` refuses a dump older than
-  90 minutes.
+- a login named by `DATABASE_BACKUP_ROLE` (or the job's dedicated read-only
+  login) with `ALTER DEFAULT PRIVILEGES` for the migration role's objects (§8);
+- a PostgreSQL 17 custom-format dump (`pg_dump --format=custom --no-owner
+  --no-privileges`), encrypted with GPG AES-256, with a `.sha256` sidecar,
+  stored outside the cluster and outside the database provider;
+- an automatic restore check into an empty database that also passes on an
+  empty, migrated database (exits `0` and `SELECT count(*) FROM
+  public.__drizzle_migrations;` matches the source);
+- a manual trigger (`k8s:preflight-cutover` refuses a dump older than 90
+  minutes).
+
+Forward restores (16 → 17) run through `database-shell.sh --restore`
+(PostgreSQL 17 client); returning to the old Compose host uses
+`docker-compose.pg17.yml` (§12).
 
 A daily job loses up to a day of changes. That is weaker than the one hour of
 NFR-9 and is the owner's decision (§13).
@@ -328,9 +335,11 @@ would already be restored.
 
 Then delete the finished Job `taskoid-migrate` with the command of §12. Flux
 creates it again, and it checks the schema and grants the rights that the dump
-does not carry. Only then resume `taskoid-app`. The dump must come from an
-instance with `DATABASE_MIGRATIONS_SCHEMA=public`: one that holds the schema
-`drizzle` cannot be restored where creating a schema is not allowed.
+does not carry; also re-apply `ALTER DEFAULT PRIVILEGES` (§8) because default
+privileges belong to the new database, not the dump. Only then resume
+`taskoid-app`. The dump must come from an instance with
+`DATABASE_MIGRATIONS_SCHEMA=public`: one that holds the schema `drizzle` cannot
+be restored where creating a schema is not allowed.
 
 ### In-cluster database (`test-1` only)
 
@@ -447,7 +456,7 @@ migration role and re-grants the app role.
 | --- | --- | --- |
 | `taskoid` / `taskoid-app-env` | `BETTER_AUTH_SECRET`, `DATABASE_URL` (the role in `DATABASE_APP_ROLE`), `TOGETHER_OIDC_CLIENT_SECRET`, `TOKEN_PEPPERS`; optional `SENTRY_DSN` | `taskoid-web`; `DATABASE_URL` only for `taskoid-tailnet`; `TOGETHER_OIDC_CLIENT_SECRET` only for the migrate Job |
 | `taskoid` / `taskoid-migrate-env` | `DATABASE_URL` (the role that owns the database) | migrate Job, `first-account.sh`, `database-shell.sh` |
-| `taskoid` / `taskoid-registry` | `.dockerconfigjson` (read-only pull) | image pulls |
+| `taskoid` / `taskoid-registry` | `.dockerconfigjson` (read-only pull; optional for public images) | image pulls |
 | `taskoid` / `taskoid-tailscale-auth` | `TS_AUTHKEY` | read-only file in the tailnet sidecar; its environment contains only the `file:` path |
 | `taskoid` / `taskoid-tailscale-state` | managed by the sidecar; created empty by `create-secrets.sh --with-tailnet` | tailnet sidecar |
 | `taskoid` / `taskoid-web-tls` | managed by cert-manager | Traefik |
@@ -472,7 +481,10 @@ leave `TOGETHER_OIDC_CLIENT_SECRET` out, for `--auth-stage own-accounts`. Each v
 `op://<vault>/<prefix>.<namespace>.<secret>/<key>` with the prefix `prod-1`
 unless `TASKOID_OP_ITEM_PREFIX` says otherwise. `--only <namespace>/<secret>`
 re-applies one Secret after a rotation. It rewrites every managed key of that
-Secret, not only the rotated one. `TASKOID_APP_ENV_OPTIONAL_KEYS=SENTRY_DSN`
+Secret, not only the rotated one. When the image package is public, the
+`taskoid-registry` item is optional during a full run (`create-secrets.sh` skips
+it with a message and still creates the `taskoid-gitops` Secrets;
+`--only taskoid/taskoid-registry` still requires the item). `TASKOID_APP_ENV_OPTIONAL_KEYS=SENTRY_DSN`
 adds the one optional key of `taskoid-app-env`; any other name is refused. Both
 variables, and `TASKOID_OP_ITEM_PREFIX` if you use it, hold for one command
 only: repeat them on every run, or the optional key is dropped.
@@ -513,6 +525,22 @@ in the schema `public`: data access without DDL and without writes to the
 migration ledger, and read access. A provider's own grants may be wider; the Job
 adds rights and removes only the app role's writes to the ledger. A role that
 does not exist fails the Job.
+
+The migrate Job grants `SELECT` on existing tables and sequences, not default
+privileges. Unless the provider grants `pg_read_all_data` to the shared backup
+login, run once as the migration (owner) role (via `database-shell.sh`) so
+objects created by later migrations stay readable:
+
+```sql
+ALTER DEFAULT PRIVILEGES FOR ROLE <owner_role> IN SCHEMA public
+  GRANT SELECT ON TABLES TO <backup_role>;
+ALTER DEFAULT PRIVILEGES FOR ROLE <owner_role> IN SCHEMA public
+  GRANT SELECT ON SEQUENCES TO <backup_role>;
+```
+
+Default privileges are per-database and are not carried by a `--no-privileges`
+dump, so re-run both statements after restoring into a new database. The backup
+login also needs `CONNECT` on the database and `USAGE` on `public`.
 
 `scripts/bootstrap-roles.sh` creates the roles of the in-cluster database.
 
@@ -571,7 +599,8 @@ does not exist fails the Job.
    closed, no mail, `OAUTH_SERVER=on`) and `migrate-own-accounts` (migrations
    only); with `--stopped` the web app has zero replicas. It needs no `TOGETHER_*`,
    `OWNER_*`, `TAILNET_*` or `TAILSCALE_*` parameter and refuses
-   `--with-tailnet`. `cutover`
+   `--with-tailnet`; moving from a tailnet baseline to `own-accounts` requires
+   `--without-tailnet` to remove the existing listener explicitly. `cutover`
    refuses a missing or placeholder `OWNER_SUBJECT`, because `db:link-owner`
    pins the subject for good. Every stage refuses a parameter file that sets
    any key twice, before anything is rendered. The commit message records the
@@ -806,10 +835,31 @@ without a tailnet listener. All three commands above take
 
 For the attest-only smoke add `EXPECTED_SIGN_IN_POLICY=closed-registration`.
 
-Preconditions: nothing in §14 is missing any more, the `test-1` rehearsal is
-recorded, and the identity provider's issuer is live. An instance that starts
-empty and serves the tailnet only does not need the issuer; it follows
-"Empty start" below.
+Preconditions: nothing in §14 is missing, the `test-1` rehearsal is recorded,
+the promoted release includes `docker-compose.pg17.yml` and the updated
+`ops/backup/restore.sh` (so the old host has the way-back tools at the cluster
+commit), the [Shared backup gate](#shared-backup-gate) passes before any real
+write, and the identity provider's issuer is live (not needed for "Empty start"
+below).
+
+### Shared backup gate
+
+Complete and record these four checks before any live writes land on the cluster
+(normal cutover: checks 1–3 at step 8 before the step-10 restore and check 4 in
+step 10 before step 13; tailnet-only: checks 1–4 after E3 / before E4;
+`own-accounts`: checks 1–4 after P4 / before P5):
+
+1. Record `SHOW server_version;` on the managed server via `database-shell.sh`
+   (and on the old host when migrating existing data).
+2. Confirm the shared backup job and its restore check are running and include
+   the Taskoid database (§7, §14).
+3. Apply the backup login's `ALTER DEFAULT PRIVILEGES` (§8) via
+   `database-shell.sh` unless the provider grants `pg_read_all_data`.
+4. Run one backup and one restore check through the shared job to completion
+   (on an empty, migrated database the restore check must exit `0` and its
+   `public.__drizzle_migrations` count must match the source) and record:
+   backup run id, restore check run id and duration (limit 30 min), artifact
+   name and SHA-256, and `SHOW server_version;`.
 
 **Where the commands run.** `<context>` is the kube context of the production
 cluster; pass it to every `kubectl` and `flux` command, because the current
@@ -864,9 +914,9 @@ and then the same rollback command again, not a manual resume of `taskoid-app`.
 | 5 | **Owner** | At the database provider, create an empty database and the three logins of §8, allow the public address of the cluster, and fill the `DATABASE_*` parameters (§6). Then run `TASKOID_OP_VAULT=<vault> ops/k8s/scripts/create-secrets.sh --context <context>` from the password manager seat; it reads `TOGETHER_OIDC_CLIENT_SECRET` and `TOKEN_PEPPERS` among the keys of §8 |
 | 6 | **Owner** | Copy `ops/k8s/bootstrap/prod-1/stage-3-gitops.yaml` to a file outside the Taskoid checkout and fill `<PRODUCTION_REPO_SSH_URL>` in the copy; do the same with `stage-2-rbac-network.yaml` and `<DATABASE_HOST>`: `promote.sh` refuses a checkout with an edited file. Then `kubectl --context <context> apply -f <filled stage-2 copy>` and `kubectl --context <context> apply -f <filled stage-3 copy>` (GitOps objects, suspended) |
 | 7 | Agent | Post the release candidate: commit SHA, image digest, green checks, migration list |
-| 8 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage baseline`; resume `taskoid-data` |
-| 9 | **Owner** | Before anything stops, run `SELECT to_regclass('public.__drizzle_migrations'), array(SELECT nspname FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN ('public', 'information_schema'))` in the source database. Continue only when it prints `__drizzle_migrations` and an empty list `{}`. Anything else means that the ledger is not in `public` or that the restore would have to create a schema, and that conversion is not written or tested yet: stop here. Then freeze writes: stop the current listener. Take a final encrypted backup with `ops/backup/backup.sh` and keep it with its `.sha256` |
-| 10 | **Owner** | Restore that backup with the restore command of §7 and compare `ops/backup/table-counts.sql` with the source. |
+| 8 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage baseline`; resume `taskoid-data`. Now that `database-shell.sh` can connect, complete checks 1–3 of the [Shared backup gate](#shared-backup-gate) (including `ALTER DEFAULT PRIVILEGES`, §8) on the empty target database before step 9 |
+| 9 | **Owner** | Before anything stops, record `SHOW server_version;` on the old host and run `SELECT to_regclass('public.__drizzle_migrations'), array(SELECT nspname FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN ('public', 'information_schema'))` in the source database. Continue only when it prints `__drizzle_migrations` and `{}`. Then freeze writes (stop the old listener), take a final encrypted backup with `ops/backup/backup.sh` and keep it with its `.sha256` in a dedicated pre-cutover directory that is never overwritten |
+| 10 | **Owner** | Restore that backup with the restore command of §7, compare `ops/backup/table-counts.sql` with the source, and complete check 4 of the [Shared backup gate](#shared-backup-gate) on the restored database before step 13 opens live writes |
 | 11 | **Owner** | Enrolment, only when `OWNER_SUBJECT` is still a placeholder: resume `taskoid-migrate` and `taskoid-app` (baseline, migrations only, nothing linked). When `ops/k8s/scripts/readback.sh --context <context>` shows `taskoid-app` ready at the commit that `promote.sh` printed, run `flux --context <context> suspend kustomization taskoid-app -n taskoid-gitops` and `kubectl --context <context> -n taskoid scale deployment taskoid-web --replicas=1`. Sign in once and copy the subject from the denial page. Run `kubectl --context <context> -n taskoid scale deployment taskoid-web --replicas=0`, resume `taskoid-app`, and set the copied value as `OWNER_SUBJECT` |
 | 12 | **Owner** | `pnpm run k8s:preflight-cutover -- --params <file> --backup <step-9 dump> --context <context>`; continue only on `PASS` |
 | 13 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage cutover`, with `--with-tailnet` when the tailnet listener already runs; resume `taskoid-migrate` and `taskoid-app` in that order and compare the commit with `readback.sh` as described above. The migrate Job runs the migrations, then `db:link-owner` with the real subject |
@@ -881,7 +931,7 @@ steps 3, 4 and 9 to 15. The public web app stays at zero replicas throughout.
 | --- | --- | --- |
 | E1 | **Owner**, agent | Steps 1, 2, 5 and 6, and the agent's step 7: E3 and E5 need its digest and commit. `TOGETHER_OIDC_CLIENT_SECRET` must exist even now: the migrate Job references the key. Use a random value until the client is registered. The secrets command is `TASKOID_OP_VAULT=<vault> ops/k8s/scripts/create-secrets.sh --context <context> --with-tailnet` |
 | E2 | **Owner** | Fill the parameters file. `TAILNET_HOST` is a `.ts.net` name and `TAILSCALE_TAGGED_AGENTS` holds at least one entry, otherwise the app refuses to start. `KUBE_API_ADDRESS` comes from the command in §6. Keep the example `TOGETHER_ISSUER_URL`, `TOGETHER_CLIENT_ID`, `OWNER_SUBJECT`, `OWNER_USER_ID` and `OWNER_WORKSPACE_ID`: `promote.sh` refuses an empty or missing value |
-| E3 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage baseline`, without `--with-tailnet`. Resume `taskoid-data`, then `taskoid-migrate` |
+| E3 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage baseline`, without `--with-tailnet`. Resume `taskoid-data`, then `taskoid-migrate`. Pass the [Shared backup gate](#shared-backup-gate) on the empty, migrated database before running E4 |
 | E4 | **Owner** | `ops/k8s/scripts/first-account.sh --context <context> --email <email> --name <name>`. It creates one account with its workspace in the image of the finished migrate Job and prints the values for `OWNER_USER_ID` (as `TASKOID_TAILSCALE_OWNER_USER_ID`) and `OWNER_WORKSPACE_ID` (as `TASKOID_TAILSCALE_WORKSPACE_ID`). The account has no password, so there is no secret to store. A second run with the same email prints the same ids; any other existing account stops it |
 | E5 | **Owner** | Put the two ids into the parameters file, run `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage baseline --with-tailnet`, resume `taskoid-app` and compare the commit with `readback.sh` as described above. Keep `--with-tailnet` in every later promotion |
 | E6 | **Owner** | Register each agent with the SQL in [`docs/tailscale-single-owner.md`](../../docs/tailscale-single-owner.md), saved to a file: `ops/k8s/scripts/database-shell.sh --context <context> < <file.sql>`. `first-account.sh` prints the `tenant_id` it needs |
@@ -902,21 +952,23 @@ history stay.
 | T7 | Agent, **owner** | Steps 14 and 15 |
 
 **Empty start, public with own accounts (no data to move, no identity provider,
-no tailnet).** It replaces steps 3, 4 and 8 to 16.
+no tailnet).** It replaces steps 3, 4 and 8 to 16. Right after P4's
+`taskoid-migrate` finishes and **before P5**, pass the
+[Shared backup gate](#shared-backup-gate) on the empty, migrated database.
 
 | # | Who | Step |
 | --- | --- | --- |
 | P1 | **Owner**, agent | Steps 1, 2, 5, 6 and the agent's step 7. The secrets command of step 5 is `TASKOID_OP_VAULT=<vault> ops/k8s/scripts/create-secrets.sh --context <context> --own-accounts`. It asks for no Together secret |
 | P2 | **Owner** | Fill the parameters file: `TASKOID_HOST`, `POD_CIDR`, `KUBE_API_ADDRESS` from the command in §6, `CLUSTER_ISSUER` and the `DATABASE_*` values. Leave out every `TOGETHER_*`, `OWNER_*`, `TAILNET_*` and `TAILSCALE_*` line |
 | P3 | **Owner** | `pnpm run k8s:preflight-cutover -- --auth-stage own-accounts --params <file> --context <context>`; continue only on `PASS` |
-| P4 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage own-accounts`. Resume `taskoid-data`, `taskoid-migrate` and `taskoid-app` in that order and compare the commit with `readback.sh` as described above. The database has no account yet and nobody can create one from outside |
+| P4 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage own-accounts` (add `--without-tailnet` when moving from a tailnet baseline). Resume `taskoid-data`, `taskoid-migrate` and `taskoid-app` in that order and compare the commit with `readback.sh` as described above. The database has no account yet and nobody can create one from outside |
 | P5 | **Owner** | `ops/k8s/scripts/first-account.sh --context <context> --email <email> --name <name> --host <TASKOID_HOST>`. It creates the account and its workspace and makes the web app open that workspace on this host. The account has no password yet |
 | P6 | **Owner** | `ops/k8s/scripts/password-link.sh --context <context> --email <email>`. Open the printed link within 15 minutes and set a password that you use nowhere else. The link works once |
 | P7 | **Owner** | Sign in at `https://<TASKOID_HOST>` and set up a passkey or an authenticator app in Settings at once. Keep the backup codes in the password manager |
 | P8 | Agent | `pnpm run k8s:verify-cutover -- --auth-stage own-accounts --base-url https://<TASKOID_HOST> --expect-sha <commit>`; post the output |
 | P9 | **Owner** | Check that the limiter sees real client addresses: right after P8 run `printf 'SELECT key FROM rate_limit;' \| ops/k8s/scripts/database-shell.sh --context <context>`. The keys must start with the public address P8 ran from. An address of a node, a pod or the load balancer means that all clients share one limit: make the load balancer keep the client address before you go on |
 | P10 | **Owner** | Clients: in Settings create one API token per agent, with the agent under "Used by". The CLI takes it with `taskoid login`; remote MCP and the Apple app can also sign in through the OAuth server |
-| P11 | **Owner** | Start the shared backup job and its restore check once (§7) before real data goes in |
+| P11 | **Owner** | Run the shared backup job and its restore check once more (§7) so the backup covers the owner account and tokens before regular data enters |
 
 A forgotten password or a suspected takeover: run P6 again. It signs the account
 out everywhere, but leaves API tokens, connected apps, passkeys and the second
@@ -987,11 +1039,275 @@ that it has just read:
 - unverified: run the instant rollback again first, then the same command.
 
 Never resume `taskoid-app` by hand here: Flux would restore the public app. The
-data, the actors and the audit history stay where they are. Before step 15 the
-old listener restarts on the kept backup with no loss. After writes on the cluster, take a dump there and
-restore it on the old host first. A bad release rolls back through the
-previous digest (§9). There is no step without a way back while the step-9
-backup is retained.
+data, the actors and the audit history stay where they are. A bad release rolls
+back through the previous digest (§9). There is no step without a way back while
+the step-9 backup and the old host's PostgreSQL 16 volume are retained.
+
+### Way back to the old host
+
+PostgreSQL 16 `pg_restore` cannot read a PostgreSQL 17 custom-format dump
+(`pg_restore: error: unsupported version (1.16) in file header`), and
+downgrading to SQL fails on PostgreSQL 16 (`SET transaction_timeout = 0;`) and
+is unsupported across majors. When returning after writes on a PostgreSQL 17
+managed server, stack `docker-compose.pg17.yml` onto `docker-compose.prod.yml`
+(`COMPOSE_FILE=docker-compose.prod.yml:docker-compose.pg17.yml`,
+`RESTORE_PG_MAJOR=17`), which switches `postgres` and `backup` to `postgres:17`
+(`BACKUP_PG_MAJOR=17`) on a fresh `pgdata_17` volume while keeping `pgdata`
+(PostgreSQL 16) untouched.
+
+#### Before any writes on the cluster
+
+Only when **no** web or tailnet writes have landed on the cluster (if
+`taskoid-tailnet` served agents from step 13, use "After writes on the cluster"
+instead):
+
+1. On the **operator workstation**, run step 1 below and `rollback-cutover.sh`
+   from step 6 (`--without-tailnet` or `--own-accounts`) so the cluster stays
+   stopped durably (never two live systems).
+2. On the **old host**, keep `taskoid_pgdata` and the step-9 backup untouched,
+   restart `docker-compose.prod.yml` (PostgreSQL 16), and move DNS for
+   `<TASKOID_HOST>` back to the old host with zero data loss.
+
+#### After writes on the cluster
+
+Works from either a shared-job backup (§7) or a manual `backup.sh` dump: both
+are PostgreSQL 17 custom-format GPG AES-256 artifacts with a `.sha256` sidecar
+and require `docker-compose.pg17.yml` + `RESTORE_PG_MAJOR=17` (omit both if the
+managed server ran PostgreSQL 16).
+
+Rules: stop every cluster writer before dumping; check out the exact cluster
+commit (which includes `docker-compose.pg17.yml`); never overwrite the step-9
+backup; never run `docker compose down --volumes` (it deletes the active data
+volume: `pgdata_17` with both files, `pgdata` with `docker-compose.prod.yml`
+alone); once `.env` sets `COMPOSE_FILE`, use plain `docker compose` (never
+`-f docker-compose.prod.yml` alone, which starts PostgreSQL 16 on `pgdata`).
+
+1. **Operator workstation — freeze all cluster writes** and confirm zero web or
+   tailnet pods remain (`No resources found`):
+
+   ```bash
+   flux --context <context> suspend kustomization taskoid-app -n taskoid-gitops &&
+   kubectl --context <context> -n taskoid scale deployment -l 'app.kubernetes.io/name=taskoid,app.kubernetes.io/component in (web,tailnet)' --replicas=0 &&
+   kubectl --context <context> -n taskoid wait --for=delete pod -l 'app.kubernetes.io/name=taskoid,app.kubernetes.io/component in (web,tailnet)' --timeout=120s &&
+   kubectl --context <context> -n taskoid get pods -l 'app.kubernetes.io/name=taskoid,app.kubernetes.io/component in (web,tailnet)'
+   ```
+
+2. **Operator workstation — capture cluster counts, web config and the
+   encrypted PostgreSQL 17 dump**, then confirm writers stayed stopped and copy
+   `<dump>.dump.gpg`, `<dump>.dump.gpg.sha256`, `passphrase`,
+   `counts-cluster.txt`, and `cluster-web-config.env` to `/root/way-back/` on
+   the **old host** (never the step-9 backup directory):
+
+   ```bash
+   umask 077
+   mkdir -p /tmp/way-back
+   { printf '\\set QUIET on\n\\pset format unaligned\n\\pset tuples_only on\n'; cat ops/backup/table-counts.sql; } |
+     ops/k8s/scripts/database-shell.sh --context <context> | LC_ALL=C sort > /tmp/way-back/counts-cluster.txt
+   printf 'SELECT count(*) FROM public.__drizzle_migrations;\n' |
+     ops/k8s/scripts/database-shell.sh --context <context>
+   kubectl --context <context> -n taskoid get cm taskoid-web-config \
+     -o go-template='{{range $k, $v := .data}}{{printf "%s=%s\n" $k $v}}{{end}}' |
+     LC_ALL=C sort > /tmp/way-back/cluster-web-config.env
+   ```
+
+   Obtain the `.dump.gpg` + `.sha256` either by:
+
+   - **Shared backup job (preferred):** trigger one manual run now that writes
+     are stopped, wait for completion, and download the new `.dump.gpg` and
+     `.sha256` (plus passphrase from the password manager).
+   - **Manual `backup.sh` (PostgreSQL 17 client on a host allowed by the
+     managed server):** decode `ca.crt` from `DATABASE_CA_BASE64` in the
+     cutover parameters file (`base64 -d > /tmp/way-back/ca.crt`, or
+     `kubectl --context <context> -n taskoid get cm taskoid-database-ca -o jsonpath='{.binaryData.ca\.crt}' | base64 -d > /tmp/way-back/ca.crt`),
+     write a mode-600 `PGPASSFILE` (`<DATABASE_HOST>:<DATABASE_PORT>:<database>:<role>:<password>`),
+     and run:
+
+     ```bash
+     PGHOST=<DATABASE_HOST> PGHOSTADDR=<DATABASE_ADDRESS> PGPORT=<DATABASE_PORT> PGUSER=<owner_or_backup_role> PGDATABASE=<database> \
+     PGSSLMODE=verify-full PGSSLROOTCERT=/tmp/way-back/ca.crt PGPASSFILE=/tmp/way-back/pgpass \
+     BACKUP_PG_MAJOR=17 BACKUP_DIR=/tmp/way-back BACKUP_PASSPHRASE_FILE=/tmp/way-back/passphrase \
+     ./ops/backup/backup.sh once
+     rm -f /tmp/way-back/pgpass
+     ```
+
+   Confirm no in-progress Flux reconciliation brought a writer back during the
+   dump (`No resources found`; if any pod appeared, stop it again and repeat
+   step 2):
+
+   ```bash
+   kubectl --context <context> -n taskoid get pods -l 'app.kubernetes.io/name=taskoid,app.kubernetes.io/component in (web,tailnet)'
+   ```
+
+3. **Old host — preserve the pre-wayback state once, check out the cluster
+   commit, stop Compose cleanly, and update `.env`** (saving commit, tag, and
+   `.env` only when absent keeps a retry from overwriting the 16 fallback):
+
+   ```bash
+   umask 077 &&
+   mkdir -p /root/way-back &&
+   { [ -e /root/way-back/pre-wayback-commit.txt ] || git rev-parse HEAD > /root/way-back/pre-wayback-commit.txt; } &&
+   { docker image inspect taskoid:pre-wayback-pg16 >/dev/null 2>&1 || docker tag taskoid:latest taskoid:pre-wayback-pg16; } &&
+   { [ -e /root/way-back/env.pre-wayback ] || cp -p .env /root/way-back/env.pre-wayback; } &&
+   git fetch origin &&
+   git checkout <cluster-commit-sha> &&
+   test -f docker-compose.pg17.yml &&
+   docker compose -f docker-compose.prod.yml build app &&
+   docker compose -f docker-compose.prod.yml --profile edge --profile backup --profile backup-offsite stop &&
+   docker volume ls --filter name=taskoid_pgdata
+   ```
+
+   Update `.env` on the **old host** so it keeps the cluster's exact sign-in
+   policy (never print secret values):
+
+   - **Copy from `/root/way-back/cluster-web-config.env` (`taskoid-web-config`):**
+     `TASKOID_AUTH_MODE`, `SIGN_IN_POLICY`, `TENANT_CREATION`, `SECURE_COOKIES`,
+     `SESSION_COOKIE_SCOPE`, `APP_BASE_URL`, `APP_BASE_DOMAIN`,
+     `DATABASE_MIGRATIONS_SCHEMA`, `OAUTH_SERVER`, plus `EMAIL_TRANSPORT` when
+     `SIGN_IN_POLICY=closed-registration`, or all five `TOGETHER_OIDC_*`
+     non-secret keys (`TOGETHER_OIDC_ISSUER`, `TOGETHER_OIDC_CLIENT_ID`,
+     `TOGETHER_OIDC_OWNER_SUBJECT`, `TOGETHER_OIDC_OWNER_USER_ID`,
+     `TOGETHER_OIDC_OWNER_WORKSPACE_ID`) when `SIGN_IN_POLICY=together-only`.
+     (Without these, the server either refuses to boot or comes up with
+     `SIGN_IN_POLICY=open` and `TENANT_CREATION=open`.)
+   - **Add from the password manager:**
+     - `BETTER_AUTH_SECRET` — without the cluster's secret, existing sessions,
+       authenticator apps (TOTP) and backup codes stop working.
+     - `TOKEN_PEPPERS` — without the cluster's peppers, existing API tokens fail
+       and `OAUTH_SERVER=on` refuses to boot.
+     - `TOGETHER_OIDC_CLIENT_SECRET` (only when `SIGN_IN_POLICY=together-only`)
+       — without it, the server refuses to boot.
+   - **Must differ from `taskoid-web-config` (set for the old Compose host):**
+     - `COMPOSE_FILE=docker-compose.prod.yml:docker-compose.pg17.yml` — without
+       it, plain `docker compose` starts PostgreSQL 16 on `pgdata`.
+     - `APP_COMMIT_SHA=<cluster-commit-sha>` (the full SHA) — without it,
+       `/api/health/ready` reports `unknown`.
+     - `SEED_ON_START` — remove it or set `false`; `true` creates the demo
+       account, whose password is public.
+     - `AUTH_TRUSTED_PROXIES` — omit (defaults to Caddy's pinned `10.247.0.3`)
+       or set to the old host's proxy; never copy `<POD_CIDR>`.
+     - Keep the old host's `POSTGRES_*` and `DOMAIN_PROVISIONER`; Compose sets
+       `DB_DRIVER`, `DATABASE_URL`, and `PORT` itself.
+
+   Verify every required `.env` key is set before restoring (prints no
+   secret values, exits non-zero if anything is missing, registration is open,
+   demo seeding is on or `APP_COMMIT_SHA` is not the checked-out commit):
+
+   ```bash
+   sh -eu -c '
+     missing=""
+     for k in COMPOSE_FILE APP_COMMIT_SHA TASKOID_AUTH_MODE SIGN_IN_POLICY TENANT_CREATION SECURE_COOKIES SESSION_COOKIE_SCOPE APP_BASE_URL APP_BASE_DOMAIN DATABASE_MIGRATIONS_SCHEMA OAUTH_SERVER BETTER_AUTH_SECRET TOKEN_PEPPERS; do
+       grep -Eq "^${k}=.+" .env || missing="${missing} ${k}"
+     done
+     grep -Eq "^TENANT_CREATION=\"?closed\"?$" .env || missing="${missing} TENANT_CREATION=closed"
+     grep -Eq "^SECURE_COOKIES=\"?true\"?$" .env || missing="${missing} SECURE_COOKIES=true"
+     [ "$(sed -n "s/^APP_COMMIT_SHA=//p" .env | tr -d "\"")" = "$(git rev-parse HEAD)" ] || missing="${missing} APP_COMMIT_SHA=$(git rev-parse HEAD)"
+     if grep -v "^ *#" .env | grep "SEED_ON_START" | grep -Evq "=.?(false)?.?$"; then missing="${missing} SEED_ON_START=false"; fi
+     if grep -Eq "^SIGN_IN_POLICY=\"?together-only\"?$" .env; then
+       for k in TOGETHER_OIDC_ISSUER TOGETHER_OIDC_CLIENT_ID TOGETHER_OIDC_CLIENT_SECRET TOGETHER_OIDC_OWNER_SUBJECT TOGETHER_OIDC_OWNER_USER_ID TOGETHER_OIDC_OWNER_WORKSPACE_ID; do
+         grep -Eq "^${k}=.+" .env || missing="${missing} ${k}"
+       done
+     elif grep -Eq "^SIGN_IN_POLICY=\"?closed-registration\"?$" .env; then
+       grep -Eq "^EMAIL_TRANSPORT=.+" .env || missing="${missing} EMAIL_TRANSPORT"
+     else
+       echo "FAIL: SIGN_IN_POLICY must be together-only or closed-registration" >&2; exit 1
+     fi
+     if [ -n "$missing" ]; then echo "FAIL: missing or wrong .env keys:${missing}" >&2; exit 1; fi
+     echo "OK: required .env keys present"
+   '
+   ```
+
+4. **Old host — restore onto the fresh `pgdata_17` volume** (pass matching
+   `COMPOSE_FILE` in the shell; `restore.sh` refuses before touching containers
+   if `.env` sets a different or missing `COMPOSE_FILE`, if `COMPOSE_ENV_FILES`
+   is set, or if the configured image major mismatches `RESTORE_PG_MAJOR`):
+
+   ```bash
+   COMPOSE_FILE=docker-compose.prod.yml:docker-compose.pg17.yml \
+   PASSPHRASE_FILE=/root/way-back/passphrase \
+   RESTORE_PG_MAJOR=17 \
+   RESTORE_CONFIRM=taskoid \
+   ./ops/backup/restore.sh /root/way-back/<dump>.dump.gpg
+   ```
+
+5. **Old host — prove row-count parity, readiness, and closed sign-in policy
+   locally before moving DNS** (use plain `docker compose` now that `.env` sets
+   `COMPOSE_FILE`; no `pnpm` required on the old host):
+
+   ```bash
+   docker compose exec -T postgres \
+     psql -U "${POSTGRES_USER:-taskoid}" -d "${POSTGRES_DB:-taskoid}" -At -v ON_ERROR_STOP=1 \
+     < ops/backup/table-counts.sql | LC_ALL=C sort > /root/way-back/counts-old-host.txt &&
+   test -s /root/way-back/counts-old-host.txt &&
+   cmp -s /root/way-back/counts-cluster.txt /root/way-back/counts-old-host.txt &&
+   echo "OK: table counts match ($(wc -l < /root/way-back/counts-old-host.txt) tables)" &&
+   docker compose up -d --wait app &&
+   curl --fail --silent --show-error http://127.0.0.1:46317/api/health/ready &&
+   curl --fail --silent --show-error http://127.0.0.1:46317/api/config &&
+   test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H 'content-type: application/json' -H 'Origin: https://<TASKOID_HOST>' -d '{"name":"Verify","email":"probe@example.invalid","password":"short"}' http://127.0.0.1:46317/api/auth/sign-up/email)" = "404" &&
+   test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:46317/api/v1/me)" = "401" &&
+   docker volume ls --filter name=taskoid_pgdata
+   ```
+
+   Success requires: `cmp` exits `0`, `/api/health/ready` answers HTTP 200 with
+   `<cluster-commit-sha>`, `/api/config` reports the cluster's `signIn.policy`
+   (`together-only` with `"together":true`, or `closed-registration`),
+   `/api/auth/sign-up/email` answers `404`, `/api/v1/me` answers `401`, and
+   `docker volume ls` lists both `taskoid_pgdata` (untouched 16) and
+   `taskoid_pgdata_17` (active 17).
+
+6. **Make the cluster stop durable FIRST, then start Caddy/backups, move DNS,
+   and run the attest-only smoke** (never two live systems at once):
+
+   - On the **operator workstation**, inside a clean clone of the production
+     repository, run `rollback-cutover.sh` above with `--without-tailnet`
+     (Together cutover) or `--own-accounts` (`own-accounts` stage) and wait for
+     it to confirm zero replicas.
+   - On the **old host**, start Caddy and scheduled backups (add
+     `--profile backup-offsite` if configured):
+
+     ```bash
+     docker compose --profile edge --profile backup up -d
+     ```
+
+   - Update DNS for `<TASKOID_HOST>` (A/AAAA/CNAME) to point back to the old
+     host, then from the **operator workstation** confirm readiness and sign-in
+     policy externally with the attest-only smoke:
+
+     ```bash
+     SMOKE_MODE=attest BASE_URL=https://<TASKOID_HOST> EXPECTED_SHA=<cluster-commit-sha> \
+       EXPECTED_SIGN_IN_POLICY=<together-only|closed-registration> pnpm run smoke:remote
+     ```
+
+**If a step fails:**
+
+- **Step 1 or 2:** cluster writers are still stopped or untouched; fix access
+  and retry, or abandon the way back and resume the cluster.
+- **Step 4 refuses before `up`** (`.env` `COMPOSE_FILE` mismatch,
+  `COMPOSE_ENV_FILES`, or image major mismatch): no container was touched; pass
+  matching `COMPOSE_FILE` and `RESTORE_PG_MAJOR` and re-run.
+- **Step 4 fails on readiness timeout** (`docker compose logs postgres` shows
+  `database files are incompatible with server`): PostgreSQL left the existing
+  volume unchanged; stop the looping container with `docker compose stop postgres`,
+  fix `COMPOSE_FILE` / `RESTORE_PG_MAJOR`, and re-run step 4.
+- **Step 4 fails during decrypt / `pg_restore` or step 5 fails:** keep Caddy
+  stopped, check `docker compose logs --tail=100 app`, fix the dump, `.env`, or
+  checkout commit, and re-run.
+- **Emergency fallback to the untouched PostgreSQL 16 volume** (accepts loss of
+  post-cutover cluster writes): first run step 1 and `rollback-cutover.sh` from
+  step 6 (`--without-tailnet` or `--own-accounts`) on the **operator
+  workstation** if not already done, so the cluster stays stopped durably. Then
+  on the **old host**, never boot the newer `taskoid:latest` image against
+  `pgdata` (it would run newer migrations on `pgdata`); stop all profiles and
+  restore the saved commit, image tag, and `.env` first, then move DNS back to
+  the old host:
+
+  ```bash
+  docker compose --profile edge --profile backup --profile backup-offsite stop &&
+  git checkout "$(cat /root/way-back/pre-wayback-commit.txt)" &&
+  docker tag taskoid:pre-wayback-pg16 taskoid:latest &&
+  cp -p /root/way-back/env.pre-wayback .env &&
+  docker compose -f docker-compose.prod.yml --profile edge --profile backup up -d
+  ```
 
 ## 13. Owner decisions still required before cutover
 
@@ -1055,6 +1371,16 @@ kubectl --context <context> get nodes -o custom-columns=NAME:.metadata.name,KERN
 kubectl --context <context> -n taskoid exec taskoid-postgres-0 -- sh -c 'psql -U "$POSTGRES_USER" -d taskoid -c CHECKPOINT'
 ```
 
+### Shared database backup (required before cutover)
+
+The shared backup job for the managed PostgreSQL server and its restore check
+live outside this repository and are a required precondition before any cutover
+writes real data. Complete the [Shared backup gate](#shared-backup-gate) (§12)
+— checks 1–3 at step 8 and check 4 in step 10 before step 13 in the normal
+cutover, or all four checks before E4 / P5 — including `ALTER DEFAULT PRIVILEGES`
+(§8) and a successful backup and restore check (passing even on an empty,
+migrated database, §7).
+
 ### P1: registration is open by default
 
 A server without explicit settings runs `SIGN_IN_POLICY=open` and
@@ -1093,7 +1419,9 @@ never replace `taskoid-web-config` with a hand-written one.
   runs it in the cluster (§12, "Empty start");
 - `pnpm run db:password-link`, built into the image as
   `server/adapters/db/password-link.js`, and `scripts/password-link.sh`, which
-  runs it in the web pod (§12, step P6).
+  runs it in the web pod (§12, step P6);
+- `.github/workflows/release-image.yml`, active since 2026-12-26 (run
+  `51996202394` built `6adcce1`).
 
 ### Still missing
 
