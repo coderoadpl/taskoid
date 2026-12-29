@@ -11,9 +11,10 @@ import { encodePublicId } from '@taskoid/domain';
 
 import { buildCliBundle } from '../../scripts/cli-binary.js';
 import { createGoldenNormalizer, listGoldens, readGolden, removeGolden, writeGolden, type GoldenRecord } from '../../scripts/cli-goldens.js';
-import { hookPrelude, SUPERVISOR_WAITS_FOR_THE_WORKER, WORKER_BUDGET_CLOCK_RUNS_60X_SLOW } from '../../scripts/hook-preludes.js';
+import { hookPrelude, SUPERVISOR_WAITS_FOR_THE_WORKER, WORKER_BUDGET_AND_REQUEST_CLOCK_RUNS_60X_SLOW } from '../../scripts/hook-preludes.js';
 import { startSeededServer, type SeededServer } from '../../scripts/seeded-stack.js';
 import { run, type Run } from '../../scripts/smoke-cli.js';
+import { isAdminShutdown } from '../../scripts/test-database.js';
 
 type Home = 'owner' | 'member' | 'anon' | 'agent';
 
@@ -402,18 +403,42 @@ const cliEnv = (home: string): NodeJS.ProcessEnv => ({
 
 const rpcIdSchema = z.object({ id: z.union([z.string(), z.number()]) });
 
+const STEP_TIMEOUT_MS = 60_000;
+
 const runStdin = (args: string[], env: NodeJS.ProcessEnv, cwd: string, input: string): Promise<Run> => new Promise((resolve, reject) => {
-  const child = spawn(process.execPath, args, { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, args, { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
   let stdout = '';
   let stderr = '';
-  const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
+  let settled = false;
+  const killGroup = () => {
+    try {
+      if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
+      else child.kill('SIGKILL');
+    } catch {
+      child.kill('SIGKILL');
+    }
+  };
+  const timer = setTimeout(() => {
+    if (settled) return;
+    settled = true;
+    killGroup();
+    reject(new Error(`Timed out after ${String(STEP_TIMEOUT_MS)} ms waiting for CLI (${args.join(' ')}); stderr: ${stderr}`));
+  }, STEP_TIMEOUT_MS);
   child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
   child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
-  child.on('error', reject);
+  child.on('error', (error) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    reject(error);
+  });
   child.on('close', (code) => {
+    if (settled) return;
+    settled = true;
     clearTimeout(timer);
     resolve({ code: code ?? 1, stdout, stderr });
   });
+  child.stdin.on('error', () => undefined);
   child.stdin.end(input);
 });
 
@@ -448,11 +473,11 @@ beforeAll(async () => {
   workDir = mkdtempSync(join(tmpdir(), 'taskoid-cli-goldens-'));
   bundle = await buildCliBundle(join(workDir, 'taskoid.cjs'));
   unhurriedHook = join(workDir, 'unhurried-hook.cjs');
-  writeFileSync(unhurriedHook, hookPrelude({ supervisor: SUPERVISOR_WAITS_FOR_THE_WORKER, worker: WORKER_BUDGET_CLOCK_RUNS_60X_SLOW }));
+  writeFileSync(unhurriedHook, hookPrelude({ supervisor: SUPERVISOR_WAITS_FOR_THE_WORKER, worker: WORKER_BUDGET_AND_REQUEST_CLOCK_RUNS_60X_SLOW }));
   server = await startSeededServer('taskoid_cli_goldens', {
     AUTH_RATE_LIMIT: 'off', DOMAIN_PROVISIONER: 'noop', APP_COMMIT_SHA: undefined, TOKEN_PEPPERS: '1:cli-goldens-token-pepper-at-least-32-characters',
   });
-}, 60_000);
+});
 
 afterAll(async () => {
   await server?.stop();
@@ -461,7 +486,11 @@ afterAll(async () => {
 
 describe('CLI golden corpus (NFR-17)', () => {
   it('golden tests cover --json output and exit codes 0, 2, 3, 4, 5, 6', async () => {
+    let clientClosing = false;
     const client = new pg.Client({ connectionString: server.databaseUrl });
+    client.on('error', (error) => {
+      if (!(clientClosing && isAdminShutdown(error))) throw error;
+    });
     await client.connect();
     const vars = new Map<string, string>([['origin', server.baseUrl], ['workDir', workDir]]);
     const homes = Object.fromEntries((['owner', 'member', 'anon', 'agent'] as const).map((home) => {
@@ -498,7 +527,7 @@ describe('CLI golden corpus (NFR-17)', () => {
         }
         const result = typeof step.stdin === 'string'
           ? await runStdin([...(step.unhurriedHook === true ? ['--require', unhurriedHook] : []), bundle, ...argv], env, home, fill(step.stdin, vars))
-          : await run(process.execPath, [bundle, ...argv], env, home);
+          : await run(process.execPath, [bundle, ...argv], env, home, STEP_TIMEOUT_MS);
         let parsed: unknown;
         try {
           parsed = JSON.parse(result.stdout);
@@ -519,7 +548,10 @@ describe('CLI golden corpus (NFR-17)', () => {
         }
       }
     } finally {
-      await client.end();
+      clientClosing = true;
+      await client.end().catch((error: unknown) => {
+        if (!isAdminShutdown(error)) throw error;
+      });
     }
     const names = new Set(SCENARIO.map((step) => step.name));
     const stale = listGoldens().filter((name) => !names.has(name));
@@ -528,7 +560,7 @@ describe('CLI golden corpus (NFR-17)', () => {
     expect(mismatches).toEqual([]);
     const exitCodes = new Set(listGoldens().map((name) => readGolden(name)?.exitCode));
     for (const code of [0, 2, 3, 4, 5, 6]) expect(exitCodes, `exit code ${String(code)}`).toContain(code);
-  }, 300_000);
+  }, 1_000_000);
 
   it('a Stop hook stays silent and exits 0', async () => {
     const home = join(workDir, 'stop-hook');

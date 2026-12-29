@@ -160,7 +160,7 @@ beforeAll(async () => {
   const response = await fetch(emailAuthRequest(seeded.baseUrl, 'signIn', { email, password: 'demo-taskoid-1234' }));
   expect(response.status).toBe(200);
   authorization = `Bearer ${z.object({ token: z.string() }).parse(await response.json()).token}`;
-}, 40_000);
+});
 
 afterAll(async () => {
   const listener = tailnet;
@@ -258,7 +258,7 @@ it('records the native API surface from a bounded seeded workspace', async () =>
   await recordEpicWrites(capture, send);
   await recordCommentWrites(capture, send, task);
   recordedNativeSurface = true;
-}, 30_000);
+});
 
 it('records native ingress owner attribution and the unavailable identity problem', async () => {
   const dev = devSender(seeded.baseUrl, authorization);

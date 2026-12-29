@@ -173,7 +173,7 @@ beforeAll(async () => {
   }
   await pool.query('UPDATE work_logs SET last_activity_at = $1 WHERE id = $2', [at(10), log(0)]);
   await seedHistory();
-}, 30_000);
+});
 
 const history = 'agent-feed-history';
 const hp = (n: number) => uuid(2100 + n);
