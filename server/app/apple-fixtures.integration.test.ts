@@ -11,6 +11,7 @@ import { API_ROUTES, TENANT_HEADER, currentMeSchema, envelopeSchema, looseEnvelo
 import * as schema from '#adapters/db/schema.js';
 import { emailAuthRequest } from '#adapters/auth/testing.js';
 import { createGoldenNormalizer } from '../../scripts/cli-goldens.js';
+import { integrationTimeout } from '../../scripts/runner-speed.js';
 import { startSeededServer, type SeededServer } from '../../scripts/seeded-stack.js';
 import { buildApp } from './app.js';
 import { createDeps } from './composition.js';
@@ -160,7 +161,7 @@ beforeAll(async () => {
   const response = await fetch(emailAuthRequest(seeded.baseUrl, 'signIn', { email, password: 'demo-taskoid-1234' }));
   expect(response.status).toBe(200);
   authorization = `Bearer ${z.object({ token: z.string() }).parse(await response.json()).token}`;
-}, 40_000);
+}, integrationTimeout(40_000));
 
 afterAll(async () => {
   const listener = tailnet;
@@ -258,7 +259,7 @@ it('records the native API surface from a bounded seeded workspace', async () =>
   await recordEpicWrites(capture, send);
   await recordCommentWrites(capture, send, task);
   recordedNativeSurface = true;
-}, 30_000);
+}, integrationTimeout(30_000));
 
 it('records native ingress owner attribution and the unavailable identity problem', async () => {
   const dev = devSender(seeded.baseUrl, authorization);

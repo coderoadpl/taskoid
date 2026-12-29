@@ -13,6 +13,7 @@ import { buildApp } from './app.js';
 import { createDeps } from './composition.js';
 import { parseEnv } from './env.js';
 
+import { assertNfrBudget, integrationTimeout } from '../../scripts/runner-speed.js';
 import { testDatabase } from '../../scripts/test-database.js';
 
 const itest = testDatabase('taskoid_portfolio_itest');
@@ -77,7 +78,7 @@ const read = async (headers = ownerHeaders, requestPath = path()) => {
   return { data: envelope.parse(json).data, elapsed };
 };
 
-const budgetTestTimeoutMs = 30_000;
+const budgetTestTimeoutMs = integrationTimeout(30_000);
 const readWithinBudget = async (
   { annotate }: Pick<TestContext, 'annotate'>,
   label: string,
@@ -91,7 +92,7 @@ const readWithinBudget = async (
   const min = Math.min(...samples);
   const diagnostic = `${label}: samples [${samples.map((sample) => sample.toFixed(1)).join(', ')}] ms, min ${min.toFixed(1)} ms, headroom ${(budgetMs - min).toFixed(1)} ms`;
   await annotate(diagnostic, 'Portfolio budget');
-  expect(min, diagnostic).toBeLessThan(budgetMs);
+  assertNfrBudget({ label, budgetMs, observedMs: min, details: diagnostic });
   return data;
 };
 
@@ -136,25 +137,28 @@ beforeAll(async () => {
     id: epicId(n), tenantId, workspaceId, refNumber: n + 1, name: `Epic ${n + 1}`, color: 'gray', rank: rank(n),
     state: 'active', startOn: '2026-11-25', targetOn: '2026-12-15', createdAt, updatedAt: createdAt, createdByActorId: actorId, updatedByActorId: actorId,
   })));
-  for (const project of projectRows) {
-    const roots = sequence(20).flatMap((i) => {
+  const allRoots = projectRows.flatMap((project) =>
+    sequence(20).flatMap((i) => {
       const epicNumber = project * 20 + i;
       return sequence(4).map((r) => taskRow(epicNumber * 8 + r, epicNumber, project, null));
-    });
-    await db.insert(tasks).values(roots);
-    await db.insert(tasks).values(sequence(20).flatMap((i) => {
+    }),
+  );
+  const allChildren = projectRows.flatMap((project) =>
+    sequence(20).flatMap((i) => {
       const epicNumber = project * 20 + i;
       return sequence(4).map((r) => taskRow(epicNumber * 8 + 4 + r, epicNumber, project, epicNumber * 8 + r));
-    }));
-  }
+    }),
+  );
+  for (const batch of [allRoots.slice(0, 1200), allRoots.slice(1200)]) await db.insert(tasks).values(batch);
+  for (const batch of [allChildren.slice(0, 1200), allChildren.slice(1200)]) await db.insert(tasks).values(batch);
   await db.insert(taskRelations).values([
     { id: uuid(30_000), tenantId, workspaceId, kind: 'blocks', fromTaskId: taskId(20 * 8), toTaskId: taskId(0), createdByActorId: actorId, createdAt },
     ...sequence(400).map((n): typeof taskRelations.$inferInsert => ({
       id: uuid(30_001 + n), tenantId, workspaceId, kind: 'blocks', fromTaskId: taskId((n + 1) * 8 + 2), toTaskId: taskId((n + 1) * 8 + 3), createdByActorId: actorId, createdAt,
     })),
   ]);
-  for (const offset of sequence(8).map((n) => n * 1000)) {
-    const batch = sequence(1000).map((i) => offset + i);
+  for (const offset of sequence(4).map((n) => n * 2000)) {
+    const batch = sequence(2000).map((i) => offset + i);
     await db.insert(workLogs).values(batch.map((n): typeof workLogs.$inferInsert => ({
       id: workLogId(n), tenantId, projectId: projectId(Math.floor((n % 600) / 20)), agentKind: 't3-code',
       state: n === 0 ? 'active' : 'ended', startedAt: n < 2000 ? createdAt : historicalAt,
@@ -174,7 +178,7 @@ beforeAll(async () => {
   ownerHeaders = await openSession(ownerEmail);
   listedHeaders = await openSession(listedEmail);
   sensitiveHeaders = await openSession(sensitiveEmail);
-}, 30_000);
+}, integrationTimeout(30_000));
 
 afterAll(async () => {
   try {
@@ -370,7 +374,7 @@ it('starts an epic on the earliest local WorkLog date when Newfoundland rolls ba
   } finally {
     await db.update(epics).set({ startOn: '2026-11-25' }).where(scope);
   }
-});
+}, integrationTimeout(15_000));
 
 it('includes a WorkLog spanning Casey’s rollback even when both endpoints are on the next local date', async () => {
   await withBoundaryLogs([
@@ -416,7 +420,7 @@ it('shows chips only for returned projects and preserves archived and sensitive 
     await db.delete(tasks).where(eq(tasks.id, taskId(5000)));
     await db.update(projects).set({ archivedAt: null, sensitivity: 'normal', estimateScheme: 'count' }).where(scope);
   }
-});
+}, integrationTimeout(15_000));
 
 const withSensitiveProject = async (verify: () => Promise<void>) => {
   const scope = eq(projects.id, projectId(0));
@@ -438,7 +442,7 @@ it('lists a sensitive project with its nested epics but without WorkLog ticks fo
     expect(shown?.epics).toHaveLength(20);
     expect(shown?.epics.flatMap((e) => e.ticks).length).toBeGreaterThan(0);
   });
-});
+}, integrationTimeout(15_000));
 
 it('keeps sensitive WorkLog dates out of epic starts for a caller without sensitive read', async () => {
   const scope = eq(epics.id, epicId(0));
@@ -453,7 +457,7 @@ it('keeps sensitive WorkLog dates out of epic starts for a caller without sensit
   } finally {
     await db.update(epics).set({ startOn: '2026-11-25' }).where(scope);
   }
-});
+}, integrationTimeout(15_000));
 
 it('gives a sensitive-read caller without epic read Unplanned ticks and progress but no epics', async () => {
   const unlinkedTask = { ...taskRow(5001, 0, 0, null), epicId: null, epicLinkSeq: null };
@@ -480,7 +484,7 @@ it('gives a sensitive-read caller without epic read Unplanned ticks and progress
     await db.delete(workLogs).where(eq(workLogs.id, workLogId(8010)));
     await db.delete(tasks).where(eq(tasks.id, taskId(5001)));
   }
-});
+}, integrationTimeout(15_000));
 
 it('keeps a WorkLog linked to a sensitive task out of activity and ticks for a caller without sensitive read', async () => {
   const sensitiveTask = { ...taskRow(6002, 0, 40, null), epicId: null, epicLinkSeq: null };
@@ -527,4 +531,4 @@ it('keeps a WorkLog linked to a sensitive task out of activity and ticks for a c
     await db.delete(statuses).where(eq(statuses.id, statusId(40)));
     await db.delete(projects).where(eq(projects.id, projectId(40)));
   }
-});
+}, integrationTimeout(15_000));

@@ -187,6 +187,7 @@ export default defineConfig({
               test: {
                 name: 'integration',
                 environment: 'node',
+                globalSetup: ['./scripts/integration-speed-setup.ts'],
                 include: ['server/**/*.integration.test.ts'],
               },
             },
