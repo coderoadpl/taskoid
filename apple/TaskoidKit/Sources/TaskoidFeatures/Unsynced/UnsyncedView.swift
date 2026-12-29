@@ -66,7 +66,10 @@ struct UnsyncedView: View {
 
     @ViewBuilder private func rowActions(_ item: WorkspacePending) -> some View {
         Group {
-            if item.isRetryable {
+            if item.canRetryUnsent, model.contents?.accessRevoked == false {
+                Button("Retry") { Task { await model.mutate { try await model.repository.retry(item) } } }
+                    .disabled(model.writing || model.syncing)
+            } else if item.isRetryable {
                 Button("Retry") { Task { await model.synchronize() } }.disabled(model.syncing)
             }
             if item.canEditCapture, model.contents?.accessRevoked == false {

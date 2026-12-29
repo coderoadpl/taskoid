@@ -15,7 +15,7 @@ prefix="${S3_PREFIX:-}"
 prefix="${prefix%/}"
 remote="offsite:${S3_BUCKET}${prefix:+/${prefix}}/${artifact}"
 
-for suffix in '' .sha256; do
+for suffix in .counts .sha256 ''; do
   rclone copyto "${backup_dir}/${artifact}${suffix}" "${remote}${suffix}" \
     --immutable \
     --s3-no-check-bucket \

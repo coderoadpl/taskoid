@@ -1,6 +1,78 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "If Taskoid cannot read the saved sign-in, cannot reach the server, or is interrupted during sign-out or a workspace switch, remove the old sign-in under Connected apps in Taskoid settings on the web." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jeśli Taskoid nie może odczytać zapisanego logowania, połączyć się z serwerem lub zostanie przerwany podczas wylogowania albo zmiany przestrzeni, usuń poprzednie logowanie w sekcji Połączone aplikacje w ustawieniach Taskoid w przeglądarce."
+          }
+        }
+      }
+    },
+    "Connection settings" : {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ustawienia połączenia"
+          }
+        }
+      }
+    },
+    "Last sync time is unknown." : {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Czas ostatniej synchronizacji jest nieznany."
+          }
+        }
+      }
+    },
+    "Last synced: %@." : {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ostatnia synchronizacja: %@."
+          }
+        }
+      }
+    },
+    "Access could not be confirmed. No offline copy is available yet. Your unsent changes are kept." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie udało się potwierdzić dostępu. Kopia offline nie jest jeszcze dostępna. Niewysłane zmiany są zachowane."
+          }
+        }
+      }
+    },
+    "Access could not be confirmed. You are viewing the offline copy, which may be out of date. Your unsent changes are kept." : {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie udało się potwierdzić dostępu. Wyświetlasz kopię lokalną, która może być nieaktualna. Niewysłane zmiany są zachowane."
+          }
+        }
+      }
+    },
+    "The server response could not confirm workspace access. Try again or check the connection settings." : {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odpowiedź serwera nie pozwoliła potwierdzić dostępu do obszaru roboczego. Spróbuj ponownie lub sprawdź ustawienia połączenia."
+          }
+        }
+      }
+    },
     "%@" : {
       "extractionState" : "manual",
       "shouldTranslate" : false
@@ -4046,6 +4118,17 @@
         }
       }
     },
+    "Taskoid could not read the pending cleanup record, so some offline data may still be on this device. Taskoid cannot identify that data for cleanup. If you recently installed an older version, update Taskoid before signing out or changing connections." : {
+      "extractionState" : "manual",
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Taskoid nie mógł odczytać zapisu oczekującego czyszczenia, więc część danych offline może nadal znajdować się na tym urządzeniu. Taskoid nie wie, które dane usunąć. Jeśli ostatnio zainstalowano starszą wersję, zaktualizuj Taskoid przed wylogowaniem lub zmianą połączenia."
+          }
+        }
+      }
+    },
     "Taskoid could not read this data from the server. Try again." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5525,6 +5608,100 @@
             "value" : "⌘↩, aby zapisać"
           }
         }
+      }
+    },
+    "Taskoid could not prepare this change. It has not been sent. Retry it or edit the quick-add text." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Taskoid nie mógł przygotować tej zmiany. Nie została wysłana. Ponów ją lub popraw tekst szybkiego dodawania."
+          }
+        }
+      }
+    },
+    "Parent" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Element nadrzędny"
+          }
+        }
+      }
+    },
+    "Add" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dodaj"
+          }
+        }
+      }
+    },
+    "Remove" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usuń"
+          }
+        }
+      }
+    },
+    "Start date" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Data rozpoczęcia"
+          }
+        }
+      }
+    },
+    "Target date" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Data docelowa"
+          }
+        }
+      }
+    },
+    "Cleared" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usunięto wartość"
+          }
+        }
+      }
+    },
+    "Empty" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puste"
+          }
+        }
+      }
+    },
+    "Project key" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "pl" : { "stringUnit" : { "state" : "translated", "value" : "Klucz projektu" } }
       }
     }
   },

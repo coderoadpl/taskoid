@@ -131,6 +131,7 @@ actor FakeSyncTransport: WorkspaceReadTransport, ChangeFeedTransport {
     private(set) var operations: [String] = []
     private var verificationError: SyncError?
     private var cursorError: SyncError?
+    private var previewError: SyncError?
     private var writeError: SyncError?
     private var revokedOnWrite: SyncError?
     private var blockers = false
@@ -157,6 +158,7 @@ actor FakeSyncTransport: WorkspaceReadTransport, ChangeFeedTransport {
         writeError = error
         revokedOnWrite = revocation
     }
+    func setPreviewError(_ error: SyncError?) { previewError = error }
     func setBlockers(_ value: Bool) { blockers = value }
     func setTimeoutAfterCommit() { timeoutAfterCommit = true }
     func setChanged(_ value: Bool) { changed = value }
@@ -222,10 +224,11 @@ actor FakeSyncTransport: WorkspaceReadTransport, ChangeFeedTransport {
         return .init(today: "2026-01-02", timezone: "UTC", projects: [], unassignedEpics: [])
     }
 
-    func previewQuick(_ request: QuickRequest) async -> QuickPreview {
+    func previewQuick(_ request: QuickRequest) async throws -> QuickPreview {
         operations.append("preview")
         previews.append(request)
         await beforePreview?()
+        if let previewError { throw previewError }
         return QuickPreview(blockers: blockers ? [.init(.ambiguousName, "#Project")] : [])
     }
 
