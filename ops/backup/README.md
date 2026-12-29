@@ -56,7 +56,7 @@ Settings, all from `.env` (compose interpolation) except the bucket credentials:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `COMPOSE_FILE` | `docker-compose.prod.yml` | Set to `docker-compose.prod.yml:docker-compose.pg17.yml` when running PostgreSQL 17 on a fresh `pgdata_17` volume (way-back from a PostgreSQL 17 server) so the original PostgreSQL 16 `pgdata` volume stays untouched. Once set in `.env`, use plain `docker compose` (never `-f docker-compose.prod.yml` alone, which starts PostgreSQL 16 on `pgdata`) and never run `docker compose down --volumes` (which deletes both volumes). |
+| `COMPOSE_FILE` | `docker-compose.prod.yml` | Set to `docker-compose.prod.yml:docker-compose.pg17.yml` when running PostgreSQL 17 on a fresh `pgdata_17` volume (way-back from a PostgreSQL 17 server) so the original PostgreSQL 16 `pgdata` volume stays untouched. Once set in `.env`, use plain `docker compose` (never `-f docker-compose.prod.yml` alone, which starts PostgreSQL 16 on `pgdata`) and never run `docker compose down --volumes` (which deletes the active data volume). |
 | `BACKUP_HOST_DIR` | `./backups` | Host directory for the encrypted artifacts. Keep it outside the compose volumes so `docker compose down -v` cannot take it. |
 | `BACKUP_PASSPHRASE_HOST_FILE` | `./secrets/backup-passphrase` | Host path of the passphrase file. |
 | `BACKUP_INTERVAL_SECONDS` | `3600` | Time between runs, in whole seconds without leading zeros (`0600` is refused, never read as octal). |

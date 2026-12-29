@@ -1073,8 +1073,9 @@ managed server ran PostgreSQL 16).
 
 Rules: stop every cluster writer before dumping; check out the exact cluster
 commit (which includes `docker-compose.pg17.yml`); never overwrite the step-9
-backup; never run `docker compose down --volumes` (it deletes both `pgdata` and
-`pgdata_17`); once `.env` sets `COMPOSE_FILE`, use plain `docker compose` (never
+backup; never run `docker compose down --volumes` (it deletes the active data
+volume: `pgdata_17` with both files, `pgdata` with `docker-compose.prod.yml`
+alone); once `.env` sets `COMPOSE_FILE`, use plain `docker compose` (never
 `-f docker-compose.prod.yml` alone, which starts PostgreSQL 16 on `pgdata`).
 
 1. **Operator workstation — freeze all cluster writes** and confirm zero web or
@@ -1174,15 +1175,18 @@ backup; never run `docker compose down --volumes` (it deletes both `pgdata` and
    - **Must differ from `taskoid-web-config` (set for the old Compose host):**
      - `COMPOSE_FILE=docker-compose.prod.yml:docker-compose.pg17.yml` — without
        it, plain `docker compose` starts PostgreSQL 16 on `pgdata`.
-     - `APP_COMMIT_SHA=<cluster-commit-sha>` — without it, `/api/health/ready`
-       reports `unknown`.
+     - `APP_COMMIT_SHA=<cluster-commit-sha>` (the full SHA) — without it,
+       `/api/health/ready` reports `unknown`.
+     - `SEED_ON_START` — remove it or set `false`; `true` creates the demo
+       account, whose password is public.
      - `AUTH_TRUSTED_PROXIES` — omit (defaults to Caddy's pinned `10.247.0.3`)
        or set to the old host's proxy; never copy `<POD_CIDR>`.
      - Keep the old host's `POSTGRES_*` and `DOMAIN_PROVISIONER`; Compose sets
        `DB_DRIVER`, `DATABASE_URL`, and `PORT` itself.
 
-   Verify every required `.env` key is set before restoring (prints no values,
-   exits non-zero if anything is missing or registration is open):
+   Verify every required `.env` key is set before restoring (prints no
+   secret values, exits non-zero if anything is missing, registration is open,
+   demo seeding is on or `APP_COMMIT_SHA` is not the checked-out commit):
 
    ```bash
    sh -eu -c '
@@ -1192,6 +1196,8 @@ backup; never run `docker compose down --volumes` (it deletes both `pgdata` and
      done
      grep -Eq "^TENANT_CREATION=\"?closed\"?$" .env || missing="${missing} TENANT_CREATION=closed"
      grep -Eq "^SECURE_COOKIES=\"?true\"?$" .env || missing="${missing} SECURE_COOKIES=true"
+     [ "$(sed -n "s/^APP_COMMIT_SHA=//p" .env | tr -d "\"")" = "$(git rev-parse HEAD)" ] || missing="${missing} APP_COMMIT_SHA=$(git rev-parse HEAD)"
+     if grep -v "^ *#" .env | grep "SEED_ON_START" | grep -Evq "=.?(false)?.?$"; then missing="${missing} SEED_ON_START=false"; fi
      if grep -Eq "^SIGN_IN_POLICY=\"?together-only\"?$" .env; then
        for k in TOGETHER_OIDC_ISSUER TOGETHER_OIDC_CLIENT_ID TOGETHER_OIDC_CLIENT_SECRET TOGETHER_OIDC_OWNER_SUBJECT TOGETHER_OIDC_OWNER_USER_ID TOGETHER_OIDC_OWNER_WORKSPACE_ID; do
          grep -Eq "^${k}=.+" .env || missing="${missing} ${k}"
