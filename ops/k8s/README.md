@@ -1078,8 +1078,8 @@ managed server ran PostgreSQL 16).
 Rules: stop every cluster writer before dumping; check out the exact cluster
 commit (which includes `docker-compose.pg17.yml`); never overwrite the step-9
 backup; never run `docker compose down --volumes` (it deletes the active data
-volume: `pgdata_17` with both files, `pgdata` with `docker-compose.prod.yml`
-alone); once `.env` sets `COMPOSE_FILE`, use plain `docker compose` (never
+volume, and can delete the other one too: assume that neither `pgdata_17` nor
+`pgdata` survives it); once `.env` sets `COMPOSE_FILE`, use plain `docker compose` (never
 `-f docker-compose.prod.yml` alone, which starts PostgreSQL 16 on `pgdata`).
 
 1. **Operator workstation — freeze all cluster writes** and confirm zero web or
