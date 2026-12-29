@@ -571,7 +571,8 @@ does not exist fails the Job.
    closed, no mail, `OAUTH_SERVER=on`) and `migrate-own-accounts` (migrations
    only); with `--stopped` the web app has zero replicas. It needs no `TOGETHER_*`,
    `OWNER_*`, `TAILNET_*` or `TAILSCALE_*` parameter and refuses
-   `--with-tailnet`. `cutover`
+   `--with-tailnet`; moving from a tailnet baseline to `own-accounts` requires
+   `--without-tailnet` to remove the existing listener explicitly. `cutover`
    refuses a missing or placeholder `OWNER_SUBJECT`, because `db:link-owner`
    pins the subject for good. Every stage refuses a parameter file that sets
    any key twice, before anything is rendered. The commit message records the
@@ -909,7 +910,7 @@ no tailnet).** It replaces steps 3, 4 and 8 to 16.
 | P1 | **Owner**, agent | Steps 1, 2, 5, 6 and the agent's step 7. The secrets command of step 5 is `TASKOID_OP_VAULT=<vault> ops/k8s/scripts/create-secrets.sh --context <context> --own-accounts`. It asks for no Together secret |
 | P2 | **Owner** | Fill the parameters file: `TASKOID_HOST`, `POD_CIDR`, `KUBE_API_ADDRESS` from the command in §6, `CLUSTER_ISSUER` and the `DATABASE_*` values. Leave out every `TOGETHER_*`, `OWNER_*`, `TAILNET_*` and `TAILSCALE_*` line |
 | P3 | **Owner** | `pnpm run k8s:preflight-cutover -- --auth-stage own-accounts --params <file> --context <context>`; continue only on `PASS` |
-| P4 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage own-accounts`. Resume `taskoid-data`, `taskoid-migrate` and `taskoid-app` in that order and compare the commit with `readback.sh` as described above. The database has no account yet and nobody can create one from outside |
+| P4 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage own-accounts` (add `--without-tailnet` when moving from a tailnet baseline). Resume `taskoid-data`, `taskoid-migrate` and `taskoid-app` in that order and compare the commit with `readback.sh` as described above. The database has no account yet and nobody can create one from outside |
 | P5 | **Owner** | `ops/k8s/scripts/first-account.sh --context <context> --email <email> --name <name> --host <TASKOID_HOST>`. It creates the account and its workspace and makes the web app open that workspace on this host. The account has no password yet |
 | P6 | **Owner** | `ops/k8s/scripts/password-link.sh --context <context> --email <email>`. Open the printed link within 15 minutes and set a password that you use nowhere else. The link works once |
 | P7 | **Owner** | Sign in at `https://<TASKOID_HOST>` and set up a passkey or an authenticator app in Settings at once. Keep the backup codes in the password manager |
