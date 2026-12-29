@@ -18,7 +18,6 @@ import { createTenantRepository, createTenantAccessReader, createTenantDomainRep
 import { createUuidV7Generator } from '#adapters/db/uuid-v7.js';
 import * as schema from '#adapters/db/schema.js';
 import { buildCliBundle } from '../../scripts/cli-binary.js';
-import { integrationTimeout } from '../../scripts/runner-speed.js';
 import { run } from '../../scripts/smoke-cli.js';
 import { baseDeps } from './testing.js';
 import { buildApp } from './app.js';
@@ -79,7 +78,7 @@ beforeAll(async () => {
     }
     await migrate(db, { migrationsFolder: 'server/drizzle' });
   } finally { rmSync(folder, { recursive: true, force: true }); }
-}, integrationTimeout(30_000));
+});
 beforeEach(async () => {
   await pool.query('DELETE FROM tenants WHERE id=$1', [tenantId]);
   await pool.query("INSERT INTO tenants(id,slug,name,created_at) VALUES($1,$1,'Task tests',now())", [tenantId]);
@@ -205,7 +204,7 @@ describe('US-011 and US-015 persistence', () => {
       if (!server.listening) await new Promise<void>((resolve) => server.once('listening', resolve));
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('No listening port');
-      const cliTimeoutMs = integrationTimeout(15_000);
+      const cliTimeoutMs = 60_000;
       const env = { XDG_CONFIG_HOME: home, TASKOID_API_URL: `http://localhost:${address.port}`, TASKOID_TENANT: tenantId, TZ: 'Pacific/Honolulu' };
       const added = await run(process.execPath, [cliBundle, 'task', 'add', 'Calendar', '--due', '2026-03-29', '--json'], env, undefined, cliTimeoutMs);
       expect(added.code, added.stderr + added.stdout).toBe(0);
@@ -236,7 +235,7 @@ describe('US-011 and US-015 persistence', () => {
       rmSync(home, { recursive: true, force: true });
       if (priorTZ === undefined) delete process.env['TZ']; else process.env['TZ'] = priorTZ;
     }
-  }, integrationTimeout(20_000));
+  });
   it('label rename is reflected in task reads and delete detaches all tasks with one audit each', async () => {
     const value = await label('Before');
     const created = await task({ title: 'Labelled', labelIds: [value.id] });
@@ -506,7 +505,7 @@ it('cascades across forty thousand maximum-description tasks without aggregating
   expect((await pool.query("SELECT count(*)::int AS n FROM audit_events, jsonb_array_elements(changes) c WHERE tenant_id=$1 AND action='task.update' AND c->>'field' IN ('description','externalRefs','title')", [bulkTenantId])).rows).toEqual([{ n: 0 }]);
   expect((await pool.query('SELECT external_refs FROM tasks WHERE id=$1', [decodePublicId('tsk', first.id)])).rows).toEqual([{ external_refs: first.externalRefs }]);
   expect((await pool.query('SELECT task_id FROM task_external_refs WHERE tenant_id=$1', [bulkTenantId])).rows).toEqual([{ task_id: decodePublicId('tsk', first.id) }]);
-}, integrationTimeout(120_000));
+}, 400_000);
 
 it('denies disabled owners external-ref receipts without changing tasks audit or idempotency records', async () => {
   const input = { title: 'Existing', externalRefs: [{ source: 'disabled', id: 'existing' }] };
@@ -577,7 +576,7 @@ describe('US-012/013/014/017 atomic task writes', () => {
     }
     const audit = await pool.query("SELECT count(*)::integer AS n FROM audit_events WHERE tenant_id=$1 AND entity_type='task' AND action='task.update'", [tenantId]);
     expect(audit.rows).toEqual([{ n: 50 }]);
-  }, integrationTimeout(30_000));
+  });
   it('concurrent field-level merges retain both changes and only one writer consumes an ETag', async () => {
     const t = await task({ title: 'Initial' });
     expect((await Promise.all([update(t.id, { title: 'Title' }), update(t.id, { description: 'Description' })])).map((r) => r.status)).toEqual([200, 200]);

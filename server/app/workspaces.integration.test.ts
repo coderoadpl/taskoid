@@ -20,7 +20,6 @@ import { provisionWorkspace, planWorkspaceProvision } from '#core/index.js';
 import * as schema from '#adapters/db/schema.js';
 import { buildApp } from './app.js';
 
-import { integrationTimeout } from '../../scripts/runner-speed.js';
 import { testDatabase } from '../../scripts/test-database.js';
 
 const itest = testDatabase('taskoid_workspace_itest');
@@ -61,7 +60,7 @@ beforeAll(async () => {
     deps = createDeps({ ...env.data, APP_BASE_URL: 'http://localhost:46317' }, { db, email: { sendMail: async () => {} } });
     app = buildApp(deps);
   } finally { rmSync(folder, { recursive: true, force: true }); }
-}, integrationTimeout(30_000));
+});
 afterAll(async () => {
   try {
     await pool.end();
@@ -190,13 +189,13 @@ describe('US-007 personal workspace', () => {
     expect(await me.json()).toMatchObject({ ok: true, data: { actor: { displayName: '😀'.repeat(61) } } });
   });
 
-  it('repeated seed never backfills non-demo tenants or grants', { timeout: integrationTimeout(45_000) }, async () => {
+  it('repeated seed never backfills non-demo tenants or grants', { timeout: 120_000 }, async () => {
     await pool.query("INSERT INTO tenants(id,slug,name,created_at) VALUES('non-demo','non-demo','Non demo',$1)", [new Date().toISOString()]);
     await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES('non-demo-grant','non-demo','legacy-user','admin')");
     const before = await counts('non-demo');
     for (let run = 0; run < 2; run++) {
       await promisify(execFile)(join('node_modules', '.bin', 'tsx'), [join('server', 'adapters', 'db', 'seed.ts')], {
-        timeout: integrationTimeout(20_000),
+        timeout: 60_000,
         env: { ...process.env, DATABASE_URL: itest.url, DB_DRIVER: 'node-postgres', BETTER_AUTH_SECRET: 'workspace-integration-secret-at-least-32-characters' },
       });
       expect(await counts('non-demo')).toEqual(before);

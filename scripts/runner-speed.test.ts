@@ -1,144 +1,55 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { setup } from './integration-speed-setup.js';
 import {
-  assertNfrBudget,
-  checkNfrBudget,
-  computeRunnerSpeed,
-  formatRunnerSpeed,
-  getRunnerSpeed,
-  HARD_TIMEOUT_CAP_MS,
-  integrationTimeout,
-  MAX_TIMEOUT_SCALE,
-  measureRunnerSpeed,
-  NFR_MAX_SLOWDOWN,
-  parseRunnerSpeed,
-  REFERENCE_BASELINE_MS,
-  RUNNER_SPEED_ENV,
-  scaleTimeout,
-  type RunnerSpeed,
+  assertWithinBudget,
+  formatCpuReference,
+  GITHUB_REFERENCE_RANGE_MS,
+  measureCpuReference,
+  type CpuReference,
 } from './runner-speed.js';
 
-const normalSpeed: RunnerSpeed = {
-  wallMs: 50,
-  cpuMs: 50,
-  baselineMs: REFERENCE_BASELINE_MS,
-  slowdownFactor: 1,
-};
-
-const starvedSpeed: RunnerSpeed = {
-  wallMs: 360,
-  cpuMs: 50,
-  baselineMs: REFERENCE_BASELINE_MS,
-  slowdownFactor: 7.2,
-};
-
 describe('runner-speed', () => {
-  it('computes normal and starved slowdown factors from CPU samples', () => {
-    expect(computeRunnerSpeed([
-      { wallMs: 45, cpuMs: 45 },
-      { wallMs: 50, cpuMs: 49 },
-      { wallMs: 48, cpuMs: 48 },
-    ], 75)).toEqual({
-      wallMs: 48,
-      cpuMs: 48,
-      baselineMs: 75,
-      slowdownFactor: 1,
-    });
-
-    const throttled = computeRunnerSpeed([
-      { wallMs: 350, cpuMs: 50 },
-      { wallMs: 360, cpuMs: 50 },
-      { wallMs: 370, cpuMs: 50 },
-    ], 75);
-    expect(throttled.slowdownFactor).toBeCloseTo(7.2, 5);
-
-    const evenSamples = computeRunnerSpeed([
-      { wallMs: 300, cpuMs: 300 },
-      { wallMs: 450, cpuMs: 450 },
-    ], 75);
-    expect(evenSamples.slowdownFactor).toBeCloseTo(5, 5);
-
-    expect(() => computeRunnerSpeed([])).toThrow('at least one sample');
+  it('measures deterministic plain-JS CPU work and formats raw wall and CPU time', async ({ annotate }) => {
+    const first = measureCpuReference();
+    const second = measureCpuReference();
+    expect(first.checksum).toBe(second.checksum);
+    expect(first.wallMs).toBeGreaterThan(0);
+    expect(first.cpuMs).toBeGreaterThanOrEqual(0);
+    const formatted = formatCpuReference(first);
+    await annotate(formatted, 'CPU reference');
+    expect(formatted).toContain('wall=');
+    expect(formatted).toContain('cpu=');
+    expect(formatted).toContain('wall/cpu=');
+    expect(formatted).toContain(GITHUB_REFERENCE_RANGE_MS);
+    expect(formatted).not.toContain('normal runner');
   });
 
-  it('measures real CPU reference and parses serialized speed safely', () => {
-    const measured = measureRunnerSpeed();
-    expect(measured.wallMs).toBeGreaterThan(0);
-    expect(measured.slowdownFactor).toBeGreaterThanOrEqual(1);
-    expect(parseRunnerSpeed(JSON.stringify(measured))).toEqual(measured);
-    expect(parseRunnerSpeed(undefined)).toBeNull();
-    expect(parseRunnerSpeed('')).toBeNull();
-    expect(parseRunnerSpeed('not-json')).toBeNull();
-    expect(parseRunnerSpeed('{"wallMs":-1}')).toBeNull();
-    expect(formatRunnerSpeed(normalSpeed)).toContain('slowdown=1.00x');
+  it('passes without measuring when observed time is inside the budget', () => {
+    const measure = vi.fn<() => CpuReference>();
+    expect(() => assertWithinBudget('Portfolio', 1000, 450, 'min 450 ms', measure)).not.toThrow();
+    expect(measure).not.toHaveBeenCalled();
   });
 
-  it('reuses serialized env speed and populates it when missing', () => {
-    const env: NodeJS.ProcessEnv = { [RUNNER_SPEED_ENV]: JSON.stringify(starvedSpeed) };
-    expect(getRunnerSpeed(env)).toEqual(starvedSpeed);
-
-    const freshEnv: NodeJS.ProcessEnv = {};
-    const fresh = getRunnerSpeed(freshEnv);
-    expect(parseRunnerSpeed(freshEnv[RUNNER_SPEED_ENV])).toEqual(fresh);
-  });
-
-  it('scales timeouts by slowdown factor with a hard upper bound', () => {
-    expect(scaleTimeout(5_000, normalSpeed)).toBe(5_000);
-    expect(scaleTimeout(5_000, starvedSpeed)).toBe(36_000);
-    expect(scaleTimeout(10_000, { ...starvedSpeed, slowdownFactor: 25 })).toBe(10_000 * MAX_TIMEOUT_SCALE);
-    expect(scaleTimeout(120_000, { ...starvedSpeed, slowdownFactor: 8 })).toBe(HARD_TIMEOUT_CAP_MS);
-    expect(scaleTimeout(10_000, starvedSpeed, 20_000)).toBe(20_000);
-    expect(scaleTimeout(0, normalSpeed)).toBe(1);
-
-    const prior = process.env[RUNNER_SPEED_ENV];
+  it('fails with raw CPU reference on a miss and never claims normal runner', () => {
+    const slowSample: CpuReference = { wallMs: 520, cpuMs: 65, checksum: 1 };
+    const measure = vi.fn<() => CpuReference>(() => slowSample);
+    let thrown: unknown;
     try {
-      process.env['TASKOID_RUNNER_SPEED'] = JSON.stringify(starvedSpeed);
-      expect(integrationTimeout(10_000)).toBe(72_000);
-    } finally {
-      if (prior === undefined) delete process.env['TASKOID_RUNNER_SPEED'];
-      else process.env['TASKOID_RUNNER_SPEED'] = prior;
+      assertWithinBudget('Overview', 1000, 1250.4, 'Overview took 1250.4 ms', measure);
+    } catch (error) {
+      thrown = error;
     }
+    expect(measure).toHaveBeenCalledTimes(1);
+    expect(thrown).toBeInstanceOf(Error);
+    const message = thrown instanceof Error ? thrown.message : '';
+    expect(message).toContain('Budget exceeded (Overview): observed 1250.4 ms >= 1000 ms.');
+    expect(message).toContain('wall=520.0 ms, cpu=65.0 ms, wall/cpu=8.00x');
+    expect(message).toContain(GITHUB_REFERENCE_RANGE_MS);
+    expect(message).toContain('Overview took 1250.4 ms');
+    expect(message).not.toContain('normal runner');
   });
 
-  it('never silently scales NFR budgets and names a starved machine on failure', () => {
-    expect(checkNfrBudget({ label: 'Portfolio', budgetMs: 1000, observedMs: 250 }, normalSpeed)).toBeNull();
-    expect(() => assertNfrBudget({ label: 'Portfolio', budgetMs: 1000, observedMs: 250 }, normalSpeed)).not.toThrow();
-
-    const regression = checkNfrBudget({ label: 'Portfolio', budgetMs: 1000, observedMs: 1250, details: 'min 1250 ms' }, normalSpeed);
-    expect(regression).toContain('NFR budget exceeded');
-    expect(regression).toContain('normal runner');
-    expect(regression).toContain('min 1250 ms');
-    expect(() => assertNfrBudget({ label: 'Portfolio', budgetMs: 1000, observedMs: 1250 }, normalSpeed)).toThrow('NFR budget exceeded');
-
-    const tooSlowEvenIfUnder = checkNfrBudget({ label: 'Portfolio', budgetMs: 1000, observedMs: 400 }, starvedSpeed);
-    expect(tooSlowEvenIfUnder).toContain('Runner too slow to judge NFR budget');
-    expect(tooSlowEvenIfUnder).toContain('Starved machine, not a query regression');
-    expect(tooSlowEvenIfUnder).toContain(`<= ${NFR_MAX_SLOWDOWN.toFixed(1)}x`);
-
-    const tooSlowAndOver = checkNfrBudget({ label: 'Overview', budgetMs: 1000, observedMs: 2500, details: '2500 ms' }, starvedSpeed);
-    expect(tooSlowAndOver).toContain('Runner too slow to judge NFR budget');
-    expect(tooSlowAndOver).toContain('2500 ms');
-    expect(() => assertNfrBudget({ label: 'Overview', budgetMs: 1000, observedMs: 2500 }, starvedSpeed)).toThrow('Runner too slow to judge NFR budget');
-  });
-
-  it('integration-speed-setup populates TASKOID_RUNNER_SPEED once and logs it', () => {
-    const prior = process.env[RUNNER_SPEED_ENV];
-    const writeSpy = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
-    try {
-      delete process.env['TASKOID_RUNNER_SPEED'];
-      setup();
-      const first = parseRunnerSpeed(process.env[RUNNER_SPEED_ENV]);
-      expect(first).not.toBeNull();
-      expect(writeSpy).toHaveBeenCalledWith(expect.stringContaining('[integration] runner CPU reference:'));
-
-      process.env['TASKOID_RUNNER_SPEED'] = JSON.stringify(starvedSpeed);
-      setup();
-      expect(parseRunnerSpeed(process.env[RUNNER_SPEED_ENV])).toEqual(starvedSpeed);
-    } finally {
-      writeSpy.mockRestore();
-      if (prior === undefined) delete process.env['TASKOID_RUNNER_SPEED'];
-      else process.env['TASKOID_RUNNER_SPEED'] = prior;
-    }
+  it('also fails on a miss without optional details', () => {
+    expect(() => assertWithinBudget('Portfolio', 1000, 1000)).toThrow(/Budget exceeded \(Portfolio\): observed 1000\.0 ms >= 1000 ms\./);
   });
 });

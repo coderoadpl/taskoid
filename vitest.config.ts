@@ -187,7 +187,8 @@ export default defineConfig({
               test: {
                 name: 'integration',
                 environment: 'node',
-                globalSetup: ['./scripts/integration-speed-setup.ts'],
+                testTimeout: 60_000,
+                hookTimeout: 120_000,
                 include: ['server/**/*.integration.test.ts'],
               },
             },

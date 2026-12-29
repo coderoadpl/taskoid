@@ -4,7 +4,6 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { serve, type ServerType } from '@hono/node-server';
 import { encodePublicId } from '@taskoid/domain';
 import { and, eq, inArray } from 'drizzle-orm';
@@ -21,7 +20,7 @@ import {
   WORKER_BUDGET_AND_REQUEST_CLOCK_RUNS_60X_SLOW,
   WRAP_BUDGET_CLOCK_RUNS_60X_SLOW,
 } from '../../scripts/hook-preludes.js';
-import { integrationTimeout } from '../../scripts/runner-speed.js';
+import { formatCpuReference, measureCpuReference } from '../../scripts/runner-speed.js';
 import { buildApp } from './app.js';
 import { createDeps } from './composition.js';
 import { parseEnv } from './env.js';
@@ -76,8 +75,10 @@ interface RunCliOptions {
   timeoutMs?: number;
 }
 
+const CLI_HANG_TIMEOUT_MS = 60_000;
+
 const runCli = (args: readonly string[], options: RunCliOptions = {}): Promise<Ran> => new Promise((resolve, reject) => {
-  const timeoutMs = options.timeoutMs ?? integrationTimeout(15_000);
+  const timeoutMs = options.timeoutMs ?? CLI_HANG_TIMEOUT_MS;
   const nodeArgs = options.prelude === undefined ? [bundle, ...args] : ['--require', options.prelude, bundle, ...args];
   const child = spawn(process.execPath, nodeArgs, {
     cwd: repo, stdio: ['pipe', 'pipe', 'pipe'], detached: true,
@@ -129,54 +130,40 @@ const pendingOutboxEntries = (outboxDir: string): string[] => {
   return readdirSync(entriesDir).filter((name) => name.endsWith('.json') && !name.startsWith('.'));
 };
 
-const waitForCondition = async <T>(
-  probe: () => Promise<T>,
-  predicate: (value: T) => boolean,
-  description: string,
-  timeoutMs = integrationTimeout(10_000),
-): Promise<T> => {
-  const deadline = performance.now() + timeoutMs;
-  let last: T | undefined;
-  for (;;) {
-    last = await probe();
-    if (predicate(last)) return last;
-    if (performance.now() >= deadline) {
-      throw new Error(`Timed out after ${String(timeoutMs)} ms waiting for ${description} (last observed: ${JSON.stringify(last)})`);
-    }
-    await sleep(25);
-  }
-};
-
 const hook = async (
   outboxDir: string,
   harness: 'claude-code' | 'codex',
   event: string,
   payload: Record<string, unknown>,
   env: Record<string, string> = {},
-  timeoutMs = integrationTimeout(15_000),
+  options: { prelude?: string | null; timeoutMs?: number } = {},
 ) => {
+  const prelude = options.prelude === undefined ? unhurriedHook : options.prelude ?? undefined;
   const ran = await runCli(['hook', harness, event, '--outbox-dir', outboxDir], {
     stdin: JSON.stringify({ cwd: repo, hook_event_name: event, ...payload }),
     env,
-    prelude: unhurriedHook,
-    timeoutMs,
+    ...(prelude === undefined ? {} : { prelude }),
+    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
   });
   expect(ran.code, ran.stderr).toBe(0);
   const pending = pendingOutboxEntries(outboxDir);
   if (pending.length > 0) {
+    const budgetNote = prelude === undefined ? ` ${formatCpuReference(measureCpuReference())}` : '';
     throw new Error(
-      `Hook delivery timed out or failed for ${harness} ${event}: ${String(pending.length)} outbox entry(ies) remained pending (stdout=${JSON.stringify(ran.stdout)}, stderr=${JSON.stringify(ran.stderr)})`,
+      `Hook delivery timed out or failed for ${harness} ${event}: ${String(pending.length)} outbox entry(ies) remained pending (stdout=${JSON.stringify(ran.stdout)}, stderr=${JSON.stringify(ran.stderr)}).${budgetNote}`,
     );
   }
   return ran;
 };
 
-const runWrapCli = async (outboxDir: string, args: readonly string[], timeoutMs = integrationTimeout(20_000)): Promise<Ran> => {
-  const ran = await runCli(['wrap', '--outbox-dir', outboxDir, '--', ...args], { prelude: unhurriedWrap, timeoutMs });
+const runWrapCli = async (outboxDir: string, args: readonly string[], options: { prelude?: string | null } = {}): Promise<Ran> => {
+  const prelude = options.prelude === undefined ? unhurriedWrap : options.prelude ?? undefined;
+  const ran = await runCli(['wrap', '--outbox-dir', outboxDir, '--', ...args], prelude === undefined ? {} : { prelude });
   const pending = pendingOutboxEntries(outboxDir);
   if (pending.length > 0) {
+    const budgetNote = prelude === undefined ? ` ${formatCpuReference(measureCpuReference())}` : '';
     throw new Error(
-      `Wrap delivery timed out or failed (${args.join(' ')}): ${String(pending.length)} outbox entry(ies) remained pending (stderr=${JSON.stringify(ran.stderr)})`,
+      `Wrap delivery timed out or failed (${args.join(' ')}): ${String(pending.length)} outbox entry(ies) remained pending (stderr=${JSON.stringify(ran.stderr)}).${budgetNote}`,
     );
   }
   return ran;
@@ -185,27 +172,8 @@ const runWrapCli = async (outboxDir: string, args: readonly string[], timeoutMs 
 const logsFor = (agentKind: 'claude-code' | 'codex', sessions: readonly string[]) =>
   db.select().from(workLogs).where(and(eq(workLogs.tenantId, tenantId), eq(workLogs.agentKind, agentKind), inArray(workLogs.nativeSessionId, [...sessions])));
 
-const waitForLogs = (
-  agentKind: 'claude-code' | 'codex',
-  sessions: readonly string[],
-  expectedCount: number,
-  timeoutMs = integrationTimeout(10_000),
-) => waitForCondition(
-  () => logsFor(agentKind, sessions),
-  (rows) => rows.length >= expectedCount,
-  `${String(expectedCount)} ${agentKind} WorkLog(s) for sessions [${sessions.join(', ')}]`,
-  timeoutMs,
-);
-
 const logsByThread = async (threads: readonly string[]) => Object.fromEntries((await db.select().from(workLogs)
   .where(and(eq(workLogs.tenantId, tenantId), eq(workLogs.agentKind, 'codex'), inArray(workLogs.nativeThreadId, [...threads])))).map((log) => [log.nativeThreadId, log]));
-
-const waitForLogsByThread = (threads: readonly string[], timeoutMs = integrationTimeout(10_000)) => waitForCondition(
-  () => logsByThread(threads),
-  (byThread) => threads.every((thread) => thread in byThread),
-  `codex WorkLog(s) for threads [${threads.join(', ')}]`,
-  timeoutMs,
-);
 
 const openArgv = async (workLogId: string): Promise<unknown> => {
   const response = await fetch(`${origin}/api/v1/worklogs/${encodePublicId('wl', workLogId) ?? workLogId}`, { headers: { authorization: `Bearer ${token}`, 'x-tenant': tenantId } });
@@ -255,7 +223,7 @@ beforeAll(async () => {
   origin = `http://127.0.0.1:${String((address satisfies AddressInfo).port)}`;
   mkdirSync(join(root, 'home/.config/taskoid'), { recursive: true });
   writeFileSync(join(root, 'home/.config/taskoid/config.json'), JSON.stringify({ version: 2, currentOrigin: origin, profiles: { [origin]: { token, tenant: tenantId } } }), { mode: 0o600 });
-}, integrationTimeout(120_000));
+});
 
 afterAll(async () => {
   try {
@@ -291,7 +259,7 @@ describe('Claude Code plugin hooks against a live server', () => {
     expect(await eventCount((await logsFor('claude-code', [session])).map((log) => log.id))).toBe(replayed);
     await hook(outboxDir, 'claude-code', 'SessionEnd', { session_id: session, reason: 'exit' }, t3);
 
-    const logs = await waitForLogs('claude-code', [session], 2);
+    const logs = await logsFor('claude-code', [session]);
     expect(logs).toHaveLength(2);
     const parent = logs.find((log) => log.agentId === null);
     const child = logs.find((log) => log.agentId === 'agent-1');
@@ -302,27 +270,40 @@ describe('Claude Code plugin hooks against a live server', () => {
     expect(parent?.endedAt).not.toBeNull();
     expect(child).toMatchObject({ nativeSessionId: session, parentWorkLogId: parent?.id, agentType: 'Explore' });
     expect(await eventCount(logs.map((log) => log.id))).toBe(replayed + 1);
-  }, integrationTimeout(60_000));
+  });
 
-  it('reports a clear timeout instead of an empty result when a hook never delivers', async () => {
+  it('delivers a hook inside the real 1 s budget', async () => {
     const outboxDir = newOutbox();
-    const silent: Server = createServer(() => undefined);
-    await new Promise<void>((resolve) => { silent.listen(0, '127.0.0.1', () => { resolve(); }); });
-    try {
-      const address = silent.address();
-      if (address === null || typeof address === 'string') throw new Error('silent server has no port');
-      const silentOrigin = `http://127.0.0.1:${String(address.port)}`;
-      await expect(
-        hook(outboxDir, 'claude-code', 'SessionStart', { session_id: 'never-delivered', source: 'startup' }, { TASKOID_ORIGIN: silentOrigin }, 600),
-      ).rejects.toThrow(/timed out/i);
-      await expect(
-        waitForLogs('claude-code', ['never-delivered'], 1, 150),
-      ).rejects.toThrow(/Timed out after 150 ms waiting for 1 claude-code WorkLog\(s\) for sessions \[never-delivered\]/);
-    } finally {
-      silent.closeAllConnections();
-      await new Promise<void>((resolve) => { silent.close(() => { resolve(); }); });
+    const session = 'cc-real-budget';
+    await hook(outboxDir, 'claude-code', 'SessionStart', { session_id: session, source: 'startup' }, {}, { prelude: null });
+    const logs = await logsFor('claude-code', [session]);
+    if (logs.length !== 1) {
+      throw new Error(
+        `Hook delivery missed the real 1000 ms budget for claude-code SessionStart: expected 1 WorkLog, got ${String(logs.length)}. ${formatCpuReference(measureCpuReference())}`,
+      );
     }
-  }, integrationTimeout(30_000));
+    expect(logs[0]).toMatchObject({ nativeSessionId: session, state: 'active', host, cwd: repo });
+  });
+
+  it('reports pending outbox entries instead of an empty result when a hook never delivers', async () => {
+    const outboxDir = newOutbox();
+    const failing: Server = createServer((_req, res) => {
+      res.writeHead(503, { 'content-type': 'text/plain' }).end('unavailable');
+    });
+    await new Promise<void>((resolve) => { failing.listen(0, '127.0.0.1', () => { resolve(); }); });
+    try {
+      const address = failing.address();
+      if (address === null || typeof address === 'string') throw new Error('failing server has no port');
+      const failingOrigin = `http://127.0.0.1:${String(address.port)}`;
+      await expect(
+        hook(outboxDir, 'claude-code', 'SessionStart', { session_id: 'never-delivered', source: 'startup' }, { TASKOID_ORIGIN: failingOrigin }),
+      ).rejects.toThrow(/remained pending/);
+      expect(await logsFor('claude-code', ['never-delivered'])).toEqual([]);
+    } finally {
+      failing.closeAllConnections();
+      await new Promise<void>((resolve) => { failing.close(() => { resolve(); }); });
+    }
+  });
 });
 
 describe('Codex hooks against a live server', () => {
@@ -332,20 +313,20 @@ describe('Codex hooks against a live server', () => {
     await hook(outboxDir, 'codex', 'Interrupt', { session_id: 'cx-int', thread_id: 'cx-int' });
     await hook(outboxDir, 'codex', 'SessionStart', { session_id: 'cx-fail', thread_id: 'cx-fail', source: 'startup' });
     await hook(outboxDir, 'codex', 'PostModelRequest', { session_id: 'cx-fail', thread_id: 'cx-fail', model: 'gpt-test', success: false, error: { type: 'rate_limit', status: 429 } });
-    const logs = await waitForLogs('codex', ['cx-int', 'cx-fail'], 2);
+    const logs = await logsFor('codex', ['cx-int', 'cx-fail']);
     expect(Object.fromEntries(logs.map((log) => [log.nativeSessionId, log.state]))).toEqual({ 'cx-int': 'interrupted', 'cx-fail': 'failed' });
     expect(logs.find((log) => log.nativeSessionId === 'cx-int')?.resume).toEqual({ executable: 'codex', args: ['exec', 'resume', 'cx-int'] });
-  }, integrationTimeout(60_000));
+  });
 
   it('keeps a fork as its own WorkLog sharing the root session and upserts later events of a thread', async () => {
     const outboxDir = newOutbox();
     await hook(outboxDir, 'codex', 'SessionStart', { session_id: 'th-root', thread_id: 'th-root', source: 'startup' });
     const fork = { session_id: 'th-fork', thread_id: 'th-fork', parent_session_id: 'th-root', forked_from_thread_id: 'th-root' };
     await hook(outboxDir, 'codex', 'SessionStart', { ...fork, source: 'resume' });
-    const [forkLog] = await waitForLogs('codex', ['th-fork'], 1);
+    const [forkLog] = await logsFor('codex', ['th-fork']);
     await hook(outboxDir, 'codex', 'Stop', fork);
     await hook(outboxDir, 'codex', 'Stop', { session_id: 'th-root', thread_id: 'th-root' });
-    const logs = await waitForLogs('codex', ['th-root', 'th-fork'], 2);
+    const logs = await logsFor('codex', ['th-root', 'th-fork']);
     expect(logs).toHaveLength(2);
     const byThread = Object.fromEntries(logs.map((log) => [log.nativeThreadId, log]));
     expect(byThread['th-root']).toMatchObject({ rootSessionId: 'th-root', forkedFromThreadId: null, resume: { executable: 'codex', args: ['exec', 'resume', 'th-root'] } });
@@ -353,7 +334,7 @@ describe('Codex hooks against a live server', () => {
       id: forkLog?.id, rootSessionId: 'th-root', forkedFromThreadId: 'th-root', resume: { executable: 'codex', args: ['exec', 'resume', 'th-fork'] },
     });
     expect(byThread['th-fork']?.version).toBeGreaterThan(forkLog?.version ?? Number.POSITIVE_INFINITY);
-  }, integrationTimeout(60_000));
+  });
 
   it('records a fork inside the root session as its own WorkLog without moving the root thread', async () => {
     const outboxDir = newOutbox();
@@ -362,15 +343,15 @@ describe('Codex hooks against a live server', () => {
     await hook(outboxDir, 'codex', 'Stop', { session_id: 'sh-root', thread_id: 'sh-fork' });
     await hook(outboxDir, 'codex', 'Stop', { session_id: 'sh-root', thread_id: 'sh-root' });
     await hook(outboxDir, 'codex', 'Stop', { session_id: 'sh-root' });
-    const byThread = await waitForLogsByThread(['sh-root', 'sh-fork']);
+    const byThread = await logsByThread(['sh-root', 'sh-fork']);
     expect(Object.keys(byThread).sort()).toEqual(['sh-fork', 'sh-root']);
-    expect(await waitForLogs('codex', ['sh-root'], 2)).toHaveLength(2);
+    expect(await logsFor('codex', ['sh-root'])).toHaveLength(2);
     expect(byThread['sh-root']).toMatchObject({ rootSessionId: 'sh-root', forkedFromThreadId: null, resume: { executable: 'codex', args: ['exec', 'resume', 'sh-root'] } });
     expect(byThread['sh-fork']).toMatchObject({
       nativeSessionId: 'sh-root', rootSessionId: 'sh-root', forkedFromThreadId: 'sh-root', resume: { executable: 'codex', args: ['exec', 'resume', 'sh-fork'] },
     });
     expect(await openArgv(byThread['sh-fork']?.id ?? '')).toMatchObject({ kind: 'terminal', argv: ['codex', 'resume', 'sh-fork'] });
-  }, integrationTimeout(60_000));
+  });
 
   it('keeps the lineage of a fork in its own session, even after a bare resume with a lost session state', async () => {
     const outboxDir = newOutbox();
@@ -378,27 +359,27 @@ describe('Codex hooks against a live server', () => {
     const fork = { session_id: 'ds-fork', thread_id: 'ds-fork' };
     await hook(outboxDir, 'codex', 'SessionStart', { ...fork, source: 'fork', forked_from_id: 'ds-root' });
     await hook(outboxDir, 'codex', 'Stop', fork);
-    const [before] = await waitForLogs('codex', ['ds-fork'], 1);
+    const [before] = await logsFor('codex', ['ds-fork']);
     rmSync(join(outboxDir, 'sessions'), { recursive: true, force: true });
     await hook(outboxDir, 'codex', 'SessionStart', { ...fork, source: 'resume' });
     await hook(outboxDir, 'codex', 'Stop', fork);
-    const forkLogs = await waitForLogs('codex', ['ds-fork'], 1);
+    const forkLogs = await logsFor('codex', ['ds-fork']);
     expect(forkLogs).toHaveLength(1);
     expect(forkLogs[0]).toMatchObject({
       id: before?.id, nativeSessionId: 'ds-fork', rootSessionId: 'ds-root', forkedFromThreadId: 'ds-root', resume: { executable: 'codex', args: ['exec', 'resume', 'ds-fork'] },
     });
     expect(forkLogs[0]?.version).toBeGreaterThan(before?.version ?? Number.POSITIVE_INFINITY);
-    const byThread = await waitForLogsByThread(['ds-root', 'ds-fork']);
+    const byThread = await logsByThread(['ds-root', 'ds-fork']);
     expect(byThread['ds-root']).toMatchObject({ rootSessionId: 'ds-root', forkedFromThreadId: null });
     expect(await openArgv(forkLogs[0]?.id ?? '')).toMatchObject({ kind: 'terminal', argv: ['codex', 'resume', 'ds-fork'] });
-  }, integrationTimeout(60_000));
+  });
 
   it('adds no event for a replayed end and records a resumed session again', async () => {
     const outboxDir = newOutbox();
     const session = { session_id: 'rp-1', thread_id: 'rp-1' };
     await hook(outboxDir, 'codex', 'SessionStart', { ...session, source: 'startup' });
     await hook(outboxDir, 'codex', 'SessionEnd', { ...session, reason: 'exit' });
-    const ids = async () => (await waitForLogs('codex', ['rp-1'], 1)).map((log) => log.id);
+    const ids = async () => (await logsFor('codex', ['rp-1'])).map((log) => log.id);
     const ended = await eventCount(await ids());
     await hook(outboxDir, 'codex', 'SessionEnd', { ...session, reason: 'exit' });
     await hook(outboxDir, 'codex', 'Stop', session);
@@ -406,9 +387,9 @@ describe('Codex hooks against a live server', () => {
     await hook(outboxDir, 'codex', 'SessionStart', { ...session, source: 'resume' });
     await hook(outboxDir, 'codex', 'SessionEnd', { ...session, reason: 'exit' });
     expect(await eventCount(await ids())).toBe(ended + 2);
-    const [log] = await waitForLogs('codex', ['rp-1'], 1);
+    const [log] = await logsFor('codex', ['rp-1']);
     expect(log?.state).toBe('ended');
-  }, integrationTimeout(60_000));
+  });
 
   it('adds nothing when the whole startup, end, resume and end script is replayed', async () => {
     const outboxDir = newOutbox();
@@ -420,29 +401,33 @@ describe('Codex hooks against a live server', () => {
       ['SessionEnd', { ...session, reason: 'exit' }],
     ];
     for (const [event, payload] of script) await hook(outboxDir, 'codex', event, payload);
-    const [first] = await waitForLogs('codex', ['rp-2'], 1);
+    const [first] = await logsFor('codex', ['rp-2']);
     if (first === undefined) throw new Error('Expected WorkLog for rp-2');
     expect(await eventNames(first.id)).toEqual(['session.started', 'session.ended', 'session.started', 'session.ended']);
     for (const [event, payload] of script) await hook(outboxDir, 'codex', event, payload);
-    const logs = await waitForLogs('codex', ['rp-2'], 1);
+    const logs = await logsFor('codex', ['rp-2']);
     expect(logs).toHaveLength(1);
     expect(logs[0]).toMatchObject({ id: first.id, state: 'ended' });
     expect(await eventCount([first.id])).toBe(4);
-  }, integrationTimeout(60_000));
+  });
 });
 
 describe('taskoid wrap against a live server', () => {
-  it('mirrors codex exec and records the whole run as one WorkLog', async () => {
+  it('mirrors codex exec and records the whole run as one WorkLog inside the real budget', async () => {
     const thread = '019a0000-0000-7000-8000-0000000000aa';
-    const ran = await runWrapCli(newOutbox(), [process.execPath, join(root, 'mock-codex.mjs'), thread]);
+    const ran = await runWrapCli(newOutbox(), [process.execPath, join(root, 'mock-codex.mjs'), thread], { prelude: null });
     expect(ran.code, ran.stderr).toBe(0);
     expect(ran.stdout.split('\n')[0]).toBe(JSON.stringify({ type: 'thread.started', thread_id: thread }));
-    const logs = await waitForLogs('codex', [thread], 1);
-    expect(logs).toHaveLength(1);
+    const logs = await logsFor('codex', [thread]);
+    if (logs.length !== 1 || logs[0]?.state !== 'ended') {
+      throw new Error(
+        `Wrap delivery missed the real budget for thread ${thread}: expected 1 ended WorkLog, got ${String(logs.length)} (state=${String(logs[0]?.state)}). ${formatCpuReference(measureCpuReference())}`,
+      );
+    }
     expect(logs[0]).toMatchObject({ nativeThreadId: thread, state: 'ended', host, cwd: repo, resume: { executable: 'codex', args: ['exec', 'resume', thread] } });
     expect(logs[0]?.endedAt).not.toBeNull();
     expect(await eventNames(logs[0]?.id ?? '')).toEqual(['session.started', 'session.ended']);
-  }, integrationTimeout(60_000));
+  });
 
   it.each([
     ['failed-then-started', 3, 'failed', ['session.started', 'stop.failed', 'stop.failed', 'session.ended']],
@@ -451,9 +436,9 @@ describe('taskoid wrap against a live server', () => {
     const thread = mode === 'failed-then-started' ? '019a0000-0000-7000-8000-0000000000ab' : '019a0000-0000-7000-8000-0000000000ac';
     const ran = await runWrapCli(newOutbox(), [process.execPath, join(root, 'mock-codex.mjs'), thread, mode]);
     expect(ran.code, ran.stderr).toBe(exitCode);
-    const logs = await waitForLogs('codex', [thread], 1);
+    const logs = await logsFor('codex', [thread]);
     expect(logs).toHaveLength(1);
     expect(logs[0]).toMatchObject({ nativeThreadId: thread, state });
     expect((await eventNames(logs[0]?.id ?? '')).sort()).toEqual([...events].sort());
-  }, integrationTimeout(60_000));
+  });
 });

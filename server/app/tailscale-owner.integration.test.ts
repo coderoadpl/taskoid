@@ -14,7 +14,6 @@ import { encodePublicId } from '@taskoid/domain';
 import * as schema from '#adapters/db/schema.js';
 import { actors, projects, tenantAdmins, tenantDomains, tenants, user } from '#adapters/db/schema.js';
 import { buildCliBundle } from '../../scripts/cli-binary.js';
-import { integrationTimeout } from '../../scripts/runner-speed.js';
 import { run } from '../../scripts/smoke-cli.js';
 import { buildApp } from './app.js';
 import { createDeps } from './composition.js';
@@ -99,7 +98,7 @@ beforeAll(async () => {
     });
     server.once('error', reject);
   });
-}, integrationTimeout(30_000));
+});
 
 afterAll(async () => {
   if (server) {
@@ -212,7 +211,7 @@ describe('Tailscale owner API across the native listener and Postgres', () => {
       const cli = (args: string[], env: NodeJS.ProcessEnv = {}) => run(
         process.execPath, ['--require', hostnameFixture, cliBundle, '--json', ...args],
         { HOME: home, TASKOID_ORIGIN: undefined, TASKOID_API_URL: undefined, TASKOID_WORKSPACE: undefined,
-          TASKOID_TENANT: undefined, TASKOID_ACTOR: undefined, TASKOID_SESSION: undefined, ...env }, home, integrationTimeout(15_000),
+          TASKOID_TENANT: undefined, TASKOID_ACTOR: undefined, TASKOID_SESSION: undefined, ...env }, home, 60_000,
       );
       const selected = await cli(['origin', 'use', endpoint, '--auth-mode', 'tailscale-single-owner']);
       expect(selected.code, selected.stdout + selected.stderr).toBe(0);
@@ -257,7 +256,7 @@ describe('Tailscale owner API across the native listener and Postgres', () => {
       if (proxy.listening) await new Promise<void>((resolve, reject) => proxy.close((error) => error ? reject(error) : resolve()));
       rmSync(home, { recursive: true, force: true });
     }
-  }, integrationTimeout(20_000));
+  });
 
   it('records a tagged write through LocalAPI and denies human claims and daemon loss without new audit rows', async () => {
     if (localApiDir === undefined) throw new Error('Expected LocalAPI fixture directory');

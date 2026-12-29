@@ -11,7 +11,7 @@ import { actors, auditEvents, comments, epics, projects, statuses, tasks, taskRe
 import { buildApp } from './app.js';
 import { createDeps } from './composition.js';
 import { parseEnv } from './env.js';
-import { assertNfrBudget, integrationTimeout } from '../../scripts/runner-speed.js';
+import { assertWithinBudget } from '../../scripts/runner-speed.js';
 
 const database = `taskoid_overview_itest_${process.pid}`;
 const base = process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
@@ -179,7 +179,7 @@ beforeAll(async () => {
       link(batch * 200 + i + 100, batch * 100 + (i + 1) % 100),
     ]));
   }
-}, integrationTimeout(30_000));
+});
 
 afterAll(async () => {
   await pool.end();
@@ -208,8 +208,8 @@ it('returns authorized summaries for 2,000 tasks and 4,000 completed work logs u
   expect(data.blocked).toMatchObject([{ ref: 'PA-1', blocked: false, openBlockerCount: 1 }, { ref: 'PA-2', blocked: true, openBlockerCount: 0 }]);
   const diagnostic = `Overview took ${elapsed.toFixed(1)} ms`;
   await annotate(diagnostic, 'Overview budget');
-  assertNfrBudget({ label: 'Overview', budgetMs: 1000, observedMs: elapsed, details: diagnostic });
-}, integrationTimeout(15_000));
+  assertWithinBudget('Overview', 1000, elapsed, diagnostic);
+});
 
 it('deduplicates agent questions and attributes archived Review assignments to the latest status change', async () => {
   const { needsDecision } = await overviewFor('fixture');

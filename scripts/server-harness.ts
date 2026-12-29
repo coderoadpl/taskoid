@@ -3,8 +3,9 @@ import { createServer } from 'node:net';
 
 import { resolveMailpitSmtpPort } from '../server/core/config.js';
 
-import { parseRunnerSpeed, RUNNER_SPEED_ENV, scaleTimeout } from './runner-speed.js';
 import { delay, fail, rootDir, SmokeFailure, tsxBin } from './smoke-cli.js';
+
+const READY_TIMEOUT_MS = 120_000;
 
 export const ephemeralPort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -81,10 +82,8 @@ export const bootServer = async ({
     exitInfo = `code=${String(code)} signal=${String(signal)}`;
   });
 
-  const speed = parseRunnerSpeed(process.env[RUNNER_SPEED_ENV]);
-  const readyTimeoutMs = speed === null ? 20_000 : scaleTimeout(20_000, speed);
   const healthUrl = `http://localhost:${port}/api/health`;
-  const deadline = Date.now() + readyTimeoutMs;
+  const deadline = Date.now() + READY_TIMEOUT_MS;
   while (Date.now() < deadline) {
     if (exitInfo !== null) {
       fail(`Server exited before becoming ready (${exitInfo}).\n--- server output ---\n${logs}`);
@@ -101,6 +100,6 @@ export const bootServer = async ({
   // before surfacing the failure, or the run leaves an orphan server behind.
   await killServer(child);
   throw new SmokeFailure(
-    `Server did not become ready within ${String(Math.round(readyTimeoutMs / 1000))}s on port ${port}.\n--- server output ---\n${logs}`,
+    `Server did not become ready within ${String(Math.round(READY_TIMEOUT_MS / 1000))}s on port ${port}.\n--- server output ---\n${logs}`,
   );
 };

@@ -13,7 +13,6 @@ import {
 import { buildApp } from './app.js';
 import { createDeps } from './composition.js';
 import { parseEnv } from './env.js';
-import { integrationTimeout } from '../../scripts/runner-speed.js';
 
 const database = `taskoid_agent_feed_itest_${process.pid}`;
 const base = process.env['DATABASE_URL'] ?? 'postgresql://taskoid:taskoid@localhost:46354/taskoid';
@@ -174,7 +173,7 @@ beforeAll(async () => {
   }
   await pool.query('UPDATE work_logs SET last_activity_at = $1 WHERE id = $2', [at(10), log(0)]);
   await seedHistory();
-}, integrationTimeout(30_000));
+});
 
 const history = 'agent-feed-history';
 const hp = (n: number) => uuid(2100 + n);
@@ -333,7 +332,7 @@ it('pages through the merged feed with the cursor without gaps or repeats, acros
   const all = ids(await feed('fixture'));
   for (const limit of [1, 2, 4]) expect(await pages('fixture', limit)).toEqual(all);
   expect(await pages('listed-feed-reader', 1)).toEqual(ids(await feed('listed-feed-reader')));
-}, integrationTimeout(15_000));
+});
 
 it('scopes a listed token to its projects, with tasks created there, without unrouted logs or events whose history left them', async () => {
   const page = await feed('listed-feed-reader');

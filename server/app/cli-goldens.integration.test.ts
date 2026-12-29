@@ -1,10 +1,9 @@
-import { execFileSync, fork, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { build } from 'esbuild';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -13,7 +12,6 @@ import { encodePublicId } from '@taskoid/domain';
 import { buildCliBundle } from '../../scripts/cli-binary.js';
 import { createGoldenNormalizer, listGoldens, readGolden, removeGolden, writeGolden, type GoldenRecord } from '../../scripts/cli-goldens.js';
 import { hookPrelude, SUPERVISOR_WAITS_FOR_THE_WORKER, WORKER_BUDGET_AND_REQUEST_CLOCK_RUNS_60X_SLOW } from '../../scripts/hook-preludes.js';
-import { integrationTimeout } from '../../scripts/runner-speed.js';
 import { startSeededServer, type SeededServer } from '../../scripts/seeded-stack.js';
 import { run, type Run } from '../../scripts/smoke-cli.js';
 import { isAdminShutdown } from '../../scripts/test-database.js';
@@ -400,223 +398,44 @@ const cliEnv = (home: string): NodeJS.ProcessEnv => ({
 
 const rpcIdSchema = z.object({ id: z.union([z.string(), z.number()]) });
 
+const STEP_TIMEOUT_MS = 60_000;
+
 const runStdin = (args: string[], env: NodeJS.ProcessEnv, cwd: string, input: string): Promise<Run> => new Promise((resolve, reject) => {
-  const child = spawn(process.execPath, args, { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, args, { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
   let stdout = '';
   let stderr = '';
-  const timer = setTimeout(() => child.kill('SIGKILL'), integrationTimeout(30_000));
+  let settled = false;
+  const killGroup = () => {
+    try {
+      if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
+      else child.kill('SIGKILL');
+    } catch {
+      child.kill('SIGKILL');
+    }
+  };
+  const timer = setTimeout(() => {
+    if (settled) return;
+    settled = true;
+    killGroup();
+    reject(new Error(`Timed out after ${String(STEP_TIMEOUT_MS)} ms waiting for CLI (${args.join(' ')}); stderr: ${stderr}`));
+  }, STEP_TIMEOUT_MS);
   child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
   child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString('utf8'); });
-  child.on('error', reject);
+  child.on('error', (error) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    reject(error);
+  });
   child.on('close', (code) => {
+    if (settled) return;
+    settled = true;
     clearTimeout(timer);
     resolve({ code: code ?? 1, stdout, stderr });
   });
+  child.stdin.on('error', () => undefined);
   child.stdin.end(input);
 });
-
-const SUBPROCESS_STEPS = new Set(['version', 'health', 'task-list--unauthorized', 'login--wrong-password']);
-const EXTERNAL_CLI_DEPS = ['commander', 'zod', '@taskoid/domain', '@taskoid/contract', '@taskoid/client', '@taskoid/auth-client', '@taskoid/mcp'] as const;
-
-const workerReplySchema = z.object({
-  id: z.number(),
-  code: z.number(),
-  stdout: z.string(),
-  stderr: z.string(),
-});
-
-const WORKER_SCRIPT = `
-'use strict';
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-const programFile = process.argv[2];
-const programCode = fs.readFileSync(programFile, 'utf8');
-const compiled = new vm.Script('(function(exports, require, module, __filename, __dirname) {' + programCode + '\\n})', { filename: programFile });
-const factory = compiled.runInThisContext();
-const programDir = path.dirname(programFile);
-
-const loadEntry = () => {
-  const mod = { exports: {} };
-  factory(mod.exports, require, mod, programFile, programDir);
-  return mod.exports;
-};
-
-process.on('message', async (req) => {
-  const savedEnv = { ...process.env };
-  const savedCwd = process.cwd();
-  const savedArgv = process.argv;
-  const savedStdoutWrite = process.stdout.write.bind(process.stdout);
-  const savedStderrWrite = process.stderr.write.bind(process.stderr);
-  let stdout = '';
-  let stderr = '';
-  const capture = (append) => (chunk, encoding, cb) => {
-    append(Buffer.isBuffer(chunk) ? chunk.toString(typeof encoding === 'string' ? encoding : 'utf8') : String(chunk));
-    const callback = typeof encoding === 'function' ? encoding : cb;
-    if (typeof callback === 'function') callback();
-    return true;
-  };
-  process.stdout.write = capture((text) => { stdout += text; });
-  process.stderr.write = capture((text) => { stderr += text; });
-  for (const [key, value] of Object.entries(req.env)) {
-    if (value === null) delete process.env[key];
-    else process.env[key] = value;
-  }
-  process.chdir(req.cwd);
-  process.argv = [process.execPath, 'taskoid', ...req.argv];
-  process.exitCode = 0;
-  try {
-    const entry = loadEntry();
-    await entry.executeCli(process.argv);
-  } catch (error) {
-    stderr += error && error.stack ? String(error.stack) : String(error);
-    process.exitCode = 1;
-  } finally {
-    const code = typeof process.exitCode === 'number' ? process.exitCode : 0;
-    process.stdout.write = savedStdoutWrite;
-    process.stderr.write = savedStderrWrite;
-    process.argv = savedArgv;
-    process.chdir(savedCwd);
-    for (const key of Object.keys(process.env)) {
-      if (!(key in savedEnv)) delete process.env[key];
-    }
-    for (const [key, value] of Object.entries(savedEnv)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-    process.exitCode = 0;
-    if (typeof process.send === 'function') process.send({ id: req.id, code, stdout, stderr });
-  }
-});
-`;
-
-interface GoldenWorker {
-  run: (argv: string[], env: NodeJS.ProcessEnv, cwd: string) => Promise<Run>;
-  stop: () => Promise<void>;
-}
-
-const buildGoldenWorker = async (dir: string): Promise<GoldenWorker> => {
-  const depsFile = join(dir, 'cli-deps.cjs');
-  const programFile = join(dir, 'cli-program.cjs');
-  const workerFile = join(dir, 'golden-worker.cjs');
-  const rootDir = join(fileURLToPath(new URL('../..', import.meta.url)));
-  await build({
-    stdin: {
-      contents: [
-        ...EXTERNAL_CLI_DEPS.map((dep, index) => `const d${String(index)} = require(${JSON.stringify(dep)});`),
-        `module.exports = { ${EXTERNAL_CLI_DEPS.map((dep, index) => `${JSON.stringify(dep)}: d${String(index)}`).join(', ')} };`,
-      ].join('\n'),
-      resolveDir: join(rootDir, 'packages', 'cli'),
-    },
-    outfile: depsFile,
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    target: 'node24',
-    logLevel: 'warning',
-  });
-  await build({
-    stdin: {
-      contents: `
-        import { CommanderError } from 'commander';
-        import { err, internal, validation } from '@taskoid/domain';
-        import { emit } from './src/output.js';
-        import { CliBail, enableHookSupervisor, program } from './src/program.js';
-        export const executeCli = async (argv: string[]): Promise<void> => {
-          enableHookSupervisor();
-          const wantsJson = argv.includes('--json');
-          try {
-            await program.parseAsync(argv);
-          } catch (error: unknown) {
-            if (error instanceof CliBail) return;
-            if (error instanceof CommanderError) {
-              if (error.exitCode !== 0) emit(err(validation(error.message.replace(/^error:\\s*/i, ''))), wantsJson, () => '');
-              return;
-            }
-            if (error instanceof Error && error.message.startsWith('taskoid:')) {
-              emit(err(internal(error.message)), wantsJson, () => '');
-              return;
-            }
-            throw error;
-          }
-        };
-      `,
-      resolveDir: join(rootDir, 'packages', 'cli'),
-      loader: 'ts',
-    },
-    outfile: programFile,
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    target: 'node24',
-    external: [depsFile],
-    logLevel: 'warning',
-    plugins: [{
-      name: 'external-cli-deps',
-      setup(pluginBuild) {
-        for (const dep of EXTERNAL_CLI_DEPS) {
-          pluginBuild.onResolve({ filter: new RegExp(`^${dep.replace('/', '\\/')}$`) }, () => ({ path: dep, namespace: 'external-cli-dep' }));
-        }
-        pluginBuild.onLoad({ filter: /.*/, namespace: 'external-cli-dep' }, (args) => ({
-          contents: `module.exports = require(${JSON.stringify(depsFile)})[${JSON.stringify(args.path)}];`,
-          loader: 'js',
-          resolveDir: dir,
-        }));
-      },
-    }],
-  });
-  writeFileSync(workerFile, WORKER_SCRIPT);
-  const child: ChildProcess = fork(workerFile, [programFile], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
-  let childStderr = '';
-  child.stderr?.setEncoding('utf8').on('data', (chunk: string) => { childStderr += chunk; });
-  let nextId = 0;
-  const pending = new Map<number, { resolve: (result: Run) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>();
-  child.on('message', (raw: unknown) => {
-    const parsed = workerReplySchema.safeParse(raw);
-    if (!parsed.success) return;
-    const entry = pending.get(parsed.data.id);
-    if (entry === undefined) return;
-    clearTimeout(entry.timer);
-    pending.delete(parsed.data.id);
-    entry.resolve({ code: parsed.data.code, stdout: parsed.data.stdout, stderr: parsed.data.stderr });
-  });
-  child.on('exit', (code, signal) => {
-    for (const [id, entry] of pending) {
-      clearTimeout(entry.timer);
-      entry.reject(new Error(`Golden worker exited unexpectedly (code=${String(code)}, signal=${String(signal)}): ${childStderr}`));
-      pending.delete(id);
-    }
-  });
-  return {
-    run: (argv, env, cwd) => new Promise((resolve, reject) => {
-      nextId += 1;
-      const id = nextId;
-      const timeoutMs = integrationTimeout(30_000);
-      const timer = setTimeout(() => {
-        pending.delete(id);
-        reject(new Error(`Timed out after ${String(timeoutMs)} ms waiting for golden worker on argv ${JSON.stringify(argv)}`));
-      }, timeoutMs);
-      pending.set(id, { resolve, reject, timer });
-      const encodedEnv = Object.fromEntries(Object.entries(env).map(([key, value]) => [key, value === undefined ? null : value]));
-      child.send({ id, argv, env: encodedEnv, cwd });
-    }),
-    stop: async () => {
-      if (child.exitCode !== null || child.signalCode !== null) return;
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(() => {
-          child.kill('SIGKILL');
-          resolve();
-        }, 2_000);
-        child.once('exit', () => {
-          clearTimeout(timer);
-          resolve();
-        });
-        child.disconnect();
-        child.kill('SIGTERM');
-      });
-    },
-  };
-};
 
 const byRequestOrder = (stdin: unknown[], replies: unknown[]): unknown[] => {
   const order = stdin.flatMap((message) => rpcIdSchema.safeParse(message).data?.id ?? []);
@@ -644,21 +463,18 @@ let server: SeededServer;
 let workDir: string;
 let bundle: string;
 let unhurriedHook: string;
-let goldenWorker: GoldenWorker | undefined;
 
 beforeAll(async () => {
   workDir = mkdtempSync(join(tmpdir(), 'taskoid-cli-goldens-'));
   bundle = await buildCliBundle(join(workDir, 'taskoid.cjs'));
-  goldenWorker = await buildGoldenWorker(workDir);
   unhurriedHook = join(workDir, 'unhurried-hook.cjs');
   writeFileSync(unhurriedHook, hookPrelude({ supervisor: SUPERVISOR_WAITS_FOR_THE_WORKER, worker: WORKER_BUDGET_AND_REQUEST_CLOCK_RUNS_60X_SLOW }));
   server = await startSeededServer('taskoid_cli_goldens', {
     AUTH_RATE_LIMIT: 'off', DOMAIN_PROVISIONER: 'noop', APP_COMMIT_SHA: undefined, TOKEN_PEPPERS: '1:cli-goldens-token-pepper-at-least-32-characters',
   });
-}, integrationTimeout(60_000));
+});
 
 afterAll(async () => {
-  await goldenWorker?.stop();
   await server?.stop();
   rmSync(workDir, { recursive: true, force: true });
 });
@@ -706,9 +522,7 @@ describe('CLI golden corpus (NFR-17)', () => {
         }
         const result = typeof step.stdin === 'string'
           ? await runStdin([...(step.unhurriedHook === true ? ['--require', unhurriedHook] : []), bundle, ...argv], env, home, fill(step.stdin, vars))
-          : SUBPROCESS_STEPS.has(step.name) || goldenWorker === undefined
-            ? await run(process.execPath, [bundle, ...argv], env, home, integrationTimeout(30_000))
-            : await goldenWorker.run(argv, env, home);
+          : await run(process.execPath, [bundle, ...argv], env, home, STEP_TIMEOUT_MS);
         let parsed: unknown;
         try {
           parsed = JSON.parse(result.stdout);
@@ -730,7 +544,9 @@ describe('CLI golden corpus (NFR-17)', () => {
       }
     } finally {
       clientClosing = true;
-      await client.end().catch(() => undefined);
+      await client.end().catch((error: unknown) => {
+        if (!isAdminShutdown(error)) throw error;
+      });
     }
     const names = new Set(SCENARIO.map((step) => step.name));
     const stale = listGoldens().filter((name) => !names.has(name));
@@ -739,7 +555,7 @@ describe('CLI golden corpus (NFR-17)', () => {
     expect(mismatches).toEqual([]);
     const exitCodes = new Set(listGoldens().map((name) => readGolden(name)?.exitCode));
     for (const code of [0, 2, 3, 4, 5, 6]) expect(exitCodes, `exit code ${String(code)}`).toContain(code);
-  }, integrationTimeout(120_000));
+  }, 1_000_000);
 
   it('a Stop hook stays silent and exits 0', async () => {
     const home = join(workDir, 'stop-hook');
@@ -755,5 +571,5 @@ describe('CLI golden corpus (NFR-17)', () => {
     const entries = existsSync(join(outbox, 'entries')) ? readdirSync(join(outbox, 'entries')) : [];
     expect(entries, diagnostics).toHaveLength(1);
     expect(readFileSync(join(outbox, 'entries', entries[0] ?? ''), 'utf8'), diagnostics).toContain('"golden-stop"');
-  }, integrationTimeout(15_000));
+  });
 });

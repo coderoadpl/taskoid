@@ -13,7 +13,7 @@ import { buildApp } from './app.js';
 import { createDeps } from './composition.js';
 import { parseEnv } from './env.js';
 
-import { assertNfrBudget, integrationTimeout } from '../../scripts/runner-speed.js';
+import { assertWithinBudget } from '../../scripts/runner-speed.js';
 import { testDatabase } from '../../scripts/test-database.js';
 
 const itest = testDatabase('taskoid_portfolio_itest');
@@ -78,7 +78,6 @@ const read = async (headers = ownerHeaders, requestPath = path()) => {
   return { data: envelope.parse(json).data, elapsed };
 };
 
-const budgetTestTimeoutMs = integrationTimeout(30_000);
 const readWithinBudget = async (
   { annotate }: Pick<TestContext, 'annotate'>,
   label: string,
@@ -92,7 +91,7 @@ const readWithinBudget = async (
   const min = Math.min(...samples);
   const diagnostic = `${label}: samples [${samples.map((sample) => sample.toFixed(1)).join(', ')}] ms, min ${min.toFixed(1)} ms, headroom ${(budgetMs - min).toFixed(1)} ms`;
   await annotate(diagnostic, 'Portfolio budget');
-  assertNfrBudget({ label, budgetMs, observedMs: min, details: diagnostic });
+  assertWithinBudget(label, budgetMs, min, diagnostic);
   return data;
 };
 
@@ -178,7 +177,7 @@ beforeAll(async () => {
   ownerHeaders = await openSession(ownerEmail);
   listedHeaders = await openSession(listedEmail);
   sensitiveHeaders = await openSession(sensitiveEmail);
-}, integrationTimeout(30_000));
+});
 
 afterAll(async () => {
   try {
@@ -195,14 +194,14 @@ it('serves the owner with a real Better Auth session within the warmed budget', 
   expect(data.projects.find((p) => p.key === 'INB')?.epics).toEqual([]);
   expect(data.projects.filter((p) => p.key !== 'INB').every((p) => p.epics.length === 20)).toBe(true);
   expect(data.projects.flatMap((p) => p.epics.flatMap((e) => e.ticks))).toHaveLength(2000);
-}, budgetTestTimeoutMs);
+});
 
 it('serves a mocked scoped-project grant with a real Better Auth session within the warmed budget', async (context) => {
   const data = await readWithinBudget(context, 'Listed projects', listedHeaders);
   expect(data.projects.map((p) => p.id).sort()).toEqual(listedProjects.map((id) => encodePublicId('prj', id)).sort());
   expect(data.projects.every((p) => p.epics.length === 20)).toBe(true);
   expect(data.unassignedEpics).toEqual([]);
-}, budgetTestTimeoutMs);
+});
 
 const checkNewfoundlandBudget = async (context: TestContext, label: string, from: string) => {
   try {
@@ -217,16 +216,16 @@ const checkNewfoundlandBudget = async (context: TestContext, label: string, from
 it('serves the longest allowed 3,660-day window within the warmed budget', async (context) => {
   const data = await readWithinBudget(context, '3,660-day window', ownerHeaders, path('2017-01-01', '2027-01-08'));
   expect(data.projects.flatMap((p) => p.epics.flatMap((e) => e.ticks))).toHaveLength(8001);
-}, budgetTestTimeoutMs);
+});
 
 it('serves a one-day Newfoundland window on the busiest day within the warmed budget', (context) =>
-  checkNewfoundlandBudget(context, 'Newfoundland one-day', '2026-11-25'), budgetTestTimeoutMs);
+  checkNewfoundlandBudget(context, 'Newfoundland one-day', '2026-11-25'));
 
 it('serves a seven-day Newfoundland window ending on the busiest day within the warmed budget', (context) =>
-  checkNewfoundlandBudget(context, 'Newfoundland seven-day', '2026-11-19'), budgetTestTimeoutMs);
+  checkNewfoundlandBudget(context, 'Newfoundland seven-day', '2026-11-19'));
 
 it('serves a Newfoundland window containing the 2026-11-01 rollback within the warmed budget', (context) =>
-  checkNewfoundlandBudget(context, 'Newfoundland rollback window', '2026-10-26'), budgetTestTimeoutMs);
+  checkNewfoundlandBudget(context, 'Newfoundland rollback window', '2026-10-26'));
 
 it('projects an open epic from today plus the median span of its project’s hidden closed epics', async () => {
   const history = [
@@ -374,7 +373,7 @@ it('starts an epic on the earliest local WorkLog date when Newfoundland rolls ba
   } finally {
     await db.update(epics).set({ startOn: '2026-11-25' }).where(scope);
   }
-}, integrationTimeout(15_000));
+});
 
 it('includes a WorkLog spanning Casey’s rollback even when both endpoints are on the next local date', async () => {
   await withBoundaryLogs([
@@ -420,7 +419,7 @@ it('shows chips only for returned projects and preserves archived and sensitive 
     await db.delete(tasks).where(eq(tasks.id, taskId(5000)));
     await db.update(projects).set({ archivedAt: null, sensitivity: 'normal', estimateScheme: 'count' }).where(scope);
   }
-}, integrationTimeout(15_000));
+});
 
 const withSensitiveProject = async (verify: () => Promise<void>) => {
   const scope = eq(projects.id, projectId(0));
@@ -442,7 +441,7 @@ it('lists a sensitive project with its nested epics but without WorkLog ticks fo
     expect(shown?.epics).toHaveLength(20);
     expect(shown?.epics.flatMap((e) => e.ticks).length).toBeGreaterThan(0);
   });
-}, integrationTimeout(15_000));
+});
 
 it('keeps sensitive WorkLog dates out of epic starts for a caller without sensitive read', async () => {
   const scope = eq(epics.id, epicId(0));
@@ -457,7 +456,7 @@ it('keeps sensitive WorkLog dates out of epic starts for a caller without sensit
   } finally {
     await db.update(epics).set({ startOn: '2026-11-25' }).where(scope);
   }
-}, integrationTimeout(15_000));
+});
 
 it('gives a sensitive-read caller without epic read Unplanned ticks and progress but no epics', async () => {
   const unlinkedTask = { ...taskRow(5001, 0, 0, null), epicId: null, epicLinkSeq: null };
@@ -484,7 +483,7 @@ it('gives a sensitive-read caller without epic read Unplanned ticks and progress
     await db.delete(workLogs).where(eq(workLogs.id, workLogId(8010)));
     await db.delete(tasks).where(eq(tasks.id, taskId(5001)));
   }
-}, integrationTimeout(15_000));
+});
 
 it('keeps a WorkLog linked to a sensitive task out of activity and ticks for a caller without sensitive read', async () => {
   const sensitiveTask = { ...taskRow(6002, 0, 40, null), epicId: null, epicLinkSeq: null };
@@ -531,4 +530,4 @@ it('keeps a WorkLog linked to a sensitive task out of activity and ticks for a c
     await db.delete(statuses).where(eq(statuses.id, statusId(40)));
     await db.delete(projects).where(eq(projects.id, projectId(40)));
   }
-}, integrationTimeout(15_000));
+});
