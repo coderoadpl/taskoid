@@ -531,23 +531,52 @@ export const runBrief = async (
 };
 
 const ANSI_CSI_RE = /(?:\u001b\[|\u009b)[0-9;?]*[ -/]*[@-~]/gu;
-const FORBIDDEN_CHAR_RE = /\p{Cc}|\p{Cf}|\p{Default_Ignorable_Code_Point}/u;
+const FORBIDDEN_CHAR_RE = /\p{Cc}|\p{Default_Ignorable_Code_Point}|[\uFFF9-\uFFFB]/u;
+const ZWNJ_SCRIPT_LETTER_PATTERNS = [
+  /^(?=[\p{L}])\p{Script=Arabic}$/u,
+  /^(?=[\p{L}])\p{Script=Syriac}$/u,
+  /^(?=[\p{L}])\p{Script=Devanagari}$/u,
+  /^(?=[\p{L}])\p{Script=Bengali}$/u,
+  /^(?=[\p{L}])\p{Script=Gurmukhi}$/u,
+  /^(?=[\p{L}])\p{Script=Gujarati}$/u,
+  /^(?=[\p{L}])\p{Script=Oriya}$/u,
+  /^(?=[\p{L}])\p{Script=Tamil}$/u,
+  /^(?=[\p{L}])\p{Script=Telugu}$/u,
+  /^(?=[\p{L}])\p{Script=Kannada}$/u,
+  /^(?=[\p{L}])\p{Script=Malayalam}$/u,
+  /^(?=[\p{L}])\p{Script=Sinhala}$/u,
+  /^(?=[\p{L}])\p{Script=Myanmar}$/u,
+  /^(?=[\p{L}])\p{Script=Khmer}$/u,
+];
 
 const isLineBreakOrTab = (cp: number): boolean =>
   cp === 0x09 || cp === 0x0A || cp === 0x0D || cp === 0x2028 || cp === 0x2029;
+
+const isAllowedZwnj = (prev: string | undefined, next: string | undefined): boolean =>
+  prev !== undefined && next !== undefined && ZWNJ_SCRIPT_LETTER_PATTERNS.some((re) => re.test(prev) && re.test(next));
 
 const isForbiddenChar = (ch: string, cp: number): boolean =>
   cp !== 0x200D && cp !== 0xFE0F && FORBIDDEN_CHAR_RE.test(ch);
 
 export const sanitizeUntrustedText = (raw: string): string => {
-  const stripped = raw.replace(ANSI_CSI_RE, '');
+  const chars = [...raw.replace(ANSI_CSI_RE, '')];
   let out = '';
+  let lastEmitted: string | undefined;
   let pendingSpace = false;
-  for (const ch of stripped) {
+  for (let i = 0; i < chars.length; i += 1) {
+    const ch = chars[i];
+    if (ch === undefined) continue;
     const cp = ch.codePointAt(0);
     if (cp === undefined) continue;
     if (isLineBreakOrTab(cp) || ch === ' ') {
       if (out.length > 0) pendingSpace = true;
+      continue;
+    }
+    if (cp === 0x200C) {
+      if (!pendingSpace && isAllowedZwnj(lastEmitted, chars[i + 1])) {
+        out += ch;
+        lastEmitted = ch;
+      }
       continue;
     }
     if (isForbiddenChar(ch, cp)) continue;
@@ -556,6 +585,7 @@ export const sanitizeUntrustedText = (raw: string): string => {
       pendingSpace = false;
     }
     out += ch;
+    lastEmitted = ch;
   }
   return out;
 };

@@ -928,6 +928,17 @@ describe('brief review fixes (findings 1-9)', () => {
     expect(sanitizeUntrustedText(`Alpha${extraHidden}Beta ⚠\uFE0F 👩\u200D💻`)).toBe('AlphaBeta ⚠\uFE0F 👩\u200D💻');
   });
 
+  it('r4-2d: keeps single U+200C between letters of ZWNJ scripts and visible Cf chars, while stripping invisible chars and tags', () => {
+    expect(sanitizeUntrustedText('می\u200Cخواهم')).toBe('می\u200Cخواهم');
+    expect(sanitizeUntrustedText('می\u200C\u200Cخواهم')).toBe('می\u200Cخواهم');
+    expect(sanitizeUntrustedText('\u200Cمی\u200C')).toBe('می');
+    expect(sanitizeUntrustedText('foo\u200Cbar 1\u200C2 م\u200Ca')).toBe('foobar 12 مa');
+    expect(sanitizeUntrustedText('क\u200Cख')).toBe('क\u200Cख');
+    expect(sanitizeUntrustedText('\u0600123 \u06DD1 \u070F \u0890 \u08E2 \u{110BD} \u{13430}')).toBe('\u0600123 \u06DD1 \u070F \u0890 \u08E2 \u{110BD} \u{13430}');
+    expect(sanitizeUntrustedText('a\uFFF9b\uFFFAc\uFFFBd')).toBe('abcd');
+    expect(sanitizeUntrustedText('🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}')).toBe('🏴');
+  });
+
   it('r3-L3: accepts only prj_ ids from .taskoid.json and never resolves keys from a repo config', async () => {
     const projects = vi.fn<ApiClient['projects']>().mockResolvedValue(ok({
       items: [{

@@ -214,4 +214,79 @@ describe('taskoid mcp over stdio', () => {
     child.stdin.end();
     expect(await exited).toBe(0);
   }, 30_000);
+
+  it('lets an in-flight OAuth refresh finish and save before exiting 8 on outbound overflow', async () => {
+    let refreshReceived: () => void = () => undefined;
+    const onRefresh = new Promise<void>((resolve) => { refreshReceived = resolve; });
+    let tokenRequests = 0;
+    const api = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', () => {
+        const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+        if (path === '/oauth/token') {
+          tokenRequests += 1;
+          refreshReceived();
+          setTimeout(() => {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({
+              access_token: 'tkat_mcp_rotated_1',
+              token_type: 'Bearer',
+              expires_in: 600,
+              refresh_token: 'tkrt_mcp_rotated_1',
+              scope: 'projects:read tasks:read',
+            }));
+          }, 700);
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, data: { items: [], nextCursor: null } }));
+      });
+    });
+    const port = await listen(api);
+    cleanups.push(() => close(api));
+
+    const home = tempHome();
+    const origin = `http://127.0.0.1:${String(port)}`;
+    const configDir = join(home, '.config', 'taskoid');
+    mkdirSync(configDir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(configDir, 'config.json'), JSON.stringify({
+      version: 2,
+      currentOrigin: origin,
+      profiles: {
+        [origin]: {
+          token: null,
+          tenant: 'acme',
+          oauth: {
+            accessToken: 'tkat_mcp_expired_0',
+            refreshToken: 'tkrt_mcp_initial_0',
+            expiresAt: new Date(Date.now() - 60_000).toISOString(),
+            clientId: 'taskoid-cli',
+            issuer: origin,
+            resource: origin,
+            scopes: ['projects:read', 'tasks:read'],
+            tokenEndpoint: `${origin}/oauth/token`,
+            revocationEndpoint: null,
+          },
+        },
+      },
+    }), { mode: 0o600 });
+
+    const child = spawnMcp(rootDir, home, port);
+    const findTasks = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'find_tasks', arguments: {} } };
+    child.stdin.write(`${JSON.stringify(findTasks)}\n`);
+    await onRefresh;
+
+    const { outcome, stderr, signal } = await floodUntilExit(child);
+    expect(outcome).toEqual({ code: 8 });
+    expect(signal).toBeNull();
+    expect(stderr).toContain(OVERFLOW_NOTICE);
+    expect(tokenRequests).toBe(1);
+
+    const saved = z.object({
+      profiles: z.record(z.string(), z.object({ oauth: z.object({ accessToken: z.string(), refreshToken: z.string() }).nullable().optional() })),
+    }).parse(JSON.parse(execFileSync('cat', [join(configDir, 'config.json')], { encoding: 'utf8' })));
+    expect(saved.profiles[origin]?.oauth?.refreshToken).toBe('tkrt_mcp_rotated_1');
+    expect(saved.profiles[origin]?.oauth?.accessToken).toBe('tkat_mcp_rotated_1');
+  }, 30_000);
 });

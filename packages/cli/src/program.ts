@@ -281,9 +281,21 @@ const oauthStore = (origin: string): OAuthCredentialStore => ({
   withLock: (work, options) => withFileLock(joinPath(homedir(), '.config', 'taskoid', 'oauth-refresh.lock'), work, options),
 });
 
-const oauthSessionFor = (profile: CliProfile, origin: string, inner: typeof fetch): OAuthSession | null => {
+const oauthSessionFor = (
+  profile: CliProfile,
+  origin: string,
+  inner: typeof fetch,
+  onInflight?: (done: Promise<void>) => void,
+): OAuthSession | null => {
   const initial = profile.authMode === 'tailscale-single-owner' ? null : profile.oauth ?? null;
-  return initial === null ? null : createOAuthSession({ initial, store: oauthStore(origin), fetchImpl: inner });
+  return initial === null
+    ? null
+    : createOAuthSession({
+      initial,
+      store: oauthStore(origin),
+      fetchImpl: inner,
+      ...(onInflight === undefined ? {} : { onInflight }),
+    });
 };
 
 const globalFetch: typeof fetch = (input, init) => fetch(input, init);
@@ -2585,12 +2597,19 @@ const writeStderr = (text: string, timeoutMs: number) => new Promise<void>((reso
   }
 });
 
-const exitAfterOverflow = async (): Promise<never> => {
+const exitAfterOverflow = async (inflightRefreshes: ReadonlySet<Promise<void>>): Promise<never> => {
   await writeStderr('taskoid mcp: replies backed up behind a stdout nobody reads; shutting down\n', 200);
+  while (inflightRefreshes.size > 0) {
+    await Promise.allSettled([...inflightRefreshes]);
+  }
   process.exit(EXIT_CODE_BY_ERROR_CODE.unavailable);
 };
 
-const mcpConnection = (globals: GlobalOptions, env: NodeJS.ProcessEnv): Result<McpApi, AppError> => {
+const mcpConnection = (
+  globals: GlobalOptions,
+  env: NodeJS.ProcessEnv,
+  onInflight: (done: Promise<void>) => void,
+): Result<McpApi, AppError> => {
   let config: CliConfig;
   try {
     config = loadConfig({ persistMigration: false });
@@ -2605,7 +2624,7 @@ const mcpConnection = (globals: GlobalOptions, env: NodeJS.ProcessEnv): Result<M
   const attribution = native ? tailscaleAttribution(globals, env, host['Taskoid-Host']) : ok(undefined);
   if (!attribution.ok) return attribution;
   const transport = resilientFetch();
-  const oauth = oauthSessionFor(profile, settings.value.origin, transport);
+  const oauth = oauthSessionFor(profile, settings.value.origin, transport, onInflight);
   return ok(createMcpApi({
     baseUrl: apiUrl,
     fetchImpl: oauth === null ? transport : oauthFetch(oauth, transport),
@@ -2621,8 +2640,15 @@ const mcpConnection = (globals: GlobalOptions, env: NodeJS.ProcessEnv): Result<M
 program.command('mcp').description('Serve the Taskoid MCP tools over stdio (newline-delimited JSON-RPC)').action(async () => {
   const globals = globalOptionsSchema.safeParse(program.opts());
   const env = process.env;
+  const inflightRefreshes = new Set<Promise<void>>();
+  const trackRefresh = (done: Promise<void>): void => {
+    inflightRefreshes.add(done);
+    void done.finally(() => {
+      inflightRefreshes.delete(done);
+    });
+  };
   const server = createMcpServer({
-    connect: async () => globals.success ? mcpConnection(globals.data, env) : err(validation('Invalid CLI arguments', z.treeifyError(globals.error))),
+    connect: async () => globals.success ? mcpConnection(globals.data, env, trackRefresh) : err(validation('Invalid CLI arguments', z.treeifyError(globals.error))),
     resolveRepoConfig: (cwd) => findRepoConfig(cwd ?? process.cwd(), repoFs),
     workLogId: () => env['TASKOID_WORKLOG_ID'],
     serverInfo: { name: 'taskoid', version: CLI_VERSION },
@@ -2636,7 +2662,7 @@ program.command('mcp').description('Serve the Taskoid MCP tools over stdio (newl
       releaseStdio();
     },
   });
-  if (stdio.released) await exitAfterOverflow();
+  if (stdio.released) await exitAfterOverflow(inflightRefreshes);
 });
 
 const leafPaths = (command: Command): string[] =>

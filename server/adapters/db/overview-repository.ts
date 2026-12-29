@@ -82,10 +82,11 @@ export const overviewQuery = (
           t.updated_at, t.due, t.estimate, p.estimate_scheme, p.archived_at
         FROM tasks t JOIN target_projects p ON p.id = t.project_id
         WHERE ${access.withTasks} AND t.tenant_id = ${tenantId} AND t.deleted_at IS NULL
+          ${access.filterProjectId === null ? sql`` : sql`AND t.project_id = ${access.filterProjectId}::uuid`}
       ), open_tasks AS MATERIALIZED (
         SELECT * FROM target_tasks
         WHERE status_category NOT IN ('completed','cancelled') AND archived_at IS NULL
-      ), project_counts AS (
+      ), project_counts AS MATERIALIZED (
         SELECT t.project_id, count(*) FILTER (WHERE t.status_category NOT IN ('completed','cancelled'))::integer AS "openCount",
           count(*) FILTER (WHERE t.status_category = 'started')::integer AS "startedCount", max(t.updated_at) AS activity,
           min(d.local_date) FILTER (WHERE d.local_date BETWEEN DATE '0001-01-01 BC' AND DATE '9999-12-31') AS next_due
@@ -144,37 +145,55 @@ export const overviewQuery = (
       ), open_blockers AS MATERIALIZED (
         SELECT r.to_task_id, count(*)::integer AS total
         FROM blocking_relations r
-        JOIN open_tasks t ON t.id = r.to_task_id
-        JOIN tasks b ON b.id = r.from_task_id AND b.tenant_id = ${tenantId} AND b.deleted_at IS NULL
+        JOIN LATERAL (
+          SELECT t.project_id, t.tenant_id, t.deleted_at, t.status_category
+          FROM tasks t WHERE t.id = r.to_task_id LIMIT 1
+        ) t ON t.tenant_id = ${tenantId} AND t.deleted_at IS NULL
+          AND t.status_category NOT IN ('completed','cancelled')
+        JOIN target_projects tp ON tp.id = t.project_id AND tp.archived_at IS NULL
+        JOIN LATERAL (
+          SELECT b.project_id, b.tenant_id, b.deleted_at, b.status_category
+          FROM tasks b WHERE b.id = r.from_task_id LIMIT 1
+        ) b ON b.tenant_id = ${tenantId} AND b.deleted_at IS NULL
           AND b.status_category NOT IN ('completed','cancelled')
         JOIN visible_projects p ON p.id = b.project_id
         GROUP BY r.to_task_id
       ), blocked_output AS (
         SELECT t.id, t.ref, t.title, t.project_id AS "projectId", t.blocked, coalesce(b.total, 0) AS "openBlockerCount"
         FROM open_tasks t LEFT JOIN open_blockers b ON b.to_task_id = t.id
-        WHERE t.blocked OR b.total > 0
-      ), relevant_comments AS (
-        SELECT c.task_id, c.kind, c.created_at, c.id
-        FROM comments c
-        JOIN open_tasks t ON t.id = c.task_id
-        JOIN actors a ON a.id = c.author_actor_id AND a.tenant_id = c.tenant_id
-        WHERE ${access.withComments} AND c.tenant_id = ${tenantId} AND c.deleted_at IS NULL
-          AND ((c.kind = 'question' AND a.kind = 'agent') OR (c.kind = 'answer' AND a.kind = 'human'))
-      ), latest_human_answer AS (
-        SELECT DISTINCT ON (task_id) task_id, created_at, id
-        FROM relevant_comments
-        WHERE kind = 'answer'
-        ORDER BY task_id, created_at DESC, id DESC
+        WHERE t.blocked
+        UNION ALL
+        SELECT t.id, t.ref, t.title, t.project_id AS "projectId", t.blocked, b.total AS "openBlockerCount"
+        FROM open_blockers b
+        JOIN LATERAL (
+          SELECT t.id, t.ref, t.title, t.project_id, t.blocked
+          FROM tasks t WHERE t.id = b.to_task_id LIMIT 1
+        ) t ON NOT t.blocked
+      ), unanswered_questions AS (
+        SELECT task_id, min(created_at) AS "questionAt"
+        FROM (
+          SELECT c.task_id, c.kind, c.created_at,
+            bool_or(c.kind = 'answer') OVER (
+              PARTITION BY c.task_id
+              ORDER BY c.created_at DESC, c.id DESC
+              ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+            ) AS has_later_answer
+          FROM comments c
+          JOIN actors a ON a.id = c.author_actor_id AND a.tenant_id = c.tenant_id
+          WHERE ${access.withComments} AND c.tenant_id = ${tenantId} AND c.deleted_at IS NULL
+            AND ((c.kind = 'question' AND a.kind = 'agent') OR (c.kind = 'answer' AND a.kind = 'human'))
+        ) ordered
+        WHERE kind = 'question' AND NOT has_later_answer
+        GROUP BY task_id
       ), question_candidates AS (
-        SELECT t.id, t.ref, t.title, t.project_id, earliest."questionAt" FROM open_tasks t
-        JOIN (
-          SELECT q.task_id, min(q.created_at) AS "questionAt"
-          FROM relevant_comments q
-          LEFT JOIN latest_human_answer a ON a.task_id = q.task_id
-          WHERE q.kind = 'question'
-            AND (a.task_id IS NULL OR (q.created_at, q.id) > (a.created_at, a.id))
-          GROUP BY q.task_id
-        ) earliest ON earliest.task_id = t.id
+        SELECT t.id, t.ref, t.title, t.project_id, q."questionAt"
+        FROM unanswered_questions q
+        JOIN LATERAL (
+          SELECT t.id, t.ref, t.title, t.project_id, t.tenant_id, t.deleted_at, t.status_category
+          FROM tasks t WHERE t.id = q.task_id LIMIT 1
+        ) t ON ${access.withTasks} AND t.tenant_id = ${tenantId} AND t.deleted_at IS NULL
+          AND t.status_category NOT IN ('completed','cancelled')
+        JOIN target_projects p ON p.id = t.project_id AND p.archived_at IS NULL
       ), review_tasks AS MATERIALIZED (
         SELECT t.id, t.ref, t.title, t.project_id, t.status_id FROM open_tasks t
         WHERE (t.status_id IN (

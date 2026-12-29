@@ -170,12 +170,36 @@ interface OAuthSessionInput {
   fetchImpl: typeof fetch;
   now?: () => number;
   refreshSkewMs?: number;
+  onPersistError?: (message: string) => void;
+  onInflight?: (done: Promise<void>) => void;
 }
 
-export const createOAuthSession = ({ initial, store, fetchImpl, now = Date.now, refreshSkewMs = 60_000 }: OAuthSessionInput): OAuthSession => {
+const redactTokens = (text: string): string => text.replace(/tk[a-z]{2}_[^\s'"`]+/g, '[redacted]');
+
+const defaultPersistError = (message: string): void => {
+  process.stderr.write(`${message}\n`);
+};
+
+export const createOAuthSession = ({
+  initial,
+  store,
+  fetchImpl,
+  now = Date.now,
+  refreshSkewMs = 60_000,
+  onPersistError = defaultPersistError,
+  onInflight,
+}: OAuthSessionInput): OAuthSession => {
   let current: OAuthCredentials | null = initial;
   let inflight: Promise<RefreshOutcome> | null = null;
+  const spentRefreshTokens = new Set<string>();
   const nearExpiry = (credentials: OAuthCredentials): boolean => Date.parse(credentials.expiresAt) - now() <= refreshSkewMs;
+
+  const warnPersistFailure = (error: unknown): void => {
+    const detail = redactTokens(error instanceof Error ? error.message : String(error));
+    onPersistError(
+      `taskoid: warning: refreshed OAuth credentials could not be saved (${detail}); keeping them in memory for this command — the next command may require \`taskoid login\`.`,
+    );
+  };
 
   const rotate = (stale: string, signal?: AbortSignal): Promise<RefreshOutcome> => store.withLock(async () => {
     const stored = store.read();
@@ -183,24 +207,38 @@ export const createOAuthSession = ({ initial, store, fetchImpl, now = Date.now, 
       current = null;
       return 'signed_out';
     }
-    if (stored.accessToken !== stale && !nearExpiry(stored)) {
-      current = stored;
+    const source = spentRefreshTokens.has(stored.refreshToken)
+      ? (current !== null && !spentRefreshTokens.has(current.refreshToken) ? current : null)
+      : stored;
+    if (source === null) return 'failed';
+    if (source.accessToken !== stale && !nearExpiry(source)) {
+      current = source;
       return 'refreshed';
     }
     if (signal?.aborted) return 'failed';
-    if (!sameOrigin(stored.tokenEndpoint, stored.issuer)) return 'failed';
-    const granted = await requestTokens(stored.tokenEndpoint, {
-      grant_type: 'refresh_token', refresh_token: stored.refreshToken, client_id: stored.clientId, resource: stored.resource,
+    if (!sameOrigin(source.tokenEndpoint, source.issuer)) return 'failed';
+    const granted = await requestTokens(source.tokenEndpoint, {
+      grant_type: 'refresh_token', refresh_token: source.refreshToken, client_id: source.clientId, resource: source.resource,
     }, fetchImpl);
     if (!granted.ok) {
       if (granted.error.kind !== 'invalid_grant') return 'failed';
-      store.write(null);
+      spentRefreshTokens.add(source.refreshToken);
       current = null;
+      try {
+        store.write(null);
+      } catch (error) {
+        warnPersistFailure(error);
+      }
       return 'signed_out';
     }
-    const rotated = credentialsFrom(granted.value, stored, now());
-    store.write(rotated);
+    spentRefreshTokens.add(source.refreshToken);
+    const rotated = credentialsFrom(granted.value, source, now());
     current = rotated;
+    try {
+      store.write(rotated);
+    } catch (error) {
+      warnPersistFailure(error);
+    }
     return 'refreshed';
   }, signal === undefined ? undefined : { signal });
 
@@ -213,6 +251,7 @@ export const createOAuthSession = ({ initial, store, fetchImpl, now = Date.now, 
       inflight = null;
     });
     inflight = started;
+    onInflight?.(started.then(() => undefined));
     return raceWithSignal(started, signal);
   };
 
