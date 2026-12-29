@@ -49,21 +49,76 @@ confirm_target() {
   [ "$RESTORE_CONFIRM" = "$1" ] || refuse "RESTORE_CONFIRM must equal the target database name '$1'"
 }
 
-dotenv_compose_file() {
-  [ -r "${compose_dir}/.env" ] || return 0
-  awk -v sq="'" '
-    /^[[:space:]]*(export[[:space:]]+)?COMPOSE_FILE[[:space:]]*=/ {
-      val = $0
-      sub(/^[[:space:]]*(export[[:space:]]+)?COMPOSE_FILE[[:space:]]*=[[:space:]]*/, "", val)
-      sub(/\r$/, "", val)
-      sub(/[[:space:]]+$/, "", val)
-      if ((substr(val, 1, 1) == "\"" && substr(val, length(val), 1) == "\"") || (substr(val, 1, 1) == sq && substr(val, length(val), 1) == sq)) {
-        val = substr(val, 2, length(val) - 2)
+read_dotenv_compose_file() {
+  LC_ALL=C awk -v sq="'" '
+    BEGIN { has_value = 0; last = ""; bad_line = 0 }
+    {
+      line = $0
+      if (NR == 1) sub(/^\357\273\277/, "", line)
+      sub(/\r$/, "", line)
+      if (line ~ /^[[:space:]]*(#|$)/) next
+      if (line ~ /^[[:space:]]*(export[[:space:]]+)?COMPOSE_FILE([^A-Za-z0-9_]|$)/) {
+        if (line !~ /^[[:space:]]*(export[[:space:]]+)?COMPOSE_FILE[[:space:]]*[=:]/) {
+          if (bad_line == 0) bad_line = NR
+          next
+        }
+        val = line
+        sub(/^[[:space:]]*(export[[:space:]]+)?COMPOSE_FILE[[:space:]]*[=:][[:space:]]*/, "", val)
+        sub(/[[:space:]]+$/, "", val)
+        if (val == "" || val ~ /^#/) {
+          if (bad_line == 0) bad_line = NR
+          next
+        }
+        first = substr(val, 1, 1)
+        if (first == "\"" || first == sq) {
+          rest = substr(val, 2)
+          close_idx = index(rest, first)
+          if (close_idx == 0) {
+            if (bad_line == 0) bad_line = NR
+            next
+          }
+          inner = substr(rest, 1, close_idx - 1)
+          after = substr(rest, close_idx + 1)
+          if (after !~ /^[[:space:]]*$/ && after !~ /^[[:space:]]+#/) {
+            if (bad_line == 0) bad_line = NR
+            next
+          }
+          if (first == "\"" && (index(inner, "\\") > 0 || index(inner, "$") > 0 || index(inner, "`") > 0)) {
+            if (bad_line == 0) bad_line = NR
+            next
+          }
+          if (inner == "") {
+            if (bad_line == 0) bad_line = NR
+            next
+          }
+          has_value = 1
+          last = inner
+        } else {
+          sub(/[[:space:]]+#.*$/, "", val)
+          sub(/[[:space:]]+$/, "", val)
+          if (val == "" || index(val, "\\") > 0 || index(val, "$") > 0 || index(val, "`") > 0 || index(val, "\"") > 0 || index(val, sq) > 0) {
+            if (bad_line == 0) bad_line = NR
+            next
+          }
+          has_value = 1
+          last = val
+        }
       }
-      last = val
     }
-    END { if (last != "") printf "%s", last }
+    END {
+      if (bad_line > 0) printf "UNCERTAIN:%d", bad_line
+      else if (has_value) printf "VALUE:%s", last
+    }
   ' "${compose_dir}/.env"
+}
+
+check_server_major() {
+  server_version_num="$(printf '%s' "$1" | tr -d '\r[:space:]')"
+  case "$server_version_num" in
+    '' | *[!0-9]*) fail "cannot parse target PostgreSQL server version: '${server_version_num}'" ;;
+  esac
+  server_major=$((server_version_num / 10000))
+  [ "$server_major" = "$pg_major" ] || fail "restore requires PostgreSQL server major $pg_major; found '${server_major}'"
 }
 
 compose() {
@@ -96,11 +151,30 @@ else
   compose_dir="$(cd "${COMPOSE_DIR:-${script_dir}/../..}" && pwd)"
   compose_sep="${COMPOSE_PATH_SEPARATOR:-:}"
   [ "${#compose_sep}" -eq 1 ] || refuse 'COMPOSE_PATH_SEPARATOR must be a single character'
-  if [ -z "${COMPOSE_FILE:-}" ]; then
-    env_compose_file="$(dotenv_compose_file)"
-    if [ -n "$env_compose_file" ]; then
-      refuse "${compose_dir}/.env sets COMPOSE_FILE=${env_compose_file}, but COMPOSE_FILE is not set in this shell; re-run with COMPOSE_FILE='${env_compose_file}'"
-    fi
+  if [ -n "${COMPOSE_ENV_FILES:-}" ]; then
+    refuse 'COMPOSE_ENV_FILES is not supported; pass COMPOSE_FILE directly in the shell instead'
+  fi
+  if [ -e "${compose_dir}/.env" ]; then
+    [ -r "${compose_dir}/.env" ] || refuse "cannot read ${compose_dir}/.env"
+    dotenv_status="$(read_dotenv_compose_file)" || refuse "cannot read COMPOSE_FILE from ${compose_dir}/.env"
+    case "$dotenv_status" in
+      '') ;;
+      UNCERTAIN:*)
+        refuse "${compose_dir}/.env sets COMPOSE_FILE on line ${dotenv_status#UNCERTAIN:} in a form restore.sh cannot verify; set a plain COMPOSE_FILE=<files> value and pass the same COMPOSE_FILE in the shell"
+        ;;
+      VALUE:*)
+        env_compose_file="${dotenv_status#VALUE:}"
+        if [ -z "${COMPOSE_FILE:-}" ]; then
+          refuse "${compose_dir}/.env sets COMPOSE_FILE=${env_compose_file}, but COMPOSE_FILE is not set in this shell; re-run with COMPOSE_FILE='${env_compose_file}'"
+        fi
+        if [ "$COMPOSE_FILE" != "$env_compose_file" ]; then
+          refuse "${compose_dir}/.env sets COMPOSE_FILE=${env_compose_file}, which differs from shell COMPOSE_FILE=${COMPOSE_FILE}; re-run with COMPOSE_FILE='${env_compose_file}' or update ${compose_dir}/.env"
+        fi
+        ;;
+      *)
+        refuse "cannot read COMPOSE_FILE from ${compose_dir}/.env"
+        ;;
+    esac
   fi
   compose_file="${COMPOSE_FILE:-docker-compose.prod.yml}"
   (
@@ -194,12 +268,7 @@ restore_direct() {
   found_major="$(pg_restore --version | sed -n 's/^pg_restore (PostgreSQL) \([0-9][0-9]*\).*/\1/p')"
   [ "$found_major" = "$pg_major" ] || fail "restore requires PostgreSQL client major $pg_major; found '${found_major}'"
   raw_server_version="$(psql --no-psqlrc --dbname "$maintenance_database" --tuples-only --no-align --command 'SHOW server_version_num;')" || fail 'cannot read target PostgreSQL server version'
-  server_version_num="$(printf '%s' "$raw_server_version" | tr -d '\r[:space:]')"
-  case "$server_version_num" in
-    '' | *[!0-9]*) fail "cannot parse target PostgreSQL server version: '${server_version_num}'" ;;
-  esac
-  server_major=$((server_version_num / 10000))
-  [ "$server_major" = "$pg_major" ] || fail "restore requires PostgreSQL server major $pg_major; found '${server_major}'"
+  check_server_major "$raw_server_version"
   pg_restore --list "$plain_dump" >/dev/null || fail 'pg_restore cannot read the dump catalog'
   dropdb --maintenance-db "$maintenance_database" --force --if-exists "$target_database"
   createdb --maintenance-db "$maintenance_database" "$target_database"
@@ -226,12 +295,7 @@ restore_compose() {
   found_major="$(compose exec -T postgres pg_restore --version | tr -d '\r' | sed -n 's/^pg_restore (PostgreSQL) \([0-9][0-9]*\).*/\1/p')"
   [ "$found_major" = "$pg_major" ] || fail "restore requires PostgreSQL client major $pg_major; found '${found_major}'"
   raw_server_version="$(compose exec -T postgres sh -eu -c 'psql --no-psqlrc --username "$POSTGRES_USER" --dbname postgres --tuples-only --no-align --command "SHOW server_version_num;"')" || fail 'cannot read target PostgreSQL server version'
-  server_version_num="$(printf '%s' "$raw_server_version" | tr -d '\r[:space:]')"
-  case "$server_version_num" in
-    '' | *[!0-9]*) fail "cannot parse target PostgreSQL server version: '${server_version_num}'" ;;
-  esac
-  server_major=$((server_version_num / 10000))
-  [ "$server_major" = "$pg_major" ] || fail "restore requires PostgreSQL server major $pg_major; found '${server_major}'"
+  check_server_major "$raw_server_version"
   compose exec -T postgres pg_restore --list <"$plain_dump" >/dev/null || fail 'pg_restore cannot read the dump catalog'
 
   database="$(compose exec -T postgres sh -eu -c 'printf "%s" "$POSTGRES_DB"' | tr -d '\r')"

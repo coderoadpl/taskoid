@@ -208,7 +208,7 @@ jobs:
           sed -i 's/^SEED_ON_START=true$/SEED_ON_START=false/' .env
           docker compose -f docker-compose.prod.yml up -d postgres
           for _ in $(seq 1 60); do
-            if docker compose -f docker-compose.prod.yml exec -T postgres pg_isready -U taskoid >/dev/null 2>&1; then break; fi
+            if docker compose -f docker-compose.prod.yml exec -T postgres pg_isready -h 127.0.0.1 -p 5432 -U taskoid >/dev/null 2>&1; then break; fi
             sleep 2
           done
           docker volume ls --quiet | grep -qx 'taskoid_pgdata'
@@ -248,7 +248,7 @@ jobs:
           docker compose stop
           docker compose -f docker-compose.prod.yml up -d postgres
           for _ in $(seq 1 60); do
-            if docker compose -f docker-compose.prod.yml exec -T postgres pg_isready -U taskoid >/dev/null 2>&1; then break; fi
+            if docker compose -f docker-compose.prod.yml exec -T postgres pg_isready -h 127.0.0.1 -p 5432 -U taskoid >/dev/null 2>&1; then break; fi
             sleep 2
           done
           marker="$(docker compose -f docker-compose.prod.yml exec -T postgres psql -U taskoid -d taskoid -At -v ON_ERROR_STOP=1 -c 'SELECT v FROM pg16_marker;')"

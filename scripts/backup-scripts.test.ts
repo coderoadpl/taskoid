@@ -970,8 +970,11 @@ describe('restore.sh in compose mode', GPG_TESTS, () => {
     expect(dockerCalls().some((call) => / (up|stop|exec) /.test(call))).toBe(false);
 
     writeFileSync(box.log, '');
+    const plainDir = join(box.root, 'plain-repo');
+    mkdirSync(plainDir);
+    writeFileSync(join(plainDir, 'docker-compose.prod.yml'), 'services: {}\n');
     const imageMismatch16 = runComposeRestore(artifact, {
-      COMPOSE_DIR: composeDir,
+      COMPOSE_DIR: plainDir,
       COMPOSE_FILE: 'docker-compose.prod.yml',
       RESTORE_CONFIRM: 'taskoid',
       RESTORE_PG_MAJOR: '17',
@@ -980,6 +983,94 @@ describe('restore.sh in compose mode', GPG_TESTS, () => {
     expect(imageMismatch16.status).toBe(2);
     expect(imageMismatch16.stderr).toContain("configured postgres image 'postgres:16' is PostgreSQL 16, not RESTORE_PG_MAJOR=17");
     expect(dockerCalls().some((call) => / (up|stop|exec) /.test(call))).toBe(false);
+  });
+
+  const shells = existsSync('/bin/dash') ? ['sh', '/bin/dash'] : ['sh'];
+
+  it.each(shells)('enforces .env COMPOSE_FILE conflicts, COMPOSE_ENV_FILES, colon/BOM/comment forms and fail-closed parsing under %s', (shellBin) => {
+    const artifact = composeArtifact();
+    const composeDir = join(box.root, `dotenv-${shellBin.replace(/\W+/g, '_')}`);
+    mkdirSync(composeDir);
+    writeFileSync(join(composeDir, 'docker-compose.prod.yml'), 'services: {}\n');
+    writeFileSync(join(composeDir, 'docker-compose.pg17.yml'), 'services: {}\n');
+    const both = 'docker-compose.prod.yml:docker-compose.pg17.yml';
+    const runWithShell = (env: NodeJS.ProcessEnv) =>
+      spawnSync(shellBin, [restoreScript, artifact], {
+        encoding: 'utf8',
+        env: {
+          ...baseEnv(),
+          PASSPHRASE_FILE: box.passphraseFile,
+          RESTORE_MODE: 'compose',
+          RESTORE_CONFIRM: 'taskoid',
+          COMPOSE_DIR: composeDir,
+          STUB_COMPOSE_LOG: composeLog,
+          ...env,
+        },
+      });
+
+    // Conflicting shell COMPOSE_FILE against .env (N4)
+    writeFileSync(join(composeDir, '.env'), `POSTGRES_DB=taskoid\nCOMPOSE_FILE=${both}\n`);
+    writeFileSync(box.log, '');
+    const conflict = runWithShell({ COMPOSE_FILE: 'docker-compose.prod.yml' });
+    expect(conflict.status).toBe(2);
+    expect(conflict.stderr).toContain('differs from shell');
+    expect(dockerCalls()).toEqual([]);
+
+    // COMPOSE_ENV_FILES set (N9)
+    writeFileSync(box.log, '');
+    const envFiles = runWithShell({ COMPOSE_FILE: both, COMPOSE_ENV_FILES: '/tmp/other.env' });
+    expect(envFiles.status).toBe(2);
+    expect(envFiles.stderr).toContain('COMPOSE_ENV_FILES is not supported');
+    expect(dockerCalls()).toEqual([]);
+
+    // Colon form, UTF-8 BOM, and trailing # comment (N4 + N9)
+    const parseableForms: ReadonlyArray<readonly [string, Buffer]> = [
+      ['colon form', Buffer.from(`POSTGRES_DB=taskoid\nCOMPOSE_FILE: ${both}\n`, 'utf8')],
+      ['UTF-8 BOM', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(`COMPOSE_FILE=${both}\n`, 'utf8')])],
+      ['trailing comment', Buffer.from(`COMPOSE_FILE=${both} # way-back pg17\n`, 'utf8')],
+      ['quoted with trailing comment', Buffer.from(`COMPOSE_FILE="${both}" # way-back pg17\r\n`, 'utf8')],
+    ];
+    for (const [label, content] of parseableForms) {
+      writeFileSync(join(composeDir, '.env'), content);
+      writeFileSync(box.log, '');
+      const missingShell = runWithShell({});
+      expect(missingShell.status, `${label} missing shell`).toBe(2);
+      expect(missingShell.stderr, `${label} missing shell`).toContain(`COMPOSE_FILE='${both}'`);
+      expect(dockerCalls(), `${label} missing shell`).toEqual([]);
+
+      writeFileSync(box.log, '');
+      const wrongShell = runWithShell({ COMPOSE_FILE: 'docker-compose.prod.yml' });
+      expect(wrongShell.status, `${label} wrong shell`).toBe(2);
+      expect(wrongShell.stderr, `${label} wrong shell`).toContain('differs from shell');
+      expect(dockerCalls(), `${label} wrong shell`).toEqual([]);
+
+      writeFileSync(box.log, '');
+      const matchingShell = runWithShell({
+        COMPOSE_FILE: both,
+        RESTORE_PG_MAJOR: '17',
+        STUB_COMPOSE_IMAGE: 'postgres:17',
+        STUB_CONTAINER_MAJOR: '17',
+      });
+      expect(matchingShell.status, `${label} matching shell: ${matchingShell.stderr}`).toBe(0);
+      expect(dockerCalls().some((call) => / exec -T postgres pg_restore /.test(call)), `${label} matching shell`).toBe(true);
+    }
+
+    // Fail closed on any uncertain COMPOSE_FILE line (N9)
+    const uncertainForms: ReadonlyArray<readonly [string, string]> = [
+      ['unclosed quote', `COMPOSE_FILE="${both}\n`],
+      ['variable interpolation', 'COMPOSE_FILE=${OTHER_COMPOSE}\n'],
+      ['extra token after closing quote', `COMPOSE_FILE="${both}" extra\n`],
+      ['missing separator', 'COMPOSE_FILE\n'],
+      ['uncertain line before valid line', `COMPOSE_FILE="${both}\nCOMPOSE_FILE=${both}\n`],
+    ];
+    for (const [label, content] of uncertainForms) {
+      writeFileSync(join(composeDir, '.env'), content);
+      writeFileSync(box.log, '');
+      const refused = runWithShell({ COMPOSE_FILE: both, RESTORE_PG_MAJOR: '17', STUB_COMPOSE_IMAGE: 'postgres:17', STUB_CONTAINER_MAJOR: '17' });
+      expect(refused.status, label).toBe(2);
+      expect(refused.stderr, label).toContain('cannot verify');
+      expect(dockerCalls(), label).toEqual([]);
+    }
   });
 
   it('enforces container client, server major and unreadable server version before stopping services or dropping the database', () => {
