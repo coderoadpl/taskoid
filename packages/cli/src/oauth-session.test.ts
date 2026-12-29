@@ -753,7 +753,17 @@ describe('interrupted OAuth refresh safety', () => {
       const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolveProc, rejectProc) => {
         const child = spawn(tsxBin, [cliMain, '--origin', origin, '--workspace', 'acme', '--json', 'status'], {
           cwd: home,
-          env: { ...process.env, HOME: home, TASKOID_API_URL: undefined, TASKOID_ORIGIN: undefined, TASKOID_WORKSPACE: undefined, TASKOID_TENANT: undefined },
+          env: {
+            ...process.env,
+            HOME: home,
+            T3CODE_THREAD_ID: 't3-persist-test',
+            T3CODE_ENVIRONMENT_ID: undefined,
+            ANTIGRAVITY_CONVERSATION_ID: undefined,
+            TASKOID_API_URL: undefined,
+            TASKOID_ORIGIN: undefined,
+            TASKOID_WORKSPACE: undefined,
+            TASKOID_TENANT: undefined,
+          },
           stdio: ['ignore', 'pipe', 'pipe'],
         });
         let stdout = '';

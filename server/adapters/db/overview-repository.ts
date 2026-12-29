@@ -166,9 +166,9 @@ export const overviewQuery = (
         SELECT t.id, t.ref, t.title, t.project_id AS "projectId", t.blocked, b.total AS "openBlockerCount"
         FROM open_blockers b
         JOIN LATERAL (
-          SELECT t.id, t.ref, t.title, t.project_id, t.blocked
+          SELECT t.id, t.ref, t.title, t.project_id, t.blocked, t.tenant_id, t.deleted_at
           FROM tasks t WHERE t.id = b.to_task_id LIMIT 1
-        ) t ON NOT t.blocked
+        ) t ON t.tenant_id = ${tenantId} AND t.deleted_at IS NULL AND NOT t.blocked
       ), unanswered_questions AS (
         SELECT task_id, min(created_at) AS "questionAt"
         FROM (
