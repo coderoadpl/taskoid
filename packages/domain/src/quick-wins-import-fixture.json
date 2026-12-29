@@ -1,0 +1,91 @@
+{
+  "projects": [
+    {
+      "key": "WEB",
+      "name": "Website",
+      "description": "The public site"
+    },
+    {
+      "key": "OPS",
+      "name": "Operations"
+    },
+    {
+      "key": "DOC",
+      "name": "Documentation",
+      "color": "blue"
+    }
+  ],
+  "labels": [
+    { "name": "BUCKET_ALPHA", "color": "red" },
+    { "name": "BUCKET_BETA", "color": "orange" },
+    { "name": "BUCKET_GAMMA", "color": "blue" },
+    { "name": "BUCKET_DELTA", "color": "gray" },
+    { "name": "flag-review", "color": "purple" }
+  ],
+  "bucketLabels": [
+    "BUCKET_ALPHA",
+    "BUCKET_BETA",
+    "BUCKET_GAMMA",
+    "BUCKET_DELTA"
+  ],
+  "taskoidPayload": [
+    {
+      "mode": "partial",
+      "ops": [
+        {
+          "clientItemId": "qw-alpha-1",
+          "op": "create",
+          "input": {
+            "title": "Fix hero heading spacing",
+            "description": "Tighten top margin on narrow screens.",
+            "projectId": "WEB",
+            "statusId": "Todo",
+            "priority": 2,
+            "labelIds": ["BUCKET_ALPHA", "flag-review"],
+            "due": { "kind": "date", "date": "2027-02-10" },
+            "durationMinutes": 15,
+            "estimate": 1
+          }
+        },
+        {
+          "clientItemId": "qw-alpha-2",
+          "op": "create",
+          "input": {
+            "title": "Check footer links",
+            "projectId": "WEB",
+            "priority": 3,
+            "labelIds": ["BUCKET_ALPHA"]
+          }
+        }
+      ]
+    },
+    {
+      "mode": "partial",
+      "ops": [
+        {
+          "clientItemId": "qw-beta-1",
+          "op": "create",
+          "input": {
+            "title": "Document backup schedule",
+            "projectId": "OPS",
+            "labelIds": ["BUCKET_BETA", "flag-review"],
+            "deadline": { "kind": "date", "date": "2027-02-20" }
+          }
+        },
+        {
+          "clientItemId": "qw-gamma-1",
+          "op": "create",
+          "input": {
+            "title": "Archive outdated drafts",
+            "projectId": "DOC",
+            "statusId": "Backlog",
+            "labelIds": ["BUCKET_GAMMA"],
+            "start": { "kind": "date", "date": "2027-02-01" },
+            "blocked": true,
+            "blockedReason": "Waiting for archive folder"
+          }
+        }
+      ]
+    }
+  ]
+}

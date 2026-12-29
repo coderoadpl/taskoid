@@ -75,6 +75,8 @@ import { emit, type OutputMode } from './output.js';
 import { defaultCodexHome, initCodex, initCodexLines } from './init-codex.js';
 import { isDirectory, resolveRepoConfig, TASKOID_JSON, type RepoResolution } from './repo-config.js';
 import { commandSchema, listCommandSchemas } from './schema-command.js';
+import { renderQuickWinsImport, runQuickWinsImport, quickWinsImportOptionsSchema } from './quick-wins-import.js';
+import { fileQuickWinsImportReceipts, quickWinsReceiptFile } from './quick-wins-import-receipts.js';
 import { renderTodoistImport, runTodoistImport, todoistImportOptionsSchema } from './todoist-import.js';
 import { fileTodoistImportReceipts, todoistReceiptFile } from './todoist-import-receipts.js';
 import { migrateTodoistJson, type MigrationReport } from './todoist-json-migration.js';
@@ -342,7 +344,7 @@ const cliCtx = (requireBetterAuth = false, migrateConfig = true): CliCtx => {
 };
 
 const PREVIEWABLE_COMMANDS = new Set([
-  'workspace update', 'audit revert', 'import todoist',
+  'workspace update', 'audit revert', 'import todoist', 'import quick-wins',
   'project create', 'project update', 'project archive', 'project unarchive', 'project delete', 'project restore',
   'status-set create', 'status-set update', 'status-set delete',
   'section create', 'section update', 'section archive', 'section delete',
@@ -367,7 +369,9 @@ program.hook('preAction', (_root, actionCommand) => {
   throw new CliBail();
 });
 
-program.command('import').description('Import data from another tool').command('todoist')
+const importCommand = program.command('import').description('Import data from another tool');
+
+importCommand.command('todoist')
   .description('Preview a Todoist API v1 import (the default) or explicitly commit it')
   .option('--fixture <path>', 'read an offline Todoist snapshot JSON file')
   .option('--token-file <path>', 'read an explicit Todoist token file and fetch the snapshot')
@@ -383,6 +387,18 @@ program.command('import').description('Import data from another tool').command('
     const ctx = cliCtx(false, false);
     const receipts = fileTodoistImportReceipts(todoistReceiptFile(ctx.origin, ctx.tenant));
     emit(await runTodoistImport({ ...options, dryRun: ctx.dryRun }, { apiFor: ctx.apiFor, fetchImpl: fetch, receipts }), ctx.output, renderTodoistImport);
+  });
+
+importCommand.command('quick-wins <file>')
+  .description('Preview a quick-wins.json import (the default) or apply it with --apply')
+  .option('--apply', 'create planned tasks unless global --dry-run is set')
+  .action(async (file: string, raw: unknown) => {
+    const output = program.opts<OutputMode>();
+    const options = parseArgs(quickWinsImportOptionsSchema, raw, output);
+    if (!options) return;
+    const ctx = cliCtx(false, false);
+    const receipts = fileQuickWinsImportReceipts(quickWinsReceiptFile(ctx.origin, ctx.tenant));
+    emit(await runQuickWinsImport({ file, apply: options.apply, dryRun: ctx.dryRun }, { apiFor: ctx.apiFor, receipts }), ctx.output, renderQuickWinsImport);
   });
 
 const saveActiveProfile = (ctx: CliCtx, patch: Partial<CliProfile>): void => {
