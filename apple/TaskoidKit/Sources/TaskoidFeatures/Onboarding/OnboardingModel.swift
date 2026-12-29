@@ -210,6 +210,7 @@ public final class MacWorkspaceModel {
     private let makeWorkspace: Assemble
     private let liveCredentials: @Sendable () -> ConnectionCredentials
     private let traces: WorkspaceTraces
+    private let readUnsyncedChanges: @MainActor (WorkspaceRepository) async throws -> UnsyncedChanges
     private let monitorQuickAdd: Bool
     private let backgroundRefreshInvalidated: @MainActor @Sendable () -> Void
     private let syncActivity: SyncActivity
@@ -273,6 +274,9 @@ public final class MacWorkspaceModel {
          },
          liveCredentials: @escaping @Sendable () -> ConnectionCredentials = { .live() },
          traces: WorkspaceTraces = .none,
+         readUnsyncedChanges: @escaping @MainActor (WorkspaceRepository) async throws -> UnsyncedChanges = {
+             try await $0.engine.unsyncedChanges()
+         },
          assemble: @escaping Assemble) {
         self.defaults = defaults
         self.signOutCredentials = signOutCredentials
@@ -283,6 +287,7 @@ public final class MacWorkspaceModel {
         self.syncActivity = syncActivity
         self.liveCredentials = liveCredentials
         self.traces = traces
+        self.readUnsyncedChanges = readUnsyncedChanges
         if let pending = defaults.data(forKey: PendingCleanup.key) {
             do {
                 pendingCleanup = try JSONDecoder().decode([PendingCleanup].self, from: pending)
@@ -367,7 +372,8 @@ public final class MacWorkspaceModel {
     }
 
     private func unsentChangesWarning() async -> String? {
-        guard let items = try? await tasks?.repository.engine.unsyncedChanges().items else {
+        guard let repository = tasks?.repository,
+              let items = try? await readUnsyncedChanges(repository).items else {
             return String(localized: "Taskoid could not check for unsent changes. If there are any, they stay on this device. Connect to this workspace again to send or review them.")
         }
         let waiting = items.count { $0.state == .queued || $0.state == .attempted }

@@ -1094,6 +1094,20 @@ describe('ops/k8s manifests', () => {
     for (const [secret, keys] of created) {
       for (const key of keys) expect(documented.get(secret)?.has(key), `${secret} ${key} in the runbook`).toBe(true);
     }
+
+    for (const pod of podsOf(prodManifests)) {
+      for (const volume of pod.template.spec.volumes) {
+        expect(volume.secret?.secretName, `${pod.owner} volume`).not.toBe('taskoid-registry');
+      }
+      for (const container of containersOf(pod)) {
+        for (const source of container.envFrom) {
+          expect(source.secretRef?.name, `${pod.owner} envFrom`).not.toBe('taskoid-registry');
+        }
+        for (const variable of container.env) {
+          expect(variable.valueFrom?.secretKeyRef?.name, `${pod.owner} env`).not.toBe('taskoid-registry');
+        }
+      }
+    }
   });
 
   it('keeps the mock issuer inside the test-1 overlay', () => {

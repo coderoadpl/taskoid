@@ -60,7 +60,7 @@ import {
   type StaffRevokeInput,
   type TenantCreateInput,
   type TaskRelationCreateInput,
-  type AgentFeedQuery, type WorkLogEventInput, type WorkLogGetQuery, type WorkLogsQuery, type WorkLogUpdateInput, type WorkLogUpsertInput,
+  type AgentFeedQuery, type OverviewQuery, type WorkLogEventInput, type WorkLogGetQuery, type WorkLogsQuery, type WorkLogUpdateInput, type WorkLogUpsertInput,
   type WriteMethod,
 } from '@taskoid/contract';
 import {
@@ -288,7 +288,8 @@ export const createApiClient = (options: ApiClientOptions) => ({
     request(options, API_ROUTES.todos.method, API_ROUTES.todos.path, todoListOutputSchema, undefined, signal),
   addTodo: (input: NewTodo, signal?: AbortSignal) =>
     request(options, API_ROUTES.todosCreate.method, API_ROUTES.todosCreate.path, todoCreateOutputSchema, input, signal),
-  overview: (signal?: AbortSignal) => request(options, API_ROUTES.overview.method, API_ROUTES.overview.path, API_ROUTES.overview.contract.output, undefined, signal),
+  overview: (query: OverviewQuery = {}, signal?: AbortSignal) =>
+    request(options, API_ROUTES.overview.method, API_ROUTES.overview.path + catalogQueryString(query), API_ROUTES.overview.contract.output, undefined, signal),
   agentFeed: (query: AgentFeedQuery = {}, signal?: AbortSignal) =>
     request(options, API_ROUTES.agentFeed.method, API_ROUTES.agentFeed.path + catalogQueryString(query), API_ROUTES.agentFeed.contract.output, undefined, signal),
   portfolio: (query: z.input<typeof API_ROUTES.portfolio.contract.query>, signal?: AbortSignal) =>
