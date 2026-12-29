@@ -7,8 +7,8 @@ a secret value: only Secret names and key names.
 **Status: not deployed to `prod-1`.** The database lives outside the cluster, on
 a managed PostgreSQL server that several applications share. The rehearsals of
 2026-12-25 (§11) ran with the earlier in-cluster database, which `test-1` still
-uses. The owner decisions (§13), the cluster requirements
-and the missing prerequisites of §14 come before the first promotion.
+uses. The owner decisions (§13) and the cluster requirements (§14) come before
+the first promotion.
 
 ## 1. Ground rules
 
@@ -456,7 +456,7 @@ migration role and re-grants the app role.
 | --- | --- | --- |
 | `taskoid` / `taskoid-app-env` | `BETTER_AUTH_SECRET`, `DATABASE_URL` (the role in `DATABASE_APP_ROLE`), `TOGETHER_OIDC_CLIENT_SECRET`, `TOKEN_PEPPERS`; optional `SENTRY_DSN` | `taskoid-web`; `DATABASE_URL` only for `taskoid-tailnet`; `TOGETHER_OIDC_CLIENT_SECRET` only for the migrate Job |
 | `taskoid` / `taskoid-migrate-env` | `DATABASE_URL` (the role that owns the database) | migrate Job, `first-account.sh`, `database-shell.sh` |
-| `taskoid` / `taskoid-registry` | `.dockerconfigjson` (read-only pull) | image pulls |
+| `taskoid` / `taskoid-registry` | `.dockerconfigjson` (read-only pull; optional for public images) | image pulls |
 | `taskoid` / `taskoid-tailscale-auth` | `TS_AUTHKEY` | read-only file in the tailnet sidecar; its environment contains only the `file:` path |
 | `taskoid` / `taskoid-tailscale-state` | managed by the sidecar; created empty by `create-secrets.sh --with-tailnet` | tailnet sidecar |
 | `taskoid` / `taskoid-web-tls` | managed by cert-manager | Traefik |
@@ -481,7 +481,10 @@ leave `TOGETHER_OIDC_CLIENT_SECRET` out, for `--auth-stage own-accounts`. Each v
 `op://<vault>/<prefix>.<namespace>.<secret>/<key>` with the prefix `prod-1`
 unless `TASKOID_OP_ITEM_PREFIX` says otherwise. `--only <namespace>/<secret>`
 re-applies one Secret after a rotation. It rewrites every managed key of that
-Secret, not only the rotated one. `TASKOID_APP_ENV_OPTIONAL_KEYS=SENTRY_DSN`
+Secret, not only the rotated one. When the image package is public, the
+`taskoid-registry` item is optional during a full run (`create-secrets.sh` skips
+it with a message and still creates the `taskoid-gitops` Secrets;
+`--only taskoid/taskoid-registry` still requires the item). `TASKOID_APP_ENV_OPTIONAL_KEYS=SENTRY_DSN`
 adds the one optional key of `taskoid-app-env`; any other name is refused. Both
 variables, and `TASKOID_OP_ITEM_PREFIX` if you use it, hold for one command
 only: repeat them on every run, or the optional key is dropped.
@@ -596,7 +599,8 @@ login also needs `CONNECT` on the database and `USAGE` on `public`.
    closed, no mail, `OAUTH_SERVER=on`) and `migrate-own-accounts` (migrations
    only); with `--stopped` the web app has zero replicas. It needs no `TOGETHER_*`,
    `OWNER_*`, `TAILNET_*` or `TAILSCALE_*` parameter and refuses
-   `--with-tailnet`. `cutover`
+   `--with-tailnet`; moving from a tailnet baseline to `own-accounts` requires
+   `--without-tailnet` to remove the existing listener explicitly. `cutover`
    refuses a missing or placeholder `OWNER_SUBJECT`, because `db:link-owner`
    pins the subject for good. Every stage refuses a parameter file that sets
    any key twice, before anything is rendered. The commit message records the
@@ -957,7 +961,7 @@ no tailnet).** It replaces steps 3, 4 and 8 to 16. Right after P4's
 | P1 | **Owner**, agent | Steps 1, 2, 5, 6 and the agent's step 7. The secrets command of step 5 is `TASKOID_OP_VAULT=<vault> ops/k8s/scripts/create-secrets.sh --context <context> --own-accounts`. It asks for no Together secret |
 | P2 | **Owner** | Fill the parameters file: `TASKOID_HOST`, `POD_CIDR`, `KUBE_API_ADDRESS` from the command in §6, `CLUSTER_ISSUER` and the `DATABASE_*` values. Leave out every `TOGETHER_*`, `OWNER_*`, `TAILNET_*` and `TAILSCALE_*` line |
 | P3 | **Owner** | `pnpm run k8s:preflight-cutover -- --auth-stage own-accounts --params <file> --context <context>`; continue only on `PASS` |
-| P4 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage own-accounts`. Resume `taskoid-data`, `taskoid-migrate` and `taskoid-app` in that order and compare the commit with `readback.sh` as described above. The database has no account yet and nobody can create one from outside |
+| P4 | **Owner** | `<taskoid checkout>/ops/k8s/scripts/promote.sh --digest … --sha … --params … --auth-stage own-accounts` (add `--without-tailnet` when moving from a tailnet baseline). Resume `taskoid-data`, `taskoid-migrate` and `taskoid-app` in that order and compare the commit with `readback.sh` as described above. The database has no account yet and nobody can create one from outside |
 | P5 | **Owner** | `ops/k8s/scripts/first-account.sh --context <context> --email <email> --name <name> --host <TASKOID_HOST>`. It creates the account and its workspace and makes the web app open that workspace on this host. The account has no password yet |
 | P6 | **Owner** | `ops/k8s/scripts/password-link.sh --context <context> --email <email>`. Open the printed link within 15 minutes and set a password that you use nowhere else. The link works once |
 | P7 | **Owner** | Sign in at `https://<TASKOID_HOST>` and set up a passkey or an authenticator app in Settings at once. Keep the backup codes in the password manager |
@@ -1415,7 +1419,9 @@ never replace `taskoid-web-config` with a hand-written one.
   runs it in the cluster (§12, "Empty start");
 - `pnpm run db:password-link`, built into the image as
   `server/adapters/db/password-link.js`, and `scripts/password-link.sh`, which
-  runs it in the web pod (§12, step P6).
+  runs it in the web pod (§12, step P6);
+- `.github/workflows/release-image.yml`, active since 2026-12-26 (run
+  `51996202394` built `6adcce1`).
 
 ### Still missing
 

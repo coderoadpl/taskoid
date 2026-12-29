@@ -270,7 +270,7 @@ describe('rollback-drill --auth-stage own-accounts', () => {
       .toEqual(['drill.own-accounts-stopped', 'drill.own-accounts']);
   });
 
-  it('never demands a tailnet manifest from an own-accounts instance even when expectTailnet is passed', async () => {
+  it('reports a failed check instead of ignoring expectTailnet for own-accounts', async () => {
     const paths: string[] = [];
     const checks = await runRollbackDrill({ probeUrl: undefined, authStage: 'own-accounts', expectTailnet: '/production/app' }, {
       render: (overlay) => ({ status: 0, stderr: '', stdout: overlay === 'app-own-accounts' ? ownAccounts(1) : overlay === 'app-own-accounts-stopped' ? ownAccounts(0) : '' }),
@@ -278,7 +278,8 @@ describe('rollback-drill --auth-stage own-accounts', () => {
       fetch: noNetwork,
     });
     expect(paths).toEqual([]);
-    expect(checks.every((check) => check.status === 'ok')).toBe(true);
-    expect(checks.some((check) => check.name === 'drill.tailnet')).toBe(false);
+    expect(checks.filter((check) => check.status === 'fail')).toEqual([
+      { name: 'drill.tailnet', status: 'fail', detail: '--expect-tailnet is for --auth-stage cutover only; own-accounts has no tailnet listener' },
+    ]);
   });
 });

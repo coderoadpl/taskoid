@@ -220,6 +220,58 @@ struct SyncLifecycleTests {
         await model.runPolling { .withoutKeyWindow }
         #expect(await fixture.transport.verifications == stoppedAt)
     }
+
+    @Test @MainActor func reloadHeldAcrossStopForSignOutLeavesContentsNilAndReturnsFalse() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        try await fixture.repository.synchronize(poll: false)
+        let model = MacTasksModel(repository: fixture.repository, timezone: "Europe/Warsaw")
+        #expect(model.contents == nil)
+
+        let entered = Latch()
+        let release = Latch()
+        defer { release.open() }
+        model.readLocal = {
+            let local = try await fixture.repository.local()
+            entered.open()
+            await release.wait()
+            return local
+        }
+
+        let reloading = Task { await model.reload() }
+        await entered.wait()
+        await model.stopForSignOut()
+        release.open()
+
+        #expect(await reloading.value == false)
+        #expect(model.contents == nil)
+    }
+
+    @Test @MainActor func reloadCancelledDuringReadStillUpdatesContentsAndReturnsFalse() async throws {
+        let fixture = try WorkspaceFixture()
+        defer { fixture.cleanup() }
+        try await fixture.repository.synchronize(poll: false)
+        let model = MacTasksModel(repository: fixture.repository, timezone: "Europe/Warsaw")
+        #expect(model.contents == nil)
+
+        let entered = Latch()
+        let release = Latch()
+        defer { release.open() }
+        model.readLocal = {
+            let local = try await fixture.repository.local()
+            entered.open()
+            await release.wait()
+            return local
+        }
+
+        let reloading = Task { await model.reload() }
+        await entered.wait()
+        reloading.cancel()
+        release.open()
+
+        #expect(await reloading.value == false)
+        #expect(model.task("a") != nil)
+    }
 }
 
 @MainActor

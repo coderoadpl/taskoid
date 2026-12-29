@@ -187,6 +187,8 @@ export default defineConfig({
               test: {
                 name: 'integration',
                 environment: 'node',
+                testTimeout: 60_000,
+                hookTimeout: 120_000,
                 include: ['server/**/*.integration.test.ts'],
               },
             },

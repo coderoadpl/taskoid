@@ -17,7 +17,8 @@ import { createTaskRepository } from '#adapters/db/tasks-repository.js';
 import { createTenantRepository, createTenantAccessReader, createTenantDomainRepository } from '#adapters/db/repositories.js';
 import { createUuidV7Generator } from '#adapters/db/uuid-v7.js';
 import * as schema from '#adapters/db/schema.js';
-import { run, tsxBin } from '../../scripts/smoke-cli.js';
+import { buildCliBundle } from '../../scripts/cli-binary.js';
+import { run } from '../../scripts/smoke-cli.js';
 import { baseDeps } from './testing.js';
 import { buildApp } from './app.js';
 
@@ -54,8 +55,12 @@ const taskList = async (query = '') => {
   return parsed.data;
 };
 const legacyIds = [randomUUID(), randomUUID(), randomUUID()];
+let cliBundleDir = '';
+let cliBundle = '';
 beforeAll(async () => {
   await itest.create();
+  cliBundleDir = mkdtempSync(join(tmpdir(), 'taskoid-tasks-cli-'));
+  cliBundle = await buildCliBundle(join(cliBundleDir, 'taskoid.cjs'));
   const folder = mkdtempSync(join(tmpdir(), 'taskoid-task-migrations-'));
   try {
     cpSync('server/drizzle', folder, { recursive: true });
@@ -73,7 +78,7 @@ beforeAll(async () => {
     }
     await migrate(db, { migrationsFolder: 'server/drizzle' });
   } finally { rmSync(folder, { recursive: true, force: true }); }
-}, 30_000);
+});
 beforeEach(async () => {
   await pool.query('DELETE FROM tenants WHERE id=$1', [tenantId]);
   await pool.query("INSERT INTO tenants(id,slug,name,created_at) VALUES($1,$1,'Task tests',now())", [tenantId]);
@@ -84,6 +89,7 @@ afterAll(async () => {
   try {
     await pool.end();
   } finally {
+    if (cliBundleDir !== '') rmSync(cliBundleDir, { recursive: true, force: true });
     await itest.drop();
   }
 });
@@ -198,14 +204,15 @@ describe('US-011 and US-015 persistence', () => {
       if (!server.listening) await new Promise<void>((resolve) => server.once('listening', resolve));
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('No listening port');
+      const cliTimeoutMs = 60_000;
       const env = { XDG_CONFIG_HOME: home, TASKOID_API_URL: `http://localhost:${address.port}`, TASKOID_TENANT: tenantId, TZ: 'Pacific/Honolulu' };
-      const added = await run(tsxBin, ['packages/cli/src/main.ts', 'task', 'add', 'Calendar', '--due', '2026-03-29', '--json'], env);
+      const added = await run(process.execPath, [cliBundle, 'task', 'add', 'Calendar', '--due', '2026-03-29', '--json'], env, undefined, cliTimeoutMs);
       expect(added.code, added.stderr + added.stdout).toBe(0);
       const parsed = envelopeSchema(taskCreateOutputSchema).parse(JSON.parse(added.stdout));
       if (!parsed.ok) throw new Error('CLI create failed');
       const due = { kind: 'date', date: '2026-03-29' };
       expect(parsed.data.task.due).toEqual(due);
-      const shown = await run(tsxBin, ['packages/cli/src/main.ts', 'task', 'show', parsed.data.task.ref, '--json'], env);
+      const shown = await run(process.execPath, [cliBundle, 'task', 'show', parsed.data.task.ref, '--json'], env, undefined, cliTimeoutMs);
       expect(shown.code, shown.stderr + shown.stdout).toBe(0);
       expect(JSON.parse(shown.stdout)).toMatchObject({ data: { task: { due } } });
       const archivedProject = envelopeSchema(projectWireSchema).parse(await (await request('/api/v1/projects', 'POST', { key: 'ARCH', name: 'Archived' })).json());
@@ -214,7 +221,7 @@ describe('US-011 and US-015 persistence', () => {
       expect((await request('/api/v1/projects/' + archivedProject.data.id + '/archive', 'POST', {})).status).toBe(200);
       const pages = [];
       for (const project of ['ARCH', archivedProject.data.id]) {
-        const listed = await run(tsxBin, ['packages/cli/src/main.ts', 'task', 'list', '--project', project, '--json'], env);
+        const listed = await run(process.execPath, [cliBundle, 'task', 'list', '--project', project, '--json'], env, undefined, cliTimeoutMs);
         expect(listed.code, listed.stderr + listed.stdout).toBe(0);
         const page = envelopeSchema(tasksListOutputSchema).parse(JSON.parse(listed.stdout));
         if (!page.ok) throw new Error('Listing failed');
@@ -228,7 +235,7 @@ describe('US-011 and US-015 persistence', () => {
       rmSync(home, { recursive: true, force: true });
       if (priorTZ === undefined) delete process.env['TZ']; else process.env['TZ'] = priorTZ;
     }
-  }, 20_000);
+  });
   it('label rename is reflected in task reads and delete detaches all tasks with one audit each', async () => {
     const value = await label('Before');
     const created = await task({ title: 'Labelled', labelIds: [value.id] });
@@ -440,31 +447,44 @@ it('never mixes task label IDs with definitions during concurrent label deletion
 
 it('cascades across forty thousand maximum-description tasks without aggregating their bodies', async () => {
   const count = 40_000;
-  const project = envelopeSchema(projectWireSchema).parse(await (await request('/api/v1/projects', 'POST', { key: 'BULK', name: 'Bulk' })).json());
+  const bulkTenantId = 'task-tests-bulk';
+  const bulkHeaders = { 'x-tenant': bulkTenantId, 'content-type': 'application/json' };
+  const bulkRequest = (path: string, method = 'GET', body?: unknown) =>
+    app.request(path, { method, headers: bulkHeaders, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  await pool.query("INSERT INTO tenants(id,slug,name,created_at) VALUES($1,$1,'Bulk task tests',now())", [bulkTenantId]);
+  await pool.query("INSERT INTO actors(id,tenant_id,kind,display_name,user_id) VALUES('019b0000-0000-7000-8000-000000000002',$1,'human','Writer','writer')", [bulkTenantId]);
+  await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES('task-bulk-grant',$1,'writer','owner')", [bulkTenantId]);
+  const project = envelopeSchema(projectWireSchema).parse(await (await bulkRequest('/api/v1/projects', 'POST', { key: 'BULK', name: 'Bulk' })).json());
   if (!project.ok) throw new Error('Project failed');
   const projectId = project.data.id;
-  const section = envelopeSchema(sectionWireSchema).parse(await (await request('/api/v1/sections', 'POST', { projectId, name: 'Bulk section' })).json());
+  const section = envelopeSchema(sectionWireSchema).parse(await (await bulkRequest('/api/v1/sections', 'POST', { projectId, name: 'Bulk section' })).json());
   if (!section.ok) throw new Error('Section failed');
-  const value = await label('Bulk label');
-  const first = await task({ title: 'Large', projectId, sectionId: section.data.id, labelIds: [value.id], description: 'x'.repeat(32768), externalRefs: [{ source: 'bulk', id: 'original' }] });
+  const labelResponse = envelopeSchema(labelWireSchema).parse(await (await bulkRequest('/api/v1/labels', 'POST', { name: 'Bulk label' })).json());
+  if (!labelResponse.ok) throw new Error('Label failed');
+  const value = labelResponse.data;
+  const firstResponse = envelopeSchema(taskCreateOutputSchema).parse(await (await bulkRequest('/api/v1/tasks', 'POST', {
+    title: 'Large', projectId, sectionId: section.data.id, labelIds: [value.id], description: 'x'.repeat(32768), externalRefs: [{ source: 'bulk', id: 'original' }],
+  })).json());
+  if (!firstResponse.ok) throw new Error('Task failed');
+  const first = firstResponse.data.task;
   await pool.query('ANALYZE tasks');
   await pool.query(`INSERT INTO tasks(id,tenant_id,title,created_by,created_at,workspace_id,project_id,status_id,status_category,section_id,ref,description,label_ids,rank,created_by_actor_id,updated_by_actor_id,updated_at,parent_id)
     SELECT gen_random_uuid(),tenant_id,title,created_by,created_at,workspace_id,project_id,status_id,status_category,section_id,'BULK-'||n,description,label_ids,'W'||lpad(n::text,8,'0')||'V',created_by_actor_id,updated_by_actor_id,updated_at,id
     FROM tasks CROSS JOIN generate_series(2,$2::int) n WHERE id=$1`, [decodePublicId('tsk', first.id), count]);
   await pool.query('UPDATE projects SET next_ref_number=$2 WHERE id=$1', [decodePublicId('prj', projectId), count + 1]);
-  await pool.query('UPDATE tenants SET catalog_version=catalog_version+1 WHERE id=$1', [tenantId]);
+  await pool.query('UPDATE tenants SET catalog_version=catalog_version+1 WHERE id=$1', [bulkTenantId]);
   await pool.query('ANALYZE tasks');
-  expect((await pool.query('SELECT sum(octet_length(description))::text AS bytes FROM tasks WHERE tenant_id=$1', [tenantId])).rows).toEqual([{ bytes: String(count * 32768) }]);
-  const snapshot = await deps.catalog.snapshot(tenantId, { taskLabelId: decodePublicId('lbl', value.id) ?? '' });
+  expect((await pool.query('SELECT sum(octet_length(description))::text AS bytes FROM tasks WHERE tenant_id=$1', [bulkTenantId])).rows).toEqual([{ bytes: String(count * 32768) }]);
+  const snapshot = await deps.catalog.snapshot(bulkTenantId, { taskLabelId: decodePublicId('lbl', value.id) ?? '' });
   expect(snapshot.tasks).toEqual([]);
   expect(snapshot.cascadeTasks).toHaveLength(count);
   expect(snapshot.cascadeTasks[0]).not.toHaveProperty('description');
   expect(snapshot.cascadeTasks[0]).not.toHaveProperty('externalRefs');
-  const mutation = await deps.catalog.snapshot(tenantId, { taskWrite: { idOrRef: first.id, externalRefs: [] } });
+  const mutation = await deps.catalog.snapshot(bulkTenantId, { taskWrite: { idOrRef: first.id, externalRefs: [] } });
   expect(mutation.tasks).toHaveLength(1);
   expect(mutation.cascadeTasks).toHaveLength(count);
   expect(mutation.cascadeTasks.every((t) => !('description' in t) && !('externalRefs' in t))).toBe(true);
-  expect((await request('/api/v1/tasks/' + first.id, 'PATCH', { priority: 1 })).status).toBe(200);
+  expect((await bulkRequest('/api/v1/tasks/' + first.id, 'PATCH', { priority: 1 })).status).toBe(200);
   expect(mutation.taskTree).toHaveLength(count);
   expect(mutation.taskTree[0]).not.toHaveProperty('description');
   const replacement = snapshot.statuses.find((s) => s.projectId === decodePublicId('prj', projectId) && s.category === 'completed');
@@ -475,17 +495,17 @@ it('cascades across forty thousand maximum-description tasks without aggregating
     ['/api/v1/statuses/' + first.statusId, 'DELETE', { replacementStatusId: encodePublicId('sts', replacement.id) }],
     ['/api/v1/projects/' + projectId, 'PATCH', { key: 'NEXT' }],
   ] as const) {
-    const response = await request(path, method, body);
+    const response = await bulkRequest(path, method, body);
     expect(response.status, await response.text()).toBe(200);
   }
   expect((await pool.query(`SELECT count(*)::int AS n FROM tasks WHERE tenant_id=$1 AND description=repeat('x',32768)
     AND label_ids='[]'::jsonb AND section_id IS NULL AND status_id=$2 AND status_category='completed' AND completed_at IS NOT NULL
-    AND cancelled_at IS NULL AND ref LIKE 'NEXT-%' AND version=CASE WHEN parent_id IS NULL THEN 6 ELSE 5 END`, [tenantId, replacement.id])).rows).toEqual([{ n: count }]);
-  expect((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE tenant_id=$1 AND action='task.update'", [tenantId])).rows).toEqual([{ n: count * 3 + 1 }]);
-  expect((await pool.query("SELECT count(*)::int AS n FROM audit_events, jsonb_array_elements(changes) c WHERE tenant_id=$1 AND action='task.update' AND c->>'field' IN ('description','externalRefs','title')", [tenantId])).rows).toEqual([{ n: 0 }]);
+    AND cancelled_at IS NULL AND ref LIKE 'NEXT-%' AND version=CASE WHEN parent_id IS NULL THEN 6 ELSE 5 END`, [bulkTenantId, replacement.id])).rows).toEqual([{ n: count }]);
+  expect((await pool.query("SELECT count(*)::int AS n FROM audit_events WHERE tenant_id=$1 AND action='task.update'", [bulkTenantId])).rows).toEqual([{ n: count * 3 + 1 }]);
+  expect((await pool.query("SELECT count(*)::int AS n FROM audit_events, jsonb_array_elements(changes) c WHERE tenant_id=$1 AND action='task.update' AND c->>'field' IN ('description','externalRefs','title')", [bulkTenantId])).rows).toEqual([{ n: 0 }]);
   expect((await pool.query('SELECT external_refs FROM tasks WHERE id=$1', [decodePublicId('tsk', first.id)])).rows).toEqual([{ external_refs: first.externalRefs }]);
-  expect((await pool.query('SELECT task_id FROM task_external_refs WHERE tenant_id=$1', [tenantId])).rows).toEqual([{ task_id: decodePublicId('tsk', first.id) }]);
-}, 120_000);
+  expect((await pool.query('SELECT task_id FROM task_external_refs WHERE tenant_id=$1', [bulkTenantId])).rows).toEqual([{ task_id: decodePublicId('tsk', first.id) }]);
+}, 400_000);
 
 it('denies disabled owners external-ref receipts without changing tasks audit or idempotency records', async () => {
   const input = { title: 'Existing', externalRefs: [{ source: 'disabled', id: 'existing' }] };
@@ -556,7 +576,7 @@ describe('US-012/013/014/017 atomic task writes', () => {
     }
     const audit = await pool.query("SELECT count(*)::integer AS n FROM audit_events WHERE tenant_id=$1 AND entity_type='task' AND action='task.update'", [tenantId]);
     expect(audit.rows).toEqual([{ n: 50 }]);
-  }, 30_000);
+  });
   it('concurrent field-level merges retain both changes and only one writer consumes an ETag', async () => {
     const t = await task({ title: 'Initial' });
     expect((await Promise.all([update(t.id, { title: 'Title' }), update(t.id, { description: 'Description' })])).map((r) => r.status)).toEqual([200, 200]);

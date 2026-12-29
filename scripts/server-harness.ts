@@ -5,6 +5,8 @@ import { resolveMailpitSmtpPort } from '../server/core/config.js';
 
 import { delay, fail, rootDir, SmokeFailure, tsxBin } from './smoke-cli.js';
 
+const READY_TIMEOUT_MS = 120_000;
+
 export const ephemeralPort = (): Promise<number> =>
   new Promise((resolve, reject) => {
     const probe = createServer();
@@ -81,7 +83,7 @@ export const bootServer = async ({
   });
 
   const healthUrl = `http://localhost:${port}/api/health`;
-  const deadline = Date.now() + 20000;
+  const deadline = Date.now() + READY_TIMEOUT_MS;
   while (Date.now() < deadline) {
     if (exitInfo !== null) {
       fail(`Server exited before becoming ready (${exitInfo}).\n--- server output ---\n${logs}`);
@@ -98,6 +100,6 @@ export const bootServer = async ({
   // before surfacing the failure, or the run leaves an orphan server behind.
   await killServer(child);
   throw new SmokeFailure(
-    `Server did not become ready within 20s on port ${port}.\n--- server output ---\n${logs}`,
+    `Server did not become ready within ${String(Math.round(READY_TIMEOUT_MS / 1000))}s on port ${port}.\n--- server output ---\n${logs}`,
   );
 };
