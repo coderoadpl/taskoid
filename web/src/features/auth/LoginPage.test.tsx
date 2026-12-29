@@ -1,5 +1,5 @@
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router';
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { delay, http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -146,6 +146,35 @@ const signInConfig = (policy: 'open' | 'together-only', together: boolean) =>
   http.get('*/api/config', () =>
     HttpResponse.json({ ok: true, data: { googleEnabled: false, signIn: { policy, together } } }),
   );
+
+describe('LoginPage — closed registration (ADR-0023)', () => {
+  const closed = (emailEnabled: boolean) =>
+    http.get('*/api/config', () =>
+      HttpResponse.json({ ok: true, data: { googleEnabled: false, emailEnabled, signIn: { policy: 'closed-registration', together: false } } }),
+    );
+
+  it('offers password and passkey only, with no sign-up, mail or demo account', async () => {
+    server.use(closed(false));
+    await renderLoginPage();
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'email me a sign-in link' })).not.toBeInTheDocument());
+    expect(screen.getByLabelText('password')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'continue with a passkey' })).toBeInTheDocument();
+    expect(screen.queryAllByRole('link')).toEqual([]);
+    expect(screen.queryByText(/demo-taskoid-1234/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the mailed links once a transport is configured, still without sign-up', async () => {
+    server.use(closed(true));
+    await renderLoginPage();
+
+    await waitFor(() => expect(screen.queryByText(/demo-taskoid-1234/)).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'email me a sign-in link' })).toBeInTheDocument();
+    const hrefs = screen.getAllByRole('link').map((link) => link.getAttribute('href'));
+    expect(hrefs).toContain('/forgot-password');
+    expect(hrefs).not.toContain('/register');
+  });
+});
 
 const captureTogetherStart = (reply: () => Response) => {
   const bodies: unknown[] = [];

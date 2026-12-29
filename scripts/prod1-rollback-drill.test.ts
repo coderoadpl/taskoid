@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { type Check, type Fetch } from './prod1-checks.js';
 import { parseManifests, type Manifest } from './prod1-manifests.js';
 import { type CommandResult } from './prod1-preflight.js';
-import { ROLLBACK_STEPS, type RollbackDeps, runRollbackDrill, stageDifferences, stageProblems } from './prod1-rollback-drill.js';
+import { OWN_ACCOUNTS_ROLLBACK_STEPS, ROLLBACK_STEPS, type RollbackDeps, runRollbackDrill, stageDifferences, stageProblems } from './prod1-rollback-drill.js';
 import { AUTHORIZATION_SERVER_METADATA } from './prod1-verify.js';
 
 type Stage = 'baseline' | 'cutover';
@@ -236,5 +236,49 @@ describe('rollback-drill', () => {
     ]);
     const runbook = readFileSync(join(import.meta.dirname, '../ops/k8s/README.md'), 'utf8').split('\n');
     expect(commands.filter((command) => !runbook.includes(command))).toEqual([]);
+  });
+});
+
+describe('rollback-drill --auth-stage own-accounts', () => {
+  const ownAccounts = (replicas: number, config: Record<string, string> = {}): string => {
+    const annotations = { 'taskoid/auth-stage': 'own-accounts' };
+    return toYaml([
+      { apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: 'taskoid-web-config', annotations }, data: { SIGN_IN_POLICY: 'closed-registration', OAUTH_SERVER: 'on', ...config } },
+      { apiVersion: 'apps/v1', kind: 'Deployment', metadata: { name: 'taskoid-web', annotations }, spec: { replicas, template: { metadata: { annotations }, spec: { containers: [{ name: 'app' }] } } } },
+    ]);
+  };
+  const drill = (serving: string, stopped: string): Promise<Check[]> => runRollbackDrill({ probeUrl: undefined, authStage: 'own-accounts' }, {
+    render: (overlay) => ({ status: 0, stderr: '', stdout: overlay === 'app-own-accounts' ? serving : overlay === 'app-own-accounts-stopped' ? stopped : '' }),
+    readText: noFile,
+    fetch: noNetwork,
+  });
+
+  it('compares the stage with its own stopped state, not with the Together baseline', async () => {
+    const checks = await drill(ownAccounts(1), ownAccounts(0));
+    expect(checks.map((check) => [check.name, check.status])).toEqual([
+      ['drill.render', 'ok'], ['drill.own-accounts-stopped', 'ok'], ['drill.own-accounts', 'ok'], ['drill.diff', 'ok'], ['drill.tailscale', 'ok'],
+    ]);
+    expect(OWN_ACCOUNTS_ROLLBACK_STEPS).toContain('rollback-cutover.sh');
+    expect(OWN_ACCOUNTS_ROLLBACK_STEPS).toMatch(/ --own-accounts$/);
+    expect(OWN_ACCOUNTS_ROLLBACK_STEPS).not.toContain('tailnet');
+  });
+
+  it('fails when the stopped state still runs or either state opens registration', async () => {
+    expect((await drill(ownAccounts(1), ownAccounts(1))).filter((check) => check.status === 'fail').map((check) => check.name)).toEqual(['drill.own-accounts-stopped']);
+    const open = { SIGN_IN_POLICY: 'open' };
+    expect((await drill(ownAccounts(1, open), ownAccounts(0, open))).filter((check) => check.status === 'fail').map((check) => check.name))
+      .toEqual(['drill.own-accounts-stopped', 'drill.own-accounts']);
+  });
+
+  it('never demands a tailnet manifest from an own-accounts instance even when expectTailnet is passed', async () => {
+    const paths: string[] = [];
+    const checks = await runRollbackDrill({ probeUrl: undefined, authStage: 'own-accounts', expectTailnet: '/production/app' }, {
+      render: (overlay) => ({ status: 0, stderr: '', stdout: overlay === 'app-own-accounts' ? ownAccounts(1) : overlay === 'app-own-accounts-stopped' ? ownAccounts(0) : '' }),
+      readText: (path) => { paths.push(path); return undefined; },
+      fetch: noNetwork,
+    });
+    expect(paths).toEqual([]);
+    expect(checks.every((check) => check.status === 'ok')).toBe(true);
+    expect(checks.some((check) => check.name === 'drill.tailnet')).toBe(false);
   });
 });
