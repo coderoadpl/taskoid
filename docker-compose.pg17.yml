@@ -1,0 +1,24 @@
+# PostgreSQL 17 override for docker-compose.prod.yml (way-back from a
+# PostgreSQL 17 managed server; ops/k8s/README.md §12).
+#
+#   docker compose -f docker-compose.prod.yml -f docker-compose.pg17.yml up -d
+#
+# Mounts a separate named volume (`pgdata_17`) at `/var/lib/postgresql/data`
+# (Compose merges service volumes by target path, replacing `pgdata`), so the
+# original PostgreSQL 16 volume (`pgdata`) stays untouched and PostgreSQL 17
+# never mounts it. Set `COMPOSE_FILE=docker-compose.prod.yml:docker-compose.pg17.yml`
+# in `.env` so plain `docker compose` commands use both files automatically.
+
+services:
+  postgres:
+    image: postgres:17
+    volumes:
+      - pgdata_17:/var/lib/postgresql/data
+
+  backup:
+    image: postgres:17
+    environment:
+      BACKUP_PG_MAJOR: '17'
+
+volumes:
+  pgdata_17:
