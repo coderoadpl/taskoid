@@ -78,8 +78,8 @@ const baseEnv = (): NodeJS.ProcessEnv => ({
   STUB_ENV_LOG: box.envLog,
 });
 
-const runBackup = (env: NodeJS.ProcessEnv = {}) =>
-  spawnSync('sh', [backupScript, 'once'], {
+const runBackup = (env: NodeJS.ProcessEnv = {}, script = backupScript) =>
+  spawnSync('sh', [script, 'once'], {
     encoding: 'utf8',
     env: { ...baseEnv(), BACKUP_DIR: box.backups, BACKUP_PASSPHRASE_FILE: box.passphraseFile, ...env },
   });
@@ -90,11 +90,11 @@ const runRestore = (dump: string, env: NodeJS.ProcessEnv = {}) =>
     env: { ...baseEnv(), PASSPHRASE_FILE: box.passphraseFile, RESTORE_MODE: 'direct', RESTORE_DATABASE: 'taskoid_restore', RESTORE_CONFIRM: 'taskoid_restore', ...env },
   });
 
-const runBackupInOwnGroup = async (): Promise<{ code: number | null; stderr: string }> => {
+const runBackupInOwnGroup = async (extra: NodeJS.ProcessEnv = {}): Promise<{ code: number | null; stderr: string }> => {
   const child = spawn('sh', [backupScript, 'once'], {
     detached: true,
     stdio: ['ignore', 'ignore', 'pipe'],
-    env: { ...baseEnv(), BACKUP_DIR: box.backups, BACKUP_PASSPHRASE_FILE: box.passphraseFile },
+    env: { ...baseEnv(), BACKUP_DIR: box.backups, BACKUP_PASSPHRASE_FILE: box.passphraseFile, ...extra },
   });
   let stderr = '';
   child.stderr.on('data', (chunk) => {
@@ -105,6 +105,29 @@ const runBackupInOwnGroup = async (): Promise<{ code: number | null; stderr: str
 };
 
 const published = (): string[] => (existsSync(box.backups) ? readdirSync(box.backups).sort() : []);
+
+const SOURCE_COUNTS = 'public.members 2\npublic.tenants 1\npublic.user 1\n';
+
+const withSourceCounts = (): NodeJS.ProcessEnv => {
+  const sql = join(box.root, 'table-counts.sql');
+  writeFileSync(sql, readFileSync(join(repoRoot, 'ops/backup/table-counts.sql')));
+  stub(box.bin, 'psql', [
+    'for arg in "$@"; do case "$arg" in',
+    '  snapshot_file=*) snapshot="${arg#*=}" ;; counts_file=*) counts="${arg#*=}" ;; ready_file=*) ready="${arg#*=}" ;;',
+    'esac; done',
+    '[ -z "${STUB_PSQL_CLOSED:-}" ] || trap \'exec 0<&-; : >"$STUB_PSQL_CLOSED"; exit 0\' TERM',
+    '[ -z "${STUB_PSQL_PID:-}" ] || printf "%s\\n" "$$" >"$STUB_PSQL_PID"',
+    'while IFS= read -r line; do',
+    '  case "$line" in',
+    '    "SELECT pg_export_snapshot();") printf "00000001-00000001-1\\n" >"$snapshot" ;;',
+    `    "\\i :counts_sql") [ -z "\${STUB_COUNTS_FAIL:-}" ] || exit 3; if [ -n "\${STUB_COUNT_GATE:-}" ]; then until [ -e "$STUB_COUNT_GATE" ]; do "${which('sleep')}" 0.001; done; fi; if [ -n "\${STUB_SOURCE_COUNTS_FILE:-}" ]; then cat "$STUB_SOURCE_COUNTS_FILE" >"$counts"; else printf "%s" "$STUB_SOURCE_COUNTS" >"$counts"; fi ;;`,
+    '    "\\qecho ready") printf "ready\\n" >"$ready"; [ -z "${STUB_COUNTS_READY:-}" ] || : >"$STUB_COUNTS_READY" ;;',
+    '    "COMMIT;") exit "${STUB_COMMIT_FAIL:-0}" ;;',
+    '  esac',
+    'done',
+  ].join('\n'));
+  return { BACKUP_TABLE_COUNTS_SQL: sql, STUB_SOURCE_COUNTS: SOURCE_COUNTS };
+};
 
 const stubFailingMv = (failAt: string): NodeJS.ProcessEnv => {
   stub(box.bin, 'mv', [
@@ -155,6 +178,140 @@ describe('backup.sh', GPG_TESTS, () => {
     expect(published().some((file) => file.endsWith('.partial'))).toBe(false);
   });
 
+  it('publishes metadata-only counts using the same snapshot as pg_dump when requested', () => {
+    const result = runBackup(withSourceCounts());
+    expect(result.status, result.stderr).toBe(0);
+    const artifact = result.stdout.trim();
+    expect(readFileSync(`${artifact}.counts`, 'utf8')).toBe(SOURCE_COUNTS);
+    expect(statSync(`${artifact}.counts`).mode & 0o777).toBe(0o600);
+    const calls = readFileSync(box.log, 'utf8');
+    expect(calls).toContain('pg_dump --format=custom --no-owner --no-privileges --snapshot 00000001-00000001-1');
+    expect(`${result.stdout}${result.stderr}`).not.toContain('public.members');
+    expect(published().filter((file) => !file.startsWith('.'))).toHaveLength(3);
+  });
+
+  it('bounds pg_dump lock acquisition when importing the counting snapshot', () => {
+    stub(box.bin, 'pg_dump', [
+      versionLine('pg_dump'),
+      'case " $* " in *" --lock-wait-timeout=10s "*) ;; *) exit 3 ;; esac',
+      'printf PGDMP-stub-payload',
+    ].join('\n'));
+    const result = runBackup(withSourceCounts());
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(box.log, 'utf8')).toContain('--snapshot 00000001-00000001-1 --lock-wait-timeout=10s');
+  });
+
+  it('fails and cleans up when the dump cannot acquire its locks', () => {
+    stub(box.bin, 'pg_dump', [
+      versionLine('pg_dump'),
+      'case " $* " in *" --lock-wait-timeout=10s "*) exit 3 ;; esac',
+      'printf PGDMP-stub-payload',
+    ].join('\n'));
+    const result = runBackup(withSourceCounts());
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('pg_dump failed; nothing was published');
+    expect(published()).toEqual([]);
+    expect(readdirSync(box.root).filter((name) => name.startsWith('taskoid-backup.'))).toEqual([]);
+  });
+
+  it.each([
+    ['the default 60 seconds', undefined, 1],
+    ['a configured 70 seconds', '70', 0],
+  ])('uses %s for the count snapshot readiness deadline', (_name, timeout, status) => {
+    const countsEnv = withSourceCounts();
+    const ticks = join(box.root, 'ticks');
+    const gate = join(box.root, 'counts-ready');
+    writeFileSync(ticks, '0');
+    stub(box.bin, 'sleep', [
+      'n=$(cat "$STUB_WAIT_TICKS"); n=$((n + 1)); printf "%s" "$n" >"$STUB_WAIT_TICKS"',
+      `if [ "$n" -ge 66 ]; then : >"$STUB_COUNT_GATE"; waits=0; until [ -e "$STUB_COUNTS_READY" ]; do waits=$((waits + 1)); [ "$waits" -lt 5000 ] || exit 1; "${which('sleep')}" 0.001; done; fi`,
+      `exec "${which('sleep')}" 0.01`,
+    ].join('\n'));
+    const result = runBackup({ ...countsEnv, STUB_WAIT_TICKS: ticks, STUB_COUNT_GATE: gate, STUB_COUNTS_READY: join(box.root, 'counts-acknowledged'),
+      ...(timeout === undefined ? {} : { BACKUP_COUNTS_TIMEOUT_SECONDS: timeout }) });
+    expect(result.status, result.stderr).toBe(status);
+    if (status === 0) {
+      expect(readFileSync(`${result.stdout.trim()}.counts`, 'utf8')).toBe(SOURCE_COUNTS);
+    } else {
+      expect(result.stderr).toContain('timed out taking the source snapshot and row counts');
+      expect(published()).toEqual([]);
+    }
+  });
+
+  it.each(['0', '-1', '1.5', '060', 'soon'])('rejects invalid counts timeout %s before starting a database client', (timeout) => {
+    const result = runBackup({ ...withSourceCounts(), BACKUP_COUNTS_TIMEOUT_SECONDS: timeout });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('BACKUP_COUNTS_TIMEOUT_SECONDS');
+    expect(readFileSync(box.log, 'utf8')).toBe('');
+    expect(published()).toEqual([]);
+  });
+
+  it('reports a snapshot client lost before the initial transaction write and cleans its work directory', () => {
+    const countsEnv = withSourceCounts();
+    const closed = join(box.root, 'psql-closed');
+    stub(box.bin, 'psql', 'exec 0<&-; : >"$STUB_PSQL_CLOSED"');
+    const synchronized = join(box.root, 'synchronized-backup.sh');
+    const source = readFileSync(backupScript, 'utf8');
+    const anchor = '    exec 3>"${work}/snapshot-input"';
+    expect(source).toContain(anchor);
+    writeFileSync(synchronized, source.replace(anchor, `${anchor}\n    waits=0; until [ -e "$STUB_PSQL_CLOSED" ]; do waits=$((waits + 1)); [ "$waits" -lt 5000 ] || exit 1; "${which('sleep')}" 0.001; done`));
+    const result = runBackup({ ...countsEnv, STUB_PSQL_CLOSED: closed }, synchronized);
+    expect(result.status).toBe(1);
+    expect(result.signal).toBeNull();
+    expect(result.stderr).toContain('the source snapshot session ended before initialization; nothing was published');
+    expect(published()).toEqual([]);
+    expect(readdirSync(box.root).filter((name) => name.startsWith('taskoid-backup.'))).toEqual([]);
+  });
+
+  it('reports a lost snapshot session and removes temporary files after the dump', () => {
+    const countsEnv = withSourceCounts();
+    stub(box.bin, 'pg_dump', [
+      versionLine('pg_dump'),
+      'kill "$(cat "$STUB_PSQL_PID")"',
+      `waits=0; until [ -e "$STUB_PSQL_CLOSED" ]; do waits=$((waits + 1)); [ "$waits" -lt 5000 ] || exit 1; "${which('sleep')}" 0.001; done`,
+      'printf PGDMP-stub-payload',
+    ].join('\n'));
+    const result = runBackup({ ...countsEnv, STUB_PSQL_PID: join(box.root, 'psql.pid'), STUB_PSQL_CLOSED: join(box.root, 'psql-closed') });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('the source snapshot session ended; nothing was published');
+    expect(published()).toEqual([]);
+    expect(readdirSync(box.root).filter((name) => name.startsWith('taskoid-backup.'))).toEqual([]);
+  });
+
+  it.each([
+    ['the counts query fails', { STUB_COUNTS_FAIL: '1' }],
+    ['the source has no table counts', { STUB_SOURCE_COUNTS: '' }],
+    ['the snapshot transaction fails to commit', { STUB_COMMIT_FAIL: '1' }],
+  ])('publishes nothing when %s', (_name, extra) => {
+    const result = runBackup({ ...withSourceCounts(), ...extra });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('nothing was published');
+    expect(published()).toEqual([]);
+  });
+
+  it.each(['1', '2', '3'])('removes all sidecars when metadata publication fails at rename %s', (step) => {
+    const result = runBackup({ ...withSourceCounts(), ...stubFailingMv(step) });
+    expect(result.status).toBe(1);
+    expect(published()).toEqual([]);
+  });
+
+  it('keeps metadata paired when a group stop reaches the counts rename', async () => {
+    const extra = withSourceCounts();
+    stub(box.bin, 'mv', [
+      `"${which('mv')}" "$@"`,
+      'for last in "$@"; do :; done',
+      'case "$last" in *.counts) kill -TERM 0 ;; esac',
+    ].join('\n'));
+    const result = await runBackupInOwnGroup(extra);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('stopped after publishing');
+    const artifact = published().find((name) => name.endsWith('.dump.gpg')) ?? '';
+    expect(artifact).not.toBe('');
+    expect(readFileSync(join(box.backups, `${artifact}.counts`), 'utf8')).toBe(SOURCE_COUNTS);
+    expect(existsSync(join(box.backups, `${artifact}.sha256`))).toBe(true);
+    expect(published().some((name) => name.endsWith('.partial'))).toBe(false);
+  });
+
   it('gives two runs started in the same second distinct artifacts, so a failing run cannot touch another run\'s files', () => {
     const first = runBackup();
     const second = runBackup();
@@ -200,17 +357,210 @@ describe('backup.sh', GPG_TESTS, () => {
     expect(published()).toEqual([]);
   });
 
+  it('publishes after reclaiming space from a full backup volume (F-04)', GPG_TESTS, () => {
+    const first = runBackup();
+    const second = runBackup();
+    expect(first.status, first.stderr).toBe(0);
+    expect(second.status, second.stderr).toBe(0);
+    const oldest = [first.stdout.trim(), second.stdout.trim()].sort()[0];
+    expect(oldest).toBeDefined();
+    if (oldest === undefined) throw new Error('missing fixture');
+    // Two recent pairs represent a full volume: no artifact has expired yet.
+    // Encryption fails on /backups until the oldest pair is reclaimed.
+    stub(box.bin, 'gpg', [
+      'output=""; previous=""',
+      'for arg in "$@"; do [ "$previous" != --output ] || output="$arg"; previous="$arg"; done',
+      `case "$output" in "${box.backups}"/*) [ ! -e "${oldest}" ] || { echo 'No space left on device' >&2; exit 1; } ;; esac`,
+      `exec "${realGpg}" "$@"`,
+    ].join('\n'));
+    stub(box.bin, 'df', `printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'; if [ -e "${oldest}" ]; then printf 'test 2097152 2097152 0 100%% /backups\\n'; else printf 'test 2097152 2068480 28672 99%% /backups\\n'; fi`);
+    stub(box.bin, 'du', "printf '28672 simulated-file\\n'");
+    const result = runBackup();
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(oldest)).toBe(false);
+    expect(existsSync(`${oldest}.sha256`)).toBe(false);
+    expect(existsSync(result.stdout.trim())).toBe(true);
+    expect(published().filter((file) => file.endsWith('.dump.gpg'))).toHaveLength(2);
+  });
+
+  it('keeps the last recovery pair when the replacement cannot fit', GPG_TESTS, () => {
+    const previous = runBackup();
+    expect(previous.status, previous.stderr).toBe(0);
+    stub(box.bin, 'df', "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nfull 2097152 2097152 0 100%% /backups\\n'");
+    const result = runBackup();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('retaining the newest previous pair');
+    expect(existsSync(previous.stdout.trim())).toBe(true);
+    expect(existsSync(`${previous.stdout.trim()}.sha256`)).toBe(true);
+    expect(published().filter((file) => file.endsWith('.dump.gpg'))).toHaveLength(1);
+    expect(published().some((file) => file.endsWith('.partial'))).toBe(false);
+  });
+
+  it('refuses capacity pruning if the newest previous checksum is damaged', GPG_TESTS, () => {
+    const previous = runBackup();
+    expect(previous.status, previous.stderr).toBe(0);
+    writeFileSync(`${previous.stdout.trim()}.sha256`, 'broken checksum');
+    stub(box.bin, 'df', "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nfull 2097152 2097152 0 100%% /backups\\n'");
+    const result = runBackup();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('refusing capacity pruning');
+    expect(existsSync(previous.stdout.trim())).toBe(true);
+  });
+
+  it('keeps all history when even deleting older pairs cannot make room', GPG_TESTS, () => {
+    const previous = [runBackup(), runBackup(), runBackup()];
+    for (const result of previous) expect(result.status, result.stderr).toBe(0);
+    stub(box.bin, 'df', "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nfull 2097152 2097152 0 100%% /backups\\n'");
+    const result = runBackup();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('nothing pruned');
+    for (const backup of previous) {
+      expect(existsSync(backup.stdout.trim())).toBe(true);
+      expect(existsSync(`${backup.stdout.trim()}.sha256`)).toBe(true);
+    }
+  });
+
+  it('does not treat an overlapping prefix as the previous recovery point', GPG_TESTS, () => {
+    const previous = runBackup();
+    const other = runBackup({ BACKUP_PREFIX: 'taskoid-staging' });
+    expect(previous.status, previous.stderr).toBe(0);
+    expect(other.status, other.stderr).toBe(0);
+    stub(box.bin, 'df', "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nfull 2097152 2097152 0 100%% /backups\\n'");
+    stub(box.bin, 'du', "printf '28672 simulated-file\\n'");
+    const result = runBackup();
+    expect(result.status).toBe(1);
+    expect(existsSync(previous.stdout.trim())).toBe(true);
+    expect(existsSync(other.stdout.trim())).toBe(true);
+  });
+
+  it('does not publish a corrupted copy of a verified staged dump', GPG_TESTS, () => {
+    stub(box.bin, 'cp', 'last=""; for arg in "$@"; do last="$arg"; done; printf corrupt >"$last"');
+    const result = runBackup();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('differs from the verified dump');
+    expect(published()).toEqual([]);
+  });
+
+  it('enforces a directory budget even when the host disk has free space', GPG_TESTS, () => {
+    const previous = runBackup();
+    expect(previous.status, previous.stderr).toBe(0);
+    stub(box.bin, 'du', "printf '2097152 simulated-directory\\n'");
+    const result = runBackup({ BACKUP_MAX_KIB: '2097152' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('nothing pruned');
+    expect(existsSync(previous.stdout.trim())).toBe(true);
+  });
+
+  const seedSizedBackup = (stamp: string, suffix: string, dumpKiB: number, countsKiB: number, mtime?: Date): string => {
+    mkdirSync(box.backups, { recursive: true });
+    const name = `taskoid-${stamp}-${suffix}.dump.gpg`;
+    const dumpPath = join(box.backups, name);
+    writeFileSync(dumpPath, Buffer.alloc(dumpKiB * 1024, 0x61));
+    const digest = spawnSync('sha256sum', [dumpPath], { encoding: 'utf8' }).stdout.split(' ')[0];
+    writeFileSync(`${dumpPath}.sha256`, `${digest}  ${name}\n`);
+    writeFileSync(`${dumpPath}.counts`, Buffer.alloc(countsKiB * 1024, 0x30));
+    if (mtime !== undefined) {
+      for (const file of [dumpPath, `${dumpPath}.sha256`, `${dumpPath}.counts`]) utimesSync(file, mtime, mtime);
+    }
+    return dumpPath;
+  };
+
+  it('measures and removes old .counts sidecars when reclaiming capacity', GPG_TESTS, () => {
+    const older = seedSizedBackup('20260101T000000Z', 'Aa11Bb', 300, 300);
+    const newer = seedSizedBackup('20260102T000000Z', 'Cc22Dd', 300, 300);
+    const result = runBackup({ ...withSourceCounts(), BACKUP_MAX_KIB: '1720' });
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(older)).toBe(false);
+    expect(existsSync(`${older}.sha256`)).toBe(false);
+    expect(existsSync(`${older}.counts`)).toBe(false);
+    expect(existsSync(newer)).toBe(true);
+    expect(existsSync(`${newer}.sha256`)).toBe(true);
+    expect(existsSync(`${newer}.counts`)).toBe(true);
+    expect(existsSync(result.stdout.trim())).toBe(true);
+    expect(existsSync(`${result.stdout.trim()}.counts`)).toBe(true);
+    expect(result.stderr).toContain('and its checksum and counts');
+  });
+
+  it('accounts for staged .counts size in the directory capacity limit', GPG_TESTS, () => {
+    const existing = seedSizedBackup('20260101T000000Z', 'Aa11Bb', 300, 300);
+    const largeCounts = join(box.root, 'large.counts');
+    writeFileSync(largeCounts, Buffer.alloc(200 * 1024, 0x30));
+    const result = runBackup({ ...withSourceCounts(), STUB_SOURCE_COUNTS_FILE: largeCounts, BACKUP_MAX_KIB: '1720' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('nothing pruned');
+    expect(existsSync(existing)).toBe(true);
+    expect(existsSync(`${existing}.sha256`)).toBe(true);
+    expect(existsSync(`${existing}.counts`)).toBe(true);
+    expect(published().filter((file) => file.endsWith('.dump.gpg'))).toHaveLength(1);
+  });
+
+  it('refuses to publish when copying staged .counts corrupts the partial', GPG_TESTS, () => {
+    const countsEnv = withSourceCounts();
+    stub(box.bin, 'cp', [
+      'last=""; for arg in "$@"; do last="$arg"; done',
+      `case "$last" in *.counts.partial) printf "corrupt\\n" >"$last" ;; *) exec "${which('cp')}" "$@" ;; esac`,
+    ].join('\n'));
+    const result = runBackup(countsEnv);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('publication counts copy differs from the source row counts');
+    expect(published()).toEqual([]);
+  });
+
+  it('removes expired current-format .counts sets and stale .counts.partial files', GPG_TESTS, () => {
+    const tenDaysAgo = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    const expired = seedSizedBackup('20260101T000000Z', 'Aa11Bb', 300, 300, tenDaysAgo);
+    const stalePartial = join(box.backups, '.taskoid-20260101T000000Z-Cc22Dd.dump.gpg.counts.partial');
+    writeFileSync(stalePartial, Buffer.alloc(700 * 1024, 0x30));
+    utimesSync(stalePartial, twoDaysAgo, twoDaysAgo);
+    const result = runBackup({ BACKUP_RETENTION_DAYS: '2', BACKUP_MAX_KIB: '1720' });
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(expired)).toBe(false);
+    expect(existsSync(`${expired}.sha256`)).toBe(false);
+    expect(existsSync(`${expired}.counts`)).toBe(false);
+    expect(existsSync(stalePartial)).toBe(false);
+    expect(existsSync(result.stdout.trim())).toBe(true);
+  });
+
+  it('finishes removing the decrypted verify.dump when a second signal hits inside cleanup_run', async () => {
+    const firstSignal = join(box.root, 'first-signal');
+    const secondSignal = join(box.root, 'second-signal');
+    stub(box.bin, 'pg_restore', [
+      versionLine('pg_restore'),
+      'last=""; for arg in "$@"; do last="$arg"; done',
+      'if [ "$1" = --list ]; then',
+      '  [ -f "$last" ] || exit 9',
+      '  trap "" TERM',
+      `  printf first >"${firstSignal}"`,
+      '  kill -TERM 0',
+      '  exit 1',
+      'fi',
+    ].join('\n'));
+    stub(box.bin, 'gpgconf', [
+      'trap "" TERM',
+      `printf second >"${secondSignal}"`,
+      'kill -TERM 0',
+      'exit 0',
+    ].join('\n'));
+    const result = await runBackupInOwnGroup();
+    expect(result.code).not.toBe(0);
+    expect(existsSync(firstSignal)).toBe(true);
+    expect(existsSync(secondSignal)).toBe(true);
+    expect(readdirSync(box.root).filter((name) => name.startsWith('taskoid-backup.'))).toEqual([]);
+    expect(published()).toEqual([]);
+  });
+
   it('rotates artifacts older than the retention window and keeps the new one', () => {
     mkdirSync(box.backups);
     const stale = join(box.backups, 'taskoid-20000101T000000Z.dump.gpg');
     const unrelated = join(box.backups, 'notes.txt');
-    for (const file of [stale, `${stale}.sha256`, unrelated]) {
+    for (const file of [stale, `${stale}.sha256`, `${stale}.counts`, unrelated]) {
       writeFileSync(file, 'old');
       utimesSync(file, new Date('2000-01-01'), new Date('2000-01-01'));
     }
     const result = runBackup({ BACKUP_RETENTION_DAYS: '2' });
     expect(result.status, result.stderr).toBe(0);
-    expect(existsSync(stale) || existsSync(`${stale}.sha256`)).toBe(false);
+    expect(existsSync(stale) || existsSync(`${stale}.sha256`) || existsSync(`${stale}.counts`)).toBe(false);
     expect(existsSync(unrelated)).toBe(true);
     expect(existsSync(result.stdout.trim())).toBe(true);
   });

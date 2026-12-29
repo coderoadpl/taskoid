@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+
 import { API_PATHS } from '@taskoid/contract';
 
 import { type Check, describeProbe, fail, type Fetch, ok, type Probe, probe, problems } from './prod1-checks.js';
@@ -17,10 +19,12 @@ import { AUTHORIZATION_SERVER_METADATA, verifyOrigin } from './prod1-verify.js';
 
 export interface RollbackOptions {
   readonly probeUrl: string | undefined;
+  readonly expectTailnet?: string;
   readonly authStage?: ServingStage;
 }
 
 export interface RollbackDeps {
+  readonly readText: (path: string) => string | undefined;
   readonly render: (overlay: string) => CommandResult;
   readonly fetch: Fetch;
 }
@@ -38,8 +42,8 @@ export const ROLLBACK_STEPS = [
   'Durable rollback (owner, in a clean clone of the production repository). Run exactly one:',
   '  with the tailnet listener:',
   `    ${DURABLE_ROLLBACK} --with-tailnet`,
-  '  without a tailnet listener (Flux deletes one that runs):',
-  `    ${DURABLE_ROLLBACK}`,
+  '  explicitly remove any tailnet listener:',
+  `    ${DURABLE_ROLLBACK} --without-tailnet`,
 ].join('\n');
 
 export const OWN_ACCOUNTS_ROLLBACK_STEPS = [
@@ -144,7 +148,8 @@ const DRILLS = {
 } as const satisfies Record<ServingStage, Record<'stopped' | 'serving', { stage: DrilledStage; overlay: string; passed: string }>>;
 
 export const runRollbackDrill = async (options: RollbackOptions, deps: RollbackDeps): Promise<Check[]> => {
-  const plan = DRILLS[options.authStage ?? 'cutover'];
+  const authStage = options.authStage ?? 'cutover';
+  const plan = DRILLS[authStage];
   const before = renderStage(deps.render, plan.stopped.overlay);
   const after = renderStage(deps.render, plan.serving.overlay);
   if (typeof before === 'string' || typeof after === 'string') {
@@ -158,5 +163,16 @@ export const runRollbackDrill = async (options: RollbackOptions, deps: RollbackD
     problems('drill.diff', stageDifferences(before.manifests, after.manifests), 'the two stages differ only in replicas, OAUTH_SERVER and the auth-stage annotation'),
     tailscale ? fail('drill.tailscale', 'a stage renders tailscale-single-owner') : ok('drill.tailscale', 'neither stage renders tailscale-single-owner'),
   ];
+  if (options.expectTailnet !== undefined) {
+    if (authStage !== 'cutover') {
+      checks.push(fail('drill.tailnet', '--expect-tailnet is for --auth-stage cutover only; own-accounts has no tailnet listener'));
+    } else {
+      const path = join(options.expectTailnet, 'tailnet.yaml');
+      const tailnet = deps.readText(path);
+      checks.push(tailnet === undefined || tailnet.trim() === ''
+        ? fail('drill.tailnet', `${path} is missing, unreadable or empty; promote with --with-tailnet to preserve the listener`)
+        : ok('drill.tailnet', `${path} is present in the promoted app directory`));
+    }
+  }
   return options.probeUrl === undefined ? checks : [...checks, ...(await probeChecks(options.probeUrl, deps.fetch))];
 };

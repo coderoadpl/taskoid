@@ -13,5 +13,6 @@ configMapGenerator:
   - name: taskoid-backup-scripts
     files:
       - backup.sh=../../../backup/backup.sh
+      - table-counts.sql=../../../backup/table-counts.sql
       - run-backup.sh=scripts/run-backup.sh
       - upload.sh=scripts/upload.sh

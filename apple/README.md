@@ -94,7 +94,7 @@ for example when the App Group container is unavailable, so these rules apply:
   the app shows an error. Try again later, or sign out and connect again to use the
   store that is open now.
 - Sign-out records the store before it clears anything, and drops the record only
-  when the store is cleared and the saved connection is gone. A store with a record
+  when the store is cleared and the saved connection is gone. A store with a readable record
   is never opened as a workspace. If the app is stopped at any point in between, the
   next launch finishes the sign-out instead of restoring the workspace.
 - Widgets, App Intents and the share extension lose access to the workspace just
@@ -103,6 +103,17 @@ for example when the App Group container is unavailable, so these rules apply:
 - While a sign-out runs, no other cleanup starts. One that is requested in the
   meantime, for example when the app becomes active, runs right after the sign-out.
 
+An unreadable pending cleanup record has its own notice. A readable saved
+connection may still restore, including after an interrupted sign-out if the
+unknown record covered that store. Blocking all workspaces on an unknown record
+could lock the user out indefinitely; Taskoid does not guess which data to delete.
+Known, readable records still block their covered store. Startup and cleanup retry
+preserve unreadable bytes. **Limitation:** a later sign-out overwrites that record,
+and a successful cleanup removes it; after relaunch the notice disappears and an
+upgrade cannot recover the old record. Preserve it across sign-out in follow-up
+[#200](https://github.com/coderoadpl/taskoid/issues/200). If this began after a
+downgrade, update Taskoid before signing out or changing connections.
+
 Switching to another workspace clears the previous one the same way, with one
 difference: if the previous store cannot be cleared, the switch stops and the
 previous workspace stays connected. Pinning the same workspace again keeps its
@@ -110,13 +121,37 @@ data. A new sign-in replaces the previous one only when the switch succeeds.
 **Cancel** stops a switch until the app starts clearing the previous workspace;
 after that the switch runs to its end.
 
+Sign-out removes a saved grant only if its sign-in ID still matches, in the same
+Keychain lock as the comparison. An unreadable Keychain item is left intact.
+The confirmation explains how to revoke the old sign-in under **Connected apps**
+on the web when Keychain access or the network fails. An in-memory OAuth session
+can revoke its own token when Keychain access fails, but app sign-out reloads the
+Keychain after ending that session, so it needs manual revocation in this case.
+
+Decision for interrupted workspace switches: old-grant revocation remains best
+effort. Taskoid does not persist a second refresh token or automatically retry
+revocation after relaunch. A stop after saving the replacement can leave the old
+grant valid; remove that old sign-in under **Connected apps**. The leave prompt
+states this before switching to another workspace. Reconnecting to the same
+workspace keeps its data and skips the switch confirmation, so this limitation
+has no up-front reminder there. It also applies to an interrupted sign-out; local
+cleanup does not prove server-side revocation.
+
 Each saved connection names the sign-in it belongs to. When the stored sign-in is
 a different one, the app neither uses nor revokes it and asks you to sign in again.
 Connections saved by older versions keep working.
 
 Both actions warn about unsynced edits first and never delete them. Unsynced outbox
 entries stay bound to the original workspace. Reconnect to that workspace to replay
-queued edits; other workspaces cannot replay them. Attempts older than 24 hours are
+queued edits; other workspaces cannot replay them. A change exhausted while being
+prepared, with no first-send receipt binding, offers **Retry** and quick-add
+editing. Retry replaces it atomically with a fresh queued attempt and keeps the
+original quick-add date context. A change that may have been sent keeps the
+server-check warning and cannot take that path. **Copy local change** formats
+task, project and epic update fields with labels in the app language. Reference
+fields currently retain IDs for projects, statuses, sections, parents, epics and
+labels; they do not resolve display names.
+Attempts older than 24 hours are
 not replayed; they appear under **Unsynced**.
 
 ## iOS Quick Capture and sharing
@@ -479,6 +514,16 @@ follows the same rules:
 - **Access loss.** Only a well-formed Taskoid access error, or a confirmed
   change of owner or workspace, purges local data. A bare 401 or 403, such as a
   proxy or captive-portal page, fails that sync and keeps the cache and edits.
+  After three bare denials from `/me`, both apps show "Access could
+  not be confirmed", identify the offline copy and its last sync time, and offer
+  Retry and Connection settings. Network and unavailable errors preserve that state.
+  A workspace without a snapshot says no offline copy is available; a revoked
+  workspace does not show this notice. A successful `/me` in the sync engine
+  clears the state even if a later data read fails. Overview and portfolio reads
+  use separate access guards: their successful verification clears the notice
+  only on the next engine sync (polling backs off up to 120 seconds).
+  A recognised denial still clears the copy. A quiet successful poll updates the
+  last sync time without rewriting the projection or refreshing widgets.
 - **Widgets.** A full projection replacement clears the `widget_*` rows. Callers
   that repopulate them do so in the same transaction as the new cursor. Widget
   callers open a `WidgetProjectionReader` for each snapshot and close it as soon

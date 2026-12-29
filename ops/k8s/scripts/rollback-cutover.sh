@@ -4,7 +4,7 @@ umask 077
 
 usage() {
   cat >&2 <<'USAGE'
-Usage: rollback-cutover.sh --context <kube context> --digest sha256:<digest> --sha <commit> --params <file> [--with-tailnet | --own-accounts]
+Usage: rollback-cutover.sh --context <kube context> --digest sha256:<digest> --sha <commit> --params <file> [--with-tailnet | --without-tailnet | --own-accounts]
 
 Makes the instant rollback durable. Run it inside a clean clone of the
 production repository while the Kustomization taskoid-app is suspended, and
@@ -13,9 +13,10 @@ baseline stage, waits until Flux has applied that commit to taskoid-data and
 taskoid-migrate, resumes taskoid-app, waits for zero web replicas and runs the
 outside probe. The first failure ends it: it suspends taskoid-app and scales
 taskoid-web to zero again, and prints whether that is confirmed.
-Pass --with-tailnet when the tailnet listener is in use, otherwise Flux deletes
-it. Pass --own-accounts when the instance runs --auth-stage own-accounts: it
-promotes that stage stopped instead of the baseline.
+Pass --with-tailnet when the tailnet listener is in use. Removing an existing
+listener requires --without-tailnet; omission is refused by promote.sh. Pass
+--own-accounts when the instance runs --auth-stage own-accounts: it promotes
+that stage stopped instead of the baseline.
 USAGE
   exit 2
 }
@@ -30,6 +31,7 @@ digest=''
 release_sha=''
 params=''
 with_tailnet=''
+without_tailnet=''
 own_accounts=''
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -38,24 +40,33 @@ while [ $# -gt 0 ]; do
     --sha) [ $# -ge 2 ] || usage; release_sha="$2"; shift 2 ;;
     --params) [ $# -ge 2 ] || usage; params="$2"; shift 2 ;;
     --with-tailnet) with_tailnet=1; shift ;;
+    --without-tailnet) without_tailnet=1; shift ;;
     --own-accounts) own_accounts=1; shift ;;
     *) usage ;;
   esac
 done
 [ -n "$context" ] && [ -n "$digest" ] && [ -n "$release_sha" ] && [ -n "$params" ] || usage
+[ -z "$with_tailnet" ] || [ -z "$without_tailnet" ] || usage
 [ -z "$with_tailnet" ] || [ -z "$own_accounts" ] || usage
+[ -z "$without_tailnet" ] || [ -z "$own_accounts" ] || usage
 for tool in flux git kubectl pnpm; do
   command -v "$tool" >/dev/null 2>&1 || die "${tool} is missing"
 done
+sh_quote() {
+  printf "'%s'" "$(printf '%s\n' "$1" | sed "s/'/'\\\\''/g")"
+}
+
 case "$params" in -*) params="./${params}" ;; esac
 [ -f "$params" ] && [ -r "$params" ] || die "cannot read the parameter file ${params}; it must be a regular file"
+params_dir="$(cd -- "$(dirname -- "$params")" && pwd)"
+params_arg="${params_dir%/}/$(basename -- "$params")"
 params_copy=''
 trap 'trap "" HUP INT TERM; rm -f -- "$params_copy"' EXIT
-trap 'exit 1' HUP INT TERM
+trap 'trap "" HUP INT TERM; rm -f -- "$params_copy"; exit 1' HUP INT TERM
 params_copy="$(trap '' HUP INT TERM; mktemp "${TMPDIR:-/tmp}/taskoid-rollback.XXXXXX")"
 cat <"$params" >"$params_copy" || die "cannot read the parameter file ${params}"
 params="$params_copy"
-params_text="$(LC_ALL=C tr -d '\000' <"$params" && printf 'x')" &&
+params_text="$(env LC_ALL=C tr -d '\000' <"$params" && printf 'x')" &&
   printf '%s' "${params_text%x}" | cmp -s - "$params" ||
   die 'the parameter file contains a NUL byte or cannot be checked'
 host="$(sed -n 's/^TASKOID_HOST=//p' "$params")"
@@ -98,7 +109,7 @@ stop_app() {
 }
 
 on_exit() {
-  status=$?
+  status=${1:-$?}
   trap '' HUP INT TERM
   trap - EXIT
   set +e
@@ -134,13 +145,21 @@ while_main_is_unchanged() {
 suspended="$(kustomization taskoid-app '{.spec.suspend}')"
 [ "$suspended" = true ] || die 'the Kustomization taskoid-app is not suspended; run the instant rollback first'
 trap on_exit EXIT
-trap 'exit 1' HUP INT TERM
+trap 'on_exit 1' HUP INT TERM
 
 stop_app || die 'taskoid-web is not confirmed at zero replicas'
 
 stage='baseline'
 [ -z "$own_accounts" ] || stage='own-accounts'
-"${scripts}/promote.sh" --digest "$digest" --sha "$release_sha" --params "$params" --auth-stage "$stage" ${own_accounts:+--stopped} ${with_tailnet:+--with-tailnet}
+if [ -n "$own_accounts" ]; then
+  target_root="$(git rev-parse --show-toplevel 2>/dev/null)" || target_root=''
+  if [ -n "$target_root" ] && [ -f "${target_root}/clusters/prod-1/taskoid/app/tailnet.yaml" ]; then
+    promote_cmd="$(sh_quote "${scripts}/promote.sh") --digest $(sh_quote "$digest") --sha $(sh_quote "$release_sha") --params $(sh_quote "$params_arg") --auth-stage own-accounts --stopped --without-tailnet"
+    die "an existing tailnet listener would be pruned; rollback-cutover.sh --own-accounts does not remove it. Run this in the production clone, then run the same rollback command again:
+  ${promote_cmd}"
+  fi
+fi
+"${scripts}/promote.sh" --digest "$digest" --sha "$release_sha" --params "$params" --auth-stage "$stage" ${own_accounts:+--stopped} ${with_tailnet:+--with-tailnet} ${without_tailnet:+--without-tailnet}
 commit="$(git rev-parse HEAD)"
 require_main
 

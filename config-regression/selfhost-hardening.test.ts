@@ -15,6 +15,7 @@ const read = (rel: string): string => readFileSync(new URL(`../${rel}`, import.m
 const composeSource = read('docker-compose.prod.yml');
 const compose = z.object({
   services: z.record(z.string(), z.object({
+    environment: z.record(z.string(), z.string()).default({}),
     security_opt: z.array(z.string()).default([]),
     cap_drop: z.array(z.string()).default([]),
     cap_add: z.array(z.string()).default([]),
@@ -48,6 +49,11 @@ describe('docker-compose.prod.yml', () => {
     expect(service?.security_opt).toContain('no-new-privileges:true');
     expect(service?.cap_drop).toEqual(['ALL']);
     expect(service?.cap_add).toEqual(kept);
+  });
+
+  it('forwards BACKUP_MAX_KIB to the backup service with an empty default and documents it in .env.example', () => {
+    expect(compose.services['backup']?.environment['BACKUP_MAX_KIB']).toBe('${BACKUP_MAX_KIB:-}');
+    expect(read('.env.example')).toMatch(/^#\s*BACKUP_MAX_KIB=\s*$/m);
   });
 });
 

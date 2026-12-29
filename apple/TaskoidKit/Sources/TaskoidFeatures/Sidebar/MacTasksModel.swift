@@ -46,6 +46,8 @@ public final class MacTasksModel {
     private(set) var overview: WorkspaceOverview?
     private(set) var overviewError: String?
     private(set) var connectionMessage: String?
+    public private(set) var accessUnconfirmed = false
+    public var accessConfirmationMessage: String? { accessUnconfirmed ? connectionMessage : nil }
     private(set) var writing = false
     private(set) var syncing = false
     var actionError: String?
@@ -75,6 +77,10 @@ public final class MacTasksModel {
     private let syncActivity: SyncActivity
     private let busyRetryDelay: Duration
     private var reloadID = UUID()
+    @ObservationIgnored private var activeReload: Task<Bool, Never>?
+    @ObservationIgnored var onWaitForRunningSync: (@MainActor () -> Void)?
+    @ObservationIgnored var onWaitForSupersedingReload: (@MainActor () -> Void)?
+    @ObservationIgnored var readLocal: (@MainActor () async throws -> WorkspaceContents)?
     private(set) var needsSync = false
     private var stopped = false
     @ObservationIgnored private var syncTask: Task<Void, Never>?
@@ -261,6 +267,7 @@ public final class MacTasksModel {
     private static let linkRefreshAttempts = 40
 
     private func waitForRunningSync() async throws {
+        onWaitForRunningSync?()
         if let syncTask {
             await syncTask.value
         } else if let backgroundRefreshTask {
@@ -348,6 +355,10 @@ public final class MacTasksModel {
         startSync(poll: false)
     }
 
+    public func retryAccessConfirmation() async {
+        await synchronize(waitForCurrent: true)
+    }
+
     func synchronize(poll: Bool = false, waitForCurrent: Bool = false) async {
         guard !Task.isCancelled else { return }
         let inFlight = syncTask != nil
@@ -412,6 +423,7 @@ public final class MacTasksModel {
         sync?.cancel()
         background?.cancel()
         reloadID = UUID()
+        activeReload = nil
         contents = nil
         overview = nil
         sheet = nil
@@ -444,7 +456,20 @@ public final class MacTasksModel {
             } catch {
                 connectionMessage = ConnectionFeedback.message(for: error)
             }
+            accessUnconfirmed = await repository.engine.accessUnconfirmed
             await reload()
+            accessUnconfirmed = accessUnconfirmed && contents?.accessRevoked != true
+            if accessUnconfirmed, contents?.hasSnapshot != true {
+                connectionMessage = String(localized: "Access could not be confirmed. No offline copy is available yet. Your unsent changes are kept.")
+            } else if accessUnconfirmed {
+                let lastSync: String
+                if let date = contents?.snapshotAt {
+                    lastSync = String(localized: "Last synced: \(date.formatted(date: .abbreviated, time: .shortened)).")
+                } else {
+                    lastSync = String(localized: "Last sync time is unknown.")
+                }
+                connectionMessage = String(localized: "Access could not be confirmed. You are viewing the offline copy, which may be out of date. Your unsent changes are kept.") + " " + lastSync
+            }
             if destination == .overview { await loadCachedOverview() }
             polling = false
         } while needsSync && !stopped && !Task.isCancelled
@@ -455,38 +480,55 @@ public final class MacTasksModel {
         guard !stopped else { return false }
         let request = UUID()
         reloadID = request
-        do {
-            let next = try await repository.local()
-            guard !stopped, !Task.isCancelled, request == reloadID else { return false }
-            let previouslyRevoked = contents?.accessRevoked == true
-            contents = next
-            if next.accessRevoked {
+        let readLocal = self.readLocal
+        let task = Task { [weak self] () -> Bool in
+            guard let self else { return false }
+            do {
+                let next: WorkspaceContents = if let readLocal {
+                    try await readLocal()
+                } else {
+                    try await repository.local()
+                }
+                guard !stopped, request == reloadID else { return false }
+                let previouslyRevoked = contents?.accessRevoked == true
+                contents = next
+                if next.accessRevoked {
+                    overview = nil
+                    if case .task = sheet { sheet = nil }
+                    if case .quickAdd = sheet { sheet = nil }
+                    if case .search = sheet { sheet = nil }
+                    if case .workLog = sheet { sheet = nil }
+                    if case .schedule = sheet { sheet = nil }
+                    if case .project = sheet { sheet = nil }
+                    if case .epic = sheet { sheet = nil }
+                    if !previouslyRevoked { onRevoked() }
+                } else if case .task(let id, _) = sheet, task(id) == nil {
+                    sheet = nil
+                }
+                if case .schedule(let id) = sheet, task(id) == nil { sheet = nil }
+                if case .project(let id?, _, _) = sheet, confirmedProject(id) == nil { sheet = nil }
+                if case .epic(let id?, _) = sheet, confirmedEpic(id) == nil { sheet = nil }
+                if case .project(let id) = destination, next.project(matching: id) == nil {
+                    destination = .projects
+                }
+                return true
+            } catch {
+                guard !stopped, request == reloadID else { return false }
+                contents = nil
                 overview = nil
-                if case .task = sheet { sheet = nil }
-                if case .quickAdd = sheet { sheet = nil }
-                if case .search = sheet { sheet = nil }
-                if case .workLog = sheet { sheet = nil }
-                if case .schedule = sheet { sheet = nil }
-                if case .project = sheet { sheet = nil }
-                if case .epic = sheet { sheet = nil }
-                if !previouslyRevoked { onRevoked() }
-            } else if case .task(let id, _) = sheet, task(id) == nil {
-                sheet = nil
+                connectionMessage = ConnectionFeedback.message(for: error)
+                return false
             }
-            if case .schedule(let id) = sheet, task(id) == nil { sheet = nil }
-            if case .project(let id?, _, _) = sheet, confirmedProject(id) == nil { sheet = nil }
-            if case .epic(let id?, _) = sheet, confirmedEpic(id) == nil { sheet = nil }
-            if case .project(let id) = destination, next.project(matching: id) == nil {
-                destination = .projects
-            }
-            return true
-        } catch {
-            guard !stopped, !Task.isCancelled, request == reloadID else { return false }
-            contents = nil
-            overview = nil
-            connectionMessage = ConnectionFeedback.message(for: error)
-            return false
         }
+        activeReload = task
+        let updated = await task.value
+        if updated || stopped || Task.isCancelled { return updated && !Task.isCancelled }
+        while !stopped && !Task.isCancelled, let latest = activeReload, latest != task {
+            onWaitForSupersedingReload?()
+            if await latest.value { return !stopped && !Task.isCancelled }
+            if activeReload == latest { return false }
+        }
+        return false
     }
 
     func loadCachedOverview() async {

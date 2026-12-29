@@ -1,4 +1,12 @@
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { assert, type Run } from './smoke-cli.js';
+
+const UNIX_SOCKET_MAX_BYTES = 102;
+const WORST_NESTED_GPG_SOCKET_SUFFIX = '/rtmp/taskoid-restore.XXXXXX/gnupg/S.gpg-agent.browser';
+const CLEANUP_SIGNALS: readonly NodeJS.Signals[] = ['SIGHUP', 'SIGINT', 'SIGTERM'];
 
 const DEV_POSTGRES_PORT = '46354';
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -65,6 +73,83 @@ export const createNfr9Budget = (startedAt: number, limitMs: number, now: () => 
     },
     assertFinished: (result, step) => {
       assert(result.code !== 124, `${step} did not finish within ${limit}: ${result.stderr.trim().split('\n').at(-1) ?? ''}`);
+    },
+  };
+};
+
+interface TrackedChild {
+  readonly pid?: number | undefined;
+  readonly exitCode: number | null;
+  readonly signalCode: NodeJS.Signals | null;
+}
+
+export interface DrillScratch {
+  readonly root: string;
+  readonly dir: (name: string) => string;
+  readonly trackChild: (child: TrackedChild) => () => void;
+  readonly cleanup: () => void;
+}
+
+const fitsUnixSocketBudget = (candidateDir: string): boolean => {
+  const probe = existsSync(candidateDir) ? realpathSync(candidateDir) : candidateDir;
+  return Buffer.byteLength(join(probe, 'tdr-XXXXXX')) + Buffer.byteLength(WORST_NESTED_GPG_SOCKET_SUFFIX) <= UNIX_SOCKET_MAX_BYTES;
+};
+
+export const createDrillScratch = (preferredTmpDir: string = tmpdir()): DrillScratch => {
+  const base = fitsUnixSocketBudget(preferredTmpDir) ? preferredTmpDir : '/tmp';
+  const root = mkdtempSync(join(base, 'tdr-'));
+  chmodSync(root, 0o700);
+  const children = new Set<TrackedChild>();
+  const stopChildren = (): void => {
+    for (const child of children) {
+      if (child.exitCode !== null || child.signalCode !== null) continue;
+      const { pid } = child;
+      if (pid === undefined) continue;
+      try {
+        process.kill(-pid, 'SIGKILL');
+      } catch {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {
+          // Process already exited.
+        }
+      }
+    }
+    children.clear();
+  };
+  const cleanupAll = (): void => {
+    stopChildren();
+    rmSync(root, { recursive: true, force: true });
+  };
+  const detachListeners = (): void => {
+    process.off('exit', cleanupAll);
+    for (const signal of CLEANUP_SIGNALS) process.off(signal, onSignal);
+  };
+  const onSignal = (signal: NodeJS.Signals): void => {
+    if (process.listenerCount(signal) > 1) return;
+    detachListeners();
+    cleanupAll();
+    process.kill(process.pid, signal);
+  };
+  process.on('exit', cleanupAll);
+  for (const signal of CLEANUP_SIGNALS) process.on(signal, onSignal);
+  return {
+    root,
+    dir: (name: string) => {
+      const path = join(root, name);
+      mkdirSync(path, { mode: 0o700 });
+      chmodSync(path, 0o700);
+      return path;
+    },
+    trackChild: (child: TrackedChild) => {
+      children.add(child);
+      return () => {
+        children.delete(child);
+      };
+    },
+    cleanup: () => {
+      detachListeners();
+      cleanupAll();
     },
   };
 };
