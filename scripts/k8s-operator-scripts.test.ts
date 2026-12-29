@@ -89,22 +89,42 @@ interface Outcome {
   stderr: string;
 }
 
-const run = (script: string, args: string[], extra: Record<string, string> = {}, cwd = box.root, shell = 'sh'): Outcome => {
-  const result = spawnSync(shell, [script, ...args], { encoding: 'utf8', env: env(extra), cwd, timeout: 20_000 });
-  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+const errorCodeOf = (error: Error | undefined): string => {
+  if (error === undefined) return 'none';
+  if ('code' in error && typeof error.code === 'string') return error.code;
+  return error.message;
 };
 
-const runInProcessGroup = (script: string, args: string[], extra: Record<string, string>, cwd: string, shell: string, mask = '077'): Promise<Outcome> =>
+const withTerminationDiagnostic = (
+  script: string, stderr: string, signal: NodeJS.Signals | null, error: Error | undefined, elapsedMs: number,
+): string => {
+  if (signal === null && error === undefined) return stderr;
+  const name = script.split('/').at(-1) ?? script;
+  const line = `[process ${name} signal=${signal ?? 'none'} error=${errorCodeOf(error)} elapsed=${Math.round(elapsedMs)}ms]\n`;
+  return stderr === '' || stderr.endsWith('\n') ? `${stderr}${line}` : `${stderr}\n${line}`;
+};
+
+const run = (script: string, args: string[], extra: Record<string, string> = {}, cwd = box.root, shell = 'sh', timeout = 20_000): Outcome => {
+  const started = performance.now();
+  const result = spawnSync(shell, [script, ...args], { encoding: 'utf8', env: env(extra), cwd, timeout });
+  const stderr = withTerminationDiagnostic(script, result.stderr ?? '', result.signal, result.error, performance.now() - started);
+  return { status: result.status, stdout: result.stdout ?? '', stderr };
+};
+
+const runInProcessGroup = (script: string, args: string[], extra: Record<string, string>, cwd: string, shell: string, mask = '077', timeout = 20_000): Promise<Outcome> =>
   new Promise((resolve, reject) => {
+    const started = performance.now();
     const child = spawn(shell, ['-c', 'umask "$1"; shift; export STUB_PGID=$$; exec "$@"', 'operator-group', mask, shell, script, ...args], {
-      env: env(extra), cwd, detached: true, timeout: 20_000, stdio: ['ignore', 'pipe', 'pipe'],
+      env: env(extra), cwd, detached: true, timeout, stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8').on('data', (data: string) => { stdout += data; });
     child.stderr.setEncoding('utf8').on('data', (data: string) => { stderr += data; });
     child.once('error', reject);
-    child.once('close', (status) => { resolve({ status, stdout, stderr }); });
+    child.once('close', (status, signal) => {
+      resolve({ status, stdout, stderr: withTerminationDiagnostic(script, stderr, signal, undefined, performance.now() - started) });
+    });
   });
 
 // Inject the signal immediately before the first EXIT-handler command. This
@@ -1544,10 +1564,15 @@ describe('database-shell.sh', () => {
 
 describe('database-client.pl', () => {
   const helper = k8sScript('database-client.pl');
-  const invoke = (uri: string, client = 'psql'): Outcome => {
+  const invoke = (uri: string, client = 'psql', timeout = 20_000): Outcome => {
     const source = join(box.root, 'connection');
     writeFileSync(source, uri, { mode: 0o600 });
-    return run(helper, [client, '--quiet'], { DATABASE_URL_FILE: source, DATABASE_URL: 'inherited', PGPASSWORD: 'inherited' }, box.root, 'perl');
+    return run(helper, [client, '--quiet'], { DATABASE_URL_FILE: source, DATABASE_URL: 'inherited', PGPASSWORD: 'inherited' }, box.root, 'perl', timeout);
+  };
+  const clientDiagnostic = (result: Outcome): string => {
+    const present = ['.args', '.env', '.pass', '.mode'].filter((suffix) => existsSync(`${box.stdin}${suffix}`));
+    const files = `[stub files: ${present.length > 0 ? present.join(', ') : 'none'}]`;
+    return result.stderr === '' ? files : `${result.stderr.trimEnd()}\n${files}`;
   };
 
   beforeEach(() => {
@@ -1563,7 +1588,7 @@ describe('database-client.pl', () => {
 
   it.each(['psql', 'pg_restore'])('keeps credentials out of %s argv and environment with a private passfile', (client) => {
     const result = invoke('postgresql://migration:synthetic%3Apass%5Cword@database.test/taskoid?sslmode=verify-full', client);
-    expect(result.status, result.stderr).toBe(0);
+    expect(result.status, clientDiagnostic(result)).toBe(0);
     expect(readFileSync(`${box.stdin}.args`, 'utf8')).toBe('--dbname\npostgresql://migration@database.test/taskoid?sslmode=verify-full\n--quiet\n');
     expect(readFileSync(`${box.stdin}.pass`, 'utf8')).toBe('*:*:*:*:synthetic\\:pass\\\\word\n');
     expect(readFileSync(`${box.stdin}.mode`, 'utf8')).toMatch(/^-rw-------/);
@@ -1573,8 +1598,28 @@ describe('database-client.pl', () => {
   });
 
   it('supports a URI without a password', () => {
-    expect(invoke('postgresql://migration@database.test/taskoid?sslmode=verify-full').status).toBe(0);
+    const result = invoke('postgresql://migration@database.test/taskoid?sslmode=verify-full');
+    expect(result.status, clientDiagnostic(result)).toBe(0);
     expect(existsSync(`${box.stdin}.pass`)).toBe(false);
+  });
+
+  it('reports signal, error code, elapsed time and existing stub file names on failure', async () => {
+    stub('pg_restore', 'printf "%s\\n" "$@" >"$STUB_STDIN.args"\nexit 7');
+    const failed = invoke('postgresql://migration:synthetic@database.test/taskoid?sslmode=verify-full', 'pg_restore');
+    expect(failed.status).toBe(7);
+    expect(failed.stderr).toBe('');
+    expect(clientDiagnostic(failed)).toBe('[stub files: .args]');
+
+    stub('pg_restore', `exec "${realSleep}" 5`);
+    const timedOut = invoke('postgresql://migration:synthetic@database.test/taskoid?sslmode=verify-full', 'pg_restore', 150);
+    expect(timedOut.status).toBeNull();
+    expect(timedOut.stderr).toMatch(/\[process database-client\.pl signal=SIGTERM error=ETIMEDOUT elapsed=\d+ms\]\n$/);
+    expect(clientDiagnostic(timedOut)).toContain('[stub files: ');
+    expect(clientDiagnostic(timedOut)).not.toContain('synthetic');
+
+    const grouped = await runInProcessGroup(join(box.bin, 'pg_restore'), [], {}, box.root, 'sh', '077', 150);
+    expect(grouped.status).toBeNull();
+    expect(grouped.stderr).toMatch(/\[process pg_restore signal=SIGTERM error=none elapsed=\d+ms\]\n$/);
   });
 
   it.each([
@@ -1586,7 +1631,7 @@ describe('database-client.pl', () => {
     'host=database.test password=synthetic',
   ])('refuses unsupported credentials without exposing them', (uri) => {
     const result = invoke(uri);
-    expect(result.status).not.toBe(0);
+    expect(result.status, clientDiagnostic(result)).not.toBe(0);
     expect(`${result.stdout}${result.stderr}${readFileSync(box.log, 'utf8')}`).not.toContain('synthetic');
     expect(existsSync(`${box.stdin}.args`)).toBe(false);
   });
