@@ -1,4 +1,4 @@
-import { eq, inArray } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { API_ROUTES } from '@taskoid/contract';
 import { encodePublicId } from '@taskoid/domain';
+import { overviewQuery } from '#adapters/db/overview-repository.js';
 import * as schema from '#adapters/db/schema.js';
 import { actors, auditEvents, comments, epics, projects, statuses, tasks, taskRelations, tenantAdmins, tenants, workLogs, workLogTasks } from '#adapters/db/schema.js';
 import { buildApp } from './app.js';
@@ -186,8 +187,8 @@ afterAll(async () => {
   await admin.end();
 });
 
-const overviewFor = async (authorization: string) => {
-  const response = await app.request(endpoint.path, { headers: { ...headers, authorization } });
+const overviewFor = async (authorization: string, query = '') => {
+  const response = await app.request(`${endpoint.path}${query}`, { headers: { ...headers, authorization } });
   expect(response.status).toBe(200);
   return envelope.parse(await response.json()).data;
 };
@@ -341,4 +342,281 @@ it('lists at most 50 unrouted WorkLogs newest first for workspace readers only',
 it('requires identity and rejects a different workspace', async () => {
   expect((await app.request(endpoint.path, { headers })).status).toBe(401);
   expect((await app.request(endpoint.path, { headers: { ...headers, authorization: 'fixture', 'x-tenant': outside } })).status).toBe(404);
+});
+
+it('narrows overview by exact projectId without subprojects, clears unroutedWorkLogs, and hides inaccessible projects like missing ones', async () => {
+  const paId = encodePublicId('prj', projectId(0));
+  const pbId = encodePublicId('prj', projectId(1));
+  const sensitiveId = encodePublicId('prj', projectId(18));
+  const missingId = encodePublicId('prj', uuid(99999));
+
+  const pa = await overviewFor('fixture', `?projectId=${paId}`);
+  expect(pa.projects.map((p) => p.key)).toEqual(['PA']);
+  expect(pa.projects[0]).toMatchObject({ key: 'PA', openCount: 99, startedCount: 99, nextDueOn: '2026-12-02', lastActivityAt: recent.toISOString() });
+  expect(pa.epics).toMatchObject([{ ref: 'E-1', progress: { total: 2, completed: 1, percent: 50 } }]);
+  expect(pa.blocked).toMatchObject([{ ref: 'PA-1', blocked: false, openBlockerCount: 1 }, { ref: 'PA-2', blocked: true, openBlockerCount: 0 }]);
+  expect(pa.needsDecision.map(({ ref, reasons }) => ({ ref, reasons }))).toEqual([
+    { ref: 'PA-11', reasons: ['agentQuestion'] },
+    { ref: 'PA-4', reasons: ['agentQuestion', 'agentReview'] },
+    { ref: 'PA-7', reasons: ['agentReview'] },
+  ]);
+  expect(pa.activeWorkLogs.map(({ id }) => id)).toEqual([encodePublicId('wl', workLogId(0))]);
+  expect(pa.unroutedWorkLogs).toEqual([]);
+
+  const pb = await overviewFor('fixture', `?projectId=${pbId}`);
+  expect(pb.projects.map((p) => p.key)).toEqual(['PB']);
+  expect(pb.projects[0]?.lastActivityAt).toBe(hiddenActivity.toISOString());
+  expect(pb.epics).toEqual([]);
+  expect(pb.blocked).toEqual([]);
+  expect(pb.needsDecision).toEqual([]);
+  expect(pb.activeWorkLogs).toEqual([]);
+  expect(pb.unroutedWorkLogs).toEqual([]);
+
+  const emptyFull = {
+    projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [],
+    readable: { tasks: true, comments: true, epics: true, workLogs: true },
+  };
+  const emptyScoped = {
+    projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [],
+    readable: { tasks: true, comments: false, epics: true, workLogs: true },
+  };
+  expect(await overviewFor('fixture', `?projectId=${missingId}`)).toEqual(emptyFull);
+  expect(await overviewFor('listed', `?projectId=${pbId}`)).toEqual(emptyScoped);
+  expect(await overviewFor('redacted', `?projectId=${sensitiveId}`)).toEqual(emptyScoped);
+  expect(pa.readable).toEqual({ tasks: true, comments: true, epics: true, workLogs: true });
+  expect(pa.needsDecision.every((item) => item.waitingSince !== undefined)).toBe(true);
+
+  const listedPa = await overviewFor('listed', `?projectId=${paId}`);
+  expect(listedPa.projects.map((p) => p.key)).toEqual(['PA']);
+  expect(listedPa.blocked.map((b) => b.ref)).toEqual(['PA-2']);
+  expect(listedPa.needsDecision.map(({ ref, reasons }) => ({ ref, reasons }))).toEqual([
+    { ref: 'PA-4', reasons: ['agentReview'] },
+    { ref: 'PA-7', reasons: ['agentReview'] },
+  ]);
+  expect(listedPa.activeWorkLogs).toEqual([]);
+  expect(listedPa.unroutedWorkLogs).toEqual([]);
+
+  expect((await app.request(`${endpoint.path}?projectId=not-a-project`, { headers: { ...headers, authorization: 'fixture' } })).status).toBe(400);
+
+  const childProjectId = uuid(199);
+  const childStatusId = uuid(299);
+  const childTaskId = uuid(9990);
+  const childLogId = workLogId(9990);
+  try {
+    await db.insert(projects).values({ id: childProjectId, tenantId, parentId: projectId(0), key: 'SUB', name: 'Child of PA', createdAt, updatedAt: createdAt });
+    await db.insert(statuses).values({ id: childStatusId, tenantId, projectId: childProjectId, name: 'Doing', rank: 'a1', category: 'started' });
+    await db.insert(tasks).values({
+      id: childTaskId, tenantId, workspaceId, projectId: childProjectId, statusId: childStatusId, statusCategory: 'started',
+      ref: 'SUB-1', title: 'Subproject task', rank: 'a00001x', createdAt, updatedAt: createdAt,
+      createdBy: owner.userId, createdByActorId: ownerActorId, updatedByActorId: ownerActorId, blocked: true,
+    });
+    await db.insert(workLogs).values({
+      id: childLogId, tenantId, projectId: childProjectId, agentKind: 'codex', state: 'active',
+      startedAt: createdAt, lastActivityAt: recent, host: 'local', nativeSessionId: 'session-sub',
+    });
+    const scoped = await overviewFor('fixture', `?projectId=${paId}`);
+    expect(scoped.projects.map((p) => p.key)).toEqual(['PA']);
+    expect(scoped.blocked.map((b) => b.ref)).not.toContain('SUB-1');
+    expect(scoped.activeWorkLogs.map((l) => l.id)).not.toContain(encodePublicId('wl', childLogId));
+  } finally {
+    await db.delete(workLogs).where(eq(workLogs.id, childLogId));
+    await db.delete(tasks).where(eq(tasks.id, childTaskId));
+    await db.delete(statuses).where(eq(statuses.id, childStatusId));
+    await db.delete(projects).where(eq(projects.id, childProjectId));
+  }
+});
+
+it('sets waitingSince to the earliest unanswered agent question after the last live human answer', async () => {
+  const qOld = uuid(8300);
+  const qFollowUp = uuid(8301);
+  const qBeforeAnswer = uuid(8310);
+  const humanAns = uuid(8311);
+  const qAfterAnswer1 = uuid(8312);
+  const qAfterAnswer2 = uuid(8313);
+  const inserted = [qOld, qFollowUp, qBeforeAnswer, humanAns, qAfterAnswer1, qAfterAnswer2];
+  const at = (day: number) => new Date(`2026-12-${String(day).padStart(2, '0')}T10:00:00.000Z`);
+  try {
+    await db.insert(comments).values([
+      { id: qOld, tenantId, taskId: taskId(14), kind: 'question', body: 'First question', authorActorId: agentActorId, createdAt: at(1) },
+      { id: qFollowUp, tenantId, taskId: taskId(14), kind: 'question', body: 'Follow-up question', authorActorId: agentActorId, createdAt: at(20) },
+      { id: qBeforeAnswer, tenantId, taskId: taskId(15), kind: 'question', body: 'Answered question', authorActorId: agentActorId, createdAt: at(1) },
+      { id: humanAns, tenantId, taskId: taskId(15), kind: 'answer', body: 'Owner answered', authorActorId: ownerActorId, createdAt: at(5) },
+      { id: qAfterAnswer1, tenantId, taskId: taskId(15), kind: 'question', body: 'First post-answer question', authorActorId: agentActorId, createdAt: at(10) },
+      { id: qAfterAnswer2, tenantId, taskId: taskId(15), kind: 'question', body: 'Second post-answer question', authorActorId: agentActorId, createdAt: at(20) },
+    ]);
+    const { needsDecision } = await overviewFor('fixture');
+    const item14 = needsDecision.find((item) => item.id === encodePublicId('tsk', taskId(14)));
+    const item15 = needsDecision.find((item) => item.id === encodePublicId('tsk', taskId(15)));
+    expect(item14).toMatchObject({ reasons: ['agentQuestion'], waitingSince: at(1).toISOString() });
+    expect(item15).toMatchObject({ reasons: ['agentQuestion'], waitingSince: at(10).toISOString() });
+  } finally {
+    await db.delete(comments).where(inArray(comments.id, inserted));
+  }
+});
+
+it('narrows activeWorkLogs.taskIds to the requested projectId while keeping unfiltered cross-project taskIds', async () => {
+  const paId = encodePublicId('prj', projectId(0));
+  const paTaskId = taskId(0);
+  const pbTaskId = taskId(100);
+  const logId = workLogId(9995);
+  try {
+    await db.insert(workLogs).values({
+      id: logId, tenantId, projectId: projectId(0), agentKind: 'codex', state: 'active',
+      startedAt: createdAt, lastActivityAt: recent, host: 'local', nativeSessionId: 'session-cross-link',
+    });
+    await db.insert(workLogTasks).values([
+      { tenantId, workLogId: logId, taskId: paTaskId },
+      { tenantId, workLogId: logId, taskId: pbTaskId },
+    ]);
+    const filtered = await overviewFor('fixture', `?projectId=${paId}`);
+    const filteredLog = filtered.activeWorkLogs.find((l) => l.id === encodePublicId('wl', logId));
+    expect(filteredLog?.taskIds).toEqual([encodePublicId('tsk', paTaskId)]);
+
+    const unfiltered = await overviewFor('fixture');
+    const unfilteredLog = unfiltered.activeWorkLogs.find((l) => l.id === encodePublicId('wl', logId));
+    expect(unfilteredLog?.taskIds).toEqual([encodePublicId('tsk', paTaskId), encodePublicId('tsk', pbTaskId)].sort());
+  } finally {
+    await db.delete(workLogTasks).where(eq(workLogTasks.workLogId, logId));
+    await db.delete(workLogs).where(eq(workLogs.id, logId));
+  }
+});
+
+it('executes the project-filtered overview in linear total rows across all plan nodes when task_relations is empty', async () => {
+  const planTenant = 'overview-plan-tenant';
+  const planWsp = uuid(9001);
+  const planActor = uuid(9002);
+  const planPrjA = uuid(9100);
+  const planPrjB = uuid(9101);
+  const planStsA = uuid(9200);
+  const planStsB = uuid(9201);
+  try {
+    await db.insert(tenants).values({ id: planTenant, publicId: planWsp, slug: 'plan-t', name: 'Plan Tenant', timezone: 'UTC', createdAt: createdAt.toISOString() });
+    await db.insert(actors).values({ id: planActor, tenantId: planTenant, kind: 'human', displayName: 'Owner', userId: 'u-plan' });
+    await db.insert(projects).values([
+      { id: planPrjA, tenantId: planTenant, key: 'PLA', name: 'Plan A', createdAt, updatedAt: createdAt },
+      { id: planPrjB, tenantId: planTenant, key: 'PLB', name: 'Plan B', createdAt, updatedAt: createdAt },
+    ]);
+    await db.insert(statuses).values([
+      { id: planStsA, tenantId: planTenant, projectId: planPrjA, name: 'Doing', rank: 'a1', category: 'started' },
+      { id: planStsB, tenantId: planTenant, projectId: planPrjB, name: 'Doing', rank: 'a1', category: 'started' },
+    ]);
+    await pool.query('ANALYZE tasks');
+    await db.execute(sql`
+      INSERT INTO tasks (
+        id, tenant_id, workspace_id, project_id, status_id, status_category,
+        ref, title, rank, created_at, updated_at, created_by, created_by_actor_id, updated_by_actor_id
+      )
+      SELECT
+        ('019b0000-0000-7000-8000-' || lpad((20000 + g.i)::text, 12, '0'))::uuid,
+        ${planTenant}, ${planWsp}::uuid,
+        CASE WHEN g.i <= 600 THEN ${planPrjA}::uuid ELSE ${planPrjB}::uuid END,
+        CASE WHEN g.i <= 600 THEN ${planStsA}::uuid ELSE ${planStsB}::uuid END,
+        'started',
+        CASE WHEN g.i <= 600 THEN 'PLA-' || g.i::text ELSE 'PLB-' || (g.i - 600)::text END,
+        'Task ' || g.i::text,
+        'a' || lpad(g.i::text, 5, '0') || 'x',
+        ${createdAt}, ${createdAt}, 'u-plan', ${planActor}::uuid, ${planActor}::uuid
+      FROM generate_series(1, 4000) AS g(i)
+    `);
+    await pool.query('ANALYZE tasks, projects, statuses, task_relations');
+
+    const query = overviewQuery(planTenant, {
+      projectIds: null, filterProjectId: planPrjA, includeSensitive: true,
+      withTasks: true, withComments: true, withEpics: true, withWorkLogs: true,
+      withUnrouted: true, unroutedLimit: 50,
+    });
+    const explained = await db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL max_parallel_workers_per_gather = 0`);
+      return tx.execute(sql`EXPLAIN (ANALYZE, FORMAT JSON) ${query}`);
+    });
+    interface PlanNode {
+      'Node Type': string;
+      'Relation Name'?: string | undefined;
+      'CTE Name'?: string | undefined;
+      'Actual Rows'?: number | undefined;
+      'Actual Loops'?: number | undefined;
+      'Rows Removed by Filter'?: number | undefined;
+      'Rows Removed by Join Filter'?: number | undefined;
+      Plans?: PlanNode[] | undefined;
+    }
+    const planNodeSchema: z.ZodType<PlanNode> = z.object({
+      'Node Type': z.string(),
+      'Relation Name': z.string().optional(),
+      'CTE Name': z.string().optional(),
+      'Actual Rows': z.number().optional(),
+      'Actual Loops': z.number().optional(),
+      'Rows Removed by Filter': z.number().optional(),
+      'Rows Removed by Join Filter': z.number().optional(),
+      Plans: z.lazy(() => z.array(planNodeSchema)).optional(),
+    });
+    const parsed = z.object({
+      rows: z.array(z.object({ 'QUERY PLAN': z.array(z.object({ Plan: planNodeSchema })) })).length(1),
+    }).parse(explained);
+
+    let totalRowsAcrossAllNodes = 0;
+    const scanNodes: { label: string; loops: number; rows: number; removed: number; touched: number }[] = [];
+    const visit = (node: PlanNode): void => {
+      const rows = node['Actual Rows'] ?? 0;
+      const loops = node['Actual Loops'] ?? 0;
+      const removed = (node['Rows Removed by Filter'] ?? 0) + (node['Rows Removed by Join Filter'] ?? 0);
+      const touched = (rows + removed) * loops;
+      totalRowsAcrossAllNodes += touched;
+      if (node['Node Type'].includes('Scan')) {
+        scanNodes.push({
+          label: `${node['Node Type']}(${node['Relation Name'] ?? node['CTE Name'] ?? ''})`,
+          loops, rows, removed, touched,
+        });
+      }
+      for (const child of node.Plans ?? []) visit(child);
+    };
+    const root = parsed.rows[0]?.['QUERY PLAN'][0]?.Plan;
+    expect(root).toBeDefined();
+    if (root !== undefined) visit(root);
+    expect(scanNodes.length).toBeGreaterThan(0);
+    expect(totalRowsAcrossAllNodes).toBeLessThan(50_000);
+    for (const scan of scanNodes) {
+      expect(
+        scan.touched,
+        `${scan.label} touched ${String(scan.touched)} rows (rows=${String(scan.rows)}, removed=${String(scan.removed)}, loops=${String(scan.loops)})`,
+      ).toBeLessThan(20_000);
+    }
+  } finally {
+    await db.delete(tasks).where(eq(tasks.tenantId, planTenant));
+    await db.delete(tenants).where(eq(tenants.id, planTenant));
+  }
+});
+
+it('keeps cross-project visible epic progress when project-filtered and ignores soft-deleted blockers', async () => {
+  const paId = encodePublicId('prj', projectId(0));
+  const pbEpicTaskId = taskId(105);
+  const deletedBlockerId = uuid(9501);
+  const deletedRelId = uuid(9502);
+  const targetTaskId = taskId(16);
+  try {
+    await db.update(tasks).set({ epicId, epicLinkSeq: 99n }).where(eq(tasks.id, pbEpicTaskId));
+    await db.insert(tasks).values({
+      id: deletedBlockerId, tenantId, workspaceId, projectId: projectId(1), statusId: statusId(1),
+      statusCategory: 'started', ref: 'PB-999', title: 'Deleted blocker', rank: 'z99999x',
+      createdAt, updatedAt: createdAt, deletedAt: recent,
+      createdBy: owner.userId, createdByActorId: ownerActorId, updatedByActorId: ownerActorId,
+    });
+    await db.insert(taskRelations).values({
+      id: deletedRelId, tenantId, workspaceId, kind: 'blocks',
+      fromTaskId: deletedBlockerId, toTaskId: targetTaskId, createdByActorId: ownerActorId, createdAt,
+    });
+
+    const filteredFull = await overviewFor('fixture', `?projectId=${paId}`);
+    expect(filteredFull.epics).toMatchObject([{ ref: 'E-1', progress: { total: 3, completed: 1, started: 2, percent: 33 } }]);
+    expect(filteredFull.blocked.find((item) => item.id === encodePublicId('tsk', targetTaskId))).toBeUndefined();
+
+    const unfilteredFull = await overviewFor('fixture');
+    expect(unfilteredFull.blocked.find((item) => item.id === encodePublicId('tsk', targetTaskId))).toBeUndefined();
+
+    const filteredListed = await overviewFor('listed', `?projectId=${paId}`);
+    expect(filteredListed.epics).toMatchObject([{ ref: 'E-1', progress: { total: 2, completed: 1, started: 1, percent: 50 } }]);
+  } finally {
+    await db.delete(taskRelations).where(eq(taskRelations.id, deletedRelId));
+    await db.delete(tasks).where(eq(tasks.id, deletedBlockerId));
+    await db.update(tasks).set({ epicId: null, epicLinkSeq: null }).where(eq(tasks.id, pbEpicTaskId));
+  }
 });

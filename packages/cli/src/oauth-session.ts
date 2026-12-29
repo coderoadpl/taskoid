@@ -79,7 +79,11 @@ export const requestAccessToken = async (
   });
 };
 
-const requestTokens = async (endpoint: string, fields: Record<string, string>, fetchImpl: typeof fetch): Promise<Result<TokenResponse, TokenGrantFailure>> => {
+const requestTokens = async (
+  endpoint: string,
+  fields: Record<string, string>,
+  fetchImpl: typeof fetch,
+): Promise<Result<TokenResponse, TokenGrantFailure>> => {
   const granted = await requestAccessToken(endpoint, fields, fetchImpl);
   if (!granted.ok) return granted;
   const pair = tokenPairOf(granted.value);
@@ -129,10 +133,34 @@ export const revokeOAuthCredentials = async (credentials: OAuthCredentials, fetc
 
 type RefreshOutcome = 'refreshed' | 'signed_out' | 'failed';
 
+const abortError = (signal: AbortSignal): Error =>
+  signal.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted', 'AbortError');
+
+const raceWithSignal = <T>(work: Promise<T>, signal?: AbortSignal): Promise<T> => {
+  if (signal === undefined) return work;
+  if (signal.aborted) return Promise.reject(abortError(signal));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(abortError(signal));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+};
+
 export interface OAuthSession {
   credentials: () => OAuthCredentials | null;
-  ensureFresh: () => Promise<RefreshOutcome | 'fresh'>;
-  refresh: (staleAccessToken: string) => Promise<RefreshOutcome>;
+  ensureFresh: (signal?: AbortSignal) => Promise<RefreshOutcome | 'fresh'>;
+  refresh: (staleAccessToken: string, signal?: AbortSignal) => Promise<RefreshOutcome>;
   signOut: () => Promise<boolean>;
 }
 
@@ -149,7 +177,7 @@ export const createOAuthSession = ({ initial, store, fetchImpl, now = Date.now, 
   let inflight: Promise<RefreshOutcome> | null = null;
   const nearExpiry = (credentials: OAuthCredentials): boolean => Date.parse(credentials.expiresAt) - now() <= refreshSkewMs;
 
-  const rotate = (stale: string): Promise<RefreshOutcome> => store.withLock(async () => {
+  const rotate = (stale: string, signal?: AbortSignal): Promise<RefreshOutcome> => store.withLock(async () => {
     const stored = store.read();
     if (stored === null) {
       current = null;
@@ -159,6 +187,7 @@ export const createOAuthSession = ({ initial, store, fetchImpl, now = Date.now, 
       current = stored;
       return 'refreshed';
     }
+    if (signal?.aborted) return 'failed';
     if (!sameOrigin(stored.tokenEndpoint, stored.issuer)) return 'failed';
     const granted = await requestTokens(stored.tokenEndpoint, {
       grant_type: 'refresh_token', refresh_token: stored.refreshToken, client_id: stored.clientId, resource: stored.resource,
@@ -173,24 +202,25 @@ export const createOAuthSession = ({ initial, store, fetchImpl, now = Date.now, 
     store.write(rotated);
     current = rotated;
     return 'refreshed';
-  });
+  }, signal === undefined ? undefined : { signal });
 
-  const refresh = (stale: string): Promise<RefreshOutcome> => {
+  const refresh = (stale: string, signal?: AbortSignal): Promise<RefreshOutcome> => {
     if (current === null) return Promise.resolve('signed_out');
-    if (inflight !== null) return inflight;
+    if (inflight !== null) return raceWithSignal(inflight, signal);
     if (current.accessToken !== stale) return Promise.resolve('refreshed');
-    const started = rotate(stale).catch((): RefreshOutcome => 'failed').finally(() => {
+    if (signal?.aborted) return Promise.reject(abortError(signal));
+    const started = rotate(stale, signal).catch((): RefreshOutcome => 'failed').finally(() => {
       inflight = null;
     });
     inflight = started;
-    return started;
+    return raceWithSignal(started, signal);
   };
 
   return {
     credentials: () => current,
-    ensureFresh: async () => {
+    ensureFresh: async (signal?: AbortSignal) => {
       if (current === null) return 'signed_out';
-      return nearExpiry(current) ? refresh(current.accessToken) : 'fresh';
+      return nearExpiry(current) ? refresh(current.accessToken, signal) : 'fresh';
     },
     refresh,
     signOut: () => store.withLock(async () => {
@@ -242,14 +272,18 @@ export const bearerFetch = (credentials: OAuthCredentials, inner: typeof fetch):
     : Promise.resolve(localUnauthorized(input, OAUTH_FOREIGN_ORIGIN_MESSAGE));
 
 export const oauthFetch = (session: OAuthSession, inner: typeof fetch): typeof fetch => async (input, init) => {
+  const signal = init?.signal ?? undefined;
   const initial = session.credentials();
   if (initial !== null && !servesRequest(initial, input)) return localUnauthorized(input, OAUTH_FOREIGN_ORIGIN_MESSAGE);
-  await session.ensureFresh();
+  if (signal?.aborted) throw abortError(signal);
+  await session.ensureFresh(signal);
+  if (signal?.aborted) throw abortError(signal);
   const before = session.credentials();
   if (before === null) return signedOutResponse(input);
   const first = await bearerFetch(before, inner)(input, init);
   if (first.status !== 401) return first;
-  const outcome = await session.refresh(before.accessToken);
+  const outcome = await session.refresh(before.accessToken, signal);
+  if (signal?.aborted) throw abortError(signal);
   if (outcome === 'signed_out') return signedOutResponse(input);
   const after = session.credentials();
   if (outcome === 'failed' || after === null || after.accessToken === before.accessToken) return first;

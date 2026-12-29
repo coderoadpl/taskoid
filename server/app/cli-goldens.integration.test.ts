@@ -90,6 +90,7 @@ const writeLocalFixtures = async (vars: Map<string, string>): Promise<void> => {
   ] });
   mkdirSync(join(root, 'shared', 'notes'));
   writeJson(join(root, 'invalid', '.taskoid.json'), { version: 1, workspaceId: 'acme', mode: 'project', projectId: 'prj_01j0000000e008000000000001', sensitivity: 'private' });
+  writeJson(join(root, 'brief-web', '.taskoid.json'), { version: 1, workspaceId: 'acme', mode: 'project', projectId: vars.get('web') ?? 'prj_01j0000000e008000000000001' });
   const todoist = join(root, 'todoist');
   gitRepo(join(todoist, 'app'));
   writeJson(join(todoist, 'app', '.claude', 'todoist.json'), { projectId: '2203306141', projectName: 'App', sessionLogTaskId: '9001', sensitive: false });
@@ -287,6 +288,8 @@ const SCENARIO: Step[] = [
   { name: 'schema--unknown', home: 'anon', argv: ['--json', 'schema', 'task.fly'] },
   { name: 'schema--missing-name', home: 'anon', argv: ['--json', 'schema'] },
   { name: 'overview', home: 'owner', argv: ['--json', 'overview'] },
+  { name: 'overview--project', home: 'owner', argv: ['--json', 'overview', '--project', 'WEB'] },
+  { name: 'brief', home: 'owner', argv: ['--json', 'brief', '--project', 'WEB'] },
   { name: 'agent-feed', home: 'owner', argv: ['--json', 'agent-feed', '--kind', 'worklog', '--unrouted'] },
   { name: 'portfolio', home: 'owner', argv: ['--json', 'portfolio', '--from', '2020-01-01', '--to', '2020-01-31', '--include-closed'] },
   { name: 'portfolio--validation', home: 'owner', argv: ['--json', 'portfolio', '--from', '2026-12-05', '--to', '2026-12-01'] },
@@ -355,6 +358,8 @@ const SCENARIO: Step[] = [
   { name: 'repo-resolve', home: 'anon', argv: ['--json', 'repo', 'resolve', '--cwd', '{{local}}/mapped-wt/src'], before: writeLocalFixtures },
   { name: 'repo-resolve--shared', home: 'anon', argv: ['--json', 'repo', 'resolve', '--cwd', '{{local}}/shared/notes'] },
   { name: 'repo-resolve--invalid', home: 'anon', argv: ['--json', 'repo', 'resolve', '--cwd', '{{local}}/invalid'] },
+  { name: 'brief--from-repo', home: 'owner', argv: ['--json', 'brief', '--cwd', '{{local}}/brief-web'] },
+  { name: 'brief--offline', home: 'anon', argv: ['--json', '--origin', 'http://127.0.0.1:9', 'brief', '--project', '{{web}}'] },
   { name: 'migrate-todoist-json', home: 'anon', argv: ['--json', '--workspace', 'acme', '--origin', 'https://taskoid.example', 'migrate', 'todoist-json', '{{local}}/todoist'] },
   { name: 'migrate-todoist-json--write', home: 'anon', argv: ['--json', '--workspace', 'acme', 'migrate', 'todoist-json', '{{local}}/todoist', '--project-map', '{{local}}/todoist-map.json', '--write'] },
   { name: 'mcp', home: 'owner', argv: ['mcp'], stdin: [
