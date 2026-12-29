@@ -130,6 +130,38 @@ describe('TokensSection', () => {
     expect(document.body.textContent).not.toMatch(RAW_TOKEN);
   });
 
+  it('binds a new token to an agent and lists it as that agent', async () => {
+    const user = userEvent.setup();
+    const bodies: unknown[] = [];
+    let items = [token()];
+    server.use(
+      http.get('*/api/v1/tokens', () => HttpResponse.json({ ok: true, data: { items } })),
+      http.post('*/api/v1/tokens', async ({ request }) => {
+        bodies.push(await request.json());
+        const created = token({ id: 'tok_01kc000000e008000000000009', name: 'Agent', kind: 'agent', agent: { kind: 'codex', host: 'laptop' } });
+        items = [...items, created];
+        return HttpResponse.json({ ok: true, data: { token: created, secret: SECRET } });
+      }),
+    );
+
+    renderWithProviders(<TokensSection />);
+
+    await user.type(await screen.findByLabelText('token name'), 'Agent');
+    expect(screen.queryByLabelText('agent machine')).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText('used by'));
+    await user.click(await screen.findByRole('option', { name: 'codex' }));
+    expect(screen.getByRole('button', { name: 'create token' })).toBeDisabled();
+    await user.type(screen.getByLabelText('agent machine'), 'not a host');
+    expect(screen.getByRole('button', { name: 'create token' })).toBeDisabled();
+    await user.clear(screen.getByLabelText('agent machine'));
+    await user.type(screen.getByLabelText('agent machine'), 'laptop');
+    await user.click(screen.getByRole('button', { name: 'create token' }));
+
+    await user.click(await screen.findByRole('button', { name: 'I have stored it' }));
+    expect(bodies).toEqual([expect.objectContaining({ name: 'Agent', agent: { kind: 'codex', host: 'laptop' } })]);
+    expect(await screen.findByText(/codex @ laptop/)).toBeInTheDocument();
+  });
+
   it('limits a new token to the selected projects', async () => {
     const user = userEvent.setup();
     const bodies: unknown[] = [];

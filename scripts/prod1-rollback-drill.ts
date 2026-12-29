@@ -9,15 +9,18 @@ import {
   deploymentOf,
   type Manifest,
   parseManifests,
+  type ServingStage,
+  STAGE_SIGN_IN_POLICY,
   WEB_CONFIG,
   WEB_DEPLOYMENT,
 } from './prod1-manifests.js';
-import { BASELINE_OVERLAY, type CommandResult, CUTOVER_OVERLAY } from './prod1-preflight.js';
+import { BASELINE_OVERLAY, type CommandResult, CUTOVER_OVERLAY, OWN_ACCOUNTS_OVERLAY, OWN_ACCOUNTS_STOPPED_OVERLAY } from './prod1-preflight.js';
 import { AUTHORIZATION_SERVER_METADATA, verifyOrigin } from './prod1-verify.js';
 
 export interface RollbackOptions {
   readonly probeUrl: string | undefined;
   readonly expectTailnet?: string;
+  readonly authStage?: ServingStage;
 }
 
 export interface RollbackDeps {
@@ -28,15 +31,25 @@ export interface RollbackDeps {
 
 const DURABLE_ROLLBACK = '<taskoid checkout>/ops/k8s/scripts/rollback-cutover.sh --context <context> --digest sha256:<digest> --sha <commit> --params <params file>';
 
-export const ROLLBACK_STEPS = [
+const INSTANT_ROLLBACK = [
   'Instant rollback (owner, seconds, nothing to render):',
   '  flux --context <context> suspend kustomization taskoid-app -n taskoid-gitops &&',
   `  kubectl --context <context> -n taskoid scale deployment ${WEB_DEPLOYMENT} --replicas=0`,
+];
+
+export const ROLLBACK_STEPS = [
+  ...INSTANT_ROLLBACK,
   'Durable rollback (owner, in a clean clone of the production repository). Run exactly one:',
   '  with the tailnet listener:',
   `    ${DURABLE_ROLLBACK} --with-tailnet`,
   '  explicitly remove any tailnet listener:',
   `    ${DURABLE_ROLLBACK} --without-tailnet`,
+].join('\n');
+
+export const OWN_ACCOUNTS_ROLLBACK_STEPS = [
+  ...INSTANT_ROLLBACK,
+  'Durable rollback (owner, in a clean clone of the production repository):',
+  `    ${DURABLE_ROLLBACK} --own-accounts`,
 ].join('\n');
 
 const keyOf = (manifest: Manifest): string => `${manifest.kind}/${manifest.name}`;
@@ -71,21 +84,23 @@ export const stageDifferences = (baseline: readonly Manifest[], cutover: readonl
   return found;
 };
 
-export const stageProblems = (manifests: readonly Manifest[], stage: 'baseline' | 'cutover'): string[] => {
+type DrilledStage = 'baseline' | ServingStage | 'own-accounts-stopped';
+
+export const stageProblems = (manifests: readonly Manifest[], stage: DrilledStage): string[] => {
   const web = deploymentOf(manifests, WEB_DEPLOYMENT);
   const config = configMapData(manifests, WEB_CONFIG);
   if (web === undefined || config === undefined) return [`${stage}: ${WEB_DEPLOYMENT} or ${WEB_CONFIG} is missing`];
   const found: string[] = [];
   const annotated = web.template.metadata?.annotations?.[AUTH_STAGE_ANNOTATION];
-  if (annotated !== stage) found.push(`${stage}: the pod template is annotated ${annotated ?? 'without a stage'}`);
+  const serving = stage === 'baseline' ? undefined : stage === 'cutover' ? stage : 'own-accounts';
+  const stopped = stage === 'baseline' || stage === 'own-accounts-stopped';
+  if (annotated !== (serving ?? stage)) found.push(`${stage}: the pod template is annotated ${annotated ?? 'without a stage'}`);
   const oauthServer = config['OAUTH_SERVER'] ?? 'off';
-  if (stage === 'baseline') {
-    if (web.replicas !== 0) found.push(`baseline: ${WEB_DEPLOYMENT} runs ${web.replicas} replicas, expected 0`);
-    if (oauthServer !== 'off') found.push(`baseline: OAUTH_SERVER is ${oauthServer}`);
-  } else {
-    if (web.replicas < 1) found.push(`cutover: ${WEB_DEPLOYMENT} runs no replica`);
-    if (oauthServer !== 'on') found.push(`cutover: OAUTH_SERVER is ${oauthServer}`);
-    if (config['SIGN_IN_POLICY'] !== 'together-only') found.push(`cutover: SIGN_IN_POLICY is ${config['SIGN_IN_POLICY'] ?? 'unset'}`);
+  if (stopped && web.replicas !== 0) found.push(`${stage}: ${WEB_DEPLOYMENT} runs ${web.replicas} replicas, expected 0`);
+  if (!stopped && web.replicas < 1) found.push(`${stage}: ${WEB_DEPLOYMENT} runs no replica`);
+  if (oauthServer !== (serving === undefined ? 'off' : 'on')) found.push(`${stage}: OAUTH_SERVER is ${oauthServer}`);
+  if (serving !== undefined && config['SIGN_IN_POLICY'] !== STAGE_SIGN_IN_POLICY[serving]) {
+    found.push(`${stage}: SIGN_IN_POLICY is ${config['SIGN_IN_POLICY'] ?? 'unset'}`);
   }
   return found;
 };
@@ -121,21 +136,34 @@ const probeChecks = async (probeUrl: string, fetchImpl: Fetch): Promise<Check[]>
   }));
 };
 
+const DRILLS = {
+  cutover: {
+    stopped: { stage: 'baseline', overlay: BASELINE_OVERLAY, passed: `${WEB_DEPLOYMENT} at 0 replicas, OAUTH_SERVER off` },
+    serving: { stage: 'cutover', overlay: CUTOVER_OVERLAY, passed: `${WEB_DEPLOYMENT} running, together-only, OAUTH_SERVER on` },
+  },
+  'own-accounts': {
+    stopped: { stage: 'own-accounts-stopped', overlay: OWN_ACCOUNTS_STOPPED_OVERLAY, passed: `${WEB_DEPLOYMENT} at 0 replicas, closed-registration` },
+    serving: { stage: 'own-accounts', overlay: OWN_ACCOUNTS_OVERLAY, passed: `${WEB_DEPLOYMENT} running, closed-registration, OAUTH_SERVER on` },
+  },
+} as const satisfies Record<ServingStage, Record<'stopped' | 'serving', { stage: DrilledStage; overlay: string; passed: string }>>;
+
 export const runRollbackDrill = async (options: RollbackOptions, deps: RollbackDeps): Promise<Check[]> => {
-  const baseline = renderStage(deps.render, BASELINE_OVERLAY);
-  const cutover = renderStage(deps.render, CUTOVER_OVERLAY);
-  if (typeof baseline === 'string' || typeof cutover === 'string') {
-    return [fail('drill.render', [baseline, cutover].filter((entry) => typeof entry === 'string').join('; '))];
+  const authStage = options.authStage ?? 'cutover';
+  const plan = DRILLS[authStage];
+  const before = renderStage(deps.render, plan.stopped.overlay);
+  const after = renderStage(deps.render, plan.serving.overlay);
+  if (typeof before === 'string' || typeof after === 'string') {
+    return [fail('drill.render', [before, after].filter((entry) => typeof entry === 'string').join('; '))];
   }
-  const tailscale = [baseline, cutover].some(({ text }) => text.includes('tailscale-single-owner'));
+  const tailscale = [before, after].some(({ text }) => text.includes('tailscale-single-owner'));
   const checks = [
-    ok('drill.render', `overlays/prod-1/${BASELINE_OVERLAY} renders ${baseline.manifests.length} objects, overlays/prod-1/${CUTOVER_OVERLAY} ${cutover.manifests.length}`),
-    problems('drill.baseline', stageProblems(baseline.manifests, 'baseline'), `${WEB_DEPLOYMENT} at 0 replicas, OAUTH_SERVER off`),
-    problems('drill.cutover', stageProblems(cutover.manifests, 'cutover'), `${WEB_DEPLOYMENT} running, together-only, OAUTH_SERVER on`),
-    problems('drill.diff', stageDifferences(baseline.manifests, cutover.manifests), 'the two stages differ only in replicas, OAUTH_SERVER and the auth-stage annotation'),
+    ok('drill.render', `overlays/prod-1/${plan.stopped.overlay} renders ${before.manifests.length} objects, overlays/prod-1/${plan.serving.overlay} ${after.manifests.length}`),
+    problems(`drill.${plan.stopped.stage}`, stageProblems(before.manifests, plan.stopped.stage), plan.stopped.passed),
+    problems(`drill.${plan.serving.stage}`, stageProblems(after.manifests, plan.serving.stage), plan.serving.passed),
+    problems('drill.diff', stageDifferences(before.manifests, after.manifests), 'the two stages differ only in replicas, OAUTH_SERVER and the auth-stage annotation'),
     tailscale ? fail('drill.tailscale', 'a stage renders tailscale-single-owner') : ok('drill.tailscale', 'neither stage renders tailscale-single-owner'),
   ];
-  if (options.expectTailnet !== undefined) {
+  if (authStage === 'cutover' && options.expectTailnet !== undefined) {
     const path = join(options.expectTailnet, 'tailnet.yaml');
     const tailnet = deps.readText(path);
     checks.push(tailnet === undefined || tailnet.trim() === ''

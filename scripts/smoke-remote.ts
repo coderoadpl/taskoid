@@ -15,7 +15,7 @@ if (mode.kind === 'error') {
   process.exit(2);
 }
 if (mode.kind === 'attest') {
-  const checks = await runAttest(baseUrl, mode.expected, (input, init) => fetch(input, init));
+  const checks = await runAttest(baseUrl, mode.expected, (input, init) => fetch(input, init), mode.policy);
   console.log(formatChecks('smoke:remote attest', checks));
   process.exit(failed(checks) ? 1 : 0);
 }

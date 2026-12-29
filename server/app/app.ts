@@ -194,7 +194,7 @@ export const buildApp = (deps: AppDeps) => {
   // Unauthenticated client config (which optional auth methods are wired), read
   // by the pre-auth login/register pages. Flags only, never a secret. Mounted
   // above the `/api/*` tenant middleware so it answers without a session.
-  app.get(API_PATHS.config, (c) => respond(c.req, ok({ googleEnabled: deps.googleEnabled, signIn: deps.signIn })));
+  app.get(API_PATHS.config, (c) => respond(c.req, ok({ googleEnabled: deps.googleEnabled, emailEnabled: deps.email !== null, signIn: deps.signIn })));
 
   // C4 backfill batch endpoint for the Vercel target (§Backfills). Vercel has no
   // private INTERNAL_PORT, so the same executor runs on the public app behind a

@@ -3,7 +3,7 @@ import { and, count, eq, isNull, sql } from 'drizzle-orm';
 import type { FirstAccountStore } from '#core/index.js';
 
 import type { Db } from './client.js';
-import { actors, auditEvents, tenantAdmins, tenants, user } from './schema.js';
+import { actors, auditEvents, tenantAdmins, tenantDomains, tenants, user } from './schema.js';
 import { applyWorkspaceProvision } from './workspace-repository.js';
 
 const countRows = async (db: Db): Promise<{ users: number; workspaces: number }> => {
@@ -60,5 +60,22 @@ export const createFirstAccountStore = (db: Db): FirstAccountStore => ({
       await tx.insert(user).values({ ...account, emailVerified: true });
       const applied = await applyWorkspaceProvision(tx, plan);
       if (!applied.ok) throw new Error(`The first workspace was not provisioned: ${applied.error.code}`);
+    }),
+});
+
+/** The host the web app opens the workspace on: a bare base domain names no workspace by itself. */
+export const createWorkspaceHostStore = (db: Db) => ({
+  attach: ({ id, tenantId, host }: { id: string; tenantId: string; host: string }): Promise<boolean> =>
+    db.transaction(async (tx) => {
+      await tx
+        .insert(tenantDomains)
+        .values({ id, tenantId, domain: host, kind: 'custom', verified: true })
+        .onConflictDoNothing({ target: tenantDomains.domain });
+      const held = await tx
+        .update(tenantDomains)
+        .set({ verified: true })
+        .where(and(eq(tenantDomains.domain, host), eq(tenantDomains.tenantId, tenantId)))
+        .returning({ id: tenantDomains.id });
+      return held.length > 0;
     }),
 });
