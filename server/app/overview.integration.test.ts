@@ -481,7 +481,7 @@ it('narrows activeWorkLogs.taskIds to the requested projectId while keeping unfi
   }
 });
 
-it('executes the project-filtered overview without rescanning tasks per open task when task_relations is empty', async () => {
+it('executes the project-filtered overview in linear total rows across all plan nodes when task_relations is empty', async () => {
   const planTenant = 'overview-plan-tenant';
   const planWsp = uuid(9001);
   const planActor = uuid(9002);
@@ -500,15 +500,22 @@ it('executes the project-filtered overview without rescanning tasks per open tas
       { id: planStsA, tenantId: planTenant, projectId: planPrjA, name: 'Doing', rank: 'a1', category: 'started' },
       { id: planStsB, tenantId: planTenant, projectId: planPrjB, name: 'Doing', rank: 'a1', category: 'started' },
     ]);
-    const makeRows = (offset: number, count: number, pid: string, sid: string, prefix: string) =>
-      Array.from({ length: count }, (_, i) => ({
-        id: uuid(20_000 + offset + i), tenantId: planTenant, workspaceId: planWsp, projectId: pid, statusId: sid,
-        statusCategory: 'started' as const, ref: `${prefix}-${String(i + 1)}`, title: `Task ${String(i + 1)}`,
-        rank: `a${String(i + 1).padStart(5, '0')}x`, createdAt, updatedAt: createdAt,
-        createdBy: 'u-plan', createdByActorId: planActor, updatedByActorId: planActor,
-      }));
-    await db.insert(tasks).values(makeRows(0, 300, planPrjA, planStsA, 'PLA'));
-    await db.insert(tasks).values(makeRows(300, 1200, planPrjB, planStsB, 'PLB'));
+    const insertRows = async (offset: number, count: number, pid: string, sid: string, prefix: string) => {
+      for (let done = 0; done < count; done += 1000) {
+        const chunk = Math.min(1000, count - done);
+        await db.insert(tasks).values(Array.from({ length: chunk }, (_, i) => {
+          const idx = offset + done + i;
+          return {
+            id: uuid(20_000 + idx), tenantId: planTenant, workspaceId: planWsp, projectId: pid, statusId: sid,
+            statusCategory: 'started' as const, ref: `${prefix}-${String(done + i + 1)}`, title: `Task ${String(done + i + 1)}`,
+            rank: `a${String(done + i + 1).padStart(5, '0')}x`, createdAt, updatedAt: createdAt,
+            createdBy: 'u-plan', createdByActorId: planActor, updatedByActorId: planActor,
+          };
+        }));
+      }
+    };
+    await insertRows(0, 600, planPrjA, planStsA, 'PLA');
+    await insertRows(600, 3400, planPrjB, planStsB, 'PLB');
     await pool.query('ANALYZE');
 
     const query = overviewQuery(planTenant, {
@@ -516,16 +523,23 @@ it('executes the project-filtered overview without rescanning tasks per open tas
       withTasks: true, withComments: true, withEpics: true, withWorkLogs: true,
       withUnrouted: true, unroutedLimit: 50,
     });
-    const explained = await db.execute(sql`EXPLAIN (ANALYZE, FORMAT JSON) ${query}`);
+    const explained = await db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL max_parallel_workers_per_gather = 0`);
+      return tx.execute(sql`EXPLAIN (ANALYZE, FORMAT JSON) ${query}`);
+    });
     interface PlanNode {
       'Node Type': string;
       'Relation Name'?: string | undefined;
+      'CTE Name'?: string | undefined;
+      'Actual Rows'?: number | undefined;
       'Actual Loops'?: number | undefined;
       Plans?: PlanNode[] | undefined;
     }
     const planNodeSchema: z.ZodType<PlanNode> = z.object({
       'Node Type': z.string(),
       'Relation Name': z.string().optional(),
+      'CTE Name': z.string().optional(),
+      'Actual Rows': z.number().optional(),
       'Actual Loops': z.number().optional(),
       Plans: z.lazy(() => z.array(planNodeSchema)).optional(),
     });
@@ -533,21 +547,61 @@ it('executes the project-filtered overview without rescanning tasks per open tas
       rows: z.array(z.object({ 'QUERY PLAN': z.array(z.object({ Plan: planNodeSchema })) })).length(1),
     }).parse(explained);
 
-    const taskScanLoops: { nodeType: string; loops: number }[] = [];
+    let totalRowsAcrossAllNodes = 0;
+    const scanNodes: { label: string; loops: number; rows: number }[] = [];
     const visit = (node: PlanNode): void => {
-      if (node['Relation Name'] === 'tasks') {
-        taskScanLoops.push({ nodeType: node['Node Type'], loops: node['Actual Loops'] ?? 0 });
+      const rows = node['Actual Rows'] ?? 0;
+      const loops = node['Actual Loops'] ?? 0;
+      totalRowsAcrossAllNodes += rows * loops;
+      if (node['Node Type'].includes('Scan')) {
+        scanNodes.push({ label: `${node['Node Type']}(${node['Relation Name'] ?? node['CTE Name'] ?? ''})`, loops, rows });
       }
       for (const child of node.Plans ?? []) visit(child);
     };
     const root = parsed.rows[0]?.['QUERY PLAN'][0]?.Plan;
     expect(root).toBeDefined();
     if (root !== undefined) visit(root);
-    expect(taskScanLoops.length).toBeGreaterThan(0);
-    for (const scan of taskScanLoops) {
-      expect(scan.loops, `tasks ${scan.nodeType} looped ${String(scan.loops)} times`).toBeLessThanOrEqual(2);
+    expect(scanNodes.length).toBeGreaterThan(0);
+    expect(totalRowsAcrossAllNodes).toBeLessThan(50_000);
+    for (const scan of scanNodes) {
+      expect(scan.rows * scan.loops, `${scan.label} read ${String(scan.rows * scan.loops)} rows (rows=${String(scan.rows)}, loops=${String(scan.loops)})`).toBeLessThan(20_000);
     }
   } finally {
     await db.delete(tenants).where(eq(tenants.id, planTenant));
+  }
+});
+
+it('keeps cross-project visible epic progress when project-filtered and ignores soft-deleted blockers', async () => {
+  const paId = encodePublicId('prj', projectId(0));
+  const pbEpicTaskId = taskId(105);
+  const deletedBlockerId = uuid(9501);
+  const deletedRelId = uuid(9502);
+  const targetTaskId = taskId(16);
+  try {
+    await db.update(tasks).set({ epicId, epicLinkSeq: 99n }).where(eq(tasks.id, pbEpicTaskId));
+    await db.insert(tasks).values({
+      id: deletedBlockerId, tenantId, workspaceId, projectId: projectId(1), statusId: statusId(1),
+      statusCategory: 'started', ref: 'PB-999', title: 'Deleted blocker', rank: 'z99999x',
+      createdAt, updatedAt: createdAt, deletedAt: recent,
+      createdBy: owner.userId, createdByActorId: ownerActorId, updatedByActorId: ownerActorId,
+    });
+    await db.insert(taskRelations).values({
+      id: deletedRelId, tenantId, workspaceId, kind: 'blocks',
+      fromTaskId: deletedBlockerId, toTaskId: targetTaskId, createdByActorId: ownerActorId, createdAt,
+    });
+
+    const filteredFull = await overviewFor('fixture', `?projectId=${paId}`);
+    expect(filteredFull.epics).toMatchObject([{ ref: 'E-1', progress: { total: 3, completed: 1, started: 2, percent: 33 } }]);
+    expect(filteredFull.blocked.find((item) => item.id === encodePublicId('tsk', targetTaskId))).toBeUndefined();
+
+    const unfilteredFull = await overviewFor('fixture');
+    expect(unfilteredFull.blocked.find((item) => item.id === encodePublicId('tsk', targetTaskId))).toBeUndefined();
+
+    const filteredListed = await overviewFor('listed', `?projectId=${paId}`);
+    expect(filteredListed.epics).toMatchObject([{ ref: 'E-1', progress: { total: 2, completed: 1, started: 1, percent: 50 } }]);
+  } finally {
+    await db.delete(taskRelations).where(eq(taskRelations.id, deletedRelId));
+    await db.delete(tasks).where(eq(tasks.id, deletedBlockerId));
+    await db.update(tasks).set({ epicId: null, epicLinkSeq: null }).where(eq(tasks.id, pbEpicTaskId));
   }
 });

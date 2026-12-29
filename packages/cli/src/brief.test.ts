@@ -888,6 +888,34 @@ describe('brief review fixes (findings 1-9)', () => {
       }
       expect(Buffer.byteLength(JSON.stringify(result.error), 'utf8')).toBeLessThan(8192);
     }
+
+    const manyIssues = Array.from({ length: 25 }, (_, i) => `Issue ${String(i + 1)}: ${'X'.repeat(400)}`);
+    const invalid = await resolveBriefProject(
+      { projects },
+      { cwd: '/repo', origin: 'https://taskoid.example', workspace: 'acme' },
+      () => ({
+        ...base, status: 'invalid', reason: 'config', configPath: '/repo/.taskoid.json',
+        issues: manyIssues,
+      }),
+    );
+    expect(invalid.ok).toBe(false);
+    if (!invalid.ok) {
+      const parsed = z.object({
+        untrustedDataNotice: z.string(),
+        issueCount: z.number(),
+        omittedIssueCount: z.number(),
+        untrustedIssues: z.array(z.string()),
+      }).safeParse(invalid.error.details);
+      expect(parsed.success).toBe(true);
+      if (parsed.success) {
+        expect(parsed.data.issueCount).toBe(25);
+        expect(parsed.data.omittedIssueCount).toBe(15);
+        expect(parsed.data.untrustedIssues).toHaveLength(10);
+        for (const issue of parsed.data.untrustedIssues) {
+          expect(Buffer.byteLength(issue, 'utf8')).toBeLessThanOrEqual(240);
+        }
+      }
+    }
   });
 
   it('r3-L2: strips Unicode Default_Ignorable_Code_Point and Cf characters including FE00..FE0D while keeping U+FE0F and U+200D', () => {
