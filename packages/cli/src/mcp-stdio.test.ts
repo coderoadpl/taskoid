@@ -74,14 +74,24 @@ const startMcp = (cwd: string, home: string, port: number) => {
 
 const OVERFLOW_NOTICE = 'taskoid mcp: replies backed up behind a stdout nobody reads; shutting down';
 
-const floodUntilExit = async (child: ReturnType<typeof spawnMcp>, { closeStderr = false } = {}) => {
+const floodUntilExit = async (
+  child: ReturnType<typeof spawnMcp>,
+  { closeStderr = false, onOverflowNotice }: { closeStderr?: boolean; onOverflowNotice?: () => void } = {},
+) => {
   const exited = new Promise<{ code: number | null }>((resolve) => child.on('exit', (code) => resolve({ code })));
   let stderr = '';
+  let notified = false;
   const stderrClosed = new Promise<void>((resolve) => child.stderr.on('close', () => resolve()));
   if (closeStderr) child.stderr.destroy();
   else {
     child.stderr.setEncoding('utf8');
-    child.stderr.on('data', (chunk: string) => { stderr += chunk; });
+    child.stderr.on('data', (chunk: string) => {
+      stderr += chunk;
+      if (!notified && stderr.includes(OVERFLOW_NOTICE)) {
+        notified = true;
+        onOverflowNotice?.();
+      }
+    });
   }
   child.stdin.on('error', () => undefined);
   child.stdin.write('{\n'.repeat(65_000));
@@ -218,7 +228,10 @@ describe('taskoid mcp over stdio', () => {
   it('lets an in-flight OAuth refresh finish and save before exiting 8 on outbound overflow', async () => {
     let refreshReceived: () => void = () => undefined;
     const onRefresh = new Promise<void>((resolve) => { refreshReceived = resolve; });
+    let releaseRefreshReply: () => void = () => undefined;
+    const allowRefreshReply = new Promise<void>((resolve) => { releaseRefreshReply = resolve; });
     let tokenRequests = 0;
+    let exitedBeforeReply = false;
     const api = createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -227,7 +240,7 @@ describe('taskoid mcp over stdio', () => {
         if (path === '/oauth/token') {
           tokenRequests += 1;
           refreshReceived();
-          setTimeout(() => {
+          void allowRefreshReply.then(() => {
             res.writeHead(200, { 'content-type': 'application/json' });
             res.end(JSON.stringify({
               access_token: 'tkat_mcp_rotated_1',
@@ -236,7 +249,7 @@ describe('taskoid mcp over stdio', () => {
               refresh_token: 'tkrt_mcp_rotated_1',
               scope: 'projects:read tasks:read',
             }));
-          }, 700);
+          });
           return;
         }
         res.writeHead(200, { 'content-type': 'application/json' });
@@ -244,7 +257,10 @@ describe('taskoid mcp over stdio', () => {
       });
     });
     const port = await listen(api);
-    cleanups.push(() => close(api));
+    cleanups.push(() => {
+      releaseRefreshReply();
+      return close(api);
+    });
 
     const home = tempHome();
     const origin = `http://127.0.0.1:${String(port)}`;
@@ -277,7 +293,15 @@ describe('taskoid mcp over stdio', () => {
     child.stdin.write(`${JSON.stringify(findTasks)}\n`);
     await onRefresh;
 
-    const { outcome, stderr, signal } = await floodUntilExit(child);
+    const { outcome, stderr, signal } = await floodUntilExit(child, {
+      onOverflowNotice: () => {
+        setTimeout(() => {
+          exitedBeforeReply = child.exitCode !== null;
+          releaseRefreshReply();
+        }, 50);
+      },
+    });
+    expect(exitedBeforeReply).toBe(false);
     expect(outcome).toEqual({ code: 8 });
     expect(signal).toBeNull();
     expect(stderr).toContain(OVERFLOW_NOTICE);

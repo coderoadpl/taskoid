@@ -634,8 +634,222 @@ describe('interrupted OAuth refresh safety', () => {
     expect(third.status).toBe(200);
     const tokenForms = server.tokenRequests().map((r) => r.form.refresh_token);
     expect(tokenForms).toEqual([initial.refreshToken, rotatedFirst?.refreshToken]);
-    expect(warnings).toHaveLength(2);
+    expect(warnings).toHaveLength(1);
     expect(warnings.every((w) => !w.includes('tkat_') && !w.includes('tkrt_'))).toBe(true);
+  });
+
+  it('M1: uses the rotated in-memory pair after a 401 refresh even when both saving and lock removal fail', async () => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 600_000).toISOString());
+    server.expireAccessToken(initial.accessToken);
+    const warnings: string[] = [];
+    const store: OAuthCredentialStore = {
+      read: () => initial,
+      write: () => {
+        throw new Error(`EACCES writing ${initial.accessToken}`);
+      },
+      withLock: async (work) => {
+        await work();
+        throw new Error('EACCES unlinking lock file');
+      },
+    };
+    const live = createOAuthSession({
+      initial,
+      store,
+      fetchImpl: fetch,
+      now: () => NOW,
+      onPersistError: (message) => { warnings.push(message); },
+    });
+    const call = oauthFetch(live, fetch);
+
+    const response = await call(`${server.origin}/api/me`, { headers: { accept: 'application/json' } });
+    expect(response.status).toBe(200);
+    expect(live.credentials()?.accessToken).not.toBe(initial.accessToken);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).not.toContain('tkat_');
+  });
+
+  it('M2: retries an unsaved pair under lock on the next ensureFresh, warns once per failure streak, and recovers when writable', async () => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    let stored: OAuthCredentials | null = initial;
+    let writable = false;
+    let lockCalls = 0;
+    const warnings: string[] = [];
+    const store: OAuthCredentialStore = {
+      read: () => stored,
+      write: (next) => {
+        if (!writable) throw new Error('ENOSPC no space left on device');
+        stored = next;
+      },
+      withLock: async (work) => {
+        lockCalls += 1;
+        return work();
+      },
+    };
+    const live = createOAuthSession({
+      initial,
+      store,
+      fetchImpl: fetch,
+      now: () => NOW,
+      onPersistError: (message) => { warnings.push(message); },
+    });
+
+    expect(await live.ensureFresh()).toBe('refreshed');
+    const rotated = live.credentials();
+    expect(rotated).not.toBeNull();
+    expect(stored?.refreshToken).toBe(initial.refreshToken);
+    expect(warnings).toHaveLength(1);
+
+    expect(await live.ensureFresh()).toBe('fresh');
+    expect(await live.ensureFresh()).toBe('fresh');
+    expect(warnings).toHaveLength(1);
+    expect(lockCalls).toBe(3);
+
+    writable = true;
+    expect(await live.ensureFresh()).toBe('fresh');
+    expect(stored?.refreshToken).toBe(rotated?.refreshToken);
+    expect(stored?.accessToken).toBe(rotated?.accessToken);
+    expect(lockCalls).toBe(4);
+
+    expect(await live.ensureFresh()).toBe('fresh');
+    expect(lockCalls).toBe(4);
+
+    writable = false;
+    if (rotated !== null) server.expireAccessToken(rotated.accessToken);
+    const call = oauthFetch(live, fetch);
+    expect((await call(`${server.origin}/api/me`, { headers: { accept: 'application/json' } })).status).toBe(200);
+    expect(warnings).toHaveLength(2);
+  });
+
+  it('M2/M4: never overwrites a newer login or deliberate sign-out when retrying an unsaved pair, and adopts a newer login on refresh', async () => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    let stored: OAuthCredentials | null = initial;
+    let writable = false;
+    let writes = 0;
+    const store: OAuthCredentialStore = {
+      read: () => stored,
+      write: (next) => {
+        writes += 1;
+        if (!writable) throw new Error('EACCES');
+        stored = next;
+      },
+      withLock: (work) => work(),
+    };
+    const live = createOAuthSession({
+      initial,
+      store,
+      fetchImpl: fetch,
+      now: () => NOW,
+      onPersistError: () => undefined,
+    });
+    expect(await live.ensureFresh()).toBe('refreshed');
+    const rotated = live.credentials();
+    expect(rotated).not.toBeNull();
+
+    writable = true;
+    const newerLogin: OAuthCredentials = {
+      ...initial,
+      accessToken: 'tkat_fresh_login_token',
+      refreshToken: 'tkrt_fresh_login_token',
+      expiresAt: new Date(NOW + 600_000).toISOString(),
+    };
+    stored = newerLogin;
+    const writesBefore = writes;
+    expect(await live.ensureFresh()).toBe('refreshed');
+    expect(writes).toBe(writesBefore);
+    expect(stored).toEqual(newerLogin);
+    expect(live.credentials()).toEqual(newerLogin);
+
+    const initial2 = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    let stored2: OAuthCredentials | null = initial2;
+    let writable2 = false;
+    let writes2 = 0;
+    const store2: OAuthCredentialStore = {
+      read: () => stored2,
+      write: (next) => {
+        writes2 += 1;
+        if (!writable2) throw new Error('EACCES');
+        stored2 = next;
+      },
+      withLock: (work) => work(),
+    };
+    const live2 = createOAuthSession({
+      initial: initial2,
+      store: store2,
+      fetchImpl: fetch,
+      now: () => NOW,
+      onPersistError: () => undefined,
+    });
+    expect(await live2.ensureFresh()).toBe('refreshed');
+    writable2 = true;
+    stored2 = null;
+    const writes2Before = writes2;
+    expect(await live2.ensureFresh()).toBe('signed_out');
+    expect(writes2).toBe(writes2Before);
+    expect(stored2).toBeNull();
+    expect(live2.credentials()).toBeNull();
+
+    const initial3 = credentialsFor(server, new Date(NOW + 600_000).toISOString());
+    let stored3: OAuthCredentials | null = initial3;
+    const store3: OAuthCredentialStore = {
+      read: () => stored3,
+      write: (next) => { stored3 = next; },
+      withLock: (work) => work(),
+    };
+    const live3 = createOAuthSession({
+      initial: initial3,
+      store: store3,
+      fetchImpl: fetch,
+      now: () => NOW,
+      onPersistError: () => undefined,
+    });
+    const freshOnDisk: OAuthCredentials = {
+      ...initial3,
+      accessToken: 'tkat_other_process_login',
+      refreshToken: 'tkrt_other_process_login',
+      expiresAt: new Date(NOW + 600_000).toISOString(),
+    };
+    stored3 = freshOnDisk;
+    const requestsBefore = server.tokenRequests().length;
+    expect(await live3.refresh(initial3.accessToken)).toBe('refreshed');
+    expect(server.tokenRequests().length).toBe(requestsBefore);
+    expect(live3.credentials()).toEqual(freshOnDisk);
+  });
+
+  it('L1/M4: uses a dedicated clear-failure warning and uncleared signed-out message when invalid_grant cannot remove stored tokens', async () => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    await fetch(`${server.origin}/oauth/revoke`, { method: 'POST', body: new URLSearchParams({ token: initial.refreshToken, client_id: 'taskoid-cli' }) });
+    const warnings: string[] = [];
+    const store: OAuthCredentialStore = {
+      read: () => initial,
+      write: () => {
+        throw new Error(`EACCES clearing ${initial.refreshToken}`);
+      },
+      withLock: (work) => work(),
+    };
+    const live = createOAuthSession({
+      initial,
+      store,
+      fetchImpl: fetch,
+      now: () => NOW,
+      onPersistError: (message) => { warnings.push(message); },
+    });
+    const call = oauthFetch(live, fetch);
+
+    const response = await call(`${server.origin}/api/me`, { headers: { accept: 'application/json' } });
+    const body = await response.text();
+    expect(response.status).toBe(401);
+    expect(live.credentials()).toBeNull();
+    expect(body).not.toContain('were removed');
+    expect(body).toContain('could not be removed');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).not.toContain('keeping them in memory');
+    expect(warnings[0]).not.toContain('refreshed');
+    expect(warnings[0]).not.toContain('tkrt_');
+    expect(warnings[0]).not.toContain('tkat_');
   });
 
   it('real CLI status --json warns once on stderr without tokens, keeps one JSON envelope on stdout, and never reuses the spent refresh token when saving fails', async () => {

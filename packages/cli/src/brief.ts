@@ -532,31 +532,30 @@ export const runBrief = async (
 
 const ANSI_CSI_RE = /(?:\u001b\[|\u009b)[0-9;?]*[ -/]*[@-~]/gu;
 const FORBIDDEN_CHAR_RE = /\p{Cc}|\p{Default_Ignorable_Code_Point}|[\uFFF9-\uFFFB]/u;
-const ZWNJ_SCRIPT_LETTER_PATTERNS = [
-  /^(?=[\p{L}])\p{Script=Arabic}$/u,
-  /^(?=[\p{L}])\p{Script=Syriac}$/u,
-  /^(?=[\p{L}])\p{Script=Devanagari}$/u,
-  /^(?=[\p{L}])\p{Script=Bengali}$/u,
-  /^(?=[\p{L}])\p{Script=Gurmukhi}$/u,
-  /^(?=[\p{L}])\p{Script=Gujarati}$/u,
-  /^(?=[\p{L}])\p{Script=Oriya}$/u,
-  /^(?=[\p{L}])\p{Script=Tamil}$/u,
-  /^(?=[\p{L}])\p{Script=Telugu}$/u,
-  /^(?=[\p{L}])\p{Script=Kannada}$/u,
-  /^(?=[\p{L}])\p{Script=Malayalam}$/u,
-  /^(?=[\p{L}])\p{Script=Sinhala}$/u,
-  /^(?=[\p{L}])\p{Script=Myanmar}$/u,
-  /^(?=[\p{L}])\p{Script=Khmer}$/u,
-];
+const ZWNJ_BEFORE_RE = /(?=\p{L})[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Myanmar}\p{Script=Khmer}]\p{M}*$/u;
+const ZWNJ_AFTER_RE = /^(?=\p{L})[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Myanmar}\p{Script=Khmer}]$/u;
+const INDIC_MARK_RE = /^(?=\p{M})[\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Myanmar}\p{Script=Khmer}]$/u;
+const EMOJI_NON_ASCII_RE = /^(?![0-9#*])\p{Emoji}$/u;
+const EMOJI_BEFORE_ZWJ_RE = /(?:(?![0-9#*])\p{Emoji}\uFE0F?|\p{Emoji_Modifier})$/u;
+const KEYCAP_BASE_RE = /^[0-9#*]$/;
 
 const isLineBreakOrTab = (cp: number): boolean =>
   cp === 0x09 || cp === 0x0A || cp === 0x0D || cp === 0x2028 || cp === 0x2029;
 
-const isAllowedZwnj = (prev: string | undefined, next: string | undefined): boolean =>
-  prev !== undefined && next !== undefined && ZWNJ_SCRIPT_LETTER_PATTERNS.some((re) => re.test(prev) && re.test(next));
+const isAllowedZwnj = (emitted: string, next: string | undefined): boolean =>
+  next !== undefined && ZWNJ_BEFORE_RE.test(emitted) && ZWNJ_AFTER_RE.test(next);
 
-const isForbiddenChar = (ch: string, cp: number): boolean =>
-  cp !== 0x200D && cp !== 0xFE0F && FORBIDDEN_CHAR_RE.test(ch);
+const isAllowedZwj = (emitted: string, next: string | undefined): boolean =>
+  next !== undefined && (
+    (EMOJI_BEFORE_ZWJ_RE.test(emitted) && EMOJI_NON_ASCII_RE.test(next))
+    || (ZWNJ_BEFORE_RE.test(emitted) && (ZWNJ_AFTER_RE.test(next) || INDIC_MARK_RE.test(next)))
+  );
+
+const isAllowedEmojiVs16 = (prev: string | undefined, next: string | undefined): boolean =>
+  prev !== undefined && (
+    EMOJI_NON_ASCII_RE.test(prev)
+    || (KEYCAP_BASE_RE.test(prev) && next === '\u20E3')
+  );
 
 export const sanitizeUntrustedText = (raw: string): string => {
   const chars = [...raw.replace(ANSI_CSI_RE, '')];
@@ -573,13 +572,27 @@ export const sanitizeUntrustedText = (raw: string): string => {
       continue;
     }
     if (cp === 0x200C) {
-      if (!pendingSpace && isAllowedZwnj(lastEmitted, chars[i + 1])) {
+      if (!pendingSpace && isAllowedZwnj(out, chars[i + 1])) {
         out += ch;
         lastEmitted = ch;
       }
       continue;
     }
-    if (isForbiddenChar(ch, cp)) continue;
+    if (cp === 0x200D) {
+      if (!pendingSpace && isAllowedZwj(out, chars[i + 1])) {
+        out += ch;
+        lastEmitted = ch;
+      }
+      continue;
+    }
+    if (cp === 0xFE0F) {
+      if (!pendingSpace && isAllowedEmojiVs16(lastEmitted, chars[i + 1])) {
+        out += ch;
+        lastEmitted = ch;
+      }
+      continue;
+    }
+    if (FORBIDDEN_CHAR_RE.test(ch)) continue;
     if (pendingSpace) {
       out += ' ';
       pendingSpace = false;

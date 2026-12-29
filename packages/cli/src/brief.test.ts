@@ -928,15 +928,27 @@ describe('brief review fixes (findings 1-9)', () => {
     expect(sanitizeUntrustedText(`Alpha${extraHidden}Beta ⚠\uFE0F 👩\u200D💻`)).toBe('AlphaBeta ⚠\uFE0F 👩\u200D💻');
   });
 
-  it('r4-2d: keeps single U+200C between letters of ZWNJ scripts and visible Cf chars, while stripping invisible chars and tags', () => {
+  it('r4-2d/M3: keeps single U+200C between ZWNJ-script letters (including after combining marks/viramas) and visible Cf chars, while stripping invisible chars and tags', () => {
     expect(sanitizeUntrustedText('می\u200Cخواهم')).toBe('می\u200Cخواهم');
+    expect(sanitizeUntrustedText('خانه\u0654\u200Cای')).toBe('خانه\u0654\u200Cای');
     expect(sanitizeUntrustedText('می\u200C\u200Cخواهم')).toBe('می\u200Cخواهم');
     expect(sanitizeUntrustedText('\u200Cمی\u200C')).toBe('می');
-    expect(sanitizeUntrustedText('foo\u200Cbar 1\u200C2 م\u200Ca')).toBe('foobar 12 مa');
+    expect(sanitizeUntrustedText('foo\u200Cbar 1\u200C2 م\u200Ca e\u0301\u200Ca')).toBe('foobar 12 مa e\u0301a');
     expect(sanitizeUntrustedText('क\u200Cख')).toBe('क\u200Cख');
+    expect(sanitizeUntrustedText('क\u094D\u200Cष')).toBe('क\u094D\u200Cष');
+    expect(sanitizeUntrustedText('র\u09CD\u200Cয')).toBe('র\u09CD\u200Cয');
+    expect(sanitizeUntrustedText('ക\u0D4D\u200Cഷ')).toBe('ക\u0D4D\u200Cഷ');
+    expect(sanitizeUntrustedText('क\u094D\u200C\u200Cष क\u094D\u200C')).toBe('क\u094D\u200Cष क\u094D');
     expect(sanitizeUntrustedText('\u0600123 \u06DD1 \u070F \u0890 \u08E2 \u{110BD} \u{13430}')).toBe('\u0600123 \u06DD1 \u070F \u0890 \u08E2 \u{110BD} \u{13430}');
     expect(sanitizeUntrustedText('a\uFFF9b\uFFFAc\uFFFBd')).toBe('abcd');
     expect(sanitizeUntrustedText('🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}')).toBe('🏴');
+  });
+
+  it('L5: keeps ZWJ and U+FE0F only next to emoji or (for ZWJ) Indic letters/marks, stripping covert Latin/digit uses', () => {
+    expect(sanitizeUntrustedText('a\u200Db a\uFE0Fb 1\uFE0F2 \uFE0F\u200D')).toBe('ab ab 12');
+    expect(sanitizeUntrustedText('⚠\uFE0F\uFE0F 👩\u200D\u200D💻')).toBe('⚠\uFE0F 👩\u200D💻');
+    expect(sanitizeUntrustedText('⚠\uFE0F 1\uFE0F\u20E3 👩\u200D💻 👩🏽\u200D💻 🏳\uFE0F\u200D🌈 🏃\u200D♀\uFE0F')).toBe('⚠\uFE0F 1\uFE0F\u20E3 👩\u200D💻 👩🏽\u200D💻 🏳\uFE0F\u200D🌈 🏃\u200D♀\uFE0F');
+    expect(sanitizeUntrustedText('क\u094D\u200Dष ක\u200D\u0DCAර')).toBe('क\u094D\u200Dष ක\u200D\u0DCAර');
   });
 
   it('r3-L3: accepts only prj_ ids from .taskoid.json and never resolves keys from a repo config', async () => {
