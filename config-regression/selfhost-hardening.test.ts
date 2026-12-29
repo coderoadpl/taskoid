@@ -16,6 +16,7 @@ const composeSource = read('docker-compose.prod.yml');
 const compose = z.object({
   services: z.record(z.string(), z.object({
     image: z.string().optional(),
+    volumes: z.array(z.string()).default([]),
     environment: z.record(z.string(), z.string()).default({}),
     security_opt: z.array(z.string()).default([]),
     cap_drop: z.array(z.string()).default([]),
@@ -26,38 +27,16 @@ const compose = z.object({
   }).nullable()).default({}),
 }).parse(yaml.parse(composeSource));
 
-const interpolateCompose = (template: string, env: Readonly<Record<string, string>>): string => {
-  const resolve = (expr: string): string => {
-    let out = '';
-    for (let i = 0; i < expr.length; ) {
-      if (expr[i] === '$' && expr[i + 1] === '{') {
-        let depth = 1;
-        let end = i + 2;
-        while (end < expr.length && depth > 0) {
-          if (expr[end] === '$' && expr[end + 1] === '{') { depth += 1; end += 2; continue; }
-          if (expr[end] === '}') depth -= 1;
-          end += 1;
-        }
-        const body = expr.slice(i + 2, end - 1);
-        const sep = body.indexOf(':-');
-        if (sep === -1) {
-          out += env[body] ?? '';
-        } else {
-          const name = body.slice(0, sep);
-          const fallback = body.slice(sep + 2);
-          const value = env[name];
-          out += value !== undefined && value !== '' ? value : resolve(fallback);
-        }
-        i = end;
-      } else {
-        out += expr[i] ?? '';
-        i += 1;
-      }
-    }
-    return out;
-  };
-  return resolve(template);
-};
+const composePg17 = z.object({
+  services: z.record(z.string(), z.object({
+    image: z.string().optional(),
+    volumes: z.array(z.string()).default([]),
+    environment: z.record(z.string(), z.string()).default({}),
+  })),
+  volumes: z.record(z.string(), z.object({
+    name: z.string().optional(),
+  }).nullable()).default({}),
+}).parse(yaml.parse(read('docker-compose.pg17.yml')));
 
 const caddyfile = read('Caddyfile');
 
@@ -93,31 +72,20 @@ describe('docker-compose.prod.yml', () => {
     expect(read('.env.example')).toMatch(/^#\s*BACKUP_MAX_KIB=\s*$/m);
   });
 
-  it('keeps PostgreSQL 16 and taskoid_pgdata as unchanged defaults while allowing a major and volume override', () => {
-    const postgresImage = compose.services['postgres']?.image ?? '';
-    const backupImage = compose.services['backup']?.image ?? '';
-    const backupMajor = compose.services['backup']?.environment['BACKUP_PG_MAJOR'] ?? '';
-    const pgdataName = compose.volumes['pgdata']?.name ?? '';
+  it('keeps PostgreSQL 16 and the unscoped pgdata volume unchanged in prod while docker-compose.pg17.yml isolates PostgreSQL 17', () => {
+    expect(compose.services['postgres']?.image).toBe('postgres:16');
+    expect(compose.services['postgres']?.volumes).toContain('pgdata:/var/lib/postgresql/data');
+    expect(compose.services['backup']?.image).toBe('postgres:16');
+    expect(compose.volumes['pgdata']).toBeNull();
 
-    expect(postgresImage).toBe('postgres:${POSTGRES_MAJOR:-16}');
-    expect(backupImage).toBe('postgres:${POSTGRES_MAJOR:-16}');
-    expect(backupMajor).toBe('${POSTGRES_MAJOR:-16}');
-    expect(pgdataName).toBe('${POSTGRES_DATA_VOLUME:-${COMPOSE_PROJECT_NAME:-taskoid}_pgdata}');
+    expect(composePg17.services['postgres']?.image).toBe('postgres:17');
+    expect(composePg17.services['postgres']?.volumes).toEqual(['pgdata_17:/var/lib/postgresql/data']);
+    expect(composePg17.services['backup']?.image).toBe('postgres:17');
+    expect(composePg17.services['backup']?.environment['BACKUP_PG_MAJOR']).toBe('17');
+    expect(Object.keys(composePg17.volumes)).toEqual(['pgdata_17']);
+    expect(composePg17.volumes['pgdata_17']).toBeNull();
 
-    expect(interpolateCompose(postgresImage, {})).toBe('postgres:16');
-    expect(interpolateCompose(backupImage, {})).toBe('postgres:16');
-    expect(interpolateCompose(backupMajor, {})).toBe('16');
-    expect(interpolateCompose(pgdataName, {})).toBe('taskoid_pgdata');
-    expect(interpolateCompose(pgdataName, { COMPOSE_PROJECT_NAME: 'drill' })).toBe('drill_pgdata');
-
-    const pg17Env = { POSTGRES_MAJOR: '17', POSTGRES_DATA_VOLUME: 'taskoid_pgdata_17' };
-    expect(interpolateCompose(postgresImage, pg17Env)).toBe('postgres:17');
-    expect(interpolateCompose(backupImage, pg17Env)).toBe('postgres:17');
-    expect(interpolateCompose(backupMajor, pg17Env)).toBe('17');
-    expect(interpolateCompose(pgdataName, pg17Env)).toBe('taskoid_pgdata_17');
-
-    expect(read('.env.example')).toMatch(/^#\s*POSTGRES_MAJOR=16\s*$/m);
-    expect(read('.env.example')).toMatch(/^#\s*POSTGRES_DATA_VOLUME=taskoid_pgdata\s*$/m);
+    expect(read('.env.example')).toMatch(/^#\s*COMPOSE_FILE=docker-compose\.prod\.yml:docker-compose\.pg17\.yml\s*$/m);
   });
 });
 

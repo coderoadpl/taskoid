@@ -19,7 +19,7 @@ name: taskoid
 
 services:
   postgres:
-    image: postgres:${POSTGRES_MAJOR:-16}
+    image: postgres:16
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-taskoid}
@@ -91,7 +91,7 @@ services:
         ipv4_address: 10.247.0.3
 
   backup:
-    image: postgres:${POSTGRES_MAJOR:-16}
+    image: postgres:16
     profiles: ['backup']
     restart: unless-stopped
     depends_on:
@@ -106,7 +106,6 @@ services:
       PGUSER: ${POSTGRES_USER:-taskoid}
       PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       PGDATABASE: ${POSTGRES_DB:-taskoid}
-      BACKUP_PG_MAJOR: ${POSTGRES_MAJOR:-16}
       BACKUP_DIR: /backups
       BACKUP_PASSPHRASE_FILE: /run/secrets/backup_passphrase
       BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-3600}
@@ -170,7 +169,6 @@ services:
 
 volumes:
   pgdata:
-    name: ${POSTGRES_DATA_VOLUME:-${COMPOSE_PROJECT_NAME:-taskoid}_pgdata}
   caddy_data:
   caddy_config:
 

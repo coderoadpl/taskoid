@@ -8,6 +8,7 @@ on:
     paths:
       - 'ops/backup/**'
       - 'docker-compose.prod.yml'
+      - 'docker-compose.pg17.yml'
       - 'docker-compose.dev.yml'
       - 'Dockerfile'
       - 'docker-entrypoint.sh'
@@ -151,7 +152,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      COMPOSE_FILE: docker-compose.prod.yml
+      COMPOSE_FILE: docker-compose.prod.yml:docker-compose.pg17.yml
       APP_PORT: '29317'
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
@@ -165,7 +166,7 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
 
-      - name: Write .env for a PostgreSQL 17 source stack and a throwaway key
+      - name: Write .env and a throwaway key
         run: |
           umask 077
           mkdir -p "$RUNNER_TEMP/backups" "$RUNNER_TEMP/dr-key"
@@ -176,8 +177,6 @@ jobs:
             echo "APP_BASE_URL=$origin"
             echo "SEED_ON_START=true"
             echo "APP_COMMIT_SHA=${GITHUB_SHA}"
-            echo "POSTGRES_MAJOR=17"
-            echo "POSTGRES_DATA_VOLUME=taskoid_pgdata_17_src"
             echo "BACKUP_UID=$(id -u)"
             echo "BACKUP_GID=$(id -g)"
             echo "BACKUP_HOST_DIR=$RUNNER_TEMP/backups"
@@ -187,45 +186,39 @@ jobs:
 
       - name: Boot PostgreSQL 17 source stack and write workload
         run: |
-          docker compose up -d --build
+          docker compose -p taskoid_pg17_src up -d --build
           for _ in $(seq 1 60); do
             if curl -fsS "$BASE_URL/api/health/ready" >/dev/null 2>&1; then break; fi
             sleep 2
           done
           curl -fsS "$BASE_URL/api/health/ready" >/dev/null
           pnpm run dr:acceptance write "$RUNNER_TEMP/dr-snapshot.json"
-          docker compose stop app
-          docker compose exec -T postgres psql -U taskoid -d taskoid -At -v ON_ERROR_STOP=1 \
+          docker compose -p taskoid_pg17_src stop app
+          docker compose -p taskoid_pg17_src exec -T postgres psql -U taskoid -d taskoid -At -v ON_ERROR_STOP=1 \
             < ops/backup/table-counts.sql > "$RUNNER_TEMP/counts-source.txt"
-          published="$(docker compose --profile backup run --rm -T backup once)"
+          published="$(docker compose -p taskoid_pg17_src --profile backup run --rm -T backup once)"
           artifact="$RUNNER_TEMP/backups/$(basename "$published")"
           test -s "$artifact"
           test -s "$artifact.sha256"
           echo "DR_ARTIFACT=$artifact" >> "$GITHUB_ENV"
-          docker compose --profile backup down --volumes --remove-orphans
+          docker compose -p taskoid_pg17_src --profile backup down --volumes --remove-orphans
 
-      - name: Boot default PostgreSQL 16 stack and verify safety refusals
+      - name: Boot default PostgreSQL 16 stack and verify refusal leaves pgdata untouched
         run: |
-          sed -i '/^POSTGRES_MAJOR=/d;/^POSTGRES_DATA_VOLUME=/d;/^SEED_ON_START=/d' .env
-          echo "SEED_ON_START=false" >> .env
-          docker compose up -d postgres
+          sed -i 's/^SEED_ON_START=true$/SEED_ON_START=false/' .env
+          docker compose -f docker-compose.prod.yml up -d postgres
           for _ in $(seq 1 60); do
-            if docker compose exec -T postgres pg_isready -U taskoid >/dev/null 2>&1; then break; fi
+            if docker compose -f docker-compose.prod.yml exec -T postgres pg_isready -U taskoid >/dev/null 2>&1; then break; fi
             sleep 2
           done
           docker volume ls --quiet | grep -qx 'taskoid_pgdata'
-          if PASSPHRASE_FILE="$RUNNER_TEMP/dr-key/backup-passphrase" RESTORE_CONFIRM=taskoid ./ops/backup/restore.sh "$DR_ARTIFACT"; then
+          if COMPOSE_FILE=docker-compose.prod.yml PASSPHRASE_FILE="$RUNNER_TEMP/dr-key/backup-passphrase" RESTORE_CONFIRM=taskoid ./ops/backup/restore.sh "$DR_ARTIFACT"; then
             echo "expected PostgreSQL 16 restore.sh to reject a PostgreSQL 17 dump"; exit 1
           fi
-          docker compose stop
-          echo "POSTGRES_MAJOR=17" >> .env
-          if PASSPHRASE_FILE="$RUNNER_TEMP/dr-key/backup-passphrase" RESTORE_PG_MAJOR=17 RESTORE_CONFIRM=taskoid ./ops/backup/restore.sh "$DR_ARTIFACT"; then
-            echo "expected restore.sh to refuse PostgreSQL 17 on default volume taskoid_pgdata"; exit 1
-          fi
+          docker compose -f docker-compose.prod.yml stop
 
-      - name: Restore PostgreSQL 17 dump onto a fresh volume while keeping taskoid_pgdata untouched
+      - name: Restore PostgreSQL 17 dump onto pgdata_17 while keeping taskoid_pgdata untouched
         run: |
-          echo "POSTGRES_DATA_VOLUME=taskoid_pgdata_17" >> .env
           PASSPHRASE_FILE="$RUNNER_TEMP/dr-key/backup-passphrase" \
           RESTORE_PG_MAJOR=17 \
           RESTORE_CONFIRM=taskoid \
@@ -254,7 +247,7 @@ jobs:
       - name: Tear down and shred the key
         if: always()
         run: |
+          docker compose -p taskoid_pg17_src --profile backup down --volumes --remove-orphans || true
           docker compose --profile backup down --volumes --remove-orphans || true
-          docker volume rm taskoid_pgdata taskoid_pgdata_17 taskoid_pgdata_17_src 2>/dev/null || true
           shred -u "$RUNNER_TEMP/dr-key/backup-passphrase" 2>/dev/null || true
           rm -rf "$RUNNER_TEMP/backups" "$RUNNER_TEMP/dr-key"

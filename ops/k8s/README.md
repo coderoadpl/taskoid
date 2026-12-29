@@ -305,9 +305,10 @@ cannot be read by PostgreSQL 16 `pg_restore` (`pg_restore: error: unsupported
 version (1.16) in file header`). Going forward from a PostgreSQL 16 host to a
 PostgreSQL 17 managed server works directly through `database-shell.sh --restore`
 (which runs a PostgreSQL 17 client); going back to the old Compose host from
-either a manual dump or a shared-job backup requires PostgreSQL 17 on a fresh
-volume (`POSTGRES_MAJOR=17`, `POSTGRES_DATA_VOLUME=taskoid_pgdata_17`,
-`RESTORE_PG_MAJOR=17`; see §12).
+either a manual dump or a shared-job backup stacks `docker-compose.pg17.yml`
+with `docker-compose.prod.yml` (`COMPOSE_FILE=docker-compose.prod.yml:docker-compose.pg17.yml`,
+`RESTORE_PG_MAJOR=17`) so PostgreSQL 17 runs on a fresh `pgdata_17` volume while
+the original PostgreSQL 16 volume (`pgdata`) stays untouched (see §12).
 
 A daily job loses up to a day of changes. That is weaker than the one hour of
 NFR-9 and is the owner's decision (§13).
@@ -1070,22 +1071,26 @@ pg_restore: error: unsupported version (1.16) in file header
 ```
 
 `ops/backup/restore.sh` also defaults `RESTORE_PG_MAJOR` to `16` and refuses
-mismatched client or server majors. Never try to downgrade a PostgreSQL 17 dump
-to PostgreSQL 16 by editing SQL by hand (`SET transaction_timeout = 0;` fails
-immediately on PostgreSQL 16, and PostgreSQL does not support major-version
-downgrades). Instead, when returning after writes on a PostgreSQL 17 managed
-server, start the old Compose stack on **PostgreSQL 17 with a new, empty data
-volume** (`POSTGRES_MAJOR=17`, `POSTGRES_DATA_VOLUME=taskoid_pgdata_17`,
-`RESTORE_PG_MAJOR=17`). The original PostgreSQL 16 volume (`taskoid_pgdata`)
-stays untouched as a second fallback.
+mismatched client or server majors before stopping services or dropping the
+database. Never try to downgrade a PostgreSQL 17 dump to PostgreSQL 16 by
+editing SQL by hand (`SET transaction_timeout = 0;` fails immediately on
+PostgreSQL 16, and PostgreSQL does not support major-version downgrades).
+Instead, when returning after writes on a PostgreSQL 17 managed server, start
+the old Compose stack with the **PostgreSQL 17 override**
+(`docker-compose.pg17.yml`, `COMPOSE_FILE=docker-compose.prod.yml:docker-compose.pg17.yml`,
+`RESTORE_PG_MAJOR=17`), which switches `postgres` and `backup` to `postgres:17`
+(`BACKUP_PG_MAJOR=17`) and mounts a new, empty volume (`pgdata_17`). The
+original PostgreSQL 16 volume (`pgdata`) stays untouched as a second fallback,
+and `docker-compose.prod.yml` itself is unchanged for existing PostgreSQL 16
+installations.
 
 #### Before writes on the cluster (before step 15)
 
 No new data exists on the cluster. Keep the old host's original PostgreSQL 16
 volume (`taskoid_pgdata`) and the kept step-9 backup untouched, verify the
 cluster app is stopped (instant rollback above), and start the old listener
-again on the old host with its unchanged `.env` (PostgreSQL 16). There is zero
-data loss.
+again on the old host with its unchanged `docker-compose.prod.yml` (PostgreSQL
+16). There is zero data loss.
 
 #### After writes on the cluster
 
@@ -1093,9 +1098,9 @@ This procedure works from **either** a fresh encrypted dump taken after writes
 stop on the cluster **or** an encrypted backup produced by the shared backup job
 (§7): both are PostgreSQL 17 custom-format dumps encrypted with GPG AES-256 and
 paired with a `.sha256` sidecar, and both require **PostgreSQL 17** on the old
-host (`POSTGRES_MAJOR=17`, `POSTGRES_DATA_VOLUME=taskoid_pgdata_17`,
+host (`COMPOSE_FILE=docker-compose.prod.yml:docker-compose.pg17.yml` and
 `RESTORE_PG_MAJOR=17`). If the managed server ran PostgreSQL 16 instead of 17,
-leave `POSTGRES_MAJOR`, `POSTGRES_DATA_VOLUME` and `RESTORE_PG_MAJOR` unset.
+omit `docker-compose.pg17.yml` and leave `RESTORE_PG_MAJOR` unset.
 
 Three rules hold throughout:
 
@@ -1174,7 +1179,7 @@ Three rules hold throughout:
    `taskoid_pgdata`:** from the repository root on the old host, check out the
    commit SHA that matches the cluster's migration count, rebuild `app` if the
    image is older, stop the running Compose services cleanly (never `-v`), and
-   configure PostgreSQL 17 on a **new** volume in `.env`:
+   enable `docker-compose.pg17.yml` in `.env`:
 
    ```bash
    git fetch origin && git checkout <cluster-commit-sha>
@@ -1183,45 +1188,50 @@ Three rules hold throughout:
    docker volume ls --filter name=taskoid_pgdata
    ```
 
-   Add both lines to `.env` on the old host (for a PostgreSQL 17 dump):
+   Add one line to `.env` on the old host (for a PostgreSQL 17 dump) so plain
+   `docker compose` commands stack the PostgreSQL 17 override automatically:
 
    ```dotenv
-   POSTGRES_MAJOR=17
-   POSTGRES_DATA_VOLUME=taskoid_pgdata_17
+   COMPOSE_FILE=docker-compose.prod.yml:docker-compose.pg17.yml
    ```
 
-   `POSTGRES_MAJOR=17` switches both the `postgres` and `backup` services to
-   `postgres:17` and sets `BACKUP_PG_MAJOR=17`. `POSTGRES_DATA_VOLUME=taskoid_pgdata_17`
-   creates a fresh empty volume so `taskoid_pgdata` (PostgreSQL 16) is never
-   mounted by PostgreSQL 17.
+   `docker-compose.pg17.yml` switches both `postgres` and `backup` to
+   `postgres:17`, sets `BACKUP_PG_MAJOR=17`, and mounts a fresh `pgdata_17`
+   volume (`taskoid_pgdata_17`) at `/var/lib/postgresql/data` so the original
+   PostgreSQL 16 volume (`taskoid_pgdata`) is never mounted by PostgreSQL 17.
 
 4. **Restore the dump onto the fresh PostgreSQL 17 volume:**
 
    ```bash
+   COMPOSE_FILE=docker-compose.prod.yml:docker-compose.pg17.yml \
    PASSPHRASE_FILE=/root/way-back/passphrase \
    RESTORE_PG_MAJOR=17 \
    RESTORE_CONFIRM=taskoid \
    ./ops/backup/restore.sh /root/way-back/<dump>.dump.gpg
    ```
 
-   Before starting Postgres, `restore.sh` verifies `RESTORE_CONFIRM`, verifies
-   that the configured `postgres` image major matches `RESTORE_PG_MAJOR`, and
-   refuses to start PostgreSQL 17 if `POSTGRES_DATA_VOLUME` still resolves to
-   the default PostgreSQL 16 volume `taskoid_pgdata`. After Postgres is ready on
-   the new volume, it verifies both client and server major `17`, checks the
-   checksum and GPG integrity, restores the dump, and leaves `app`, Caddy and
-   the backup services stopped.
+   Pass `COMPOSE_FILE` in the command environment (`restore.sh` resolves `-f`
+   from `COMPOSE_FILE` rather than `.env`). `restore.sh` verifies
+   `RESTORE_CONFIRM`, checksum and GPG integrity, starts `postgres:17` on the
+   fresh `pgdata_17` volume, checks that both the container's `pg_restore`
+   client major and server major (`SHOW server_version_num`) equal `17`, checks
+   the dump catalog, restores into `taskoid`, and leaves `app`, Caddy and the
+   backup services stopped. If `postgres` fails to become ready (for example
+   because a container was pointed at a volume initialized by another
+   PostgreSQL major), PostgreSQL refuses to start without modifying the
+   existing volume, and `restore.sh` stops `postgres` again if it was not
+   running before and points to `docker compose logs postgres`.
 
 5. **Prove the restore succeeded before exposing public traffic:** compare row
    counts across every table, start `app` alone, and check readiness and real
    data:
 
    ```bash
-   docker compose -f docker-compose.prod.yml exec -T postgres \
+   docker compose -f docker-compose.prod.yml -f docker-compose.pg17.yml exec -T postgres \
      psql -U "${POSTGRES_USER:-taskoid}" -d "${POSTGRES_DB:-taskoid}" -At -v ON_ERROR_STOP=1 \
      < ops/backup/table-counts.sql > /root/way-back/counts-old-host.txt
    diff -u /root/way-back/counts-cluster.txt /root/way-back/counts-old-host.txt
-   docker compose -f docker-compose.prod.yml up -d app
+   docker compose -f docker-compose.prod.yml -f docker-compose.pg17.yml up -d app
    curl --fail --silent --show-error http://127.0.0.1:46317/api/health/ready
    docker volume ls --filter name=taskoid_pgdata
    ```
@@ -1236,12 +1246,12 @@ Three rules hold throughout:
    the cluster stop durable with `rollback-cutover.sh` above:
 
    ```bash
-   docker compose -f docker-compose.prod.yml --profile edge --profile backup up -d
+   docker compose -f docker-compose.prod.yml -f docker-compose.pg17.yml --profile edge --profile backup up -d
    ```
 
-   Add `--profile backup-offsite` when the offsite copy is configured. Because
-   `POSTGRES_MAJOR=17` is in `.env`, the `backup` service automatically runs
-   PostgreSQL 17 with `BACKUP_PG_MAJOR=17`.
+   Add `--profile backup-offsite` when the offsite copy is configured.
+   `docker-compose.pg17.yml` keeps the `backup` service on `postgres:17` with
+   `BACKUP_PG_MAJOR=17`.
 
 **If a step fails:**
 
@@ -1250,19 +1260,25 @@ Three rules hold throughout:
 - **Step 2 fails (dump, encryption or checksum):** the cluster database is
   frozen and unchanged, and the old host has not been modified. Fix the error
   and retry step 2, or abandon the way back and resume the cluster.
-- **Step 4 refuses before starting Postgres** (major mismatch or refusal to use
-  `taskoid_pgdata`): neither volume was started or touched. Confirm `.env` has
-  both `POSTGRES_MAJOR=17` and `POSTGRES_DATA_VOLUME=taskoid_pgdata_17` and that
-  `RESTORE_PG_MAJOR=17` is set, then re-run step 4.
-- **Step 4 fails during decrypt or `pg_restore`:** `taskoid_pgdata` (PostgreSQL
-  16) and the kept step-9 backup are untouched. Fix the dump or passphrase and
-  re-run step 4 into `taskoid_pgdata_17`. If you must recover immediately to the
-  pre-cutover state (accepting loss of post-cutover cluster writes), remove
-  `POSTGRES_MAJOR` and `POSTGRES_DATA_VOLUME` from `.env` and start the old
-  PostgreSQL 16 stack on the untouched `taskoid_pgdata` volume.
+- **Step 4 fails because `postgres` did not become ready** (for example,
+  `docker compose logs postgres` shows `database files are incompatible with server`):
+  PostgreSQL leaves the existing data directory unchanged, and `restore.sh`
+  stops `postgres` if it was not running before. Confirm
+  `COMPOSE_FILE=docker-compose.prod.yml:docker-compose.pg17.yml` and
+  `RESTORE_PG_MAJOR=17` are set (and `docker-compose.prod.yml` has not been
+  hand-edited to `postgres:17`), then re-run step 4.
+- **Step 4 fails with a client or server major mismatch, bad checksum, bad
+  passphrase, or `pg_restore` error:** nothing was dropped before the major and
+  catalog checks passed, and `taskoid_pgdata` (PostgreSQL 16) plus the kept
+  step-9 backup are untouched. Fix `COMPOSE_FILE`, `RESTORE_PG_MAJOR`, the dump
+  or the passphrase and re-run step 4 into `taskoid_pgdata_17`. If you must
+  recover immediately to the pre-cutover state (accepting loss of post-cutover
+  cluster writes), remove `COMPOSE_FILE` from `.env` and start the old
+  PostgreSQL 16 stack with `docker compose -f docker-compose.prod.yml` on the
+  untouched `taskoid_pgdata` volume.
 - **Step 5 fails (row-count mismatch, migration failure because the old host
   checkout is older than the dump, or `/api/health/ready` is not 200):** keep
-  Caddy stopped. Inspect `docker compose -f docker-compose.prod.yml logs --tail=100 app`,
+  Caddy stopped. Inspect `docker compose -f docker-compose.prod.yml -f docker-compose.pg17.yml logs --tail=100 app`,
   check out the exact commit matching the dump's migrations, rebuild `app`, and
   re-run step 5.
 
