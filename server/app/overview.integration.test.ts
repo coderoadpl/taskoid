@@ -620,3 +620,195 @@ it('keeps cross-project visible epic progress when project-filtered and ignores 
     await db.update(tasks).set({ epicId: null, epicLinkSeq: null }).where(eq(tasks.id, pbEpicTaskId));
   }
 });
+
+it('omits unanswered agent questions on completed or soft-deleted tasks from needsDecision', async () => {
+  const completedTaskId = uuid(9551);
+  const deletedTaskId = uuid(9552);
+  const completedQuestionId = uuid(9553);
+  const deletedQuestionId = uuid(9554);
+  try {
+    await db.insert(tasks).values([
+      {
+        id: completedTaskId, tenantId, workspaceId, projectId: projectId(0), statusId: uuid(6),
+        statusCategory: 'completed', ref: 'PA-991', title: 'Completed with question', rank: 'z99991x',
+        createdAt, updatedAt: createdAt, completedAt: recent,
+        createdBy: owner.userId, createdByActorId: ownerActorId, updatedByActorId: ownerActorId,
+      },
+      {
+        id: deletedTaskId, tenantId, workspaceId, projectId: projectId(0), statusId: statusId(0),
+        statusCategory: 'started', ref: 'PA-992', title: 'Deleted with question', rank: 'z99992x',
+        createdAt, updatedAt: createdAt, deletedAt: recent,
+        createdBy: owner.userId, createdByActorId: ownerActorId, updatedByActorId: ownerActorId,
+      },
+    ]);
+    await db.insert(comments).values([
+      { id: completedQuestionId, tenantId, taskId: completedTaskId, kind: 'question', body: 'Still open?', authorActorId: agentActorId, createdAt: recent },
+      { id: deletedQuestionId, tenantId, taskId: deletedTaskId, kind: 'question', body: 'Still open?', authorActorId: agentActorId, createdAt: recent },
+    ]);
+
+    const paId = encodePublicId('prj', projectId(0));
+    const excluded = new Set([encodePublicId('tsk', completedTaskId), encodePublicId('tsk', deletedTaskId)]);
+    for (const queryString of ['', `?projectId=${paId}`]) {
+      const overview = await overviewFor('fixture', queryString);
+      expect(overview.needsDecision.filter((item) => excluded.has(item.id))).toEqual([]);
+    }
+  } finally {
+    await db.delete(comments).where(inArray(comments.id, [completedQuestionId, deletedQuestionId]));
+    await db.delete(tasks).where(inArray(tasks.id, [completedTaskId, deletedTaskId]));
+  }
+});
+
+it('keeps overview plans linear with Q/A comments and blocking relations on a genuinely unanalyzed database (pre- and post-ANALYZE)', async () => {
+  const preDbName = `taskoid_overview_preanalyze_${process.pid}`;
+  const preUrl = new URL(base);
+  preUrl.pathname = `/${preDbName}`;
+  await admin.query(`DROP DATABASE IF EXISTS ${preDbName} WITH (FORCE)`);
+  await admin.query(`CREATE DATABASE ${preDbName}`);
+  const prePool = new pg.Pool({ connectionString: preUrl.toString(), max: 2 });
+  prePool.on('error', () => undefined);
+  const preDb = drizzle(prePool, { schema });
+  const qaTenant = 'overview-qa-plan-tenant';
+  const qaWsp = uuid(9601);
+  const qaHuman = uuid(9602);
+  const qaAgent = uuid(9603);
+  const qaPrjA = uuid(9604);
+  const qaPrjB = uuid(9605);
+  const qaStsA = uuid(9606);
+  const qaStsB = uuid(9607);
+  interface PlanNode {
+    'Node Type': string;
+    'Relation Name'?: string | undefined;
+    'CTE Name'?: string | undefined;
+    'Actual Rows'?: number | undefined;
+    'Actual Loops'?: number | undefined;
+    'Rows Removed by Filter'?: number | undefined;
+    'Rows Removed by Join Filter'?: number | undefined;
+    Plans?: PlanNode[] | undefined;
+  }
+  const planNodeSchema: z.ZodType<PlanNode> = z.object({
+    'Node Type': z.string(),
+    'Relation Name': z.string().optional(),
+    'CTE Name': z.string().optional(),
+    'Actual Rows': z.number().optional(),
+    'Actual Loops': z.number().optional(),
+    'Rows Removed by Filter': z.number().optional(),
+    'Rows Removed by Join Filter': z.number().optional(),
+    Plans: z.lazy(() => z.array(planNodeSchema)).optional(),
+  });
+  const measurePlan = async (filterProjectId: string | null) => {
+    const query = overviewQuery(qaTenant, {
+      projectIds: null, filterProjectId, includeSensitive: true,
+      withTasks: true, withComments: true, withEpics: true, withWorkLogs: true,
+      withUnrouted: true, unroutedLimit: 50,
+    });
+    const explained = await preDb.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL max_parallel_workers_per_gather = 0`);
+      return tx.execute(sql`EXPLAIN (ANALYZE, FORMAT JSON) ${query}`);
+    });
+    const parsed = z.object({
+      rows: z.array(z.object({ 'QUERY PLAN': z.array(z.object({ Plan: planNodeSchema })) })).length(1),
+    }).parse(explained);
+    let totalRowsAcrossAllNodes = 0;
+    const scanNodes: { label: string; loops: number; rows: number; removed: number; touched: number }[] = [];
+    const visit = (node: PlanNode): void => {
+      const rows = node['Actual Rows'] ?? 0;
+      const loops = node['Actual Loops'] ?? 0;
+      const removed = (node['Rows Removed by Filter'] ?? 0) + (node['Rows Removed by Join Filter'] ?? 0);
+      const touched = (rows + removed) * loops;
+      totalRowsAcrossAllNodes += touched;
+      if (node['Node Type'].includes('Scan')) {
+        scanNodes.push({ label: `${node['Node Type']}(${node['Relation Name'] ?? node['CTE Name'] ?? ''})`, loops, rows, removed, touched });
+      }
+      for (const child of node.Plans ?? []) visit(child);
+    };
+    const root = parsed.rows[0]?.['QUERY PLAN'][0]?.Plan;
+    expect(root).toBeDefined();
+    if (root !== undefined) visit(root);
+    return { totalRowsAcrossAllNodes, scanNodes };
+  };
+
+  try {
+    await migrate(preDb, { migrationsFolder: 'server/drizzle' });
+    await prePool.query('ALTER TABLE tasks SET (autovacuum_enabled = false)');
+    await prePool.query('ALTER TABLE comments SET (autovacuum_enabled = false)');
+    await prePool.query('ALTER TABLE task_relations SET (autovacuum_enabled = false)');
+    await preDb.insert(tenants).values({ id: qaTenant, publicId: qaWsp, slug: 'qa-plan', name: 'QA Plan', timezone: 'UTC', createdAt: createdAt.toISOString() });
+    await preDb.insert(actors).values([
+      { id: qaHuman, tenantId: qaTenant, kind: 'human', displayName: 'Owner', userId: 'u-qa' },
+      { id: qaAgent, tenantId: qaTenant, kind: 'agent', displayName: 'Agent', agentKind: 'codex', hostLabel: 'qa-host' },
+    ]);
+    await preDb.insert(projects).values([
+      { id: qaPrjA, tenantId: qaTenant, key: 'QAA', name: 'QA A', createdAt, updatedAt: createdAt },
+      { id: qaPrjB, tenantId: qaTenant, key: 'QAB', name: 'QA B', createdAt, updatedAt: createdAt },
+    ]);
+    await preDb.insert(statuses).values([
+      { id: qaStsA, tenantId: qaTenant, projectId: qaPrjA, name: 'Doing', rank: 'a1', category: 'started' },
+      { id: qaStsB, tenantId: qaTenant, projectId: qaPrjB, name: 'Doing', rank: 'a1', category: 'started' },
+    ]);
+    await preDb.execute(sql`
+      INSERT INTO tasks (
+        id, tenant_id, workspace_id, project_id, status_id, status_category,
+        ref, title, rank, created_at, updated_at, created_by, created_by_actor_id, updated_by_actor_id
+      )
+      SELECT
+        ('019b0000-0000-7000-8000-' || lpad((40000 + g.i)::text, 12, '0'))::uuid,
+        ${qaTenant}, ${qaWsp}::uuid,
+        CASE WHEN g.i <= 700 THEN ${qaPrjA}::uuid ELSE ${qaPrjB}::uuid END,
+        CASE WHEN g.i <= 700 THEN ${qaStsA}::uuid ELSE ${qaStsB}::uuid END,
+        'started',
+        CASE WHEN g.i <= 700 THEN 'QAA-' || g.i::text ELSE 'QAB-' || (g.i - 700)::text END,
+        'QA Task ' || g.i::text,
+        'a' || lpad(g.i::text, 5, '0') || 'x',
+        ${createdAt}, ${createdAt}, 'u-qa', ${qaHuman}::uuid, ${qaHuman}::uuid
+      FROM generate_series(1, 1500) AS g(i)
+    `);
+    await preDb.execute(sql`
+      INSERT INTO comments (id, tenant_id, task_id, kind, body, author_actor_id, created_at)
+      SELECT
+        ('019b0000-0000-7000-8000-' || lpad((50000 + (g.i - 1) * 2 + c.off)::text, 12, '0'))::uuid,
+        ${qaTenant},
+        ('019b0000-0000-7000-8000-' || lpad((40000 + g.i)::text, 12, '0'))::uuid,
+        c.kind,
+        CASE WHEN c.kind = 'question' THEN 'Question?' ELSE 'Answer' END,
+        CASE WHEN c.kind = 'question' THEN ${qaAgent}::uuid ELSE ${qaHuman}::uuid END,
+        ${createdAt}::timestamptz + make_interval(secs => g.i + CASE WHEN c.kind = 'answer' AND g.i % 2 = 0 THEN 0.5 WHEN c.kind = 'answer' THEN -0.5 ELSE 0 END)
+      FROM generate_series(1, 300) AS g(i)
+      CROSS JOIN (VALUES (0, 'question'), (1, 'answer')) AS c(off, kind)
+    `);
+    await preDb.execute(sql`
+      INSERT INTO task_relations (id, tenant_id, workspace_id, kind, from_task_id, to_task_id, created_by_actor_id, created_at)
+      SELECT
+        ('019b0000-0000-7000-8000-' || lpad((60000 + g.i)::text, 12, '0'))::uuid,
+        ${qaTenant}, ${qaWsp}::uuid, 'blocks',
+        ('019b0000-0000-7000-8000-' || lpad((40700 + g.i)::text, 12, '0'))::uuid,
+        ('019b0000-0000-7000-8000-' || lpad((40000 + g.i)::text, 12, '0'))::uuid,
+        ${qaHuman}::uuid, ${createdAt}
+      FROM generate_series(1, 150) AS g(i)
+    `);
+
+    const statsBefore = z.object({ rows: z.array(z.object({ reltuples: z.number() })) }).parse(
+      await prePool.query("SELECT reltuples::double precision AS reltuples FROM pg_class WHERE relname = 'tasks'"),
+    );
+    expect(statsBefore.rows[0]?.reltuples).toBe(-1);
+
+    for (const [label, filterId] of [['unfiltered-pre-analyze', null], ['filtered-pre-analyze', qaPrjA]] as const) {
+      const { totalRowsAcrossAllNodes, scanNodes } = await measurePlan(filterId);
+      expect(totalRowsAcrossAllNodes, `${label} total rows=${String(totalRowsAcrossAllNodes)}`).toBeLessThan(80_000);
+      for (const scan of scanNodes) {
+        expect(scan.touched, `${label} ${scan.label} touched ${String(scan.touched)} rows`).toBeLessThan(20_000);
+      }
+    }
+
+    await prePool.query('ANALYZE tasks, comments, task_relations, actors, projects, statuses');
+    for (const [label, filterId] of [['unfiltered-post-analyze', null], ['filtered-post-analyze', qaPrjA]] as const) {
+      const { totalRowsAcrossAllNodes, scanNodes } = await measurePlan(filterId);
+      expect(totalRowsAcrossAllNodes, `${label} total rows=${String(totalRowsAcrossAllNodes)}`).toBeLessThan(80_000);
+      for (const scan of scanNodes) {
+        expect(scan.touched, `${label} ${scan.label} touched ${String(scan.touched)} rows`).toBeLessThan(20_000);
+      }
+    }
+  } finally {
+    await prePool.end();
+    await admin.query(`DROP DATABASE IF EXISTS ${preDbName} WITH (FORCE)`);
+  }
+}, 20_000);

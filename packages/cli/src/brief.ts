@@ -531,40 +531,97 @@ export const runBrief = async (
 };
 
 const ANSI_CSI_RE = /(?:\u001b\[|\u009b)[0-9;?]*[ -/]*[@-~]/gu;
-const FORBIDDEN_CHAR_RE = /\p{Cc}|\p{Cf}|\p{Default_Ignorable_Code_Point}/u;
+const FORBIDDEN_CHAR_RE = /\p{Cc}|\p{Default_Ignorable_Code_Point}|[\uFFF9-\uFFFB]/u;
+const ZWNJ_BEFORE_RE = /(?:(?=\p{L})[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Myanmar}\p{Script=Khmer}]|[\u0660-\u0669\u06F0-\u06F9])\p{M}*$/u;
+const ZWNJ_AFTER_RE = /^(?=\p{L})[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Myanmar}\p{Script=Khmer}]$/u;
+const INDIC_MARK_RE = /^(?=\p{M})[\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Myanmar}\p{Script=Khmer}]$/u;
+const INDIC_VIRAMA_RE = /(?=\p{L})[\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Myanmar}\p{Script=Khmer}]\p{M}*[\u094D\u09CD\u0A4D\u0ACD\u0B4D\u0BCD\u0C4D\u0CCD\u0D4D\u0DCA\u1039\u103A\u17D2]$/u;
+const EMOJI_NON_ASCII_RE = /^(?![0-9#*])\p{Emoji}$/u;
+const EMOJI_BEFORE_ZWJ_RE = /(?:(?![0-9#*])\p{Emoji}\uFE0F?|\p{Emoji_Modifier})$/u;
+const KEYCAP_BASE_RE = /^[0-9#*]$/;
+const UNTRUSTED_SCAN_MIN_CHARS = 4_096;
 
 const isLineBreakOrTab = (cp: number): boolean =>
   cp === 0x09 || cp === 0x0A || cp === 0x0D || cp === 0x2028 || cp === 0x2029;
 
-const isForbiddenChar = (ch: string, cp: number): boolean =>
-  cp !== 0x200D && cp !== 0xFE0F && FORBIDDEN_CHAR_RE.test(ch);
+const isAllowedZwnj = (emitted: string, next: string | undefined): boolean =>
+  next !== undefined && ZWNJ_BEFORE_RE.test(emitted.slice(-16)) && (ZWNJ_AFTER_RE.test(next) || INDIC_MARK_RE.test(next));
+
+const isAllowedZwj = (emitted: string, next: string | undefined): boolean => {
+  const tail = emitted.slice(-16);
+  if (next !== '\u200C' && next !== '\u200D' && INDIC_VIRAMA_RE.test(tail)) return true;
+  return next !== undefined && (
+    (EMOJI_BEFORE_ZWJ_RE.test(tail) && EMOJI_NON_ASCII_RE.test(next))
+    || (ZWNJ_BEFORE_RE.test(tail) && (ZWNJ_AFTER_RE.test(next) || INDIC_MARK_RE.test(next)))
+  );
+};
+
+const isAllowedEmojiVs16 = (prev: string | undefined, next: string | undefined): boolean =>
+  prev !== undefined && (
+    EMOJI_NON_ASCII_RE.test(prev)
+    || (KEYCAP_BASE_RE.test(prev) && next === '\u20E3')
+  );
 
 export const sanitizeUntrustedText = (raw: string): string => {
-  const stripped = raw.replace(ANSI_CSI_RE, '');
+  const chars = [...raw.replace(ANSI_CSI_RE, '')];
   let out = '';
+  let lastEmitted: string | undefined;
   let pendingSpace = false;
-  for (const ch of stripped) {
+  for (let i = 0; i < chars.length; i += 1) {
+    const ch = chars[i];
+    if (ch === undefined) continue;
     const cp = ch.codePointAt(0);
     if (cp === undefined) continue;
     if (isLineBreakOrTab(cp) || ch === ' ') {
       if (out.length > 0) pendingSpace = true;
       continue;
     }
-    if (isForbiddenChar(ch, cp)) continue;
+    if (cp === 0x200C) {
+      if (!pendingSpace && isAllowedZwnj(out, chars[i + 1])) {
+        out += ch;
+        lastEmitted = ch;
+      }
+      continue;
+    }
+    if (cp === 0x200D) {
+      if (!pendingSpace && isAllowedZwj(out, chars[i + 1])) {
+        out += ch;
+        lastEmitted = ch;
+      }
+      continue;
+    }
+    if (cp === 0xFE0F) {
+      if (!pendingSpace && isAllowedEmojiVs16(lastEmitted, chars[i + 1])) {
+        out += ch;
+        lastEmitted = ch;
+      }
+      continue;
+    }
+    if (FORBIDDEN_CHAR_RE.test(ch)) continue;
     if (pendingSpace) {
       out += ' ';
       pendingSpace = false;
     }
     out += ch;
+    lastEmitted = ch;
   }
   return out;
 };
 
 const utf8Bytes = (text: string): number => Buffer.byteLength(text, 'utf8');
 
+const capUntrustedScan = (raw: string, maxBytes: number): { text: string; capped: boolean } => {
+  const limit = Math.max(UNTRUSTED_SCAN_MIN_CHARS, maxBytes * 8);
+  if (raw.length <= limit) return { text: raw, capped: false };
+  const last = raw.charCodeAt(limit - 1);
+  const end = last >= 0xD800 && last <= 0xDBFF ? limit - 1 : limit;
+  return { text: raw.slice(0, end), capped: true };
+};
+
 const truncateUntrustedText = (raw: string, maxBytes: number): string => {
-  const clean = sanitizeUntrustedText(raw);
-  if (utf8Bytes(clean) <= maxBytes) return clean;
+  const { text, capped } = capUntrustedScan(raw, maxBytes);
+  const clean = sanitizeUntrustedText(text);
+  if (!capped && utf8Bytes(clean) <= maxBytes) return clean;
   const budget = Math.max(0, maxBytes - utf8Bytes('…'));
   let acc = '';
   let used = 0;
@@ -578,9 +635,10 @@ const truncateUntrustedText = (raw: string, maxBytes: number): string => {
 };
 
 const quoteUntrusted = (raw: string, maxBytes: number): { quoted: string; cut: boolean } => {
-  const clean = sanitizeUntrustedText(raw);
+  const { text, capped } = capUntrustedScan(raw, maxBytes);
+  const clean = sanitizeUntrustedText(text);
   const full = JSON.stringify(clean);
-  if (utf8Bytes(full) <= maxBytes) return { quoted: full, cut: false };
+  if (!capped && utf8Bytes(full) <= maxBytes) return { quoted: full, cut: false };
   const budget = Math.max(0, maxBytes - 2 - utf8Bytes('…'));
   let acc = '';
   let used = 0;
