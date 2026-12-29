@@ -500,23 +500,24 @@ it('executes the project-filtered overview in linear total rows across all plan 
       { id: planStsA, tenantId: planTenant, projectId: planPrjA, name: 'Doing', rank: 'a1', category: 'started' },
       { id: planStsB, tenantId: planTenant, projectId: planPrjB, name: 'Doing', rank: 'a1', category: 'started' },
     ]);
-    const insertRows = async (offset: number, count: number, pid: string, sid: string, prefix: string) => {
-      for (let done = 0; done < count; done += 1000) {
-        const chunk = Math.min(1000, count - done);
-        await db.insert(tasks).values(Array.from({ length: chunk }, (_, i) => {
-          const idx = offset + done + i;
-          return {
-            id: uuid(20_000 + idx), tenantId: planTenant, workspaceId: planWsp, projectId: pid, statusId: sid,
-            statusCategory: 'started' as const, ref: `${prefix}-${String(done + i + 1)}`, title: `Task ${String(done + i + 1)}`,
-            rank: `a${String(done + i + 1).padStart(5, '0')}x`, createdAt, updatedAt: createdAt,
-            createdBy: 'u-plan', createdByActorId: planActor, updatedByActorId: planActor,
-          };
-        }));
-      }
-    };
-    await insertRows(0, 600, planPrjA, planStsA, 'PLA');
-    await insertRows(600, 3400, planPrjB, planStsB, 'PLB');
-    await pool.query('ANALYZE');
+    await db.execute(sql`
+      INSERT INTO tasks (
+        id, tenant_id, workspace_id, project_id, status_id, status_category,
+        ref, title, rank, created_at, updated_at, created_by, created_by_actor_id, updated_by_actor_id
+      )
+      SELECT
+        ('019b0000-0000-7000-8000-' || lpad((20000 + g.i)::text, 12, '0'))::uuid,
+        ${planTenant}, ${planWsp}::uuid,
+        CASE WHEN g.i <= 600 THEN ${planPrjA}::uuid ELSE ${planPrjB}::uuid END,
+        CASE WHEN g.i <= 600 THEN ${planStsA}::uuid ELSE ${planStsB}::uuid END,
+        'started',
+        CASE WHEN g.i <= 600 THEN 'PLA-' || g.i::text ELSE 'PLB-' || (g.i - 600)::text END,
+        'Task ' || g.i::text,
+        'a' || lpad(g.i::text, 5, '0') || 'x',
+        ${createdAt}, ${createdAt}, 'u-plan', ${planActor}::uuid, ${planActor}::uuid
+      FROM generate_series(1, 4000) AS g(i)
+    `);
+    await pool.query('ANALYZE tasks, projects, statuses, task_relations');
 
     const query = overviewQuery(planTenant, {
       projectIds: null, filterProjectId: planPrjA, includeSensitive: true,
@@ -533,6 +534,8 @@ it('executes the project-filtered overview in linear total rows across all plan 
       'CTE Name'?: string | undefined;
       'Actual Rows'?: number | undefined;
       'Actual Loops'?: number | undefined;
+      'Rows Removed by Filter'?: number | undefined;
+      'Rows Removed by Join Filter'?: number | undefined;
       Plans?: PlanNode[] | undefined;
     }
     const planNodeSchema: z.ZodType<PlanNode> = z.object({
@@ -541,6 +544,8 @@ it('executes the project-filtered overview in linear total rows across all plan 
       'CTE Name': z.string().optional(),
       'Actual Rows': z.number().optional(),
       'Actual Loops': z.number().optional(),
+      'Rows Removed by Filter': z.number().optional(),
+      'Rows Removed by Join Filter': z.number().optional(),
       Plans: z.lazy(() => z.array(planNodeSchema)).optional(),
     });
     const parsed = z.object({
@@ -548,13 +553,18 @@ it('executes the project-filtered overview in linear total rows across all plan 
     }).parse(explained);
 
     let totalRowsAcrossAllNodes = 0;
-    const scanNodes: { label: string; loops: number; rows: number }[] = [];
+    const scanNodes: { label: string; loops: number; rows: number; removed: number; touched: number }[] = [];
     const visit = (node: PlanNode): void => {
       const rows = node['Actual Rows'] ?? 0;
       const loops = node['Actual Loops'] ?? 0;
-      totalRowsAcrossAllNodes += rows * loops;
+      const removed = (node['Rows Removed by Filter'] ?? 0) + (node['Rows Removed by Join Filter'] ?? 0);
+      const touched = (rows + removed) * loops;
+      totalRowsAcrossAllNodes += touched;
       if (node['Node Type'].includes('Scan')) {
-        scanNodes.push({ label: `${node['Node Type']}(${node['Relation Name'] ?? node['CTE Name'] ?? ''})`, loops, rows });
+        scanNodes.push({
+          label: `${node['Node Type']}(${node['Relation Name'] ?? node['CTE Name'] ?? ''})`,
+          loops, rows, removed, touched,
+        });
       }
       for (const child of node.Plans ?? []) visit(child);
     };
@@ -564,9 +574,13 @@ it('executes the project-filtered overview in linear total rows across all plan 
     expect(scanNodes.length).toBeGreaterThan(0);
     expect(totalRowsAcrossAllNodes).toBeLessThan(50_000);
     for (const scan of scanNodes) {
-      expect(scan.rows * scan.loops, `${scan.label} read ${String(scan.rows * scan.loops)} rows (rows=${String(scan.rows)}, loops=${String(scan.loops)})`).toBeLessThan(20_000);
+      expect(
+        scan.touched,
+        `${scan.label} touched ${String(scan.touched)} rows (rows=${String(scan.rows)}, removed=${String(scan.removed)}, loops=${String(scan.loops)})`,
+      ).toBeLessThan(20_000);
     }
   } finally {
+    await db.delete(tasks).where(eq(tasks.tenantId, planTenant));
     await db.delete(tenants).where(eq(tenants.id, planTenant));
   }
 });
