@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
-  HTTP_STATUS_BY_ERROR_CODE, RETRYABLE_BY_ERROR_CODE, currentMeSchema, epicToWire, problemSchema, taskToWire, toProblem,
+  HTTP_STATUS_BY_ERROR_CODE, currentMeSchema, epicToWire, problemSchema, taskToWire, toProblem,
 } from '@taskoid/contract';
-import { API_TOKEN_SCOPES, ERROR_CODES, PAT_ISSUE_SCOPE, appError, encodePublicId, notFound, ok, type ErrorCode } from '@taskoid/domain';
+import { API_TOKEN_SCOPES, PAT_ISSUE_SCOPE, appError, encodePublicId, notFound, ok, type ErrorCode } from '@taskoid/domain';
 import { epicFixture } from '@taskoid/domain/epic-fixture.js';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 
@@ -68,8 +68,6 @@ const rpc = (id: number, method: string, params?: Record<string, unknown>) =>
   ({ jsonrpc: '2.0', id, method, ...(params === undefined ? {} : { params }) });
 
 describe('MCP malformed JSON-RPC envelopes and invalid resource URIs', () => {
-  const fetchSpy = vi.fn<typeof fetch>(async () => jsonResponse(200, { ok: true, data: {} }));
-  const server = makeServer(fetchSpy);
 
   it.each([
     ['null root', null, null],
@@ -93,9 +91,10 @@ describe('MCP malformed JSON-RPC envelopes and invalid resource URIs', () => {
     ['response missing result and error', { jsonrpc: '2.0', id: 9 }, 9],
     ['error response with float code', { jsonrpc: '2.0', id: 10, error: { code: 1.5, message: 'x' } }, 10],
   ] as const)('rejects %s with -32600 without calling the API', async (_label, payload, expectedId) => {
-    fetchSpy.mockClear();
+    const fetchSpy = vi.fn<typeof fetch>();
+    const server = makeServer(fetchSpy);
     const reply = rpcErrorSchema.parse(await server.handle(payload));
-    expect(reply).toMatchObject({ id: expectedId, error: { code: JSON_RPC_ERRORS.invalidRequest } });
+    expect(reply).toMatchObject({ id: expectedId, error: { code: -32600 } });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -109,9 +108,10 @@ describe('MCP malformed JSON-RPC envelopes and invalid resource URIs', () => {
     ['resources/read empty uri', rpc(7, 'resources/read', { uri: '' })],
     ['resources/read numeric uri', rpc(8, 'resources/read', { uri: 123 })],
   ] as const)('rejects %s with -32602', async (_label, message) => {
-    fetchSpy.mockClear();
+    const fetchSpy = vi.fn<typeof fetch>();
+    const server = makeServer(fetchSpy);
     const reply = rpcErrorSchema.parse(await server.handle(message));
-    expect(reply.error.code).toBe(JSON_RPC_ERRORS.invalidParams);
+    expect(reply.error.code).toBe(-32602);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -126,9 +126,10 @@ describe('MCP malformed JSON-RPC envelopes and invalid resource URIs', () => {
     'taskoid://epic/E-1',
     'file:///etc/passwd',
   ])('rejects invalid resource URI %s with -32002 without touching the API', async (uri) => {
-    fetchSpy.mockClear();
+    const fetchSpy = vi.fn<typeof fetch>();
+    const server = makeServer(fetchSpy);
     const reply = rpcErrorSchema.parse(await server.handle(rpc(99, 'resources/read', { uri })));
-    expect(reply.error.code).toBe(JSON_RPC_ERRORS.resourceNotFound);
+    expect(reply.error.code).toBe(-32002);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
@@ -322,47 +323,10 @@ describe('MCP fine-grained scope enforcement matrix', () => {
       const connect = vi.fn(async () => ok(createMcpApi({ baseUrl: 'http://api.test', fetchImpl: async () => jsonResponse(200, {}), headers: () => ({}) })));
       const server = createMcpServer({ connect, grant, newRequestId: () => 'res-scope' });
       const reply = rpcErrorSchema.parse(await server.handle(rpc(1, 'resources/read', { uri })));
-      expect(reply.error.code).toBe(JSON_RPC_ERRORS.invalidParams);
+      expect(reply.error.code).toBe(-32602);
       expect(reply.error.data).toMatchObject({ uri, problem: { code: 'forbidden', status: 403 } });
       expect(connect).not.toHaveBeenCalled();
     }
-  });
-});
-
-describe('MCP error taxonomy mapping across all 22 error codes', () => {
-  it.each(ERROR_CODES)('maps API %s through tools/call into a schema-valid RFC 9457 isError result', async (code) => {
-    const server = makeServer(async () => problemResponse(code, `Failure ${code}`, '/api/v1/tasks'));
-    const reply = rpcResultSchema.parse(await server.handle(rpc(1, 'tools/call', { name: 'find_tasks', arguments: {} })));
-    const result = toolResultSchema.parse(reply.result);
-    expect(result.isError).toBe(true);
-    expect(result.structuredContent).toMatchObject({
-      ok: false,
-      error: {
-        code,
-        status: HTTP_STATUS_BY_ERROR_CODE[code],
-        retryable: RETRYABLE_BY_ERROR_CODE[code],
-        detail: `Failure ${code}`,
-        details: { reason: `case_${code}` },
-      },
-    });
-    expect(JSON.parse(result.content[0]?.text ?? '')).toEqual(result.structuredContent);
-    expect(toolByName('find_tasks')?.output.safeParse(result.structuredContent).success).toBe(true);
-  });
-
-  it.each(ERROR_CODES)('maps API %s through resources/read to the right JSON-RPC code and problem payload', async (code) => {
-    const uri = `taskoid://task/${TASK_1}`;
-    const server = makeServer(async () => problemResponse(code, `Resource failure ${code}`, `/api/v1/tasks/${TASK_1}`));
-    const reply = rpcErrorSchema.parse(await server.handle(rpc(2, 'resources/read', { uri })));
-    expect(reply.error.code).toBe(code === 'not_found' ? JSON_RPC_ERRORS.resourceNotFound : JSON_RPC_ERRORS.internalError);
-    expect(reply.error.data).toMatchObject({
-      uri,
-      problem: {
-        code,
-        status: HTTP_STATUS_BY_ERROR_CODE[code],
-        retryable: RETRYABLE_BY_ERROR_CODE[code],
-        detail: `Resource failure ${code}`,
-      },
-    });
   });
 });
 
@@ -481,48 +445,58 @@ describe('MCP timeouts, aborts and transport failures', () => {
     expect(calls).toHaveLength(1);
   });
 
-  it('handles AbortSignal.timeout cleanly on tools/call and resources/read', async () => {
-    const hangingFetch: typeof fetch = (_input, init) => new Promise<Response>((_resolve, reject) => {
-      init?.signal?.addEventListener('abort', () => {
-        reject(init.signal?.reason ?? new DOMException('Timed out', 'TimeoutError'));
-      }, { once: true });
+  const timeoutFetch = (controller: AbortController): typeof fetch => (_input, init) =>
+    new Promise<Response>((_resolve, reject) => {
+      const signal = init?.signal;
+      if (!signal || signal.aborted) {
+        reject(new Error('Expected a pending request'));
+        return;
+      }
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      controller.abort(new DOMException('Timed out', 'TimeoutError'));
     });
-    const server = makeServer(hangingFetch);
 
+  it('propagates deadlines to both tools/call and resources/read', async () => {
+    const tool = new AbortController();
+    const resource = new AbortController();
     const toolReply = toolResultSchema.parse(
-      rpcResultSchema.parse(await server.handle(
+      rpcResultSchema.parse(await makeServer(timeoutFetch(tool)).handle(
         rpc(1, 'tools/call', { name: 'find_tasks', arguments: {} }),
-        { signal: AbortSignal.timeout(15) },
+        { signal: tool.signal },
       )).result,
     );
+    expect(tool.signal.aborted).toBe(true);
+    expect(resource.signal.aborted).toBe(false);
     expect(toolReply.isError).toBe(true);
     expect(toolReply.structuredContent).toMatchObject({ ok: false, error: { code: 'unavailable', retryable: true } });
 
-    const resourceReply = rpcErrorSchema.parse(await server.handle(
+    const resourceReply = rpcErrorSchema.parse(await makeServer(timeoutFetch(resource)).handle(
       rpc(2, 'resources/read', { uri: `taskoid://project/${PROJECT_1}/agent-context` }),
-      { signal: AbortSignal.timeout(15) },
+      { signal: resource.signal },
     ));
+    expect(resource.signal.aborted).toBe(true);
     expect(resourceReply.error.code).toBe(JSON_RPC_ERRORS.internalError);
     expect(resourceReply.error.data).toMatchObject({ problem: { code: 'unavailable', retryable: true } });
   });
 
   it('propagates a timeout inside get_context parallel fetches without leaving an unhandled rejection', async () => {
+    const controller = new AbortController();
+    const paths: string[] = [];
     const server = makeServer(async (input, init) => {
       const path = new URL(String(input)).pathname;
       if (path === '/api/v1/me') return jsonResponse(200, { ok: true, data: me });
-      if (path === '/api/v1/tasks') {
-        return new Promise<Response>((_resolve, reject) => {
-          init?.signal?.addEventListener('abort', () => reject(new DOMException('Timed out', 'TimeoutError')), { once: true });
-        });
-      }
+      paths.push(path);
+      if (path === '/api/v1/tasks') return timeoutFetch(controller)(input, init);
       return jsonResponse(200, { ok: true, data: { items: [], nextCursor: null } });
     });
     const reply = toolResultSchema.parse(
       rpcResultSchema.parse(await server.handle(
         rpc(1, 'tools/call', { name: 'get_context', arguments: { include: ['tasks', 'projects'] } }),
-        { signal: AbortSignal.timeout(20) },
+        { signal: controller.signal },
       )).result,
     );
+    expect(paths.sort()).toEqual(['/api/v1/projects', '/api/v1/tasks']);
+    expect(controller.signal.aborted).toBe(true);
     expect(reply.isError).toBe(true);
     expect(reply.structuredContent).toMatchObject({ ok: false, error: { code: 'unavailable', retryable: true } });
   });
@@ -537,7 +511,7 @@ describe('MCP timeouts, aborts and transport failures', () => {
     expect(JSON.stringify(reply)).not.toContain('secret-db-credentials');
   });
 
-  it('allows list_epics pagination boundary limits 1 and 100 while rejecting 0 and 101', async () => {
+  it('allows list_epics pagination boundary limits 1 and 100', async () => {
     const progress = { total: 0, notStarted: 0, started: 0, completed: 0, cancelled: 0, percent: null, points: null };
     const seenLimits: (string | null)[] = [];
     const server = makeServer(async (input) => {

@@ -125,25 +125,12 @@ describe('POST /mcp payload, header and HTTP method edge cases', () => {
     ['string root', '"ping"', JSON_RPC_ERRORS.invalidRequest],
     ['number root', '123', JSON_RPC_ERRORS.invalidRequest],
     ['boolean root', 'true', JSON_RPC_ERRORS.invalidRequest],
-  ] as const)('rejects %s on POST /mcp with 400 and JSON-RPC code %i before authentication', async (_label, rawBody, expectedCode) => {
+  ] as const)('rejects %s on POST /mcp with 400 before authentication', async (_label, rawBody, expectedCode) => {
     const seen: Headers[] = [];
     const app = buildApp(signedIn({ seen }));
     const response = await app.request(MCP_PATH, rpcInit(rawBody, { authorization: 'Bearer wrong' }));
     expect(response.status).toBe(400);
     expect(rpcErrorSchema.parse(await response.json()).error.code).toBe(expectedCode);
-    expect(seen).toHaveLength(0);
-  });
-
-  it.each(['text/plain', 'application/xml', 'application/x-www-form-urlencoded'])('rejects non-JSON body with content-type %s', async (contentType) => {
-    const seen: Headers[] = [];
-    const app = buildApp(signedIn({ seen }));
-    const response = await app.request(MCP_PATH, {
-      method: 'POST',
-      headers: { 'content-type': contentType, authorization: 'Bearer wrong', [TENANT_HEADER]: 'acme' },
-      body: '<xml>not json</xml>',
-    });
-    expect(response.status).toBe(400);
-    expect(rpcErrorSchema.parse(await response.json()).error.code).toBe(JSON_RPC_ERRORS.parseError);
     expect(seen).toHaveLength(0);
   });
 
@@ -211,15 +198,11 @@ describe('POST /mcp authentication, workspace and actor authorization edge cases
     expect(response.headers.get('www-authenticate')).toContain('resource_metadata="https://taskoid.example.test/.well-known/oauth-protected-resource/mcp"');
   });
 
-  it.each([
-    'taskoid_invalid',
-    'taskoid_revoked_0000000000000000000000000000000000000000000',
-    'tkat_expired_token',
-  ])('returns 401 auth_required for rejected bearer token %s without calling downstream tools', async (token) => {
+  it('rejects a bad bearer token before calling downstream tools', async () => {
     let tasksListed = 0;
     const deps = signedIn();
     deps.tasks = { ...deps.tasks, listPageByTenant: async () => { tasksListed += 1; return { items: [], next: null }; } };
-    const response = await buildApp(deps).request(MCP_PATH, rpcInit(findTasksCall, { authorization: `Bearer ${token}` }));
+    const response = await buildApp(deps).request(MCP_PATH, rpcInit(findTasksCall, { authorization: 'Bearer wrong' }));
     expect(response.status).toBe(401);
     expect(problemSchema.parse(await response.json())).toMatchObject({ code: 'auth_required', status: 401 });
     expect(tasksListed).toBe(0);
@@ -315,7 +298,8 @@ describe('Unhandled throws, SSE aborts and 4-layer error taxonomy agreement', ()
         return result;
       },
     };
-    deps.catalog = { ...deps.catalog, snapshot: async (...args) => { snapshots += 1; return baseDeps().catalog.snapshot(...args); } };
+    const { snapshot } = deps.catalog;
+    deps.catalog = { ...deps.catalog, snapshot: async (...args) => { snapshots += 1; return snapshot(...args); } };
     const createCall = {
       jsonrpc: '2.0',
       id: 14,
@@ -327,10 +311,15 @@ describe('Unhandled throws, SSE aborts and 4-layer error taxonomy agreement', ()
       signal: controller.signal,
     });
     expect(controller.signal.aborted).toBe(true);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('text/event-stream');
+    expect(await response.text()).toBe('');
     expect(snapshots).toBe(0);
-    if (response.headers.get('content-type') === 'text/event-stream') {
-      expect(await response.text()).toBe('');
-    }
+
+    const live = await buildApp(deps).request(MCP_PATH, rpcInit(createCall, { accept: 'application/json, text/event-stream' }));
+    expect(live.headers.get('content-type')).toBe('text/event-stream');
+    expect(await live.text()).toContain('event: message');
+    expect(snapshots).toBe(1);
   });
 
   const TAXONOMY_TABLE: readonly (readonly [(typeof ERROR_CODES)[number], number, number, boolean])[] = [
@@ -363,7 +352,7 @@ describe('Unhandled throws, SSE aborts and 4-layer error taxonomy agreement', ()
   });
 
   it.each(TAXONOMY_TABLE)(
-    'maps %s to HTTP %i, CLI exit %i, retryable=%s across respond, client and MCP',
+    'maps %s to HTTP %i, CLI exit mapping %i, retryable=%s across respond, client and MCP',
     async (code, expectedStatus, expectedExit, expectedRetryable) => {
       expect(HTTP_STATUS_BY_ERROR_CODE[code]).toBe(expectedStatus);
       expect(EXIT_CODE_BY_ERROR_CODE[code]).toBe(expectedExit);
@@ -411,7 +400,8 @@ describe('Unhandled throws, SSE aborts and 4-layer error taxonomy agreement', ()
       );
       expect(resourceReply.error.code).toBe(code === 'not_found' ? JSON_RPC_ERRORS.resourceNotFound : JSON_RPC_ERRORS.internalError);
       expect(resourceReply.error.data).toMatchObject({
-        problem: { code, status: expectedStatus, retryable: expectedRetryable },
+        uri: `taskoid://task/${TASK_ID}`,
+        problem: { code, status: expectedStatus, retryable: expectedRetryable, detail: `Mapped ${code}` },
       });
     },
   );

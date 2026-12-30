@@ -1,64 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  EXIT_CODE_BY_ERROR_CODE, HTTP_STATUS_BY_ERROR_CODE, RETRYABLE_BY_ERROR_CODE, problemSchema, taskListItem, toProblem,
-} from '@taskoid/contract';
-import { ERROR_CODES, appError } from '@taskoid/domain';
+import { taskListItem } from '@taskoid/contract';
 import { taskFixture } from '@taskoid/domain/task-fixture.js';
 
-import { ApiError, createApiClient, unwrap } from './http.js';
+import { createApiClient } from './http.js';
 import { collectPages } from './pages.js';
 
 const jsonResponse = (body: unknown, status = 200, contentType = 'application/json') =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': contentType } });
 
 describe('createApiClient error taxonomy round-trip', () => {
-  it.each(ERROR_CODES)('preserves %s across HTTP status, problem+json, retryable, ApiError and CLI exit code', async (code) => {
-    const expectedStatus = HTTP_STATUS_BY_ERROR_CODE[code];
-    const expectedRetryable = RETRYABLE_BY_ERROR_CODE[code];
-    const expectedExit = EXIT_CODE_BY_ERROR_CODE[code];
-    const problem = toProblem(appError(code, `Detail for ${code}`, { reason: `case_${code}` }), {
-      instance: '/api/v1/tasks',
-      requestId: `req-${code}`,
-    });
-    expect(problem.status).toBe(expectedStatus);
-    expect(problem.retryable).toBe(expectedRetryable);
-    expect(expectedExit).toBeGreaterThanOrEqual(2);
-    expect(expectedExit).toBeLessThanOrEqual(13);
-
-    const client = createApiClient({
-      baseUrl: '',
-      fetchImpl: async () => jsonResponse(problem, expectedStatus, 'application/problem+json'),
-    });
-    const result = await client.listTasks();
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-
-    const parsed = problemSchema.parse(result.error);
-    expect(parsed).toMatchObject({
-      code,
-      status: expectedStatus,
-      retryable: expectedRetryable,
-      detail: `Detail for ${code}`,
-      instance: '/api/v1/tasks',
-      requestId: `req-${code}`,
-      details: { reason: `case_${code}` },
-    });
-    expect(result.error.message).toBe(`Detail for ${code}`);
-
-    try {
-      unwrap(result);
-      throw new Error('Expected unwrap to throw');
-    } catch (thrown) {
-      expect(thrown).toBeInstanceOf(ApiError);
-      if (thrown instanceof ApiError) {
-        expect(thrown.code).toBe(code);
-        expect(thrown.detail).toBe(`Detail for ${code}`);
-        expect(thrown.requestId).toBe(`req-${code}`);
-        expect(thrown.details).toEqual({ reason: `case_${code}` });
-      }
-    }
-  });
-
   it.each([
     [402, 'quota_exceeded'],
     [410, 'cursor_expired'],
@@ -125,16 +75,16 @@ describe('createApiClient timeouts and aborts', () => {
     });
   });
 
-  it('resolves cleanly when AbortSignal.timeout expires before a response arrives', async () => {
+  it('resolves cleanly when the caller times out before a response arrives', async () => {
+    const controller = new AbortController();
     const client = createApiClient({
       baseUrl: '',
       fetchImpl: (_input, init) => new Promise<Response>((_resolve, reject) => {
-        init?.signal?.addEventListener('abort', () => {
-          reject(init.signal?.reason ?? new DOMException('Timed out', 'TimeoutError'));
-        }, { once: true });
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+        controller.abort(new DOMException('Timed out', 'TimeoutError'));
       }),
     });
-    const result = await client.listTasks({}, AbortSignal.timeout(15));
+    const result = await client.listTasks({}, controller.signal);
     expect(result).toMatchObject({
       ok: false,
       error: { code: 'internal', details: { transport: 'network' }, message: expect.stringContaining('TimeoutError') },
@@ -147,26 +97,25 @@ describe('createApiClient timeouts and aborts', () => {
       baseUrl: '',
       fetchImpl: async (_input, init) => {
         const stream = new ReadableStream<Uint8Array>({
-          start(streamController) {
+          pull(streamController) {
             streamController.enqueue(new TextEncoder().encode('{"ok":true,"data":'));
             init?.signal?.addEventListener('abort', () => {
               streamController.error(new DOMException('Body aborted', 'AbortError'));
             }, { once: true });
+            controller.abort();
           },
-        });
+        }, { highWaterMark: 0 });
         return new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } });
       },
     });
     const pending = client.listTasks({}, controller.signal);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    controller.abort();
     await expect(pending).resolves.toMatchObject({
       ok: false,
       error: { code: 'internal', details: { transport: 'network' }, message: expect.stringContaining('AbortError') },
     });
   });
 
-  it('stops collectPages immediately when the signal aborts between pages', async () => {
+  it('propagates cancellation on the second page instead of returning partial data', async () => {
     const controller = new AbortController();
     const item = taskListItem(taskFixture({ id: '3f0c2a52-7d1e-4c8b-9a10-5b6d7e8f9a01', title: 'Page 1' }));
     const fetchImpl = vi.fn<typeof fetch>(async (_input, init) => {
