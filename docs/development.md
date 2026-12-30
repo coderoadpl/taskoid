@@ -214,9 +214,17 @@ taskoid origin use https://taskoid.example.com --transport none   # connect dire
 the profile; `none` selects a direct connection. Any other value is refused
 (`validation`, exit 2), never replaced by a direct request. A profile that still
 stores a credential must be signed out first. `ztab` must be on `PATH`; it runs
-without a shell and inherits the environment, so its own settings apply. The
+without a shell and gets the environment without any `TASKOID_*` variable, so its own
+settings apply and no Taskoid credential reaches it. A token that you keep in a variable
+with another name (`login --token-env <name>`) is not recognised; do not set one. The
 request body goes to its stdin; the URL (including a search text) and the headers
 below are arguments, visible in the local process list.
+
+Inside the Taskoid checkout the CLI selects the local dev server by itself. While the
+active origin uses a broker, it refuses that change (`validation`, exit 2) instead of
+connecting directly: pass `--origin <url>` or set `TASKOID_ORIGIN`, for the broker origin
+or for the local server. `origin list`, `origin use` and `version` send nothing and still
+work.
 
 **What the owner of the secret allows.** The host of the origin, the methods `GET`,
 `POST`, `PUT`, `PATCH` and `DELETE`, paths under `/api/` (`/api/v1/` covers the
@@ -253,13 +261,21 @@ per-minute and per-day limits.
 | ztab credential missing or expired | `unauthorized` | 3 |
 | ztab rate limit | `rate_limited` | 9 |
 | request body over the ztab limit | `payload_too_large` | 2 |
-| response over the ztab limit, or output that is not a ztab answer | `internal` | 10 |
+| response body that ztab leaves out: over its limit (`reason: response_too_large`), or of a type or encoding it does not deliver (`reason: response_not_delivered`) | `internal` | 10 |
+| output that is not a ztab answer | `internal` | 10 |
+
+An answer that has no body, such as a 204, is a normal success.
 
 **Retries.** The CLI starts one command per request and never repeats it. For a failed
 write, `details.idempotencyKey` is the key it used and `details.mayHaveRun` says
 whether Taskoid may have received it, or still will after an approval. Repeat such a
 write only with `--idempotency-key <that key>`; a plain rerun generates a new key and
 can apply the change twice.
+
+**Ending.** On its own deadline, a cancelled request, or `SIGINT`, `SIGTERM` or `SIGHUP`,
+the CLI ends `ztab` and every process it started: `SIGTERM`, then `SIGKILL` after one
+second. Only a `SIGKILL` of the CLI itself cannot do that; `ztab` then stops waiting after
+45 s. On Windows only the `ztab` process itself is ended.
 
 **What does not work.** `login`, `login-link`, `register`, `logout`, `account …`,
 `token create` and `token rotate` are refused (`validation`, exit 2): each needs or

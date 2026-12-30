@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createApiClient } from '@taskoid/client';
 import { EXIT_CODE_BY_ERROR_CODE, toProblem } from '@taskoid/contract';
 import { encodePublicId, notFound, type AppError } from '@taskoid/domain';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { createZtabFetch, resolveTransport } from './ztab-transport.js';
@@ -23,6 +23,7 @@ const label = { id: encodePublicId('lbl', uuid), name: 'Example', color: 'grey' 
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
@@ -37,6 +38,30 @@ const executable = (directory: string, body: string): string => {
   writeFileSync(file, `#!${process.execPath}\n${body}`);
   chmodSync(file, 0o755);
   return file;
+};
+
+const isAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Like the real launcher it starts a further process; both ignore SIGTERM. */
+const stubbornZtab = (directory: string) => {
+  const log = join(directory, 'pids');
+  const command = join(directory, 'ztab');
+  writeFileSync(command, `#!/bin/sh\ntrap '' TERM INT HUP\nsleep 60 &\necho "$$ $!" > '${log}.tmp'\nmv '${log}.tmp' '${log}'\nsleep 60\n`, { mode: 0o755 });
+  const pids = () => vi.waitFor(() => readFileSync(log, 'utf8').trim().split(' ').map(Number), { timeout: 20_000, interval: 20 });
+  const expectGone = async (): Promise<void> => {
+    const [leader = 0, helper = 0] = await pids();
+    cleanups.push(() => { for (const pid of [leader, helper]) if (isAlive(pid)) process.kill(pid, 'SIGKILL'); });
+    expect(isAlive(leader)).toBe(false);
+    await vi.waitFor(() => { expect(isAlive(helper)).toBe(false); }, { timeout: 2_000, interval: 20 });
+  };
+  return { command, pids, expectGone };
 };
 
 const callSchema = z.object({ argv: z.array(z.string()), stdin: z.string() });
@@ -168,9 +193,38 @@ describe('createZtabFetch', () => {
     expect(EXIT_CODE_BY_ERROR_CODE[error.code]).toBe(6);
   });
 
-  it('explains an answer that ztab did not deliver', async () => {
-    const tooLarge = fakeZtab(executed({ bodyOmitted: { reason: 'too_large', bytesRead: 3_000_000 } }));
-    expect(await errorOf(clientWith(tooLarge.fetchImpl).listLabels())).toMatchObject({ code: 'internal', message: expect.stringContaining('--limit') });
+  it.each([
+    ['too_large', 'response_too_large', '--limit'],
+    ['unsupported_type', 'response_not_delivered', 'unsupported_type'],
+    ['unsupported_encoding', 'response_not_delivered', 'unsupported_encoding'],
+    ['a_reason_added_later', 'response_not_delivered', 'a_reason_added_later'],
+  ])('treats an answer whose body ztab left out (%s) as a failure', async (omitted, reason, hint) => {
+    const stdout = executed({ status: 201, bodyOmitted: { reason: omitted, bytesRead: 3_000_000 } });
+    const write = await errorOf(clientWith(fakeZtab(stdout).fetchImpl).addLabel({ name: 'Example' }));
+    expect(write).toMatchObject({ code: 'internal', details: { broker: 'ztab', reason, mayHaveRun: true, idempotencyKey: 'key-1' } });
+    expect(write.message).toContain(hint);
+    expect(write.message).toContain('--idempotency-key key-1');
+    const read = await errorOf(clientWith(fakeZtab(stdout).fetchImpl).listLabels());
+    expect(read.details).toEqual({ broker: 'ztab', reason });
+  });
+
+  it.each([200, 204, 205, 304])('accepts an empty answer with status %i', async (status) => {
+    const answer = await fakeZtab(executed({ status })).fetchImpl(`${ORIGIN}/api/v1/labels/x`, { method: 'DELETE' });
+    expect([answer.status, await answer.text()]).toEqual([status, '']);
+  });
+
+  it('gives ztab its own settings but no Taskoid variable', async () => {
+    const directory = tempDir();
+    const log = join(directory, 'names');
+    const command = executable(directory, `
+      const names = ['PATH', 'ZTAB_SERVER', 'TASKOID_TOKEN', 'TASKOID_API_TOKEN', 'TASKOID_ORIGIN', 'taskoid_token'].filter((name) => name in process.env);
+      require('node:fs').writeFileSync(${JSON.stringify(log)}, names.join());
+      process.stdout.write(${JSON.stringify(executed({}))});
+    `);
+    vi.stubEnv('ZTAB_SERVER', 'https://ztab.example.com');
+    for (const name of ['TASKOID_TOKEN', 'TASKOID_API_TOKEN', 'TASKOID_ORIGIN', 'taskoid_token']) vi.stubEnv(name, 'example');
+    await createZtabFetch(TRANSPORT, { command })(`${ORIGIN}/api/health`);
+    expect(readFileSync(log, 'utf8')).toBe('PATH,ZTAB_SERVER');
   });
 
   it.each(['', 'not json', '{"ok":true,"data":{"status":"odd"}}', '{"ok":"maybe"}'])('refuses the unexpected output %j', async (stdout) => {
@@ -196,6 +250,23 @@ describe('createZtabFetch', () => {
     await expect(hanging(`${ORIGIN}/api/health`, { signal: AbortSignal.timeout(100) })).rejects.toThrow('timeout');
     await expect(hanging(`${ORIGIN}/api/health`, { signal: AbortSignal.abort('stop') })).rejects.toBe('stop');
   });
+
+  it('ends a command that ignores SIGTERM, with the processes it started, before it answers', async () => {
+    const listeners = process.listenerCount('SIGTERM');
+    const late = stubbornZtab(tempDir());
+    const error = await errorOf(clientWith(createZtabFetch(TRANSPORT, { command: late.command, timeoutMs: 1_000 })).addLabel({ name: 'Example' }));
+    expect(error).toMatchObject({ details: { reason: 'broker_timeout', mayHaveRun: true } });
+    await late.expectGone();
+
+    const aborted = stubbornZtab(tempDir());
+    const caller = new AbortController();
+    const settled = expect(createZtabFetch(TRANSPORT, { command: aborted.command })(`${ORIGIN}/api/health`, { signal: caller.signal })).rejects.toThrow('no longer needed');
+    await aborted.pids();
+    caller.abort(new Error('no longer needed'));
+    await settled;
+    await aborted.expectGone();
+    expect(process.listenerCount('SIGTERM')).toBe(listeners);
+  }, 30_000);
 });
 
 describe('resolveTransport', () => {
@@ -245,10 +316,12 @@ describe('the CLI through a broker', () => {
     `);
   };
 
+  const node = (args: readonly string[], home: string, env: NodeJS.ProcessEnv) => spawn(process.execPath, ['--import', tsxLoader, ...args], {
+    cwd: home, env: { PATH: `${join(home, 'bin')}${delimiter}${process.env['PATH'] ?? ''}`, HOME: home, TMPDIR: tmpdir(), ...env }, stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const cliArgs = (args: readonly string[]) => [join(rootDir, 'packages/cli/src/main.ts'), '--json', ...args];
   const cli = (args: readonly string[], home: string, env: NodeJS.ProcessEnv, input = '') => new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
-    const child = spawn(process.execPath, ['--import', tsxLoader, join(rootDir, 'packages/cli/src/main.ts'), '--json', ...args], {
-      cwd: home, env: { PATH: `${join(home, 'bin')}${delimiter}${process.env['PATH'] ?? ''}`, HOME: home, TMPDIR: tmpdir(), ...env }, stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    const child = node(cliArgs(args), home, env);
     child.stdin.end(input);
     const output = { stdout: '', stderr: '' };
     child.stdout.on('data', (chunk) => { output.stdout += String(chunk); });
@@ -290,5 +363,45 @@ describe('the CLI through a broker', () => {
     const denied = await cli(['mcp'], home, env, call);
     expect(JSON.parse(denied.stdout)).toMatchObject({ result: { structuredContent: { ok: false, error: { code: 'forbidden', details: { broker: 'ztab', reason: 'path_not_allowed' } } } } });
     expect(server.requests).toHaveLength(sent);
+  }, 30_000);
+
+  it('refuses to drop the broker inside the Taskoid checkout, for commands and MCP tools', async () => {
+    const home = tempDir();
+    writeFileSync(join(home, 'package.json'), '{"name":"taskoid"}');
+    expect((await cli(['origin', 'use', ORIGIN, '--transport', TRANSPORT], home, {})).code).toBe(0);
+    const call = `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_context', arguments: { include: [] } } })}\n`;
+    const [health, mcp] = await Promise.all([cli(['health'], home, {}), cli(['mcp'], home, {}, call)]);
+    const refusal = expect.stringContaining(`--origin ${ORIGIN} to use the broker`);
+    expect([health.code, JSON.parse(health.stdout)]).toEqual([2, expect.objectContaining({ code: 'validation', detail: refusal })]);
+    expect(JSON.parse(mcp.stdout)).toMatchObject({ result: { structuredContent: { ok: false, error: { code: 'validation', detail: refusal } } } });
+  }, 30_000);
+
+  it.each(['SIGTERM', 'SIGINT', 'SIGHUP'] as const)('leaves no ztab process behind when %s ends the CLI', async (signal) => {
+    const home = tempDir();
+    mkdirSync(join(home, 'bin'));
+    const ztab = stubbornZtab(join(home, 'bin'));
+    const child = node(cliArgs(['health']), home, { TASKOID_ORIGIN: ORIGIN, TASKOID_TRANSPORT: TRANSPORT });
+    const ended = new Promise((resolve) => { child.on('exit', (_code, by) => resolve(by)); });
+    await ztab.pids();
+    child.kill(signal);
+    expect(await ended).toBe(signal);
+    await ztab.expectGone();
+  }, 30_000);
+
+  it('leaves no ztab process behind when the CLI exits on its own', async () => {
+    const home = tempDir();
+    const ztab = stubbornZtab(home);
+    const script = join(home, 'exit.mjs');
+    writeFileSync(script, `
+      import { existsSync } from 'node:fs';
+      import { createZtabFetch } from ${JSON.stringify(new URL('./ztab-transport.ts', import.meta.url).href)};
+      void createZtabFetch(${JSON.stringify(TRANSPORT)}, { command: ${JSON.stringify(ztab.command)} })(${JSON.stringify(ORIGIN)});
+      setInterval(() => { if (existsSync(${JSON.stringify(join(home, 'pids'))})) process.exit(8); }, 20);
+    `);
+    const child = node([script], home, {});
+    expect(await new Promise((resolve) => { child.on('exit', resolve); })).toBe(8);
+    const [leader = 0] = await ztab.pids();
+    await vi.waitFor(() => { expect(isAlive(leader)).toBe(false); }, { timeout: 2_000, interval: 20 });
+    await ztab.expectGone();
   }, 30_000);
 });

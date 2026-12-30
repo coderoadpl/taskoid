@@ -1458,6 +1458,43 @@ describe('ztab transport', () => {
     expect(h.saved).toEqual([]);
   });
 
+  describe('in the Taskoid checkout, which selects the local dev server', () => {
+    const local = 'http://localhost:46317';
+
+    beforeEach(() => {
+      h.repoDetected = true;
+      h.config = { version: 2, currentOrigin: origin, profiles: { [origin]: brokerProfile, [local]: { token: 'local-token', tenant: null } } };
+    });
+
+    it.each([[['label', 'create', 'Example']], [['health']], [['login', '--email', 'demo@example.com', '--password', 'example']]])('refuses %j instead of dropping the broker', async (args) => {
+      await run('--json', ...args);
+      expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: expect.stringContaining(`--origin ${origin} to use the broker or --origin ${local}`) });
+      expect(process.exitCode).toBe(2);
+      expect(h.clientOptions).toEqual([]);
+      expect(h.saved).toEqual([]);
+    });
+
+    it('follows an origin or a transport that the caller names', async () => {
+      await run('--json', '--origin', origin, 'label', 'create', 'Example');
+      expect(h.apiOptions).toMatchObject({ baseUrl: origin, fetchImpl: expect.any(Function) });
+      h.apiOptions = null;
+      await run('--json', '--origin', local, 'label', 'create', 'Example');
+      expect(h.apiOptions).toMatchObject({ baseUrl: local });
+      expect(h.apiOptions).not.toHaveProperty('fetchImpl');
+      h.apiOptions = null;
+      vi.stubEnv('TASKOID_TRANSPORT', transport);
+      await run('--json', 'label', 'create', 'Example');
+      expect(h.apiOptions).toMatchObject({ baseUrl: local, fetchImpl: expect.any(Function) });
+    });
+
+    it('still lists and selects origins, which sends nothing', async () => {
+      await run('origin', 'list');
+      expect(logSpy).toHaveBeenLastCalledWith(expect.stringContaining(`transport=${transport}`));
+      await run('origin', 'use', local);
+      expect(h.saved.at(-1)?.currentOrigin).toBe(local);
+    });
+  });
+
   it('stores, lists and clears the transport of a profile', async () => {
     h.config = singleProfile(origin, null, 'acme');
     await run('origin', 'use', origin, '--transport', transport);

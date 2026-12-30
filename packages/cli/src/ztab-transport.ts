@@ -1,11 +1,12 @@
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 
 import { toProblem } from '@taskoid/contract';
 import { appError, err, ok, validation, type AppError, type ErrorCode, type Result } from '@taskoid/domain';
 import { z } from 'zod';
 
-const TRANSPORT_ENV = 'TASKOID_TRANSPORT';
+import { runCommand, type CommandOutcome } from './broker-process.js';
+
+export const TRANSPORT_ENV = 'TASKOID_TRANSPORT';
 export const NO_TRANSPORT = 'none';
 export const BROKER_PROBE_TIMEOUT_MS = 30_000;
 export const BROKER_BRIEF_TIMEOUT_MS = 90_000;
@@ -14,7 +15,6 @@ const ZTAB_COMMAND = 'ztab';
 const ZTAB_PREFIX = 'ztab:';
 const ZTAB_WAIT_SECONDS = 45;
 const ZTAB_TIMEOUT_MS = 75_000;
-const MAX_STDOUT_BYTES = 32 * 1024 * 1024;
 
 export const transportSchema = z.string().regex(
   /^ztab:[a-z0-9][a-z0-9-]{0,62}\/[a-z0-9][a-z0-9-]{0,62}$/,
@@ -62,70 +62,9 @@ const errorDetailsSchema = z.looseObject({
   reason: z.string().optional(), status: z.string().optional(), header: z.string().optional(), requestSent: z.boolean().optional(),
   projectId: z.string().optional(), operationId: z.string().optional(),
 }).catch({});
-const spawnErrorSchema = z.object({ code: z.string() });
 
 type BrokerErrorDetails = z.output<typeof errorDetailsSchema>;
 type BrokerResponse = z.output<typeof executedSchema>['result']['response'];
-
-type CommandOutcome =
-  | { kind: 'exited'; stdout: string }
-  | { kind: 'unstartable'; missing: boolean; message: string }
-  | { kind: 'timeout' }
-  | { kind: 'overflow' };
-
-interface CommandRun {
-  command: string;
-  args: readonly string[];
-  input: string | null;
-  timeoutMs: number;
-  signal: AbortSignal | null;
-}
-
-const runCommand = ({ command, args, input, timeoutMs, signal }: CommandRun): Promise<CommandOutcome> => new Promise((resolve, reject) => {
-  signal?.throwIfAborted();
-  const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'inherit'], shell: false });
-  const chunks: Buffer[] = [];
-  let size = 0;
-  const release = (): void => {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', onAbort);
-  };
-  const stop = (): void => {
-    release();
-    child.kill();
-    child.stdin.destroy();
-    child.stdout.destroy();
-    child.unref();
-  };
-  const onAbort = (): void => {
-    stop();
-    reject(signal?.reason instanceof Error ? signal.reason : new Error('The request was cancelled'));
-  };
-  const timer = setTimeout(() => {
-    stop();
-    resolve({ kind: 'timeout' });
-  }, timeoutMs);
-  signal?.addEventListener('abort', onAbort, { once: true });
-  child.on('error', (error) => {
-    release();
-    resolve({ kind: 'unstartable', missing: spawnErrorSchema.safeParse(error).data?.code === 'ENOENT', message: error.message });
-  });
-  child.stdout.on('data', (chunk: Buffer) => {
-    size += chunk.length;
-    if (size > MAX_STDOUT_BYTES) {
-      stop();
-      resolve({ kind: 'overflow' });
-      return;
-    }
-    chunks.push(chunk);
-  });
-  child.on('close', () => {
-    release();
-    resolve({ kind: 'exited', stdout: Buffer.concat(chunks).toString('utf8') });
-  });
-  child.stdin.on('error', () => undefined);
-  child.stdin.end(input ?? '');
-});
 
 interface Failure {
   code: ErrorCode;
@@ -210,8 +149,12 @@ const interpret = (outcome: CommandOutcome, command: string, timeoutMs: number):
   const executed = executedSchema.safeParse(envelope.data.data);
   if (!executed.success) return unexpected;
   const { response } = executed.data.result;
-  if (response.bodyOmitted?.reason === 'too_large') {
-    return { code: 'internal', reason: 'response_too_large', mayHaveRun: true, message: `The answer (HTTP ${String(response.status)}) is larger than ztab delivers; ask for less, for example with --limit` };
+  if (response.bodyOmitted !== null) {
+    const { reason } = response.bodyOmitted;
+    const answer = `The answer (HTTP ${String(response.status)})`;
+    return reason === 'too_large'
+      ? { code: 'internal', reason: 'response_too_large', mayHaveRun: true, message: `${answer} is larger than ztab delivers; ask for less, for example with --limit` }
+      : { code: 'internal', reason: 'response_not_delivered', mayHaveRun: true, message: `${answer} had a body that ztab did not deliver (${reason})` };
   }
   return toResponse(response);
 };
@@ -233,6 +176,10 @@ const failureResponse = (failure: Failure, path: string, method: string, idempot
   }), { instance: path, requestId: `local-${randomUUID()}` });
   return new Response(JSON.stringify(problem), { status: problem.status, headers: { 'content-type': 'application/problem+json' } });
 };
+
+/** ztab holds the token, so it gets no Taskoid setting, least of all a credential. */
+const brokerEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(env).filter(([name]) => !name.toUpperCase().startsWith('TASKOID_')));
 
 const requestUrl = (input: Parameters<typeof fetch>[0]): string =>
   typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -260,6 +207,7 @@ export const createZtabFetch = (transport: string, options: { command?: string; 
       ...[...headers].flatMap(([name, value]) => ['--header', `${name}: ${value}`]),
       ...(body === null ? [] : ['--json-body', '-']),
     ],
+    env: brokerEnv(process.env),
     input: body,
     timeoutMs,
     signal: init?.signal ?? null,

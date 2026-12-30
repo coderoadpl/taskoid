@@ -65,6 +65,7 @@ import {
   type CliConfig,
   type CliOriginSource,
   type CliProfile,
+  type ResolvedCliConfig,
 } from './config.js';
 import { hostHeaders } from './host-label.js';
 import { collectStatus, doctorLines, doctorResult, runDoctor, statusLines, type AuthMode, type TokenExpiry } from './diagnostics.js';
@@ -81,7 +82,7 @@ import { fileTodoistImportReceipts, todoistReceiptFile } from './todoist-import-
 import { migrateTodoistJson, type MigrationReport } from './todoist-json-migration.js';
 import { CLI_VERSION } from './version.js';
 import { runWrap } from './wrap.js';
-import { BROKER_BRIEF_TIMEOUT_MS, BROKER_PROBE_TIMEOUT_MS, createZtabFetch, NO_TRANSPORT, resolveTransport, transportSettingSchema } from './ztab-transport.js';
+import { BROKER_BRIEF_TIMEOUT_MS, BROKER_PROBE_TIMEOUT_MS, createZtabFetch, NO_TRANSPORT, resolveTransport, TRANSPORT_ENV, transportSettingSchema } from './ztab-transport.js';
 import { ISSUED_TOKEN_WARNING, readApiTokenSecret, tokenCreateInput, tokenCreateOptionsSchema, type TokenCreateOptions, tokenListLines, tokenProjectRefs, tokenRevokeArgsSchema, tokenRotateInput, tokenRotateOptionsSchema } from './api-token-cli.js';
 import { withFileLock, type OAuthCredentialStore, type OAuthCredentials } from './oauth-credentials.js';
 import { OAUTH_CLIENT_ID } from './oauth-credentials.js';
@@ -306,7 +307,24 @@ const globalFetch: typeof fetch = (input, init) => fetch(input, init);
 
 const BROKER_NO_CREDENTIALS = 'Requests go through ztab, which holds the API token, so sign-in, account and token-issuing commands do not work on this machine; nothing was sent';
 
-const cliCtx = (requireBetterAuth = false, migrateConfig = true): CliCtx => {
+/**
+ * The Taskoid checkout selects the local dev server on its own. With a broker in
+ * use that would turn brokered requests into direct ones, so the caller has to
+ * name the origin instead.
+ */
+const transportOf = (
+  { origin, originSource, profile }: ResolvedCliConfig, config: CliConfig, env: NodeJS.ProcessEnv,
+): Result<string | null, AppError> => {
+  const transport = resolveTransport(profile, env);
+  const active = config.profiles[config.currentOrigin]?.transport;
+  if (!transport.ok || transport.value !== null || originSource !== 'repo' || active === undefined || env[TRANSPORT_ENV] !== undefined) return transport;
+  return err(validation(
+    `This is the Taskoid checkout, where the CLI selects ${origin} and would connect directly, but the active origin ${config.currentOrigin} goes through ztab; nothing was sent. `
+    + `Pass --origin ${config.currentOrigin} to use the broker or --origin ${origin} to use the local server (or set TASKOID_ORIGIN)`,
+  ));
+};
+
+const cliCtx = (requireBetterAuth = false, migrateConfig = true, sendsRequests = true): CliCtx => {
   const config = loadConfig({ persistMigration: migrateConfig });
   const rawGlobals = program.opts<{ json: boolean }>();
   const globals = parseArgs(globalOptionsSchema, rawGlobals, rawGlobals.json);
@@ -321,7 +339,7 @@ const cliCtx = (requireBetterAuth = false, migrateConfig = true): CliCtx => {
     emit(err(validation('Tailscale single-owner profiles use Tailscale Serve instead of Taskoid login')), output, () => '');
     throw new CliBail();
   }
-  const transportSetting = resolveTransport(profile, env);
+  const transportSetting = sendsRequests ? transportOf(resolved, config, env) : resolveTransport(profile, env);
   const transport = transportSetting.ok ? transportSetting.value : bail(transportSetting.error, output);
   if (transport !== null && requireBetterAuth) bail(validation(BROKER_NO_CREDENTIALS), output);
   const brokerFetch = transport === null ? null : createZtabFetch(transport);
@@ -559,7 +577,7 @@ const loginWithApiToken = async (ctx: CliCtx, options: { token?: string | boolea
 };
 
 program.command('version').description('This CLI build identity').action(() => {
-  const ctx = cliCtx();
+  const ctx = cliCtx(false, true, false);
   emit(ok({ name: 'taskoid', version: CLI_VERSION }), ctx.output, (v) => `${v.name}/${v.version}`);
 });
 
@@ -984,7 +1002,7 @@ tenant
 const origin = program.command('origin').description('API-origin profiles');
 
 origin.command('list').description('List configured API origins').action(() => {
-  const ctx = cliCtx();
+  const ctx = cliCtx(false, true, false);
   const origins = Object.entries(ctx.config.profiles)
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([profileOrigin, profile]) => ({
@@ -1015,7 +1033,7 @@ origin
   .option('--auth-mode <mode>', 'profile authentication: better-auth or tailscale-single-owner')
   .option('--transport <transport>', 'send every request through a local broker that holds the token: ztab:<pool>/<secret>, or none to connect directly')
   .action((url: string, options: { authMode?: string; transport?: string }) => {
-    const ctx = cliCtx();
+    const ctx = cliCtx(false, true, false);
     const input = parseArgs(originUseArgsSchema, { url, ...options }, ctx.output);
     if (input === undefined) return;
     const selectedOrigin = apiOrigin(input.url);
@@ -2666,7 +2684,7 @@ const mcpConnection = (
   const host = hostHeaders(hostname());
   const attribution = native ? tailscaleAttribution(globals, env, host['Taskoid-Host']) : ok(undefined);
   if (!attribution.ok) return attribution;
-  const broker = resolveTransport(profile, env);
+  const broker = transportOf(settings.value, config, env);
   if (!broker.ok) return broker;
   const throughBroker = broker.value !== null;
   const transport = resilientFetch(broker.value === null ? undefined : createZtabFetch(broker.value));

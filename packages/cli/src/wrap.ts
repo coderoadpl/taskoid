@@ -8,7 +8,7 @@ import { hookIdentityText } from '@taskoid/domain';
 import { z } from 'zod';
 
 import { flushHookQueue, runHook, type HookDeps } from './hook.js';
-import { osCode } from './safe-file.js';
+import { isGroupAlive } from './process-group.js';
 
 const LINE_MAX_BYTES = 1024 * 1024;
 const FINAL_FLUSH_MS = 5000;
@@ -107,15 +107,6 @@ export const invokesResume = (args: readonly string[]): boolean => {
   const at = first === 'resume' ? positions[0] : (first === 'exec' || first === 'e') && second === 'resume' ? positions[1] : undefined;
   if (at === undefined) return false;
   return rest.length > 0 || tokens.slice(at + 1).some((token) => token === '--last' || !token.startsWith('-'));
-};
-
-const isGroupAlive = (pid: number): boolean => {
-  try {
-    process.kill(-pid, 0);
-    return true;
-  } catch (error) {
-    return osCode(error) === 'EPERM';
-  }
 };
 
 const signalExitCode = (signal: NodeJS.Signals): number => 128 + constants.signals[signal];
