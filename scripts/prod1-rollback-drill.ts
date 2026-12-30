@@ -163,12 +163,16 @@ export const runRollbackDrill = async (options: RollbackOptions, deps: RollbackD
     problems('drill.diff', stageDifferences(before.manifests, after.manifests), 'the two stages differ only in replicas, OAUTH_SERVER and the auth-stage annotation'),
     tailscale ? fail('drill.tailscale', 'a stage renders tailscale-single-owner') : ok('drill.tailscale', 'neither stage renders tailscale-single-owner'),
   ];
-  if (authStage === 'cutover' && options.expectTailnet !== undefined) {
-    const path = join(options.expectTailnet, 'tailnet.yaml');
-    const tailnet = deps.readText(path);
-    checks.push(tailnet === undefined || tailnet.trim() === ''
-      ? fail('drill.tailnet', `${path} is missing, unreadable or empty; promote with --with-tailnet to preserve the listener`)
-      : ok('drill.tailnet', `${path} is present in the promoted app directory`));
+  if (options.expectTailnet !== undefined) {
+    if (authStage !== 'cutover') {
+      checks.push(fail('drill.tailnet', '--expect-tailnet is for --auth-stage cutover only; own-accounts has no tailnet listener'));
+    } else {
+      const path = join(options.expectTailnet, 'tailnet.yaml');
+      const tailnet = deps.readText(path);
+      checks.push(tailnet === undefined || tailnet.trim() === ''
+        ? fail('drill.tailnet', `${path} is missing, unreadable or empty; promote with --with-tailnet to preserve the listener`)
+        : ok('drill.tailnet', `${path} is present in the promoted app directory`));
+    }
   }
   return options.probeUrl === undefined ? checks : [...checks, ...(await probeChecks(options.probeUrl, deps.fetch))];
 };

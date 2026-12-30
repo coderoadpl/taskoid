@@ -63,6 +63,7 @@ esac
 is_count "$retention_days" || die 'BACKUP_RETENTION_DAYS must be a whole number of days, at least 1, without leading zeros'
 is_count "$interval_seconds" || die 'BACKUP_INTERVAL_SECONDS must be a whole number of seconds, at least 1, without leading zeros'
 is_count "$counts_timeout_seconds" || die 'BACKUP_COUNTS_TIMEOUT_SECONDS must be a whole number of seconds, at least 1, without leading zeros'
+is_count "$pg_major" || die 'BACKUP_PG_MAJOR must be a whole number, at least 1, without leading zeros'
 
 [ -z "$max_kib" ] || is_count "$max_kib" || die 'BACKUP_MAX_KIB must be a positive whole number without leading zeros'
 
@@ -129,6 +130,8 @@ run_once() {
   done
   found_major="$(pg_dump --version | sed -n 's/^pg_dump (PostgreSQL) \([0-9][0-9]*\).*/\1/p')"
   [ "$found_major" = "$pg_major" ] || die "pg_dump major $pg_major is required; found '${found_major}'"
+  found_restore_major="$(pg_restore --version | sed -n 's/^pg_restore (PostgreSQL) \([0-9][0-9]*\).*/\1/p')"
+  [ "$found_restore_major" = "$pg_major" ] || die "pg_restore major $pg_major is required; found '${found_restore_major}'"
 
   mkdir -p -- "$backup_dir"
   work="$(mktemp -d "${work_root}/taskoid-backup.XXXXXX")"

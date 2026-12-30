@@ -15,12 +15,28 @@ const read = (rel: string): string => readFileSync(new URL(`../${rel}`, import.m
 const composeSource = read('docker-compose.prod.yml');
 const compose = z.object({
   services: z.record(z.string(), z.object({
+    image: z.string().optional(),
+    volumes: z.array(z.string()).default([]),
     environment: z.record(z.string(), z.string()).default({}),
     security_opt: z.array(z.string()).default([]),
     cap_drop: z.array(z.string()).default([]),
     cap_add: z.array(z.string()).default([]),
   })),
+  volumes: z.record(z.string(), z.object({
+    name: z.string().optional(),
+  }).nullable()).default({}),
 }).parse(yaml.parse(composeSource));
+
+const composePg17 = z.object({
+  services: z.record(z.string(), z.object({
+    image: z.string().optional(),
+    volumes: z.array(z.string()).default([]),
+    environment: z.record(z.string(), z.string()).default({}),
+  })),
+  volumes: z.record(z.string(), z.object({
+    name: z.string().optional(),
+  }).nullable()).default({}),
+}).parse(yaml.parse(read('docker-compose.pg17.yml')));
 
 const caddyfile = read('Caddyfile');
 
@@ -54,6 +70,22 @@ describe('docker-compose.prod.yml', () => {
   it('forwards BACKUP_MAX_KIB to the backup service with an empty default and documents it in .env.example', () => {
     expect(compose.services['backup']?.environment['BACKUP_MAX_KIB']).toBe('${BACKUP_MAX_KIB:-}');
     expect(read('.env.example')).toMatch(/^#\s*BACKUP_MAX_KIB=\s*$/m);
+  });
+
+  it('keeps PostgreSQL 16 and the unscoped pgdata volume unchanged in prod while docker-compose.pg17.yml isolates PostgreSQL 17', () => {
+    expect(compose.services['postgres']?.image).toBe('postgres:16');
+    expect(compose.services['postgres']?.volumes).toContain('pgdata:/var/lib/postgresql/data');
+    expect(compose.services['backup']?.image).toBe('postgres:16');
+    expect(compose.volumes['pgdata']).toBeNull();
+
+    expect(composePg17.services['postgres']?.image).toBe('postgres:17');
+    expect(composePg17.services['postgres']?.volumes).toEqual(['pgdata_17:/var/lib/postgresql/data']);
+    expect(composePg17.services['backup']?.image).toBe('postgres:17');
+    expect(composePg17.services['backup']?.environment['BACKUP_PG_MAJOR']).toBe('17');
+    expect(Object.keys(composePg17.volumes)).toEqual(['pgdata_17']);
+    expect(composePg17.volumes['pgdata_17']).toBeNull();
+
+    expect(read('.env.example')).toMatch(/^#\s*COMPOSE_FILE=docker-compose\.prod\.yml:docker-compose\.pg17\.yml\s*$/m);
   });
 });
 

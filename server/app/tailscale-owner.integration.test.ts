@@ -48,6 +48,8 @@ let port = 0;
 let server: ServerType | undefined;
 let databaseCreated = false;
 let localApiDir: string | undefined;
+let bundleDir: string | undefined;
+let cliBundle = '';
 
 beforeAll(async () => {
   await admin.connect();
@@ -87,6 +89,8 @@ beforeAll(async () => {
   if (!env.success) throw env.error;
   const deps = createDeps({ ...env.data, APP_BASE_URL: origin }, { db });
   const fetch = nativePublicFetch(buildApp(deps).fetch, true, trustedProxyMatcher(env.data.AUTH_TRUSTED_PROXIES));
+  bundleDir = mkdtempSync(join(tmpdir(), 'taskoid-tail-bundle-'));
+  cliBundle = await buildCliBundle(join(bundleDir, 'taskoid.cjs'));
   await new Promise<void>((resolve, reject) => {
     server = serve({ hostname: '127.0.0.1', port: 0, fetch }, (address) => {
       port = address.port;
@@ -94,7 +98,7 @@ beforeAll(async () => {
     });
     server.once('error', reject);
   });
-}, 30_000);
+});
 
 afterAll(async () => {
   if (server) {
@@ -102,6 +106,7 @@ afterAll(async () => {
       server?.close((error) => error ? reject(error) : resolve());
     });
   }
+  if (bundleDir !== undefined) rmSync(bundleDir, { recursive: true, force: true });
   if (localApiDir !== undefined) rmdirSync(localApiDir);
   await pool.end();
   if (databaseCreated) await admin.query(`DROP DATABASE ${database}`);
@@ -203,11 +208,10 @@ describe('Tailscale owner API across the native listener and Postgres', () => {
       writeFileSync(join(configDir, 'config.json'), JSON.stringify({
         version: 2, currentOrigin: endpoint, profiles: { [endpoint]: { token: 'unused-fixture-token', tenant: null } },
       }));
-      const bundle = await buildCliBundle(join(home, 'taskoid.cjs'));
       const cli = (args: string[], env: NodeJS.ProcessEnv = {}) => run(
-        process.execPath, ['--require', hostnameFixture, bundle, '--json', ...args],
+        process.execPath, ['--require', hostnameFixture, cliBundle, '--json', ...args],
         { HOME: home, TASKOID_ORIGIN: undefined, TASKOID_API_URL: undefined, TASKOID_WORKSPACE: undefined,
-          TASKOID_TENANT: undefined, TASKOID_ACTOR: undefined, TASKOID_SESSION: undefined, ...env }, home,
+          TASKOID_TENANT: undefined, TASKOID_ACTOR: undefined, TASKOID_SESSION: undefined, ...env }, home, 60_000,
       );
       const selected = await cli(['origin', 'use', endpoint, '--auth-mode', 'tailscale-single-owner']);
       expect(selected.code, selected.stdout + selected.stderr).toBe(0);

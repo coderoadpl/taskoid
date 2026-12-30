@@ -13,6 +13,7 @@ import { buildApp } from './app.js';
 import { createDeps } from './composition.js';
 import { parseEnv } from './env.js';
 
+import { assertWithinBudget } from '../../scripts/runner-speed.js';
 import { testDatabase } from '../../scripts/test-database.js';
 
 const itest = testDatabase('taskoid_portfolio_itest');
@@ -77,7 +78,6 @@ const read = async (headers = ownerHeaders, requestPath = path()) => {
   return { data: envelope.parse(json).data, elapsed };
 };
 
-const budgetTestTimeoutMs = 30_000;
 const readWithinBudget = async (
   { annotate }: Pick<TestContext, 'annotate'>,
   label: string,
@@ -91,7 +91,7 @@ const readWithinBudget = async (
   const min = Math.min(...samples);
   const diagnostic = `${label}: samples [${samples.map((sample) => sample.toFixed(1)).join(', ')}] ms, min ${min.toFixed(1)} ms, headroom ${(budgetMs - min).toFixed(1)} ms`;
   await annotate(diagnostic, 'Portfolio budget');
-  expect(min, diagnostic).toBeLessThan(budgetMs);
+  assertWithinBudget(label, budgetMs, min, diagnostic);
   return data;
 };
 
@@ -136,25 +136,28 @@ beforeAll(async () => {
     id: epicId(n), tenantId, workspaceId, refNumber: n + 1, name: `Epic ${n + 1}`, color: 'gray', rank: rank(n),
     state: 'active', startOn: '2026-11-25', targetOn: '2026-12-15', createdAt, updatedAt: createdAt, createdByActorId: actorId, updatedByActorId: actorId,
   })));
-  for (const project of projectRows) {
-    const roots = sequence(20).flatMap((i) => {
+  const allRoots = projectRows.flatMap((project) =>
+    sequence(20).flatMap((i) => {
       const epicNumber = project * 20 + i;
       return sequence(4).map((r) => taskRow(epicNumber * 8 + r, epicNumber, project, null));
-    });
-    await db.insert(tasks).values(roots);
-    await db.insert(tasks).values(sequence(20).flatMap((i) => {
+    }),
+  );
+  const allChildren = projectRows.flatMap((project) =>
+    sequence(20).flatMap((i) => {
       const epicNumber = project * 20 + i;
       return sequence(4).map((r) => taskRow(epicNumber * 8 + 4 + r, epicNumber, project, epicNumber * 8 + r));
-    }));
-  }
+    }),
+  );
+  for (const batch of [allRoots.slice(0, 1200), allRoots.slice(1200)]) await db.insert(tasks).values(batch);
+  for (const batch of [allChildren.slice(0, 1200), allChildren.slice(1200)]) await db.insert(tasks).values(batch);
   await db.insert(taskRelations).values([
     { id: uuid(30_000), tenantId, workspaceId, kind: 'blocks', fromTaskId: taskId(20 * 8), toTaskId: taskId(0), createdByActorId: actorId, createdAt },
     ...sequence(400).map((n): typeof taskRelations.$inferInsert => ({
       id: uuid(30_001 + n), tenantId, workspaceId, kind: 'blocks', fromTaskId: taskId((n + 1) * 8 + 2), toTaskId: taskId((n + 1) * 8 + 3), createdByActorId: actorId, createdAt,
     })),
   ]);
-  for (const offset of sequence(8).map((n) => n * 1000)) {
-    const batch = sequence(1000).map((i) => offset + i);
+  for (const offset of sequence(4).map((n) => n * 2000)) {
+    const batch = sequence(2000).map((i) => offset + i);
     await db.insert(workLogs).values(batch.map((n): typeof workLogs.$inferInsert => ({
       id: workLogId(n), tenantId, projectId: projectId(Math.floor((n % 600) / 20)), agentKind: 't3-code',
       state: n === 0 ? 'active' : 'ended', startedAt: n < 2000 ? createdAt : historicalAt,
@@ -174,7 +177,7 @@ beforeAll(async () => {
   ownerHeaders = await openSession(ownerEmail);
   listedHeaders = await openSession(listedEmail);
   sensitiveHeaders = await openSession(sensitiveEmail);
-}, 30_000);
+});
 
 afterAll(async () => {
   try {
@@ -191,14 +194,14 @@ it('serves the owner with a real Better Auth session within the warmed budget', 
   expect(data.projects.find((p) => p.key === 'INB')?.epics).toEqual([]);
   expect(data.projects.filter((p) => p.key !== 'INB').every((p) => p.epics.length === 20)).toBe(true);
   expect(data.projects.flatMap((p) => p.epics.flatMap((e) => e.ticks))).toHaveLength(2000);
-}, budgetTestTimeoutMs);
+});
 
 it('serves a mocked scoped-project grant with a real Better Auth session within the warmed budget', async (context) => {
   const data = await readWithinBudget(context, 'Listed projects', listedHeaders);
   expect(data.projects.map((p) => p.id).sort()).toEqual(listedProjects.map((id) => encodePublicId('prj', id)).sort());
   expect(data.projects.every((p) => p.epics.length === 20)).toBe(true);
   expect(data.unassignedEpics).toEqual([]);
-}, budgetTestTimeoutMs);
+});
 
 const checkNewfoundlandBudget = async (context: TestContext, label: string, from: string) => {
   try {
@@ -213,16 +216,16 @@ const checkNewfoundlandBudget = async (context: TestContext, label: string, from
 it('serves the longest allowed 3,660-day window within the warmed budget', async (context) => {
   const data = await readWithinBudget(context, '3,660-day window', ownerHeaders, path('2017-01-01', '2027-01-08'));
   expect(data.projects.flatMap((p) => p.epics.flatMap((e) => e.ticks))).toHaveLength(8001);
-}, budgetTestTimeoutMs);
+});
 
 it('serves a one-day Newfoundland window on the busiest day within the warmed budget', (context) =>
-  checkNewfoundlandBudget(context, 'Newfoundland one-day', '2026-11-25'), budgetTestTimeoutMs);
+  checkNewfoundlandBudget(context, 'Newfoundland one-day', '2026-11-25'));
 
 it('serves a seven-day Newfoundland window ending on the busiest day within the warmed budget', (context) =>
-  checkNewfoundlandBudget(context, 'Newfoundland seven-day', '2026-11-19'), budgetTestTimeoutMs);
+  checkNewfoundlandBudget(context, 'Newfoundland seven-day', '2026-11-19'));
 
 it('serves a Newfoundland window containing the 2026-11-01 rollback within the warmed budget', (context) =>
-  checkNewfoundlandBudget(context, 'Newfoundland rollback window', '2026-10-26'), budgetTestTimeoutMs);
+  checkNewfoundlandBudget(context, 'Newfoundland rollback window', '2026-10-26'));
 
 it('projects an open epic from today plus the median span of its project’s hidden closed epics', async () => {
   const history = [

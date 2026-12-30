@@ -296,7 +296,7 @@ collisions with Linux's ephemeral ports ([#75](https://github.com/coderoadpl/tas
 The test harnesses receive those endpoints through the environment; local defaults are unchanged.
 
 Two more levels run outside `check` (browser + Postgres) —
-<!--count:integration-tests-->509<!--/count--> integration tests against a real
+<!--count:integration-tests-->520<!--/count--> integration tests against a real
 Postgres (the backup-snapshot integration also requires `psql` on `PATH`) and <!--count:e2e-tests-->56<!--/count--> Playwright tests across
 <!--count:e2e-specs-->22<!--/count--> spec files. `task-relations.spec.ts`
 links a blocker from a task row, checks the blocker marker on the list and
@@ -357,7 +357,7 @@ pnpm run test:integration   # repositories, against a real Postgres
 pnpm run e2e                # real Chromium over the real stack
 ```
 
-<!--count:config-regression-->179<!--/count--> config-regression probes guard the
+<!--count:config-regression-->180<!--/count--> config-regression probes guard the
 boundary (the license boundary between `packages/` and `server/` included), license allow-list, island-core and migration rules — most feed a violating fixture and
 assert the gate still goes red
 ([ADR-0004](foundation/decisions/0004-no-exceptions-enforcement.md)).

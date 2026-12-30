@@ -1,8 +1,9 @@
+import { checkProjectScopedOverview, formatBrief, runBrief, sanitizeUntrustedText } from './brief.js';
 import { taskCliUpdate } from './task-input.js';
 import { editCommentSchema, newCommentSchema, newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
 import { tasksFilterSchema, trashQuerySchema, taskBulkEnvelopeSchema, epicCreateInputSchema, epicUpdateInputSchema, epicListQuerySchema, epicCloseInputSchema, quickAddInputSchema, type EpicWire, type QuickAddPreview } from '@taskoid/contract';
 import { t3HostMappingPutInputSchema, workLogEventInputSchema, workLogLinkTaskInputSchema, workLogLinkThreadInputSchema, workLogsQuerySchema, workLogUpdateInputSchema, workLogUpsertInputSchema, type WorkLogWire } from '@taskoid/contract';
-import { agentFeedQuerySchema, portfolioQuerySchema, type AgentFeedItem, type Overview, type Portfolio } from '@taskoid/contract';
+import { agentFeedQuerySchema, overviewQuerySchema, portfolioQuerySchema, type AgentFeedItem, type Overview, type Portfolio } from '@taskoid/contract';
 import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInputSchema, projectUpdateInputSchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema } from '@taskoid/contract';
 import { captureAntigravitySession, captureT3Thread, parseT3ThreadUrl, workspaceUpdateSchema } from '@taskoid/domain';
 import { execFile, spawn } from 'node:child_process';
@@ -116,7 +117,8 @@ program.exitOverride().configureOutput({ writeErr: () => {} });
 interface CliCtx {
   config: CliConfig;
   api: ApiClient;
-  apiFor: (key: string) => ApiClient;
+  apiFor: (key: string, tenantOverride?: string | null) => ApiClient;
+  idempotencyKey: string;
   /** A no-session client for the public surface: carries neither token nor tenant. */
   publicApi: ApiClient;
   auth: AuthClientPort;
@@ -278,12 +280,24 @@ const oauthStore = (origin: string): OAuthCredentialStore => ({
   write: (oauth) => {
     saveConfig(updateOriginProfile(loadConfig({ persistMigration: false }), origin, oauth === null ? { oauth: null, token: null } : { oauth }, false));
   },
-  withLock: (work) => withFileLock(joinPath(homedir(), '.config', 'taskoid', 'oauth-refresh.lock'), work),
+  withLock: (work, options) => withFileLock(joinPath(homedir(), '.config', 'taskoid', 'oauth-refresh.lock'), work, options),
 });
 
-const oauthSessionFor = (profile: CliProfile, origin: string, inner: typeof fetch): OAuthSession | null => {
+const oauthSessionFor = (
+  profile: CliProfile,
+  origin: string,
+  inner: typeof fetch,
+  onInflight?: (done: Promise<void>) => void,
+): OAuthSession | null => {
   const initial = profile.authMode === 'tailscale-single-owner' ? null : profile.oauth ?? null;
-  return initial === null ? null : createOAuthSession({ initial, store: oauthStore(origin), fetchImpl: inner });
+  return initial === null
+    ? null
+    : createOAuthSession({
+      initial,
+      store: oauthStore(origin),
+      fetchImpl: inner,
+      ...(onInflight === undefined ? {} : { onInflight }),
+    });
 };
 
 const globalFetch: typeof fetch = (input, init) => fetch(input, init);
@@ -307,16 +321,19 @@ const cliCtx = (requireBetterAuth = false, migrateConfig = true): CliCtx => {
   const host = hostHeaders(hostname());
   const attribution = native ? { writeAttribution: tailscaleWriteAttribution(globals, env, output, host['Taskoid-Host']) } : {};
   const oauth = oauthSessionFor(profile, origin, globalFetch);
-  const apiFor = (key: string) => createApiClient({
-    baseUrl: resolved.apiUrl,
-    ...attribution,
-    ...(oauth === null ? {} : { fetchImpl: oauthFetch(oauth, globalFetch) }),
-    headers: () => ({
-      'Idempotency-Key': key, 'Taskoid-Source': 'cli', ...(native ? {} : host),
-      ...(!native && profile.token ? { authorization: `Bearer ${profile.token}` } : {}),
-      ...(tenant ? { [TENANT_HEADER]: tenant } : {}),
-    }),
-  });
+  const apiFor = (key: string, tenantOverride?: string | null) => {
+    const activeTenant = tenantOverride ?? tenant;
+    return createApiClient({
+      baseUrl: resolved.apiUrl,
+      ...attribution,
+      ...(oauth === null ? {} : { fetchImpl: oauthFetch(oauth, globalFetch) }),
+      headers: () => ({
+        'Idempotency-Key': key, 'Taskoid-Source': 'cli', ...(native ? {} : host),
+        ...(!native && profile.token ? { authorization: `Bearer ${profile.token}` } : {}),
+        ...(activeTenant ? { [TENANT_HEADER]: activeTenant } : {}),
+      }),
+    });
+  };
   const api = apiFor(idempotencyKey);
   const auth = createCliAuthAdapter(
     resolved.apiUrl,
@@ -330,6 +347,7 @@ const cliCtx = (requireBetterAuth = false, migrateConfig = true): CliCtx => {
     config,
     api,
     apiFor,
+    idempotencyKey,
     publicApi,
     auth,
     apiUrl: resolved.apiUrl,
@@ -1961,10 +1979,51 @@ const overviewLines = (data: Overview): string => [
   ...(data.unroutedWorkLogs.length === 0 ? [] : ['route: taskoid worklog route <id> <KEY|prj_>']),
 ].join('\n');
 
+const overviewArgsSchema = z.object({ project: z.string().min(1).optional() }).strict();
+
 program.command('overview').description('Projects, epic progress, blocked work and active agent sessions at a glance')
-  .action(async () => {
+  .option('--project <KEY|prj_>', 'narrow the overview to one project (key or prj_ id)')
+  .action(async (options: unknown) => {
     const ctx = cliCtx();
-    emit(await ctx.api.overview(), ctx.output, overviewLines);
+    const raw = parseArgs(overviewArgsSchema, optionsRecord(options), ctx.output);
+    if (!raw) return;
+    const project = await resolveProject(ctx.api, raw.project);
+    if (!project.ok) { emit(project, ctx.output, () => ''); return; }
+    const query = parseArgs(overviewQuerySchema, { ...(project.value === undefined ? {} : { projectId: project.value }) }, ctx.output);
+    if (!query) return;
+    const response = await ctx.api.overview(query);
+    if (response.ok && query.projectId !== undefined) {
+      const compatError = checkProjectScopedOverview(response.value, query.projectId, 'overview');
+      if (compatError !== null) {
+        emit(err(compatError), ctx.output, () => '');
+        return;
+      }
+    }
+    emit(response, ctx.output, overviewLines);
+  });
+
+const briefArgsSchema = z.object({ project: z.string().min(1).optional(), cwd: z.string().min(1).optional() }).strict();
+
+program.command('brief').description('Compact project brief (sanitized text <= 4 KiB; item-bounded --json with raw text in untrusted* fields; if an OAuth refresh is in flight at the 5 s deadline, output prints at 5 s and the process exits once the refresh finishes up to 10 s)')
+  .option('--project <KEY|prj_>', 'project key or prj_ id (default: prj_ id from .taskoid.json)')
+  .option('--cwd <dir>', 'directory to resolve .taskoid.json from when --project is omitted')
+  .action(async (options: unknown) => {
+    const ctx = cliCtx();
+    const raw = parseArgs(briefArgsSchema, optionsRecord(options), ctx.output);
+    if (!raw) return;
+    const directory = resolvePath(raw.cwd ?? process.cwd());
+    if (raw.project === undefined && !isDirectory(directory)) {
+      emit(err(validation(`--cwd is not a directory: ${JSON.stringify(sanitizeUntrustedText(directory))}`)), ctx.output, () => '');
+      return;
+    }
+    emit(
+      await runBrief(
+        (workspace) => workspace === null || workspace === ctx.tenant ? ctx.api : ctx.apiFor(ctx.idempotencyKey, workspace),
+        { project: raw.project, cwd: directory, origin: ctx.origin, workspace: ctx.tenant },
+      ),
+      ctx.output,
+      formatBrief,
+    );
   });
 
 type PortfolioBar = Portfolio['unassignedEpics'][number];
@@ -2554,12 +2613,32 @@ const writeStderr = (text: string, timeoutMs: number) => new Promise<void>((reso
   }
 });
 
-const exitAfterOverflow = async (): Promise<never> => {
+const MCP_EXIT_FLUSH_TIMEOUT_MS = 1_000;
+
+const flushPendingSaves = async (sessions: ReadonlySet<OAuthSession>): Promise<void> => {
+  if (sessions.size === 0) return;
+  const deadline = AbortSignal.timeout(MCP_EXIT_FLUSH_TIMEOUT_MS);
+  await Promise.allSettled([...sessions].map((session) => session.flushPendingSave(deadline)));
+};
+
+const exitAfterOverflow = async (
+  inflightRefreshes: ReadonlySet<Promise<void>>,
+  oauthSessions: ReadonlySet<OAuthSession>,
+): Promise<never> => {
   await writeStderr('taskoid mcp: replies backed up behind a stdout nobody reads; shutting down\n', 200);
+  while (inflightRefreshes.size > 0) {
+    await Promise.allSettled([...inflightRefreshes]);
+  }
+  await flushPendingSaves(oauthSessions);
   process.exit(EXIT_CODE_BY_ERROR_CODE.unavailable);
 };
 
-const mcpConnection = (globals: GlobalOptions, env: NodeJS.ProcessEnv): Result<McpApi, AppError> => {
+const mcpConnection = (
+  globals: GlobalOptions,
+  env: NodeJS.ProcessEnv,
+  onInflight: (done: Promise<void>) => void,
+  onSession: (session: OAuthSession) => void,
+): Result<McpApi, AppError> => {
   let config: CliConfig;
   try {
     config = loadConfig({ persistMigration: false });
@@ -2574,7 +2653,8 @@ const mcpConnection = (globals: GlobalOptions, env: NodeJS.ProcessEnv): Result<M
   const attribution = native ? tailscaleAttribution(globals, env, host['Taskoid-Host']) : ok(undefined);
   if (!attribution.ok) return attribution;
   const transport = resilientFetch();
-  const oauth = oauthSessionFor(profile, settings.value.origin, transport);
+  const oauth = oauthSessionFor(profile, settings.value.origin, transport, onInflight);
+  if (oauth !== null) onSession(oauth);
   return ok(createMcpApi({
     baseUrl: apiUrl,
     fetchImpl: oauth === null ? transport : oauthFetch(oauth, transport),
@@ -2590,8 +2670,19 @@ const mcpConnection = (globals: GlobalOptions, env: NodeJS.ProcessEnv): Result<M
 program.command('mcp').description('Serve the Taskoid MCP tools over stdio (newline-delimited JSON-RPC)').action(async () => {
   const globals = globalOptionsSchema.safeParse(program.opts());
   const env = process.env;
+  const inflightRefreshes = new Set<Promise<void>>();
+  const oauthSessions = new Set<OAuthSession>();
+  const trackRefresh = (done: Promise<void>): void => {
+    inflightRefreshes.add(done);
+    void done.finally(() => {
+      inflightRefreshes.delete(done);
+    });
+  };
+  const trackSession = (session: OAuthSession): void => {
+    oauthSessions.add(session);
+  };
   const server = createMcpServer({
-    connect: async () => globals.success ? mcpConnection(globals.data, env) : err(validation('Invalid CLI arguments', z.treeifyError(globals.error))),
+    connect: async () => globals.success ? mcpConnection(globals.data, env, trackRefresh, trackSession) : err(validation('Invalid CLI arguments', z.treeifyError(globals.error))),
     resolveRepoConfig: (cwd) => findRepoConfig(cwd ?? process.cwd(), repoFs),
     workLogId: () => env['TASKOID_WORKLOG_ID'],
     serverInfo: { name: 'taskoid', version: CLI_VERSION },
@@ -2605,7 +2696,11 @@ program.command('mcp').description('Serve the Taskoid MCP tools over stdio (newl
       releaseStdio();
     },
   });
-  if (stdio.released) await exitAfterOverflow();
+  if (stdio.released) await exitAfterOverflow(inflightRefreshes, oauthSessions);
+  while (inflightRefreshes.size > 0) {
+    await Promise.allSettled([...inflightRefreshes]);
+  }
+  await flushPendingSaves(oauthSessions);
 });
 
 const leafPaths = (command: Command): string[] =>

@@ -663,7 +663,7 @@ describe('buildApp routes', () => {
       await check(await request(buildApp(deps), path, { ...init, headers: { 'content-type': 'application/json' } }), 403);
       if (name === 'taskRelationDelete') await check(await request(buildApp(deps), path, { ...init, body: JSON.stringify({ extra: true }) }), 400);
       else if (name === 'oauthGrantRevoke') await check(await request(buildApp(deps), route.path.replace(':id', 'not-a-grant'), init), 404);
-      else if (route.method !== 'GET' || ('contract' in route && 'query' in route.contract)) await check(await request(buildApp(deps), route.path + (route.method !== 'GET' ? '' : name === 'workLogGet' ? '?sourceEventId=' : '?limit=0'), {
+      else if (route.method !== 'GET' || ('contract' in route && 'query' in route.contract)) await check(await request(buildApp(deps), route.path + (route.method !== 'GET' ? '' : name === 'workLogGet' ? '?sourceEventId=' : name === 'overview' ? '?projectId=bad' : '?limit=0'), {
         ...init, ...(route.method === 'GET' ? {} : { body: JSON.stringify({ title: '' }) }),
       }, false), 400);
       if (name === 'tasksCreate') {

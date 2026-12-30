@@ -2804,7 +2804,18 @@
     "/api/v1/overview": {
       "get": {
         "operationId": "overview",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Narrow the overview to one exact project (excludes subprojects, limits activeWorkLogs to sessions routed to this project, and omits unroutedWorkLogs).",
+              "type": "string",
+              "pattern": "^prj_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -2812,6 +2823,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/overviewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -14849,6 +14870,10 @@
                           "agentReview"
                         ]
                       }
+                    },
+                    "waitingSince": {
+                      "type": "string",
+                      "format": "date-time"
                     }
                   },
                   "required": [
@@ -15164,6 +15189,29 @@
                     "open"
                   ]
                 }
+              },
+              "readable": {
+                "type": "object",
+                "properties": {
+                  "tasks": {
+                    "type": "boolean"
+                  },
+                  "comments": {
+                    "type": "boolean"
+                  },
+                  "epics": {
+                    "type": "boolean"
+                  },
+                  "workLogs": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "tasks",
+                  "comments",
+                  "epics",
+                  "workLogs"
+                ]
               }
             },
             "required": [
