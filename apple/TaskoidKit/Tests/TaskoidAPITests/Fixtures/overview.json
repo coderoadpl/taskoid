@@ -33,6 +33,12 @@
           "startedCount": 0
         }
       ],
+      "readable": {
+        "comments": true,
+        "epics": true,
+        "tasks": true,
+        "workLogs": true
+      },
       "unroutedWorkLogs": [
         {
           "agentKind": "codex",

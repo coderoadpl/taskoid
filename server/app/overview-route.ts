@@ -8,7 +8,7 @@ import { respond } from './respond.js';
 export const registerOverviewRoute = (app: Hono<{ Variables: { identity: Identity; sessionId: string | null } }>, deps: AppDeps) => {
   const { path, contract } = API_ROUTES.overview;
   app.get(path, async (c) => {
-    const result = await readOverview({ identity: c.get('identity'), tenantCreationMode: deps.tenantCreationMode }, deps);
+    const result = await readOverview({ identity: c.get('identity'), tenantCreationMode: deps.tenantCreationMode }, c.req.query(), deps);
     return respond(c.req, result.ok ? ok(contract.output.parse(result.value)) : result);
   });
 };

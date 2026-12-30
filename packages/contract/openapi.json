@@ -5733,7 +5733,19 @@
     "/api/v1/overview": {
       "get": {
         "operationId": "overview",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Narrow the overview to one exact project (excludes subprojects, limits activeWorkLogs to sessions routed to this project, and omits unroutedWorkLogs).",
+              "type": "string",
+              "pattern": "^prj_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -5741,6 +5753,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/overviewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "RFC 9457 problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -37594,6 +37616,11 @@
                           "agentReview"
                         ]
                       }
+                    },
+                    "waitingSince": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
                     }
                   },
                   "required": [
@@ -37956,6 +37983,29 @@
                     "open"
                   ]
                 }
+              },
+              "readable": {
+                "type": "object",
+                "properties": {
+                  "tasks": {
+                    "type": "boolean"
+                  },
+                  "comments": {
+                    "type": "boolean"
+                  },
+                  "epics": {
+                    "type": "boolean"
+                  },
+                  "workLogs": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "tasks",
+                  "comments",
+                  "epics",
+                  "workLogs"
+                ]
               }
             },
             "required": [

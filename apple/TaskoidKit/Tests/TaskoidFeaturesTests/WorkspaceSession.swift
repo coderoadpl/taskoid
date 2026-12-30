@@ -27,6 +27,7 @@ final class WorkspaceSession {
     private let issued = Mutex(0)
     private let reloads = Counter()
     private let purgeHook = Mutex<(@Sendable () async -> Void)?>(nil)
+    private let unsentChangesHook = Mutex<(@Sendable () async -> Void)?>(nil)
     var folders: [StoreIdentity: URL] = [:]
     var assembling: (@MainActor (WorkspaceConnection, ConnectionCredentials) async throws -> MacWorkspaceModel.Prepared?)?
 
@@ -107,6 +108,10 @@ final class WorkspaceSession {
                 reloads.increment()
                 await steps.reach()
             }),
+            readUnsyncedChanges: { [unowned self] repository in
+                await unsentChangesHook.withLock { $0.take() }?()
+                return try await repository.engine.unsyncedChanges()
+            },
             assemble: { [unowned self] connection, credentials in
                 if let prepared = try await assembling?(connection, credentials) { return prepared }
                 return try open(connection, credentials)
@@ -139,6 +144,8 @@ final class WorkspaceSession {
     }
 
     func onNextPurge(_ hook: @escaping @Sendable () async -> Void) { purgeHook.withLock { $0 = hook } }
+
+    func onNextUnsentChangesCheck(_ hook: @escaping @Sendable () async -> Void) { unsentChangesHook.withLock { $0 = hook } }
 
     func sync() async throws { await (try #require(workspace.tasks)).synchronize(waitForCurrent: true) }
 
@@ -353,6 +360,7 @@ final class Latch: Sendable {
     private let state = Mutex<(open: Bool, waiting: [CheckedContinuation<Void, Never>])>((false, []))
 
     var isAwaited: Bool { state.withLock { !$0.waiting.isEmpty } }
+    var isOpen: Bool { state.withLock { $0.open } }
 
     func wait() async {
         await withCheckedContinuation { continuation in

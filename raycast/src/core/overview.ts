@@ -43,7 +43,7 @@ const epicRows = (overview: Overview, portfolio: Portfolio) => {
 
 export const loadOverview = async (client: Pick<ApiClient, 'overview' | 'portfolio'>, now = new Date(), signal?: AbortSignal) => {
   const initialQuarter = quarterOf(now);
-  const [overviewResult, portfolioResult] = await Promise.all([client.overview(signal), client.portfolio(initialQuarter, signal)]);
+  const [overviewResult, portfolioResult] = await Promise.all([client.overview({}, signal), client.portfolio(initialQuarter, signal)]);
   const overview = requireValue(overviewResult);
   const initialPortfolio = requireValue(portfolioResult);
   const workspaceQuarter = quarterOf(new Date(initialPortfolio.today));

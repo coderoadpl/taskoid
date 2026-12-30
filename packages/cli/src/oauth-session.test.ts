@@ -1,8 +1,13 @@
-import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
+import { encodePublicId } from '@taskoid/domain';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import { withFileLock, type OAuthCredentialStore, type OAuthCredentials } from './oauth-credentials.js';
 import { startMockOAuthServer, type MockOAuthServer } from './oauth-mock-server.js';
@@ -323,4 +328,822 @@ describe('withFileLock', () => {
     writeFileSync(path, '1');
     await expect(withFileLock(path, () => Promise.resolve('ran'), { timeoutMs: 50, pollMs: 10 })).rejects.toThrow('Timed out');
   });
+
+  it('aborts waiting on a live lock when signal fires without removing the other holder lock', async () => {
+    const path = lockPath();
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, '999999');
+    const started = performance.now();
+    await expect(withFileLock(path, () => Promise.resolve('ran'), { timeoutMs: 10_000, pollMs: 50, signal: AbortSignal.timeout(80) })).rejects.toThrow();
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(existsSync(path)).toBe(true);
+  });
+});
+
+describe('interrupted OAuth refresh safety', () => {
+  it('preserves a rotated token pair and cleans up the lock when a waiting caller aborts mid-refresh', async () => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    let release = (): void => undefined;
+    server.tokenGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const lockDir = mkdtempSync(join(tmpdir(), 'taskoid-oauth-abort-'));
+    const lockPath = join(lockDir, 'oauth.lock');
+    cleanups.push(() => {
+      rmSync(lockDir, { recursive: true, force: true });
+    });
+    let stored: OAuthCredentials | null = initial;
+    const store: OAuthCredentialStore = {
+      read: () => stored,
+      write: (credentials) => { stored = credentials; },
+      withLock: (work, options) => withFileLock(lockPath, work, options),
+    };
+    const live = session(initial, store);
+    const call = oauthFetch(live, fetch);
+
+    const foreground = call(`${server.origin}/api/me`, { headers: { accept: 'application/json' } });
+    await vi.waitFor(() => {
+      expect(server.tokenRequests()).toHaveLength(1);
+    });
+    const bounded = call(`${server.origin}/api/me`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(60) });
+    await expect(bounded).rejects.toThrow();
+
+    release();
+    expect((await foreground).status).toBe(200);
+    expect(stored?.refreshToken).not.toBe(initial.refreshToken);
+    expect(stored?.accessToken).not.toBe(initial.accessToken);
+    expect(live.credentials()).toEqual(stored);
+    expect(existsSync(lockPath)).toBe(false);
+  });
+
+  it('saves a rotated pair and releases the lock even when the caller that started the refresh aborts first', async () => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    let release = (): void => undefined;
+    server.tokenGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const lockDir = mkdtempSync(join(tmpdir(), 'taskoid-oauth-starter-abort-'));
+    const lockPath = join(lockDir, 'oauth.lock');
+    cleanups.push(() => {
+      rmSync(lockDir, { recursive: true, force: true });
+    });
+    let stored: OAuthCredentials | null = initial;
+    const store: OAuthCredentialStore = {
+      read: () => stored,
+      write: (credentials) => { stored = credentials; },
+      withLock: (work, options) => withFileLock(lockPath, work, options),
+    };
+    const live = session(initial, store);
+    const call = oauthFetch(live, fetch);
+
+    const starter = call(`${server.origin}/api/me`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(60) });
+    await vi.waitFor(() => {
+      expect(server.tokenRequests()).toHaveLength(1);
+    });
+    await expect(starter).rejects.toThrow();
+
+    release();
+    await vi.waitFor(() => {
+      expect(stored?.refreshToken).not.toBe(initial.refreshToken);
+      expect(stored?.accessToken).not.toBe(initial.accessToken);
+      expect(existsSync(lockPath)).toBe(false);
+    });
+    const next = await call(`${server.origin}/api/me`, { headers: { accept: 'application/json' } });
+    expect(next.status).toBe(200);
+    expect(server.tokenRequests()).toHaveLength(1);
+  });
+
+  it('does not send a refresh request when the caller signal is already aborted', async () => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    const { store } = memoryStore(initial);
+    const live = session(initial, store);
+    const call = oauthFetch(live, fetch);
+    const controller = new AbortController();
+    controller.abort(new DOMException('already aborted', 'AbortError'));
+    await expect(call(`${server.origin}/api/me`, { headers: { accept: 'application/json' }, signal: controller.signal })).rejects.toThrow();
+    expect(server.tokenRequests()).toEqual([]);
+  });
+
+  it('real CLI brief, status, and doctor save rotated OAuth pairs when the reply arrives after the command deadline', async () => {
+    const cliMain = resolve(dirname(fileURLToPath(import.meta.url)), 'main.ts');
+    const tsxBin = resolve(dirname(fileURLToPath(import.meta.url)), '../../../node_modules/.bin/tsx');
+    const projectId = z.string().parse(encodePublicId('prj', '019b0000-0000-7000-8000-000000000001'));
+
+    const runScenario = async (name: 'brief' | 'status' | 'doctor', args: string[], delayMs: number) => {
+      const usedRefreshTokens = new Set<string>();
+      let reusedCount = 0;
+      let currentAccess = 'tkat_expired_0';
+      let currentRefresh = 'tkrt_initial_0';
+      let rotatedCounter = 0;
+      const server = createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on('data', (chunk: Buffer) => chunks.push(chunk));
+        req.on('end', () => {
+          const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+          if (path === '/oauth/token') {
+            const params = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+            const rt = params.get('refresh_token') ?? '';
+            if (usedRefreshTokens.has(rt) || rt !== currentRefresh) {
+              reusedCount += 1;
+              res.writeHead(400, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({ error: 'invalid_grant' }));
+              return;
+            }
+            usedRefreshTokens.add(rt);
+            rotatedCounter += 1;
+            const nextAccess = `tkat_rotated_${String(rotatedCounter)}`;
+            const nextRefresh = `tkrt_rotated_${String(rotatedCounter)}`;
+            currentAccess = nextAccess;
+            currentRefresh = nextRefresh;
+            setTimeout(() => {
+              res.writeHead(200, { 'content-type': 'application/json' });
+              res.end(JSON.stringify({
+                access_token: nextAccess,
+                token_type: 'Bearer',
+                expires_in: 600,
+                refresh_token: nextRefresh,
+                scope: 'projects:read tasks:read comments:read epics:read worklogs:read',
+              }));
+            }, delayMs);
+            return;
+          }
+          if (path === '/api/health/live') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, data: { status: 'ok', version: '0.1.0', sha: 'deadbeef' } }));
+            return;
+          }
+          if (path === '/api/health') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, data: { status: 'ok', database: 'up', version: '0.1.0', sha: 'deadbeef' } }));
+            return;
+          }
+          if (req.headers.authorization !== `Bearer ${currentAccess}`) {
+            res.writeHead(401, { 'content-type': 'application/problem+json' });
+            res.end(JSON.stringify({ type: 'about:blank', title: 'unauthorized', status: 401, detail: 'Unauthorized', instance: path, ok: false, code: 'unauthorized', requestId: 'r1', retryable: false }));
+            return;
+          }
+          if (path === '/api/v1/overview') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({
+              ok: true,
+              data: {
+                projects: [{ id: projectId, key: 'WEB', name: 'Website', color: 'blue', openCount: 0, startedCount: 0, nextDueOn: null, lastActivityAt: '2026-12-28T10:00:00.000Z' }],
+                epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [],
+                readable: { tasks: true, comments: true, epics: true, workLogs: true },
+              },
+            }));
+            return;
+          }
+          if (path === '/api/v1/tasks' || path === '/api/v1/worklogs') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, data: { items: [], nextCursor: null } }));
+            return;
+          }
+          if (path === '/api/v1/me') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({
+              ok: true,
+              data: {
+                user: { id: 'u1' },
+                email: 'owner@example.test',
+                name: 'Owner',
+                emailVerified: true,
+                actor: { id: z.string().parse(encodePublicId('act', '019b0000-0000-7000-8000-000000000002')), kind: 'human', displayName: 'Owner' },
+                workspace: {
+                  id: z.string().parse(encodePublicId('wsp', '019b0000-0000-7000-8000-000000000003')),
+                  slug: 'acme', name: 'Acme', timezone: 'UTC', weekStart: 1, locale: 'en',
+                },
+                inboxProjectId: projectId,
+                scopes: [],
+              },
+            }));
+            return;
+          }
+          res.writeHead(404);
+          res.end();
+        });
+      });
+      await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+      const home = mkdtempSync(join(tmpdir(), `taskoid-cli-oauth-${name}-`));
+      const configDir = join(home, '.config', 'taskoid');
+      mkdirSync(configDir, { recursive: true, mode: 0o700 });
+      try {
+        const addr = server.address();
+        if (addr === null || typeof addr === 'string') throw new Error('Expected TCP address');
+        const origin = `http://127.0.0.1:${String(addr.port)}`;
+        writeFileSync(join(configDir, 'config.json'), JSON.stringify({
+          version: 2,
+          currentOrigin: origin,
+          profiles: {
+            [origin]: {
+              token: null,
+              tenant: 'acme',
+              oauth: {
+                accessToken: currentAccess,
+                refreshToken: currentRefresh,
+                expiresAt: new Date(Date.now() - 60_000).toISOString(),
+                clientId: 'taskoid-cli',
+                issuer: origin,
+                resource: origin,
+                scopes: ['projects:read', 'tasks:read', 'comments:read', 'epics:read', 'worklogs:read'],
+                tokenEndpoint: `${origin}/oauth/token`,
+                revocationEndpoint: null,
+              },
+            },
+          },
+        }), { mode: 0o600 });
+
+        const execCli = (cliArgs: string[]) => new Promise<{ code: number | null; stdout: string; stderr: string }>((resolveProc, rejectProc) => {
+          const child = spawn(tsxBin, [cliMain, '--origin', origin, '--workspace', 'acme', ...cliArgs], {
+            cwd: home,
+            env: { ...process.env, HOME: home, TASKOID_API_URL: undefined, TASKOID_ORIGIN: undefined, TASKOID_WORKSPACE: undefined, TASKOID_TENANT: undefined },
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+          let stdout = '';
+          let stderr = '';
+          child.stdout.on('data', (d: Buffer) => { stdout += d.toString('utf8'); });
+          child.stderr.on('data', (d: Buffer) => { stderr += d.toString('utf8'); });
+          child.on('error', rejectProc);
+          child.on('close', (code) => resolveProc({ code, stdout, stderr }));
+        });
+
+        const first = await execCli(args);
+        expect(first.stdout.trim().length, `${name} first stdout: ${first.stdout} stderr: ${first.stderr}`).toBeGreaterThan(0);
+        const savedAfterFirst = z.object({
+          profiles: z.record(z.string(), z.object({ oauth: z.object({ refreshToken: z.string(), accessToken: z.string() }).nullable().optional() })),
+        }).parse(JSON.parse(readFileSync(join(configDir, 'config.json'), 'utf8')));
+        expect(savedAfterFirst.profiles[origin]?.oauth?.refreshToken, `${name} saved rotated refresh token`).toBe('tkrt_rotated_1');
+        expect(existsSync(join(configDir, 'oauth-refresh.lock')), `${name} lock released`).toBe(false);
+
+        const second = await execCli(args);
+        expect(second.code, `${name} second run stderr=${second.stderr} stdout=${second.stdout}`).toBe(0);
+        expect(reusedCount, `${name} zero reused refresh tokens`).toBe(0);
+      } finally {
+        await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+        rmSync(home, { recursive: true, force: true });
+      }
+    };
+
+    await Promise.all([
+      runScenario('status', ['--json', 'status'], 2_300),
+      runScenario('doctor', ['--json', 'doctor'], 2_300),
+      runScenario('brief', ['--json', 'brief', '--project', projectId], 5_300),
+    ]);
+  }, 30_000);
+
+  it('warns once on stderr without leaking tokens, keeps the rotated pair in memory, and never reuses the spent refresh token when saving fails', async () => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    const warnings: string[] = [];
+    const store: OAuthCredentialStore = {
+      read: () => initial,
+      write: () => {
+        throw new Error(`EACCES writing ${initial.accessToken} and ${initial.refreshToken}`);
+      },
+      withLock: (work) => work(),
+    };
+    const live = createOAuthSession({
+      initial,
+      store,
+      fetchImpl: fetch,
+      now: () => NOW,
+      onPersistError: (message) => { warnings.push(message); },
+    });
+    const call = oauthFetch(live, fetch);
+
+    const first = await call(`${server.origin}/api/me`, { headers: { accept: 'application/json' } });
+    expect(first.status).toBe(200);
+    const rotatedFirst = live.credentials();
+    expect(rotatedFirst).not.toBeNull();
+    expect(rotatedFirst?.accessToken).not.toBe(initial.accessToken);
+    expect(rotatedFirst?.refreshToken).not.toBe(initial.refreshToken);
+    expect(server.tokenRequests()).toHaveLength(1);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).not.toContain('tkat_');
+    expect(warnings[0]).not.toContain('tkrt_');
+
+    const second = await call(`${server.origin}/api/me`, { headers: { accept: 'application/json' } });
+    expect(second.status).toBe(200);
+    expect(server.tokenRequests()).toHaveLength(1);
+
+    if (rotatedFirst !== null) server.expireAccessToken(rotatedFirst.accessToken);
+    const third = await call(`${server.origin}/api/me`, { headers: { accept: 'application/json' } });
+    expect(third.status).toBe(200);
+    const tokenForms = server.tokenRequests().map((r) => r.form.refresh_token);
+    expect(tokenForms).toEqual([initial.refreshToken, rotatedFirst?.refreshToken]);
+    expect(warnings).toHaveLength(1);
+    expect(warnings.every((w) => !w.includes('tkat_') && !w.includes('tkrt_'))).toBe(true);
+  });
+
+  it('M1: uses the rotated in-memory pair after a 401 refresh even when both saving and lock removal fail', async () => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 600_000).toISOString());
+    server.expireAccessToken(initial.accessToken);
+    const warnings: string[] = [];
+    const store: OAuthCredentialStore = {
+      read: () => initial,
+      write: () => {
+        throw new Error(`EACCES writing ${initial.accessToken}`);
+      },
+      withLock: async (work) => {
+        await work();
+        throw new Error('EACCES unlinking lock file');
+      },
+    };
+    const live = createOAuthSession({
+      initial,
+      store,
+      fetchImpl: fetch,
+      now: () => NOW,
+      onPersistError: (message) => { warnings.push(message); },
+    });
+    const call = oauthFetch(live, fetch);
+
+    const response = await call(`${server.origin}/api/me`, { headers: { accept: 'application/json' } });
+    expect(response.status).toBe(200);
+    expect(live.credentials()?.accessToken).not.toBe(initial.accessToken);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).not.toContain('tkat_');
+  });
+
+  it('M2: retries an unsaved pair under lock on the next ensureFresh, warns once per failure streak, and recovers when writable', async () => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    let stored: OAuthCredentials | null = initial;
+    let writable = false;
+    let lockCalls = 0;
+    const warnings: string[] = [];
+    const store: OAuthCredentialStore = {
+      read: () => stored,
+      write: (next) => {
+        if (!writable) throw new Error('ENOSPC no space left on device');
+        stored = next;
+      },
+      withLock: async (work) => {
+        lockCalls += 1;
+        return work();
+      },
+    };
+    const live = createOAuthSession({
+      initial,
+      store,
+      fetchImpl: fetch,
+      now: () => NOW,
+      onPersistError: (message) => { warnings.push(message); },
+    });
+
+    expect(await live.ensureFresh()).toBe('refreshed');
+    const rotated = live.credentials();
+    expect(rotated).not.toBeNull();
+    expect(stored?.refreshToken).toBe(initial.refreshToken);
+    expect(warnings).toHaveLength(1);
+
+    expect(await live.ensureFresh()).toBe('fresh');
+    expect(await live.ensureFresh()).toBe('fresh');
+    expect(warnings).toHaveLength(1);
+    expect(lockCalls).toBe(3);
+
+    writable = true;
+    expect(await live.ensureFresh()).toBe('fresh');
+    expect(stored?.refreshToken).toBe(rotated?.refreshToken);
+    expect(stored?.accessToken).toBe(rotated?.accessToken);
+    expect(lockCalls).toBe(4);
+
+    expect(await live.ensureFresh()).toBe('fresh');
+    expect(lockCalls).toBe(4);
+
+    writable = false;
+    if (rotated !== null) server.expireAccessToken(rotated.accessToken);
+    const call = oauthFetch(live, fetch);
+    expect((await call(`${server.origin}/api/me`, { headers: { accept: 'application/json' } })).status).toBe(200);
+    expect(warnings).toHaveLength(2);
+  });
+
+  it('M2/M4: never overwrites a newer login or deliberate sign-out when retrying an unsaved pair, and adopts a newer login on refresh', async () => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    let stored: OAuthCredentials | null = initial;
+    let writable = false;
+    let writes = 0;
+    const store: OAuthCredentialStore = {
+      read: () => stored,
+      write: (next) => {
+        writes += 1;
+        if (!writable) throw new Error('EACCES');
+        stored = next;
+      },
+      withLock: (work) => work(),
+    };
+    const live = createOAuthSession({
+      initial,
+      store,
+      fetchImpl: fetch,
+      now: () => NOW,
+      onPersistError: () => undefined,
+    });
+    expect(await live.ensureFresh()).toBe('refreshed');
+    const rotated = live.credentials();
+    expect(rotated).not.toBeNull();
+
+    writable = true;
+    const newerLogin: OAuthCredentials = {
+      ...initial,
+      accessToken: 'tkat_fresh_login_token',
+      refreshToken: 'tkrt_fresh_login_token',
+      expiresAt: new Date(NOW + 600_000).toISOString(),
+    };
+    stored = newerLogin;
+    const writesBefore = writes;
+    expect(await live.ensureFresh()).toBe('refreshed');
+    expect(writes).toBe(writesBefore);
+    expect(stored).toEqual(newerLogin);
+    expect(live.credentials()).toEqual(newerLogin);
+
+    const initial2 = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    let stored2: OAuthCredentials | null = initial2;
+    let writable2 = false;
+    let writes2 = 0;
+    const store2: OAuthCredentialStore = {
+      read: () => stored2,
+      write: (next) => {
+        writes2 += 1;
+        if (!writable2) throw new Error('EACCES');
+        stored2 = next;
+      },
+      withLock: (work) => work(),
+    };
+    const live2 = createOAuthSession({
+      initial: initial2,
+      store: store2,
+      fetchImpl: fetch,
+      now: () => NOW,
+      onPersistError: () => undefined,
+    });
+    expect(await live2.ensureFresh()).toBe('refreshed');
+    writable2 = true;
+    stored2 = null;
+    const writes2Before = writes2;
+    expect(await live2.ensureFresh()).toBe('signed_out');
+    expect(writes2).toBe(writes2Before);
+    expect(stored2).toBeNull();
+    expect(live2.credentials()).toBeNull();
+
+    const initial3 = credentialsFor(server, new Date(NOW + 600_000).toISOString());
+    let stored3: OAuthCredentials | null = initial3;
+    const store3: OAuthCredentialStore = {
+      read: () => stored3,
+      write: (next) => { stored3 = next; },
+      withLock: (work) => work(),
+    };
+    const live3 = createOAuthSession({
+      initial: initial3,
+      store: store3,
+      fetchImpl: fetch,
+      now: () => NOW,
+      onPersistError: () => undefined,
+    });
+    const freshOnDisk: OAuthCredentials = {
+      ...initial3,
+      accessToken: 'tkat_other_process_login',
+      refreshToken: 'tkrt_other_process_login',
+      expiresAt: new Date(NOW + 600_000).toISOString(),
+    };
+    stored3 = freshOnDisk;
+    const requestsBefore = server.tokenRequests().length;
+    expect(await live3.refresh(initial3.accessToken)).toBe('refreshed');
+    expect(server.tokenRequests().length).toBe(requestsBefore);
+    expect(live3.credentials()).toEqual(freshOnDisk);
+  });
+
+  it('L1/M4: uses a dedicated clear-failure warning and uncleared signed-out message when invalid_grant cannot remove stored tokens', async () => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    await fetch(`${server.origin}/oauth/revoke`, { method: 'POST', body: new URLSearchParams({ token: initial.refreshToken, client_id: 'taskoid-cli' }) });
+    const warnings: string[] = [];
+    const store: OAuthCredentialStore = {
+      read: () => initial,
+      write: () => {
+        throw new Error(`EACCES clearing ${initial.refreshToken}`);
+      },
+      withLock: (work) => work(),
+    };
+    const live = createOAuthSession({
+      initial,
+      store,
+      fetchImpl: fetch,
+      now: () => NOW,
+      onPersistError: (message) => { warnings.push(message); },
+    });
+    const call = oauthFetch(live, fetch);
+
+    const response = await call(`${server.origin}/api/me`, { headers: { accept: 'application/json' } });
+    const body = await response.text();
+    expect(response.status).toBe(401);
+    expect(live.credentials()).toBeNull();
+    expect(body).not.toContain('were removed');
+    expect(body).toContain('could not be removed');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).not.toContain('keeping them in memory');
+    expect(warnings[0]).not.toContain('refreshed');
+    expect(warnings[0]).not.toContain('tkrt_');
+    expect(warnings[0]).not.toContain('tkat_');
+  });
+
+  it('N1: aborting one caller waiting on flushPendingSave does not reject a second concurrent caller', async () => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    let stored: OAuthCredentials | null = initial;
+    let writable = false;
+    let holdLock = false;
+    let lockEntered: () => void = () => undefined;
+    const onLockEntered = new Promise<void>((resolve) => { lockEntered = resolve; });
+    const store: OAuthCredentialStore = {
+      read: () => stored,
+      write: (next) => {
+        if (!writable) throw new Error('ENOSPC');
+        stored = next;
+      },
+      withLock: async (work, options) => {
+        if (!holdLock) return work();
+        lockEntered();
+        await new Promise<void>((_resolve, reject) => {
+          const sig = options?.signal;
+          if (sig?.aborted) { reject(sig.reason ?? new Error('aborted')); return; }
+          sig?.addEventListener('abort', () => reject(sig.reason ?? new Error('aborted')), { once: true });
+        });
+        return work();
+      },
+    };
+    const live = createOAuthSession({
+      initial,
+      store,
+      fetchImpl: fetch,
+      now: () => NOW,
+      onPersistError: () => undefined,
+    });
+    expect(await live.ensureFresh()).toBe('refreshed');
+    const rotated = live.credentials();
+    expect(rotated).not.toBeNull();
+
+    writable = true;
+    holdLock = true;
+    const controller1 = new AbortController();
+    const first = live.ensureFresh(controller1.signal);
+    await onLockEntered;
+    const second = live.ensureFresh();
+    controller1.abort();
+
+    await expect(first).rejects.toThrow();
+    await expect(second).resolves.toBe('fresh');
+
+    holdLock = false;
+    expect(await live.ensureFresh()).toBe('fresh');
+    expect(stored?.refreshToken).toBe(rotated?.refreshToken);
+  });
+
+  it('N5: persists a pending unsaved pair when a subsequent near-expiry refresh fails with a non-invalid_grant error', async () => {
+    const server = await start();
+    let nowMs = NOW;
+    const initial = credentialsFor(server, new Date(nowMs + 30_000).toISOString());
+    let stored: OAuthCredentials | null = initial;
+    let writable = false;
+    const store: OAuthCredentialStore = {
+      read: () => stored,
+      write: (next) => {
+        if (!writable) throw new Error('ENOSPC');
+        stored = next;
+      },
+      withLock: (work) => work(),
+    };
+    const live = createOAuthSession({
+      initial,
+      store,
+      fetchImpl: fetch,
+      now: () => nowMs,
+      onPersistError: () => undefined,
+    });
+
+    expect(await live.ensureFresh()).toBe('refreshed');
+    const rotated = live.credentials();
+    expect(rotated).not.toBeNull();
+    expect(stored?.refreshToken).toBe(initial.refreshToken);
+
+    writable = true;
+    server.tokenStatusOverride = 500;
+    nowMs = Date.parse(rotated?.expiresAt ?? new Date(NOW).toISOString()) - 10_000;
+    expect(await live.ensureFresh()).toBe('failed');
+    expect(stored?.refreshToken).toBe(rotated?.refreshToken);
+    expect(stored?.accessToken).toBe(rotated?.accessToken);
+  });
+
+  it('N7: caps the lock wait during flushPendingSave so a held lock does not stall subsequent requests', async () => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    let stored: OAuthCredentials | null = initial;
+    let writable = false;
+    let holdLock = false;
+    let lockSignalAborted = false;
+    const store: OAuthCredentialStore = {
+      read: () => stored,
+      write: (next) => {
+        if (!writable) throw new Error('ENOSPC');
+        stored = next;
+      },
+      withLock: async (work, options) => {
+        if (!holdLock) return work();
+        await new Promise<void>((_resolve, reject) => {
+          const sig = options?.signal;
+          if (sig === undefined) return;
+          if (sig.aborted) {
+            lockSignalAborted = true;
+            reject(sig.reason ?? new Error('aborted'));
+            return;
+          }
+          sig.addEventListener('abort', () => {
+            lockSignalAborted = true;
+            reject(sig.reason ?? new Error('aborted'));
+          }, { once: true });
+        });
+        return work();
+      },
+    };
+    const live = createOAuthSession({
+      initial,
+      store,
+      fetchImpl: fetch,
+      now: () => NOW,
+      onPersistError: () => undefined,
+    });
+    expect(await live.ensureFresh()).toBe('refreshed');
+
+    writable = true;
+    holdLock = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const outcome = await Promise.race([
+      live.ensureFresh(),
+      new Promise<'timed_out'>((resolve) => { timer = setTimeout(() => resolve('timed_out'), 2_000); }),
+    ]);
+    clearTimeout(timer);
+    expect(outcome).toBe('fresh');
+    expect(lockSignalAborted).toBe(true);
+  });
+
+  it('real CLI status --json warns once on stderr without tokens, keeps one JSON envelope on stdout, and never reuses the spent refresh token when saving fails', async () => {
+    const cliMain = resolve(dirname(fileURLToPath(import.meta.url)), 'main.ts');
+    const tsxBin = resolve(dirname(fileURLToPath(import.meta.url)), '../../../node_modules/.bin/tsx');
+    const home = mkdtempSync(join(tmpdir(), 'taskoid-cli-persist-fail-'));
+    const configDir = join(home, '.config', 'taskoid');
+    mkdirSync(configDir, { recursive: true, mode: 0o700 });
+    const usedRefreshTokens = new Set<string>();
+    let reusedCount = 0;
+    let authedCallsWithRotated = 0;
+    let currentAccess = 'tkat_persist_expired_0';
+    let currentRefresh = 'tkrt_persist_initial_0';
+    const projectId = z.string().parse(encodePublicId('prj', '019b0000-0000-7000-8000-000000000001'));
+
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', () => {
+        const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+        if (path === '/oauth/token') {
+          const params = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+          const rt = params.get('refresh_token') ?? '';
+          if (usedRefreshTokens.has(rt) || rt !== currentRefresh) {
+            reusedCount += 1;
+            res.writeHead(400, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ error: 'invalid_grant' }));
+            return;
+          }
+          usedRefreshTokens.add(rt);
+          currentAccess = 'tkat_persist_rotated_1';
+          currentRefresh = 'tkrt_persist_rotated_1';
+          chmodSync(configDir, 0o500);
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({
+            access_token: currentAccess,
+            token_type: 'Bearer',
+            expires_in: 600,
+            refresh_token: currentRefresh,
+            scope: 'projects:read tasks:read',
+          }));
+          return;
+        }
+        if (path === '/api/health/live') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, data: { status: 'ok', version: '0.1.0', sha: 'deadbeef' } }));
+          return;
+        }
+        if (path === '/api/health/ready' || path === '/api/health') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, data: { status: 'ok', database: 'up', version: '0.1.0', sha: 'deadbeef' } }));
+          return;
+        }
+        if (req.headers.authorization !== `Bearer ${currentAccess}`) {
+          res.writeHead(401, { 'content-type': 'application/problem+json' });
+          res.end(JSON.stringify({ type: 'about:blank', title: 'unauthorized', status: 401, detail: 'Unauthorized', instance: path, ok: false, code: 'unauthorized', requestId: 'r1', retryable: false }));
+          return;
+        }
+        if (req.headers.authorization === 'Bearer tkat_persist_rotated_1') authedCallsWithRotated += 1;
+        if (path === '/api/v1/me') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({
+            ok: true,
+            data: {
+              user: { id: 'u1' }, email: 'owner@example.test', name: 'Owner', emailVerified: true,
+              actor: { id: z.string().parse(encodePublicId('act', '019b0000-0000-7000-8000-000000000002')), kind: 'human', displayName: 'Owner' },
+              workspace: { id: z.string().parse(encodePublicId('wsp', '019b0000-0000-7000-8000-000000000003')), slug: 'acme', name: 'Acme', timezone: 'UTC', weekStart: 1, locale: 'en' },
+              inboxProjectId: projectId, scopes: [],
+            },
+          }));
+          return;
+        }
+        if (path === '/api/v1/overview') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({
+            ok: true,
+            data: {
+              projects: [], epics: [], blocked: [], needsDecision: [], activeWorkLogs: [], unroutedWorkLogs: [],
+              readable: { tasks: true, comments: true, epics: true, workLogs: true },
+            },
+          }));
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, data: { items: [], nextCursor: null } }));
+      });
+    });
+    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+    try {
+      const addr = server.address();
+      if (addr === null || typeof addr === 'string') throw new Error('Expected TCP address');
+      const origin = `http://127.0.0.1:${String(addr.port)}`;
+      writeFileSync(join(configDir, 'config.json'), JSON.stringify({
+        version: 2,
+        currentOrigin: origin,
+        profiles: {
+          [origin]: {
+            token: null,
+            tenant: 'acme',
+            oauth: {
+              accessToken: currentAccess,
+              refreshToken: currentRefresh,
+              expiresAt: new Date(Date.now() - 60_000).toISOString(),
+              clientId: 'taskoid-cli',
+              issuer: origin,
+              resource: origin,
+              scopes: ['projects:read', 'tasks:read'],
+              tokenEndpoint: `${origin}/oauth/token`,
+              revocationEndpoint: null,
+            },
+          },
+        },
+      }), { mode: 0o600 });
+
+      const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolveProc, rejectProc) => {
+        const child = spawn(tsxBin, [cliMain, '--origin', origin, '--workspace', 'acme', '--json', 'status'], {
+          cwd: home,
+          env: {
+            ...process.env,
+            HOME: home,
+            T3CODE_THREAD_ID: 't3-persist-test',
+            T3CODE_ENVIRONMENT_ID: undefined,
+            ANTIGRAVITY_CONVERSATION_ID: undefined,
+            TASKOID_API_URL: undefined,
+            TASKOID_ORIGIN: undefined,
+            TASKOID_WORKSPACE: undefined,
+            TASKOID_TENANT: undefined,
+          },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        let stdout = '';
+        let stderr = '';
+        child.stdout.on('data', (d: Buffer) => { stdout += d.toString('utf8'); });
+        child.stderr.on('data', (d: Buffer) => { stderr += d.toString('utf8'); });
+        child.on('error', rejectProc);
+        child.on('close', (code) => resolveProc({ code, stdout, stderr }));
+      });
+
+      expect(result.code, `stdout=${result.stdout} stderr=${result.stderr}`).toBe(0);
+      expect(reusedCount).toBe(0);
+      expect(authedCallsWithRotated).toBeGreaterThanOrEqual(1);
+      const envelope = z.object({
+        ok: z.literal(true),
+        data: z.object({ serverReachable: z.literal(true), serverReady: z.literal(true) }).loose(),
+      }).safeParse(JSON.parse(result.stdout.trim()));
+      expect(envelope.success, `stdout=${result.stdout}`).toBe(true);
+      const warningLines = result.stderr.trim().split('\n').filter((line) => line.length > 0);
+      expect(warningLines).toHaveLength(1);
+      expect(warningLines[0]?.toLowerCase()).toContain('could not be saved');
+      expect(result.stderr).not.toContain('tkat_');
+      expect(result.stderr).not.toContain('tkrt_');
+    } finally {
+      chmodSync(configDir, 0o700);
+      await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

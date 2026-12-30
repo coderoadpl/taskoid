@@ -342,13 +342,34 @@ struct SignOutFlowTests {
         try await session.start(fixture)
         let workspace = session.workspace
 
-        async let first = workspace.signOutPrompt()
-        async let second = workspace.signOutPrompt()
-        #expect(await [first, second].compactMap(\.self).count == 1)
+        let firstEntered = Latch()
+        let firstRelease = Latch()
+        defer { firstRelease.open() }
+        session.onNextUnsentChangesCheck {
+            firstEntered.open()
+            await firstRelease.wait()
+        }
+        let first = Task { await workspace.signOutPrompt() }
+        await firstEntered.wait()
+        #expect(!workspace.canLeaveWorkspace)
+        let second = await workspace.signOutPrompt()
+        #expect(second == nil)
+        firstRelease.open()
+        #expect(await first.value == .init(warning: nil))
+        #expect(workspace.canLeaveWorkspace)
 
+        let askedEntered = Latch()
+        let askedRelease = Latch()
+        defer { askedRelease.open() }
+        session.onNextUnsentChangesCheck {
+            askedEntered.open()
+            await askedRelease.wait()
+        }
         let asked = Task { await workspace.signOutPrompt() }
-        for _ in 0..<10_000 where workspace.canLeaveWorkspace { await Task.yield() }
+        await askedEntered.wait()
+        #expect(!workspace.canLeaveWorkspace)
         #expect(await workspace.disconnect() == .signedOut)
+        askedRelease.open()
         #expect(await asked.value == nil)
         #expect(await workspace.signOutPrompt() == nil)
     }

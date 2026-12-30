@@ -27,6 +27,7 @@ export interface TokenGrantFailure {
 }
 
 const ENDPOINT_TIMEOUT_MS = 10_000;
+const PENDING_SAVE_LOCK_TIMEOUT_MS = 100;
 
 export const postForm = async (
   endpoint: string,
@@ -79,7 +80,11 @@ export const requestAccessToken = async (
   });
 };
 
-const requestTokens = async (endpoint: string, fields: Record<string, string>, fetchImpl: typeof fetch): Promise<Result<TokenResponse, TokenGrantFailure>> => {
+const requestTokens = async (
+  endpoint: string,
+  fields: Record<string, string>,
+  fetchImpl: typeof fetch,
+): Promise<Result<TokenResponse, TokenGrantFailure>> => {
   const granted = await requestAccessToken(endpoint, fields, fetchImpl);
   if (!granted.ok) return granted;
   const pair = tokenPairOf(granted.value);
@@ -129,10 +134,36 @@ export const revokeOAuthCredentials = async (credentials: OAuthCredentials, fetc
 
 type RefreshOutcome = 'refreshed' | 'signed_out' | 'failed';
 
+const abortError = (signal: AbortSignal): Error =>
+  signal.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted', 'AbortError');
+
+const raceWithSignal = <T>(work: Promise<T>, signal?: AbortSignal): Promise<T> => {
+  if (signal === undefined) return work;
+  if (signal.aborted) return Promise.reject(abortError(signal));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(abortError(signal));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+};
+
 export interface OAuthSession {
   credentials: () => OAuthCredentials | null;
-  ensureFresh: () => Promise<RefreshOutcome | 'fresh'>;
-  refresh: (staleAccessToken: string) => Promise<RefreshOutcome>;
+  signedOutClearFailed: () => boolean;
+  ensureFresh: (signal?: AbortSignal) => Promise<RefreshOutcome | 'fresh'>;
+  flushPendingSave: (signal?: AbortSignal) => Promise<RefreshOutcome | 'fresh'>;
+  refresh: (staleAccessToken: string, signal?: AbortSignal) => Promise<RefreshOutcome>;
   signOut: () => Promise<boolean>;
 }
 
@@ -142,60 +173,198 @@ interface OAuthSessionInput {
   fetchImpl: typeof fetch;
   now?: () => number;
   refreshSkewMs?: number;
+  onPersistError?: (message: string) => void;
+  onInflight?: (done: Promise<void>) => void;
 }
 
-export const createOAuthSession = ({ initial, store, fetchImpl, now = Date.now, refreshSkewMs = 60_000 }: OAuthSessionInput): OAuthSession => {
+const redactTokens = (text: string): string => text.replace(/tk[a-z]{2}_[^\s'"`]+/g, '[redacted]');
+
+const defaultPersistError = (message: string): void => {
+  process.stderr.write(`${message}\n`);
+};
+
+export const createOAuthSession = ({
+  initial,
+  store,
+  fetchImpl,
+  now = Date.now,
+  refreshSkewMs = 60_000,
+  onPersistError = defaultPersistError,
+  onInflight,
+}: OAuthSessionInput): OAuthSession => {
   let current: OAuthCredentials | null = initial;
   let inflight: Promise<RefreshOutcome> | null = null;
+  let pendingFlush: Promise<RefreshOutcome | 'fresh'> | null = null;
+  let pendingSave = false;
+  let saveWarningPrinted = false;
+  let clearFailed = false;
+  const spentRefreshTokens = new Set<string>();
   const nearExpiry = (credentials: OAuthCredentials): boolean => Date.parse(credentials.expiresAt) - now() <= refreshSkewMs;
 
-  const rotate = (stale: string): Promise<RefreshOutcome> => store.withLock(async () => {
+  const warnSaveFailure = (error: unknown): void => {
+    if (saveWarningPrinted) return;
+    saveWarningPrinted = true;
+    const detail = redactTokens(error instanceof Error ? error.message : String(error));
+    onPersistError(
+      `taskoid: warning: refreshed OAuth credentials could not be saved (${detail}); keeping them in memory for this command — the next command may require \`taskoid login\`.`,
+    );
+  };
+
+  const warnClearFailure = (error: unknown): void => {
+    const detail = redactTokens(error instanceof Error ? error.message : String(error));
+    onPersistError(
+      `taskoid: warning: expired or revoked OAuth credentials could not be removed from disk (${detail}); run \`taskoid logout\` or \`taskoid login\` once the config file is writable.`,
+    );
+  };
+
+  const persistPendingUnderLock = (stored: OAuthCredentials, candidate: OAuthCredentials): void => {
+    if (!pendingSave || current !== candidate || !spentRefreshTokens.has(stored.refreshToken)) return;
+    try {
+      store.write(candidate);
+      pendingSave = false;
+      saveWarningPrinted = false;
+    } catch (error) {
+      warnSaveFailure(error);
+    }
+  };
+
+  const rotate = (stale: string, signal?: AbortSignal): Promise<RefreshOutcome> => store.withLock(async () => {
     const stored = store.read();
     if (stored === null) {
       current = null;
+      pendingSave = false;
+      saveWarningPrinted = false;
+      clearFailed = false;
       return 'signed_out';
     }
-    if (stored.accessToken !== stale && !nearExpiry(stored)) {
-      current = stored;
+    const source = spentRefreshTokens.has(stored.refreshToken)
+      ? (current !== null && !spentRefreshTokens.has(current.refreshToken) ? current : null)
+      : stored;
+    if (source === null) return 'failed';
+    if (source.accessToken !== stale && !nearExpiry(source)) {
+      current = source;
+      pendingSave = false;
+      saveWarningPrinted = false;
+      clearFailed = false;
       return 'refreshed';
     }
-    if (!sameOrigin(stored.tokenEndpoint, stored.issuer)) return 'failed';
-    const granted = await requestTokens(stored.tokenEndpoint, {
-      grant_type: 'refresh_token', refresh_token: stored.refreshToken, client_id: stored.clientId, resource: stored.resource,
+    if (signal?.aborted) {
+      persistPendingUnderLock(stored, source);
+      return 'failed';
+    }
+    if (!sameOrigin(source.tokenEndpoint, source.issuer)) {
+      persistPendingUnderLock(stored, source);
+      return 'failed';
+    }
+    const granted = await requestTokens(source.tokenEndpoint, {
+      grant_type: 'refresh_token', refresh_token: source.refreshToken, client_id: source.clientId, resource: source.resource,
     }, fetchImpl);
     if (!granted.ok) {
-      if (granted.error.kind !== 'invalid_grant') return 'failed';
-      store.write(null);
+      if (granted.error.kind !== 'invalid_grant') {
+        persistPendingUnderLock(stored, source);
+        return 'failed';
+      }
+      spentRefreshTokens.add(source.refreshToken);
       current = null;
+      pendingSave = false;
+      saveWarningPrinted = false;
+      try {
+        store.write(null);
+        clearFailed = false;
+      } catch (error) {
+        clearFailed = true;
+        warnClearFailure(error);
+      }
       return 'signed_out';
     }
-    const rotated = credentialsFrom(granted.value, stored, now());
-    store.write(rotated);
+    spentRefreshTokens.add(source.refreshToken);
+    const rotated = credentialsFrom(granted.value, source, now());
     current = rotated;
+    clearFailed = false;
+    try {
+      store.write(rotated);
+      pendingSave = false;
+      saveWarningPrinted = false;
+    } catch (error) {
+      pendingSave = true;
+      warnSaveFailure(error);
+    }
     return 'refreshed';
-  });
+  }, signal === undefined ? undefined : { signal });
 
-  const refresh = (stale: string): Promise<RefreshOutcome> => {
+  const flushPendingSave = (signal?: AbortSignal): Promise<RefreshOutcome | 'fresh'> => {
     if (current === null) return Promise.resolve('signed_out');
-    if (inflight !== null) return inflight;
+    if (!pendingSave) return Promise.resolve('fresh');
+    if (inflight !== null) return raceWithSignal(inflight, signal);
+    if (pendingFlush !== null) return raceWithSignal(pendingFlush, signal);
+    if (signal?.aborted) return Promise.reject(abortError(signal));
+    const candidate = current;
+    const lockTimeout = AbortSignal.timeout(PENDING_SAVE_LOCK_TIMEOUT_MS);
+    const lockSignal = signal === undefined ? lockTimeout : AbortSignal.any([signal, lockTimeout]);
+    const started = store.withLock(async (): Promise<RefreshOutcome | 'fresh'> => {
+      if (!pendingSave || current !== candidate) return current === null ? 'signed_out' : 'fresh';
+      const stored = store.read();
+      if (stored === null) {
+        current = null;
+        pendingSave = false;
+        saveWarningPrinted = false;
+        clearFailed = false;
+        return 'signed_out';
+      }
+      if (stored.refreshToken === candidate.refreshToken) {
+        pendingSave = false;
+        saveWarningPrinted = false;
+        return 'fresh';
+      }
+      if (!spentRefreshTokens.has(stored.refreshToken)) {
+        current = stored;
+        pendingSave = false;
+        saveWarningPrinted = false;
+        return 'refreshed';
+      }
+      store.write(candidate);
+      pendingSave = false;
+      saveWarningPrinted = false;
+      return 'fresh';
+    }, { signal: lockSignal }).catch((error: unknown): RefreshOutcome | 'fresh' => {
+      if (pendingSave && !lockTimeout.aborted && !signal?.aborted) warnSaveFailure(error);
+      return 'fresh';
+    }).finally(() => {
+      pendingFlush = null;
+    });
+    pendingFlush = started;
+    return raceWithSignal(started, signal);
+  };
+
+  const refresh = (stale: string, signal?: AbortSignal): Promise<RefreshOutcome> => {
+    if (current === null) return Promise.resolve('signed_out');
+    if (inflight !== null) return raceWithSignal(inflight, signal);
     if (current.accessToken !== stale) return Promise.resolve('refreshed');
-    const started = rotate(stale).catch((): RefreshOutcome => 'failed').finally(() => {
+    if (signal?.aborted) return Promise.reject(abortError(signal));
+    const started = rotate(stale, signal).catch((): RefreshOutcome => 'failed').finally(() => {
       inflight = null;
     });
     inflight = started;
-    return started;
+    onInflight?.(started.then(() => undefined));
+    return raceWithSignal(started, signal);
   };
 
   return {
     credentials: () => current,
-    ensureFresh: async () => {
+    signedOutClearFailed: () => clearFailed,
+    ensureFresh: async (signal?: AbortSignal) => {
       if (current === null) return 'signed_out';
-      return nearExpiry(current) ? refresh(current.accessToken) : 'fresh';
+      if (nearExpiry(current)) return refresh(current.accessToken, signal);
+      return pendingSave ? flushPendingSave(signal) : 'fresh';
     },
+    flushPendingSave,
     refresh,
     signOut: () => store.withLock(async () => {
       const stored = store.read();
       current = null;
+      pendingSave = false;
+      saveWarningPrinted = false;
+      clearFailed = false;
       try {
         return stored === null ? false : await revokeOAuthCredentials(stored, fetchImpl);
       } finally {
@@ -207,6 +376,9 @@ export const createOAuthSession = ({ initial, store, fetchImpl, now = Date.now, 
 
 export const OAUTH_SIGNED_OUT_MESSAGE =
   'Your Taskoid OAuth sign-in expired or was revoked, so the stored OAuth tokens were removed. Run `taskoid login` to sign in again.';
+
+const OAUTH_SIGNED_OUT_UNCLEARED_MESSAGE =
+  'Your Taskoid OAuth sign-in expired or was revoked, and the stored OAuth tokens could not be removed from disk. Run `taskoid login` to sign in again.';
 
 export const OAUTH_FOREIGN_ORIGIN_MESSAGE =
   'The stored OAuth sign-in was issued for a different server than this one, so its tokens were not sent. Run `taskoid login` to sign in here.';
@@ -225,7 +397,8 @@ const localUnauthorized = (input: RequestInfo | URL, message: string): Response 
   { status: 401, headers: { 'content-type': 'application/problem+json' } },
 );
 
-const signedOutResponse = (input: RequestInfo | URL): Response => localUnauthorized(input, OAUTH_SIGNED_OUT_MESSAGE);
+const signedOutResponse = (input: RequestInfo | URL, clearFailed: boolean): Response =>
+  localUnauthorized(input, clearFailed ? OAUTH_SIGNED_OUT_UNCLEARED_MESSAGE : OAUTH_SIGNED_OUT_MESSAGE);
 
 const servesRequest = (credentials: OAuthCredentials, input: RequestInfo | URL): boolean =>
   sameOrigin(requestUrl(input), credentials.issuer) && sameOrigin(requestUrl(input), credentials.resource);
@@ -242,16 +415,20 @@ export const bearerFetch = (credentials: OAuthCredentials, inner: typeof fetch):
     : Promise.resolve(localUnauthorized(input, OAUTH_FOREIGN_ORIGIN_MESSAGE));
 
 export const oauthFetch = (session: OAuthSession, inner: typeof fetch): typeof fetch => async (input, init) => {
+  const signal = init?.signal ?? undefined;
   const initial = session.credentials();
   if (initial !== null && !servesRequest(initial, input)) return localUnauthorized(input, OAUTH_FOREIGN_ORIGIN_MESSAGE);
-  await session.ensureFresh();
+  if (signal?.aborted) throw abortError(signal);
+  await session.ensureFresh(signal);
+  if (signal?.aborted) throw abortError(signal);
   const before = session.credentials();
-  if (before === null) return signedOutResponse(input);
+  if (before === null) return signedOutResponse(input, session.signedOutClearFailed());
   const first = await bearerFetch(before, inner)(input, init);
   if (first.status !== 401) return first;
-  const outcome = await session.refresh(before.accessToken);
-  if (outcome === 'signed_out') return signedOutResponse(input);
+  const outcome = await session.refresh(before.accessToken, signal);
+  if (signal?.aborted) throw abortError(signal);
+  if (outcome === 'signed_out') return signedOutResponse(input, session.signedOutClearFailed());
   const after = session.credentials();
-  if (outcome === 'failed' || after === null || after.accessToken === before.accessToken) return first;
+  if (after === null || after.accessToken === before.accessToken) return first;
   return bearerFetch(after, inner)(input, init);
 };
