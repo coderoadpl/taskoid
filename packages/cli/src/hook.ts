@@ -12,6 +12,7 @@ import { apiOrigin, type CliConfig, type CliProfile } from './config.js';
 import { hostHeaders } from './host-label.js';
 import { hookDestination, hookDigest, openHookOutbox, type HookOutbox, type HookStateScope, type QueuedEntry } from './hook-outbox.js';
 import { isDirectory, resolveRepoConfigBefore, type RepoResolution } from './repo-config.js';
+import { resolveTransport } from './ztab-transport.js';
 
 const HOOK_STDIN_TIMEOUT_MS = 400;
 const HOOK_GIT_TIMEOUT_MS = 500;
@@ -46,7 +47,7 @@ export interface HookRequest {
   waitForGit?: boolean | undefined;
 }
 
-type HookSkipReason = 'git' | 'origin' | 'workspace' | 'busy' | 'outbox-full';
+type HookSkipReason = 'git' | 'origin' | 'workspace' | 'transport' | 'busy' | 'outbox-full';
 
 export interface HookRunResult {
   action: 'ignored' | 'declined' | 'skipped' | 'recorded';
@@ -120,6 +121,7 @@ interface FlushContext {
   outbox: HookOutbox;
   clientFor: (entry: HookOutboxEntry) => ApiClient;
   fingerprintFor: (origin: string) => string;
+  usesBroker: (origin: string) => boolean;
   deadline: number;
   monotonic: () => number;
   now: () => number;
@@ -208,7 +210,7 @@ const isAborted = (signal: AbortSignal | undefined): boolean => signal?.aborted 
 const flushDestination = async (destination: string, items: readonly QueuedEntry[], context: FlushContext): Promise<FlushCount> => {
   const count: FlushCount = { flushed: 0, dropped: 0 };
   const origin = items[0]?.entry.origin;
-  if (origin === undefined) return count;
+  if (origin === undefined || context.usesBroker(origin)) return count;
   const record = context.outbox.readDestination(destination);
   const fingerprint = context.fingerprintFor(origin);
   if (record.authFingerprint === fingerprint) return count;
@@ -301,8 +303,15 @@ export const readProcessStdin = (timeoutMs: number, stdin: Readable & { isTTY?: 
   });
 };
 
+// A broker call takes longer than the whole hook budget, so hooks never send through one,
+// and an unreadable setting must not fall back to a direct request.
+const sendsThroughBroker = (profile: Pick<CliProfile, 'transport'>, env: Env): boolean => {
+  const transport = resolveTransport(profile, env);
+  return !transport.ok || transport.value !== null;
+};
+
 interface FlushTarget { outboxDir: string; deadline: number; signal?: AbortSignal | undefined }
-type FlushDeps = Pick<HookDeps, 'hostname' | 'now' | 'monotonic' | 'fetchImpl'>;
+type FlushDeps = Pick<HookDeps, 'env' | 'hostname' | 'now' | 'monotonic' | 'fetchImpl'>;
 
 const flushWith = (outbox: HookOutbox, config: CliConfig, target: FlushTarget, deps: FlushDeps): Promise<FlushCount> => {
   const host = hostHeaders(deps.hostname)['Taskoid-Host'] ?? 'unknown';
@@ -334,8 +343,9 @@ const flushWith = (outbox: HookOutbox, config: CliConfig, target: FlushTarget, d
     const profile = config.profiles[origin];
     return hookDigest([origin, profile?.authMode ?? '', profile?.token ?? profile?.oauth?.accessToken ?? ''].join('|'));
   };
+  const usesBroker = (origin: string): boolean => sendsThroughBroker(config.profiles[origin] ?? {}, deps.env);
   return flushHookOutbox({
-    outbox, clientFor, fingerprintFor, deadline: target.deadline, monotonic: deps.monotonic ?? (() => performance.now()), now: deps.now, signal: target.signal,
+    outbox, clientFor, fingerprintFor, usesBroker, deadline: target.deadline, monotonic: deps.monotonic ?? (() => performance.now()), now: deps.now, signal: target.signal,
   });
 };
 
@@ -392,6 +402,7 @@ export const runHook = async (request: HookRequest, deps: HookDeps): Promise<Hoo
   const repo = resolution !== null && (resolution.status === 'project' || resolution.status === 'shared') ? resolution : null;
   const target = resolveTarget(request, deps.env, config, repo);
   if (typeof target === 'string') return result('skipped', target);
+  if (sendsThroughBroker(target.profile, deps.env)) return result('skipped', 'transport');
   const repoOrigin = repo === null ? null : parsedOrigin(firstGiven(repo.origin, config.currentOrigin) ?? '');
   const route: HookRoute = repo !== null && (repoOrigin !== target.origin || repo.workspaceId !== target.workspace)
     ? { kind: 'unrouted', reason: 'retargeted', repoRoot: located.repoRoot, worktreePath: located.worktreePath }

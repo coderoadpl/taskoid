@@ -81,6 +81,7 @@ import { fileTodoistImportReceipts, todoistReceiptFile } from './todoist-import-
 import { migrateTodoistJson, type MigrationReport } from './todoist-json-migration.js';
 import { CLI_VERSION } from './version.js';
 import { runWrap } from './wrap.js';
+import { BROKER_BRIEF_TIMEOUT_MS, BROKER_PROBE_TIMEOUT_MS, createZtabFetch, NO_TRANSPORT, resolveTransport, transportSettingSchema } from './ztab-transport.js';
 import { ISSUED_TOKEN_WARNING, readApiTokenSecret, tokenCreateInput, tokenCreateOptionsSchema, type TokenCreateOptions, tokenListLines, tokenProjectRefs, tokenRevokeArgsSchema, tokenRotateInput, tokenRotateOptionsSchema } from './api-token-cli.js';
 import { withFileLock, type OAuthCredentialStore, type OAuthCredentials } from './oauth-credentials.js';
 import { OAUTH_CLIENT_ID } from './oauth-credentials.js';
@@ -124,6 +125,8 @@ interface CliCtx {
   origin: string;
   originSource: CliOriginSource;
   profile: CliProfile;
+  /** `ztab:<pool>/<secret>` when a broker sends the requests and holds the token. */
+  transport: string | null;
   oauth: OAuthSession | null;
   tenant: string | null;
   output: OutputMode;
@@ -168,6 +171,7 @@ const globalOptionsSchema = z.object({
 const originUseArgsSchema = z.object({
   url: z.url('origin URL must be a valid URL'),
   authMode: cliAuthModeSchema.optional(),
+  transport: transportSettingSchema.optional(),
 });
 
 /**
@@ -300,6 +304,8 @@ const oauthSessionFor = (
 
 const globalFetch: typeof fetch = (input, init) => fetch(input, init);
 
+const BROKER_NO_CREDENTIALS = 'Requests go through ztab, which holds the API token, so sign-in, account and token-issuing commands do not work on this machine; nothing was sent';
+
 const cliCtx = (requireBetterAuth = false, migrateConfig = true): CliCtx => {
   const config = loadConfig({ persistMigration: migrateConfig });
   const rawGlobals = program.opts<{ json: boolean }>();
@@ -315,19 +321,25 @@ const cliCtx = (requireBetterAuth = false, migrateConfig = true): CliCtx => {
     emit(err(validation('Tailscale single-owner profiles use Tailscale Serve instead of Taskoid login')), output, () => '');
     throw new CliBail();
   }
+  const transportSetting = resolveTransport(profile, env);
+  const transport = transportSetting.ok ? transportSetting.value : bail(transportSetting.error, output);
+  if (transport !== null && requireBetterAuth) bail(validation(BROKER_NO_CREDENTIALS), output);
+  const brokerFetch = transport === null ? null : createZtabFetch(transport);
   const idempotencyKey = globals.idempotencyKey ?? randomUUID();
   const host = hostHeaders(hostname());
   const attribution = native ? { writeAttribution: tailscaleWriteAttribution(globals, env, output, host['Taskoid-Host']) } : {};
-  const oauth = oauthSessionFor(profile, origin, globalFetch);
+  const oauth = brokerFetch === null ? oauthSessionFor(profile, origin, globalFetch) : null;
+  const token = native || brokerFetch !== null ? null : profile.token;
+  const fetchImpl = brokerFetch ?? (oauth === null ? null : oauthFetch(oauth, globalFetch));
   const apiFor = (key: string, tenantOverride?: string | null) => {
     const activeTenant = tenantOverride ?? tenant;
     return createApiClient({
       baseUrl: resolved.apiUrl,
       ...attribution,
-      ...(oauth === null ? {} : { fetchImpl: oauthFetch(oauth, globalFetch) }),
+      ...(fetchImpl === null ? {} : { fetchImpl }),
       headers: () => ({
         'Idempotency-Key': key, 'Taskoid-Source': 'cli', ...(native ? {} : host),
-        ...(!native && profile.token ? { authorization: `Bearer ${profile.token}` } : {}),
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
         ...(activeTenant ? { [TENANT_HEADER]: activeTenant } : {}),
       }),
     });
@@ -338,9 +350,9 @@ const cliCtx = (requireBetterAuth = false, migrateConfig = true): CliCtx => {
     (token) => {
       saveConfig(updateOriginProfile(config, origin, { token }, originSource !== 'repo'));
     },
-    () => native ? null : profile.token,
+    () => token,
   );
-  const publicApi = createApiClient({ baseUrl: resolved.apiUrl, headers: () => ({}) });
+  const publicApi = createApiClient({ baseUrl: resolved.apiUrl, ...(brokerFetch === null ? {} : { fetchImpl: brokerFetch }), headers: () => ({}) });
   return {
     config,
     api,
@@ -352,6 +364,7 @@ const cliCtx = (requireBetterAuth = false, migrateConfig = true): CliCtx => {
     origin,
     originSource,
     profile,
+    transport,
     oauth,
     tenant,
     output,
@@ -752,6 +765,11 @@ apiTokens.command('list').description('List API tokens: prefix, scopes, project 
   emit(await ctx.api.listTokens(), ctx.output, (data) => tokenListLines(data.items, new Date()));
 });
 
+const issuingCtx = (): CliCtx => {
+  const ctx = cliCtx();
+  return ctx.transport === null ? ctx : bail(validation(BROKER_NO_CREDENTIALS), ctx.output);
+};
+
 const emitIssued = <T extends SelfIssuedToken>(ctx: CliCtx, result: Result<T, AppError>): void => {
   emit(result, { json: ctx.output.json, quiet: false }, (issued) => issued.secret);
   if (result.ok && !ctx.output.json) console.error(`${result.value.token.id} ${result.value.token.displayPrefix}: ${ISSUED_TOKEN_WARNING}`);
@@ -831,7 +849,7 @@ apiTokens.command('create').description('Mint an API token; the secret is printe
   .option('--no-browser', 'with --self-issue: print the sign-in URL instead of opening a browser')
   .option('--timeout <seconds>', 'with --self-issue: how long to wait for the sign-in')
   .action(async (raw: unknown) => {
-    const ctx = cliCtx();
+    const ctx = issuingCtx();
     const options = parseArgs(tokenCreateOptionsSchema, raw, ctx.output);
     if (options === undefined) return;
     const flags = parseArgs(selfIssueFlagsSchema, raw, ctx.output);
@@ -859,7 +877,7 @@ apiTokens.command('rotate <id>').description('Issue a successor token; the old o
   .option('--overlap-seconds <seconds>', 'how long the old token keeps working (default 3600)')
   .option('--compromised', 'the token leaked: revoke the old one immediately, with no overlap')
   .action(async (id: string, raw: unknown) => {
-    const ctx = cliCtx();
+    const ctx = issuingCtx();
     const tokenId = parseArgs(apiTokenIdSchema, id, ctx.output);
     if (tokenId === undefined) return;
     const options = parseArgs(tokenRotateOptionsSchema, raw, ctx.output);
@@ -974,6 +992,7 @@ origin.command('list').description('List configured API origins').action(() => {
       current: profileOrigin === ctx.config.currentOrigin,
       hasToken: profile.token !== null || (profile.oauth ?? null) !== null,
       ...(profile.authMode === undefined ? {} : { authMode: profile.authMode }),
+      ...(profile.transport === undefined ? {} : { transport: profile.transport }),
       tenant: profile.tenant,
     }));
   emit(ok({ origins }), ctx.output, (data) =>
@@ -984,7 +1003,7 @@ origin.command('list').description('List configured API origins').action(() => {
             (entry) =>
               `${entry.current ? '*' : ' '} ${entry.origin}\ttoken=${entry.hasToken ? 'present' : 'absent'}${
                 entry.tenant === null ? '' : `\ttenant=${entry.tenant}`
-              }${entry.authMode === undefined ? '' : `\tauth=${entry.authMode}`}`,
+              }${entry.authMode === undefined ? '' : `\tauth=${entry.authMode}`}${entry.transport === undefined ? '' : `\ttransport=${entry.transport}`}`,
           )
           .join('\n'),
   );
@@ -994,14 +1013,23 @@ origin
   .command('use <url>')
   .description('Select an API origin without making a network call')
   .option('--auth-mode <mode>', 'profile authentication: better-auth or tailscale-single-owner')
-  .action((url: string, options: { authMode?: string }) => {
+  .option('--transport <transport>', 'send every request through a local broker that holds the token: ztab:<pool>/<secret>, or none to connect directly')
+  .action((url: string, options: { authMode?: string; transport?: string }) => {
     const ctx = cliCtx();
     const input = parseArgs(originUseArgsSchema, { url, ...options }, ctx.output);
     if (input === undefined) return;
     const selectedOrigin = apiOrigin(input.url);
     const mode = input.authMode === undefined ? {} : { authMode: input.authMode };
-    saveConfig(updateOriginProfile(ctx.config, selectedOrigin, mode, true));
-    emit(ok({ origin: selectedOrigin, ...mode }), ctx.output, (data) => `active origin: ${data.origin}${data.authMode === undefined ? '' : ` (${data.authMode})`}`);
+    const { transport } = input;
+    const stored = ctx.config.profiles[selectedOrigin];
+    if (transport !== undefined && transport !== NO_TRANSPORT && ((stored?.token ?? null) !== null || (stored?.oauth ?? null) !== null)) {
+      emit(err(validation(`This machine stores a credential for ${selectedOrigin}; run \`taskoid --origin ${selectedOrigin} logout\` before you select a transport that must not hold one`)), ctx.output, () => '');
+      return;
+    }
+    const patch = { ...mode, ...(transport === undefined ? {} : { transport: transport === NO_TRANSPORT ? undefined : transport }) };
+    saveConfig(updateOriginProfile(ctx.config, selectedOrigin, patch, true));
+    emit(ok({ origin: selectedOrigin, ...mode, ...(transport === undefined ? {} : { transport }) }), ctx.output,
+      (data) => `active origin: ${data.origin}${data.authMode === undefined ? '' : ` (${data.authMode})`}${data.transport === undefined ? '' : ` through ${data.transport}`}`);
   });
 
 const todo = program.command('todo').description('Todos in the active tenant');
@@ -1199,7 +1227,7 @@ const statusSet = program.command('status-set').alias('status')
     }
     const ctx = cliCtx();
     emit(ok(await collectStatus({
-      api: ctx.api, origin: ctx.origin, workspace: ctx.tenant, resolution: resolveRepoConfig(process.cwd()), authMode: cliAuthMode(ctx.profile),
+      api: ctx.api, origin: ctx.origin, workspace: ctx.tenant, resolution: resolveRepoConfig(process.cwd()), authMode: cliAuthMode(ctx), ...probeTimeout(ctx),
       env: process.env, host: hostHeaders(hostname())['Taskoid-Host'],
     })), ctx.output, statusLines);
   });
@@ -2003,7 +2031,7 @@ program.command('brief').description('Compact project brief (sanitized text <= 4
     emit(
       await runBrief(
         (workspace) => workspace === null || workspace === ctx.tenant ? ctx.api : ctx.apiFor(ctx.idempotencyKey, workspace),
-        { project: raw.project, cwd: directory, origin: ctx.origin, workspace: ctx.tenant },
+        { project: raw.project, cwd: directory, origin: ctx.origin, workspace: ctx.tenant, ...(ctx.transport === null ? {} : { timeoutMs: BROKER_BRIEF_TIMEOUT_MS }) },
       ),
       ctx.output,
       formatBrief,
@@ -2335,9 +2363,11 @@ repo.command('resolve').description('Resolve the .taskoid.json mapping for a dir
     emit(ok(resolution), output, resolutionLine);
   });
 
-const cliAuthMode = (profile: CliProfile): AuthMode => profile.authMode ?? 'better-auth';
+const cliAuthMode = ({ profile, transport }: CliCtx): AuthMode => transport === null ? profile.authMode ?? 'better-auth' : 'broker';
+const probeTimeout = ({ transport }: CliCtx): { timeoutMs?: number } => transport === null ? {} : { timeoutMs: BROKER_PROBE_TIMEOUT_MS };
 
-const tokenExpiry = (profile: CliProfile, oauth: OAuthSession | null): TokenExpiry => {
+const tokenExpiry = ({ profile, transport, oauth }: CliCtx): TokenExpiry => {
+  if (transport !== null) return { kind: 'not_applicable', reason: 'ztab holds the token; this machine never sees it' };
   if (profile.authMode === 'tailscale-single-owner') return { kind: 'not_applicable', reason: 'Tailscale single-owner profiles carry no token' };
   const credentials = oauth?.credentials() ?? null;
   if (credentials !== null) return { kind: 'renewing', at: credentials.expiresAt };
@@ -2353,7 +2383,7 @@ program.command('doctor').description('Check the origin, workspace, server, sign
     if (input === undefined) return;
     const report = await runDoctor({
       api: ctx.api, origin: ctx.origin, originSource: ctx.originSource, workspace: ctx.tenant, resolution: resolveRepoConfig(process.cwd()),
-      authMode: cliAuthMode(ctx.profile), server: input.server, tokenExpiry: tokenExpiry(ctx.profile, ctx.oauth), now: new Date(),
+      authMode: cliAuthMode(ctx), server: input.server, tokenExpiry: tokenExpiry(ctx), now: new Date(), ...probeTimeout(ctx),
     });
     const result = doctorResult(report);
     if (!result.ok && !ctx.output.json) console.log(doctorLines(report));
@@ -2636,8 +2666,11 @@ const mcpConnection = (
   const host = hostHeaders(hostname());
   const attribution = native ? tailscaleAttribution(globals, env, host['Taskoid-Host']) : ok(undefined);
   if (!attribution.ok) return attribution;
-  const transport = resilientFetch();
-  const oauth = oauthSessionFor(profile, settings.value.origin, transport, onInflight);
+  const broker = resolveTransport(profile, env);
+  if (!broker.ok) return broker;
+  const throughBroker = broker.value !== null;
+  const transport = resilientFetch(broker.value === null ? undefined : createZtabFetch(broker.value));
+  const oauth = throughBroker ? null : oauthSessionFor(profile, settings.value.origin, transport, onInflight);
   if (oauth !== null) onSession(oauth);
   return ok(createMcpApi({
     baseUrl: apiUrl,
@@ -2645,7 +2678,7 @@ const mcpConnection = (
     ...(attribution.value === undefined ? {} : { writeAttribution: attribution.value }),
     headers: () => ({
       'Taskoid-Source': 'mcp', ...(native ? {} : host),
-      ...(!native && profile.token ? { authorization: `Bearer ${profile.token}` } : {}),
+      ...(!native && !throughBroker && profile.token ? { authorization: `Bearer ${profile.token}` } : {}),
       ...(tenant ? { [TENANT_HEADER]: tenant } : {}),
     }),
   }));
