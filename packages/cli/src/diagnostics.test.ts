@@ -364,6 +364,15 @@ describe('runDoctor', () => {
     expect(byId(gateway.checks)['auth']).toMatchObject({ code: 'unavailable', httpStatus: 502, message: expect.stringMatching(/^unavailable: /u) });
   });
 
+  it('points at the broker when it, not a sign-in, holds the token', async () => {
+    const down = await runDoctor(doctorInput({}, { authMode: 'broker' }));
+    expect(byId(down.checks)['reachability']).toMatchObject({ status: 'fail', fix: expect.stringContaining('ztab --json health') });
+    for (const code of ['unauthorized', 'forbidden'] as const) {
+      const report = await runDoctor(doctorInput({ ...healthy, me: problem(code, 'nope', code === 'forbidden' ? 403 : 401) }, { authMode: 'broker' }));
+      expect(byId(report.checks)['auth']).toMatchObject({ status: 'fail', code, fix: expect.stringContaining('owner of the ztab secret') });
+    }
+  });
+
   it('classifies a sign-in timeout and a dropped connection with the transport, not an HTTP status', async () => {
     const timedOut = await runDoctor(doctorInput({ ...healthy, me: 'hang' }));
     expect(byId(timedOut.checks)['auth']).toMatchObject({ status: 'fail', code: 'unavailable', httpStatus: null, message: 'timed out: no answer within 30 ms' });

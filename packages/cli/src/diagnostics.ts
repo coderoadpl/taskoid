@@ -13,7 +13,7 @@ const TOKEN_EXPIRY_WARNING_DAYS = [1, 7, 14] as const;
 const GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
 
 type Env = Readonly<Record<string, string | undefined>>;
-export type AuthMode = 'better-auth' | 'tailscale-single-owner';
+export type AuthMode = 'better-auth' | 'tailscale-single-owner' | 'broker';
 
 const networkDetailsSchema = z.object({ transport: z.literal('network') });
 const httpDetailsSchema = z.object({ httpStatus: z.number().int() });
@@ -123,11 +123,18 @@ const routeNotice = (resolution: RepoResolution, origin: string, workspace: stri
   }
 };
 
-const unreachableFix = (authMode: AuthMode): string => authMode === 'tailscale-single-owner'
-  ? 'check `tailscale status` here and `tailscale serve status` on the server host, or pick another origin with `taskoid origin list`'
-  : 'start the server (`pnpm run dev:server`), or pick another origin with `taskoid origin list`';
+const unreachableFix = (authMode: AuthMode): string => {
+  switch (authMode) {
+    case 'broker': return 'check `ztab --json health` and `ztab --json secrets available` here, or pick another origin with `taskoid origin list`';
+    case 'tailscale-single-owner': return 'check `tailscale status` here and `tailscale serve status` on the server host, or pick another origin with `taskoid origin list`';
+    case 'better-auth': return 'start the server (`pnpm run dev:server`), or pick another origin with `taskoid origin list`';
+  }
+};
+
+const BROKER_AUTH_FIX = 'ask the owner of the ztab secret to check its Taskoid token, its policy and the ztab credential of this machine';
 
 const authFix = (failure: ProbeFailure, authMode: AuthMode): string => {
+  if (authMode === 'broker' && (failure.kind === 'unauthorized' || failure.kind === 'forbidden')) return BROKER_AUTH_FIX;
   const tailscale = authMode === 'tailscale-single-owner';
   switch (failure.kind) {
     case 'unauthorized': return tailscale

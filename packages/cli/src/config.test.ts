@@ -211,6 +211,17 @@ describe('saveConfig', () => {
     });
   });
 
+  it('round-trips the transport of a profile and refuses one that is not a ztab secret', () => {
+    const profiles = { 'https://one.example': { token: null, tenant: 'one', transport: 'ztab:example-pool/taskoid' } };
+    config.saveConfig(v2('https://one.example', profiles));
+    expect(config.loadConfig().profiles).toEqual(profiles);
+    const cleared = config.updateOriginProfile(config.loadConfig(), 'https://one.example', { transport: undefined }, true);
+    config.saveConfig(cleared);
+    expect(JSON.parse(readFileSync(configFile, 'utf8'))).toEqual(v2('https://one.example', { 'https://one.example': { token: null, tenant: 'one' } }));
+    writeFileSync(configFile, JSON.stringify(v2('https://one.example', { 'https://one.example': { token: null, tenant: 'one', transport: 'curl' } })));
+    expect(() => config.loadConfig()).toThrow('ztab:<pool>/<secret>');
+  });
+
   it('persists the repo-default profile without moving currentOrigin', () => {
     const initial = v2('https://production.example', {
       'https://production.example': { token: 'production-token', tenant: 'production' },

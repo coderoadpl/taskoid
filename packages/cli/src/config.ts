@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { DEFAULT_DEV_PORT } from '@taskoid/contract';
 
 import { oauthCredentialsSchema } from './oauth-credentials.js';
+import { transportSchema } from './ztab-transport.js';
 
 export const DEFAULT_DEV_API_URL = `http://localhost:${String(DEFAULT_DEV_PORT)}`;
 
@@ -25,6 +26,7 @@ const profileSchema = z
     tenant: z.string().nullable(),
     authMode: cliAuthModeSchema.optional(),
     oauth: oauthCredentialsSchema.nullable().optional(),
+    transport: transportSchema.optional(),
   })
   .strict();
 
