@@ -1411,6 +1411,111 @@ describe('Tailscale profiles', () => {
   });
 });
 
+describe('ztab transport', () => {
+  const origin = 'https://taskoid.example.com';
+  const transport = 'ztab:example-pool/taskoid';
+  const brokerProfile = { token: null, tenant: 'acme', transport };
+
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it('sends every client through the broker and never adds the stored token', async () => {
+    h.config = { version: 2, currentOrigin: origin, profiles: { [origin]: { ...brokerProfile, token: 'stale-token' } } };
+    await run('--json', 'label', 'create', 'Example');
+    expect(h.clientOptions.map((options) => typeof options.fetchImpl)).toEqual(['function', 'function']);
+    expect(h.apiOptions?.headers?.()).toEqual({
+      'Idempotency-Key': expect.any(String), 'Taskoid-Source': 'cli', 'Taskoid-Host': expect.any(String), 'x-tenant': 'acme',
+    });
+  });
+
+  it('reads the transport from the environment, where none selects a direct connection', async () => {
+    h.config = singleProfile(origin, 'stored-token', null);
+    vi.stubEnv('TASKOID_TRANSPORT', transport);
+    await run('--json', 'label', 'create', 'Example');
+    expect(h.apiOptions?.headers?.()).not.toHaveProperty('authorization');
+
+    h.config = { version: 2, currentOrigin: origin, profiles: { [origin]: brokerProfile } };
+    h.apiOptions = null;
+    vi.stubEnv('TASKOID_TRANSPORT', 'none');
+    await run('--json', 'label', 'create', 'Example');
+    expect(h.apiOptions).not.toHaveProperty('fetchImpl');
+  });
+
+  it('refuses an invalid transport instead of connecting directly', async () => {
+    vi.stubEnv('TASKOID_TRANSPORT', 'curl');
+    await run('--json', 'health');
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', details: { fieldErrors: { TASKOID_TRANSPORT: [expect.stringContaining('ztab:<pool>/<secret>')] } } });
+    expect(h.api.health).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['login', '--email', 'demo@example.com', '--password', 'example'], ['logout'], ['login-link', '--email', 'demo@example.com'],
+    ['token', 'create', '--name', 'ci', '--scope', 'tasks:read'], ['token', 'rotate', 'pat_example'],
+  ])('says that %s cannot work through a broker', async (...args) => {
+    h.config = { version: 2, currentOrigin: origin, profiles: { [origin]: brokerProfile } };
+    await run('--json', ...args);
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: expect.stringContaining('ztab, which holds the API token') });
+    expect(process.exitCode).toBe(2);
+    expect(h.saved).toEqual([]);
+  });
+
+  describe('in the Taskoid checkout, which selects the local dev server', () => {
+    const local = 'http://localhost:46317';
+
+    beforeEach(() => {
+      h.repoDetected = true;
+      h.config = { version: 2, currentOrigin: origin, profiles: { [origin]: brokerProfile, [local]: { token: 'local-token', tenant: null } } };
+    });
+
+    it.each([[['label', 'create', 'Example']], [['health']], [['login', '--email', 'demo@example.com', '--password', 'example']]])('refuses %j instead of dropping the broker', async (args) => {
+      await run('--json', ...args);
+      expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: expect.stringContaining(`--origin ${origin} to use the broker or --origin ${local}`) });
+      expect(process.exitCode).toBe(2);
+      expect(h.clientOptions).toEqual([]);
+      expect(h.saved).toEqual([]);
+    });
+
+    it('follows an origin or a transport that the caller names', async () => {
+      await run('--json', '--origin', origin, 'label', 'create', 'Example');
+      expect(h.apiOptions).toMatchObject({ baseUrl: origin, fetchImpl: expect.any(Function) });
+      h.apiOptions = null;
+      await run('--json', '--origin', local, 'label', 'create', 'Example');
+      expect(h.apiOptions).toMatchObject({ baseUrl: local });
+      expect(h.apiOptions).not.toHaveProperty('fetchImpl');
+      h.apiOptions = null;
+      vi.stubEnv('TASKOID_TRANSPORT', transport);
+      await run('--json', 'label', 'create', 'Example');
+      expect(h.apiOptions).toMatchObject({ baseUrl: local, fetchImpl: expect.any(Function) });
+    });
+
+    it('still lists and selects origins, which sends nothing', async () => {
+      await run('origin', 'list');
+      expect(logSpy).toHaveBeenLastCalledWith(expect.stringContaining(`transport=${transport}`));
+      await run('origin', 'use', local);
+      expect(h.saved.at(-1)?.currentOrigin).toBe(local);
+    });
+  });
+
+  it('stores, lists and clears the transport of a profile', async () => {
+    h.config = singleProfile(origin, null, 'acme');
+    await run('origin', 'use', origin, '--transport', transport);
+    expect(h.saved.at(-1)?.profiles[origin]).toEqual(brokerProfile);
+    expect(logSpy).toHaveBeenLastCalledWith(`active origin: ${origin} through ${transport}`);
+
+    h.config = { version: 2, currentOrigin: origin, profiles: { [origin]: brokerProfile } };
+    await run('origin', 'list');
+    expect(logSpy).toHaveBeenLastCalledWith(`* ${origin}\ttoken=absent\ttenant=acme\ttransport=${transport}`);
+    await run('origin', 'use', origin, '--transport', 'none');
+    expect(h.saved.at(-1)?.profiles[origin]?.transport).toBeUndefined();
+  });
+
+  it('refuses to select a broker while the profile still stores a credential', async () => {
+    h.config = singleProfile(origin, 'stored-token', null);
+    await run('--json', 'origin', 'use', origin, '--transport', transport);
+    expect(soleJson()).toMatchObject({ ok: false, code: 'validation', detail: expect.stringContaining('logout') });
+    expect(h.saved).toEqual([]);
+  });
+});
+
 describe('origin commands', () => {
   it('lists origins without exposing token values', async () => {
     h.config = {

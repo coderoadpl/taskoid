@@ -155,6 +155,8 @@ pnpm --silent run cli logout
 
 For a Tailscale single-owner server, use `origin use <url> --auth-mode tailscale-single-owner` instead of `login`. Set `--actor` / `TASKOID_ACTOR` and `--session` / `TASKOID_SESSION` for writes. See the [Tailscale CLI setup](tailscale-single-owner.md#cli-bez-logowania).
 
+On a machine that must never hold an API token, select the [ztab transport](#cli-without-a-token-the-ztab-transport) instead of `login`.
+
 Command tree (PRD §24.6 names for the M1 resources; the older name stays as an
 alias):
 
@@ -194,6 +196,94 @@ and `--quiet` (no success line in human mode; errors and `--json` still print).
 Every command supports `--json` and exits with a code mapped from the error
 taxonomy (`validation`=2, `unauthorized`=3, `forbidden`=4, `not_found`=5,
 `conflict`=6, `workspace_not_found`=7, `internal`=10).
+
+### CLI without a token: the ztab transport
+
+Optional. With it the CLI and `taskoid mcp` start `ztab call` from
+[zero-trust-ai-bridge](https://github.com/chomamateusz/zero-trust-ai-bridge) for
+every request; that broker makes the HTTP request and adds the token. The CLI
+needs no login, ignores any stored credential and sends no `Authorization` header.
+
+```bash
+taskoid origin use https://taskoid.example.com --transport ztab:example-pool/taskoid
+taskoid --workspace acme task list
+taskoid origin use https://taskoid.example.com --transport none   # connect directly again
+```
+
+`TASKOID_TRANSPORT=ztab:<pool>/<secret>` does the same for one process and wins over
+the profile; `none` selects a direct connection. Any other value is refused
+(`validation`, exit 2), never replaced by a direct request. A profile that still
+stores a credential must be signed out first. `ztab` must be on `PATH`; it runs
+without a shell and gets the environment without any `TASKOID_*` variable, so its own
+settings apply and no Taskoid credential reaches it. A token that you keep in a variable
+with another name (`login --token-env <name>`) is not recognised; do not set one. The
+request body goes to its stdin; the URL (including a search text) and the headers
+below are arguments, visible in the local process list.
+
+Inside the Taskoid checkout the CLI selects the local dev server by itself. While the
+active origin uses a broker, it refuses that change (`validation`, exit 2) instead of
+connecting directly: pass `--origin <url>` or set `TASKOID_ORIGIN`, for the broker origin
+or for the local server. `origin list`, `origin use` and `version` send nothing and still
+work.
+
+**What the owner of the secret allows.** The host of the origin, the methods `GET`,
+`POST`, `PUT`, `PATCH` and `DELETE`, paths under `/api/` (`/api/v1/` covers the
+resources; `status`, `doctor` and `health` also read `/api/health…`), the placement
+`header:Authorization:bearer`, and approval `auto`, because a call that waits for an
+approval fails (below). These request headers are the complete set:
+
+| Request header | Sent | In the ztab secret |
+|---|---|---|
+| `Idempotency-Key` | every request | `--allow-header` |
+| `Taskoid-Source` | every request | `--allow-header` |
+| `Taskoid-Host` | every request (in Tailscale mode, writes) | `--allow-header` |
+| `X-Tenant` | when a workspace is selected | `--allow-header` |
+| `Taskoid-Actor`, `Taskoid-Session` | writes in Tailscale mode only | `--allow-header` |
+| `If-Match` | versioned writes | always admitted |
+| `Content-Type` | set by ztab for a JSON body | always admitted |
+
+`taskoid mcp` sends `Idempotency-Key` on writes only, and `public profile` sends none
+of these headers. Of the response headers the CLI needs `Content-Type`. It also reads
+`Idempotent-Replayed`, which ztab does not return, so `idempotentReplayed` is missing
+from the output of a replayed write. Versions come from the body, not from `ETag`.
+
+One command can make several requests, and ztab counts each against the secret's
+per-minute and per-day limits.
+
+**Errors.** Broker failures are ordinary problems with `details.broker: "ztab"` and
+`details.reason`:
+
+| Situation | `code` | Exit |
+|---|---|---|
+| `ztab` missing, not startable, timed out (75 s) or unable to reach the server | `unavailable` | 8 |
+| refused by policy, secret not granted, header not admitted, request rejected by the owner | `forbidden` | 4 |
+| waits for an owner approval (`reason: broker_approval_pending`, with `projectId`) | `conflict` | 6 |
+| ztab credential missing or expired | `unauthorized` | 3 |
+| ztab rate limit | `rate_limited` | 9 |
+| request body over the ztab limit | `payload_too_large` | 2 |
+| response body that ztab leaves out: over its limit (`reason: response_too_large`), or of a type or encoding it does not deliver (`reason: response_not_delivered`) | `internal` | 10 |
+| output that is not a ztab answer | `internal` | 10 |
+
+An answer that has no body, such as a 204, is a normal success.
+
+**Retries.** The CLI starts one command per request and never repeats it. For a failed
+write, `details.idempotencyKey` is the key it used and `details.mayHaveRun` says
+whether Taskoid may have received it, or still will after an approval. Repeat such a
+write only with `--idempotency-key <that key>`; a plain rerun generates a new key and
+can apply the change twice.
+
+**Ending.** On its own deadline, a cancelled request, or `SIGINT`, `SIGTERM` or `SIGHUP`,
+the CLI ends `ztab` and every process it started: `SIGTERM`, then `SIGKILL` after one
+second. Only a `SIGKILL` of the CLI itself cannot do that; `ztab` then stops waiting after
+45 s. On Windows only the `ztab` process itself is ended.
+
+**What does not work.** `login`, `login-link`, `register`, `logout`, `account …`,
+`token create` and `token rotate` are refused (`validation`, exit 2): each needs or
+prints a credential. `hook` and `wrap` record no session (`reason: "transport"` in
+`hook --json`), because one broker call takes longer than the hook budget; use
+`taskoid worklog …` or the MCP tools. The CLI and MCP server never open the live event
+stream, so nothing else depends on it. `import todoist` still reads Todoist directly
+with its own token file; only its Taskoid requests go through ztab.
 
 Every command's `--json` output and exit code is pinned by a golden in
 `packages/cli/goldens/` (NFR-17). `pnpm run test:integration` replays the
@@ -279,7 +369,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   [ADR-0020](decisions/0020-native-clients.md)), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links),
   vitest with coverage (`node`/`web`/`config`), and then the compiler/gate probes (`pnpm run test:probes`)
-  in a separate single-fork run without coverage across **<!--count:test-files-->350<!--/count--> test files**; coverage thresholds are
+  in a separate single-fork run without coverage across **<!--count:test-files-->351<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against
