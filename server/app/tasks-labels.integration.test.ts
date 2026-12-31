@@ -81,7 +81,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await pool.query('DELETE FROM tenants WHERE id=$1', [tenantId]);
-  await pool.query("INSERT INTO tenants(id,slug,name,created_at) VALUES($1,$1,'Task tests',now())", [tenantId]);
+  await pool.query("INSERT INTO tenants(id,slug,name,created_at) VALUES($1,$1,'Task tests','2026-01-01T00:00:00.000Z')", [tenantId]);
   await pool.query("INSERT INTO actors(id,tenant_id,kind,display_name,user_id) VALUES('019b0000-0000-7000-8000-000000000001',$1,'human','Writer','writer')", [tenantId]);
   await pool.query("INSERT INTO tenant_admins(id,tenant_id,user_id,role) VALUES('task-grant',$1,'writer','owner')", [tenantId]);
 });
@@ -195,6 +195,79 @@ describe('US-011 and US-015 persistence', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ data: { task: { title: 'Imported' } } });
   });
+  it('resumes quick wins after a lost response and retries a rejected partial batch after repair', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'taskoid-cli-quick-wins-'));
+    const file = join(home, 'quick-wins.json');
+    const bucketLabels = ['QW_ALPHA', 'QW_BETA', 'QW_GAMMA', 'QW_DELTA'];
+    const payload = (id: string, labelName: string) => ({ mode: 'partial', ops: [{
+      clientItemId: id, op: 'create', input: { title: id, projectId: 'QWIN', labelIds: [labelName] },
+    }] });
+    const input = {
+      projects: [{ key: 'QWIN', name: 'Quick wins' }], labels: bucketLabels.map((name) => ({ name })), bucketLabels,
+      taskoidPayload: [payload('first', 'QW_ALPHA'), payload('second', 'QW_BETA')],
+    };
+    const writes: string[] = [];
+    let loseResponse = true;
+    const server = serve({ hostname: '127.0.0.1', port: 0, fetch: async (req) => {
+      const path = new URL(req.url).pathname;
+      if (req.method !== 'GET') writes.push(path);
+      const response = await app.fetch(req);
+      if (loseResponse && path === '/api/v1/tasks/bulk' && response.ok) {
+        await response.arrayBuffer();
+        loseResponse = false;
+        return new Response('Reply lost', { status: 503 });
+      }
+      return response;
+    } });
+    try {
+      if (!server.listening) await new Promise<void>((resolve) => server.once('listening', resolve));
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('No listening port');
+      const env = { HOME: home, TASKOID_ORIGIN: `http://127.0.0.1:${address.port}`, TASKOID_WORKSPACE: tenantId, TASKOID_API_URL: undefined, TASKOID_TENANT: undefined };
+      const invoke = async (exit: number, ...args: string[]) => {
+        const result = await run(process.execPath, [cliBundle, '--json', 'import', 'quick-wins', file, ...args], env, home, 60_000);
+        expect(result.code, result.stderr + result.stdout).toBe(exit);
+        return z.record(z.string(), z.unknown()).parse(JSON.parse(result.stdout));
+      };
+      writeFileSync(file, JSON.stringify(input));
+      expect(await invoke(0)).toMatchObject({ ok: true, data: { dryRun: true, totals: { create: 2, created: 0 } } });
+      expect(writes).toEqual([]);
+      expect(await invoke(8, '--apply')).toMatchObject({ ok: false, code: 'unavailable', retryable: true });
+      expect(loseResponse).toBe(false);
+      expect((await taskList()).items.map((item) => item.title)).toEqual(['first']);
+      expect(await invoke(0, '--apply')).toMatchObject({ ok: true, data: { totals: { created: 1, recovered: 1 } } });
+      expect(writes.filter((path) => path === '/api/v1/tasks/bulk')).toHaveLength(2);
+      writes.length = 0;
+      expect(await invoke(0, '--apply')).toMatchObject({ ok: true, data: { totals: { alreadyThere: 2, created: 0 } } });
+      expect(writes).toEqual([]);
+      expect((await taskList()).items.map((item) => item.title).sort()).toEqual(['first', 'second']);
+
+      const externalRefs = [{ source: 'other', id: 'existing' }];
+      const owner = await task({ title: 'Unrelated', externalRefs });
+      const row = (id: string) => ({ clientItemId: id, op: 'create', input: { title: id, projectId: 'QWIN', labelIds: ['QW_ALPHA'], externalRefs } });
+      const replaceBatch = (...ids: string[]) => writeFileSync(file, JSON.stringify({
+        ...input, taskoidPayload: [{ mode: 'partial', ops: ids.map(row) }],
+      }));
+      replaceBatch('third', 'fourth');
+      expect(await invoke(2, '--apply')).toMatchObject({ ok: false, code: 'validation' });
+      replaceBatch('third');
+      expect(await invoke(6, '--apply')).toMatchObject({ ok: false, code: 'conflict' });
+      expect(writes).toEqual([]);
+
+      const path = `/api/v1/tasks/${owner.id}`;
+      expect((await request(path, 'DELETE', {})).status).toBe(200);
+      expect(await invoke(6, '--apply')).toMatchObject({ ok: false, code: 'conflict', details: { report: { totals: { failed: 1 } } } });
+      expect(writes).toEqual(['/api/v1/tasks/bulk']);
+      expect((await request(`${path}/restore`, 'POST', {})).status).toBe(200);
+      expect((await request(path, 'PATCH', { externalRefs: [] })).status).toBe(200);
+      expect(await invoke(0, '--apply')).toMatchObject({ ok: true, data: { totals: { created: 1 } } });
+      expect((await taskList()).items.map((item) => item.title).sort()).toEqual(['Unrelated', 'first', 'second', 'third']);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it('date-only due round-trips without timezone shift', async () => {
     const priorTZ = process.env['TZ'];
     process.env['TZ'] = 'Pacific/Kiritimati';

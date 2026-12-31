@@ -59,6 +59,10 @@ const writeBulkFile = async (vars: Map<string, string>): Promise<void> => {
   vars.set('bulkFile', file);
 };
 
+const setQuickWinsFixture = async (vars: Map<string, string>): Promise<void> => {
+  vars.set('quickWinsFixture', fileURLToPath(new URL('../../packages/domain/src/quick-wins-import-fixture.json', import.meta.url)));
+};
+
 const setTodoistFixture = async (vars: Map<string, string>): Promise<void> => {
   vars.set('todoistFixture', fileURLToPath(new URL('../../packages/domain/src/todoist-import-fixture.json', import.meta.url)));
 };
@@ -294,6 +298,7 @@ const SCENARIO: Step[] = [
   { name: 'agent-feed', home: 'owner', argv: ['--json', 'agent-feed', '--kind', 'worklog', '--unrouted'] },
   { name: 'portfolio', home: 'owner', argv: ['--json', 'portfolio', '--from', '2020-01-01', '--to', '2020-01-31', '--include-closed'] },
   { name: 'portfolio--validation', home: 'owner', argv: ['--json', 'portfolio', '--from', '2026-12-05', '--to', '2026-12-01'] },
+  { name: 'import-quick-wins', home: 'owner', argv: ['--json', 'import', 'quick-wins', '{{quickWinsFixture}}'], before: setQuickWinsFixture },
   { name: 'import-todoist', home: 'owner', argv: ['--json', '--dry-run', 'import', 'todoist', '--fixture', '{{todoistFixture}}'], before: setTodoistFixture },
   { name: 'project-delete', home: 'owner', argv: ['--json', 'project', 'delete', '{{ops}}'] },
   { name: 'project-restore', home: 'owner', argv: ['--json', 'project', 'restore', '{{ops}}'] },
