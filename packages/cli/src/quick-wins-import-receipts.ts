@@ -10,6 +10,7 @@ const quickWinsMarkerId = z.union([projectIdSchema, labelIdSchema, taskIdSchema]
 const quickWinsReceiptSchema = z.strictObject({
   workspaceId: workspaceWireSchema.shape.id.nullable(),
   markers: z.record(quickWinsReceiptKey, quickWinsMarkerId),
+  attempts: z.record(quickWinsReceiptKey, z.int().positive()).optional(),
   pending: z.record(quickWinsReceiptKey, z.iso.datetime()).default({}),
 });
 

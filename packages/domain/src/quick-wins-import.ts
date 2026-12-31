@@ -1,360 +1,16 @@
-import { z } from 'zod';
-import { catalogNameSchema, catalogTextSchema } from './catalog-validation.js';
-import { newLabelSchema } from './label.js';
-import { newProjectSchema } from './project.js';
+import type { z } from 'zod';
 import { err, ok, type Result } from './result.js';
 import { defaultStatuses } from './status.js';
-import { newTaskSchema, type dateSpecSchema } from './task.js';
+import type { dateSpecSchema } from './task.js';
+import {
+  formatQuickWinsJsonPath, isPublicLabelId, isPublicProjectId, isPublicStatusId, QUICK_WINS_EXTERNAL_SOURCE,
+  quickWinsLabelSourceKey, quickWinsNameKey, quickWinsProjectSourceKey, quickWinsTaskSourceKey,
+  type QuickWinsFile, type QuickWinsValidationError,
+} from './quick-wins-file.js';
 
-export const QUICK_WINS_EXTERNAL_SOURCE = 'quick-wins' as const;
-export const QUICK_WINS_KEY_PREFIX = 'quick-wins:v1:' as const;
-export const QUICK_WINS_BULK_MAX_OPS = 50 as const;
-const QUICK_WINS_BUCKET_COUNT = 4 as const;
+export * from './quick-wins-file.js';
 
-export const quickWinsNameKey = (value: string): string =>
-  value.normalize('NFKC').trim().toLowerCase().replace(/\s+/gu, ' ');
-
-export const quickWinsProjectSourceKey = (key: string): string =>
-  `${QUICK_WINS_KEY_PREFIX}project:${key.trim().toUpperCase()}`;
-
-export const quickWinsLabelSourceKey = (name: string): string =>
-  `${QUICK_WINS_KEY_PREFIX}label:${quickWinsNameKey(name)}`;
-
-export const quickWinsTaskSourceKey = (clientItemId: string): string =>
-  `${QUICK_WINS_KEY_PREFIX}task:${clientItemId}`;
-
-const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
-
-export const formatQuickWinsJsonPath = (segments: readonly PropertyKey[]): string => {
-  let out = '$';
-  for (const segment of segments) {
-    if (typeof segment === 'number') out += `[${String(segment)}]`;
-    else if (typeof segment === 'string' && IDENTIFIER.test(segment)) out += `.${segment}`;
-    else out += `[${JSON.stringify(String(segment))}]`;
-  }
-  return out;
-};
-
-const PLACEHOLDER_SYNTAX = /^\{\{.*\}\}$|^\$\{.*\}$|^<.*>$/u;
-const PUBLIC_PROJECT_ID = /^prj_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/u;
-const PUBLIC_SECTION_ID = /^sec_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/u;
-const PUBLIC_STATUS_ID = /^sts_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/u;
-const PUBLIC_LABEL_ID = /^lbl_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/u;
-const PUBLIC_TASK_ID = /^tsk_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/u;
-const PUBLIC_EPIC_ID = /^epc_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/u;
-const PUBLIC_ACTOR_ID = /^act_[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/u;
-const PROJECT_KEY = /^[A-Z]{2,6}$/u;
-
-export const isPublicProjectId = (value: string): boolean => PUBLIC_PROJECT_ID.test(value);
-export const isPublicStatusId = (value: string): boolean => PUBLIC_STATUS_ID.test(value);
-export const isPublicLabelId = (value: string): boolean => PUBLIC_LABEL_ID.test(value);
-
-const noPlaceholder = (value: string): boolean => !PLACEHOLDER_SYNTAX.test(value.trim());
-
-const projectRefSchema = catalogTextSchema.trim().superRefine((value, ctx) => {
-  if (!noPlaceholder(value)) {
-    ctx.addIssue({ code: 'custom', message: `Unsupported placeholder "${value}"; use a Taskoid project ID (prj_...) or uppercase project key (2–6 letters)` });
-    return;
-  }
-  if (!PUBLIC_PROJECT_ID.test(value) && !PROJECT_KEY.test(value)) {
-    ctx.addIssue({ code: 'custom', message: `Project reference "${value}" must be a Taskoid project ID (prj_...) or uppercase project key (2–6 letters)` });
-  }
-});
-
-const statusRefSchema = catalogNameSchema(40).refine(
-  noPlaceholder,
-  'Unsupported placeholder in statusId; use a Taskoid status ID (sts_...) or status name',
-);
-
-const labelRefSchema = catalogNameSchema(60).refine(
-  noPlaceholder,
-  'Unsupported placeholder in labelIds; use a Taskoid label ID (lbl_...) or label name',
-);
-
-const bucketLabelNameSchema = catalogNameSchema(60).refine(
-  (value) => noPlaceholder(value) && !PUBLIC_LABEL_ID.test(value),
-  'Bucket label must be a label name, not a placeholder or raw public ID',
-);
-
-const quickWinsProjectInputSchema = newProjectSchema.extend({
-  parentId: projectRefSchema.nullable().default(null),
-}).strict();
-
-const quickWinsTaskInputSchema = newTaskSchema.extend({
-  parentId: z.string().regex(PUBLIC_TASK_ID, 'Invalid public task id').nullable().default(null),
-  epicId: z.string().regex(PUBLIC_EPIC_ID, 'Invalid public epic id').nullable().optional(),
-  projectId: projectRefSchema.optional(),
-  statusId: statusRefSchema.optional(),
-  sectionId: z.string().regex(PUBLIC_SECTION_ID, 'Invalid public section id').nullable().default(null),
-  labelIds: z.array(labelRefSchema).max(100).default([]),
-  assigneeActorId: z.string().regex(PUBLIC_ACTOR_ID, 'Invalid public actor id').nullable().default(null),
-}).strict();
-
-const clientItemIdSchema = catalogTextSchema.min(1).max(100).refine(
-  (value) => value.trim().length > 0,
-  'clientItemId must not be blank',
-);
-
-const quickWinsBulkOpSchema = z.strictObject({
-  clientItemId: clientItemIdSchema,
-  op: z.literal('create', 'Only "create" operations are allowed in quick-wins import; existing tasks are never mutated'),
-  input: quickWinsTaskInputSchema,
-});
-
-const quickWinsBulkBatchSchema = z.strictObject({
-  mode: z.enum(['atomic', 'partial']).default('partial'),
-  ops: z.array(quickWinsBulkOpSchema)
-    .min(1, 'Bulk payload batch must contain at least 1 operation')
-    .max(QUICK_WINS_BULK_MAX_OPS, `Bulk payload batch exceeds the maximum of ${String(QUICK_WINS_BULK_MAX_OPS)} operations`),
-});
-
-export interface QuickWinsValidationError {
-  path: string;
-  message: string;
-}
-
-const rawRecordSchema = z.record(z.string(), z.unknown());
-
-const findRawLabelDuplicates = (
-  labels: readonly unknown[],
-  basePath: readonly PropertyKey[],
-): QuickWinsValidationError[] => {
-  const seen = new Map<string, string>();
-  const issues: QuickWinsValidationError[] = [];
-  for (const [index, raw] of labels.entries()) {
-    if (typeof raw !== 'string') continue;
-    const key = PUBLIC_LABEL_ID.test(raw.trim()) ? raw.trim() : quickWinsNameKey(raw);
-    if (key === '') continue;
-    const first = seen.get(key);
-    if (first !== undefined) {
-      issues.push({
-        path: formatQuickWinsJsonPath([...basePath, index]),
-        message: `Duplicate label "${raw}" (first seen at ${first})`,
-      });
-    } else {
-      seen.set(key, formatQuickWinsJsonPath([...basePath, index]));
-    }
-  }
-  return issues;
-};
-
-const findRawCrossFieldIssues = (raw: unknown): QuickWinsValidationError[] => {
-  const root = rawRecordSchema.safeParse(raw);
-  if (!root.success) return [];
-  const issues: QuickWinsValidationError[] = [];
-
-  if (Array.isArray(root.data['projects'])) {
-    const projectKeys = new Map<string, string>();
-    for (const [pi, item] of root.data['projects'].entries()) {
-      const rec = rawRecordSchema.safeParse(item);
-      if (!rec.success) continue;
-      const key = rec.data['key'];
-      if (typeof key === 'string' && PROJECT_KEY.test(key)) {
-        const first = projectKeys.get(key);
-        if (first !== undefined) {
-          issues.push({
-            path: formatQuickWinsJsonPath(['projects', pi, 'key']),
-            message: `Duplicate project key "${key}" (first seen at ${first})`,
-          });
-        } else {
-          projectKeys.set(key, formatQuickWinsJsonPath(['projects', pi, 'key']));
-        }
-      }
-    }
-  }
-
-  if (Array.isArray(root.data['labels'])) {
-    const labelNames = new Map<string, string>();
-    for (const [li, item] of root.data['labels'].entries()) {
-      const rec = rawRecordSchema.safeParse(item);
-      if (!rec.success) continue;
-      const name = rec.data['name'];
-      if (typeof name === 'string') {
-        const norm = quickWinsNameKey(name);
-        if (norm === '') continue;
-        const first = labelNames.get(norm);
-        if (first !== undefined) {
-          issues.push({
-            path: formatQuickWinsJsonPath(['labels', li, 'name']),
-            message: `Duplicate label "${name}" (first seen at ${first})`,
-          });
-        } else {
-          labelNames.set(norm, formatQuickWinsJsonPath(['labels', li, 'name']));
-        }
-      }
-    }
-  }
-
-  if (Array.isArray(root.data['bucketLabels'])) {
-    issues.push(...findRawLabelDuplicates(root.data['bucketLabels'], ['bucketLabels']));
-  }
-
-  if (Array.isArray(root.data['taskoidPayload'])) {
-    const itemIds = new Map<string, string>();
-    for (const [bi, rawBatch] of root.data['taskoidPayload'].entries()) {
-      const batch = rawRecordSchema.safeParse(rawBatch);
-      if (!batch.success || !Array.isArray(batch.data['ops'])) continue;
-      for (const [oi, rawOp] of batch.data['ops'].entries()) {
-        const op = rawRecordSchema.safeParse(rawOp);
-        if (!op.success) continue;
-        const cid = op.data['clientItemId'];
-        if (typeof cid === 'string' && cid.trim().length > 0) {
-          const first = itemIds.get(cid);
-          if (first !== undefined) {
-            issues.push({
-              path: formatQuickWinsJsonPath(['taskoidPayload', bi, 'ops', oi, 'clientItemId']),
-              message: `Duplicate clientItemId "${cid}" (first seen at ${first})`,
-            });
-          } else {
-            itemIds.set(cid, formatQuickWinsJsonPath(['taskoidPayload', bi, 'ops', oi, 'clientItemId']));
-          }
-        }
-        const input = rawRecordSchema.safeParse(op.data['input']);
-        if (!input.success) continue;
-        if (Array.isArray(input.data['labelIds'])) {
-          issues.push(...findRawLabelDuplicates(input.data['labelIds'], ['taskoidPayload', bi, 'ops', oi, 'input', 'labelIds']));
-        }
-        if (typeof cid === 'string' && Array.isArray(input.data['externalRefs'])) {
-          for (const [ri, rawRef] of input.data['externalRefs'].entries()) {
-            const ref = rawRecordSchema.safeParse(rawRef);
-            if (!ref.success) continue;
-            if (ref.data['source'] === QUICK_WINS_EXTERNAL_SOURCE && ref.data['id'] !== cid) {
-              issues.push({
-                path: formatQuickWinsJsonPath(['taskoidPayload', bi, 'ops', oi, 'input', 'externalRefs', ri, 'id']),
-                message: `External ref for "${QUICK_WINS_EXTERNAL_SOURCE}" must match clientItemId "${cid}"`,
-              });
-            }
-          }
-        }
-      }
-    }
-  }
-
-  return issues;
-};
-
-export const quickWinsFileSchema = z.strictObject({
-  projects: z.array(quickWinsProjectInputSchema).default([]),
-  labels: z.array(newLabelSchema).default([]),
-  bucketLabels: z.array(bucketLabelNameSchema).length(
-    QUICK_WINS_BUCKET_COUNT,
-    `bucketLabels must contain exactly ${String(QUICK_WINS_BUCKET_COUNT)} bucket labels`,
-  ),
-  taskoidPayload: z.array(quickWinsBulkBatchSchema).min(
-    1,
-    'taskoidPayload must contain at least one POST /api/v1/tasks/bulk request body',
-  ),
-}).superRefine((file, ctx) => {
-  const projectKeys = new Map<string, string>();
-  for (const [pi, project] of file.projects.entries()) {
-    const first = projectKeys.get(project.key);
-    if (first !== undefined) {
-      ctx.addIssue({ code: 'custom', path: ['projects', pi, 'key'], message: `Duplicate project key "${project.key}" (first seen at ${first})` });
-    } else {
-      projectKeys.set(project.key, formatQuickWinsJsonPath(['projects', pi, 'key']));
-    }
-  }
-
-  const labelNames = new Map<string, string>();
-  for (const [li, label] of file.labels.entries()) {
-    const norm = quickWinsNameKey(label.name);
-    const first = labelNames.get(norm);
-    if (first !== undefined) {
-      ctx.addIssue({ code: 'custom', path: ['labels', li, 'name'], message: `Duplicate label "${label.name}" (first seen at ${first})` });
-    } else {
-      labelNames.set(norm, formatQuickWinsJsonPath(['labels', li, 'name']));
-    }
-  }
-
-  const bucketSeen = new Map<string, string>();
-  for (const [bi, name] of file.bucketLabels.entries()) {
-    const norm = quickWinsNameKey(name);
-    const first = bucketSeen.get(norm);
-    if (first !== undefined) {
-      ctx.addIssue({ code: 'custom', path: ['bucketLabels', bi], message: `Duplicate label "${name}" (first seen at ${first})` });
-    } else {
-      bucketSeen.set(norm, formatQuickWinsJsonPath(['bucketLabels', bi]));
-    }
-  }
-
-  const itemIds = new Map<string, string>();
-  for (const [bi, batch] of file.taskoidPayload.entries()) {
-    for (const [oi, op] of batch.ops.entries()) {
-      const first = itemIds.get(op.clientItemId);
-      if (first !== undefined) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['taskoidPayload', bi, 'ops', oi, 'clientItemId'],
-          message: `Duplicate clientItemId "${op.clientItemId}" (first seen at ${first})`,
-        });
-      } else {
-        itemIds.set(op.clientItemId, formatQuickWinsJsonPath(['taskoidPayload', bi, 'ops', oi, 'clientItemId']));
-      }
-      const seenLabels = new Map<string, string>();
-      for (const [li, label] of op.input.labelIds.entries()) {
-        const key = PUBLIC_LABEL_ID.test(label) ? label : quickWinsNameKey(label);
-        const dup = seenLabels.get(key);
-        if (dup !== undefined) {
-          ctx.addIssue({
-            code: 'custom',
-            path: ['taskoidPayload', bi, 'ops', oi, 'input', 'labelIds', li],
-            message: `Duplicate label "${label}" (first seen at ${dup})`,
-          });
-        } else {
-          seenLabels.set(key, formatQuickWinsJsonPath(['taskoidPayload', bi, 'ops', oi, 'input', 'labelIds', li]));
-        }
-      }
-      for (const [ri, ref] of op.input.externalRefs.entries()) {
-        if (ref.source === QUICK_WINS_EXTERNAL_SOURCE && ref.id !== op.clientItemId) {
-          ctx.addIssue({
-            code: 'custom',
-            path: ['taskoidPayload', bi, 'ops', oi, 'input', 'externalRefs', ri, 'id'],
-            message: `External ref for "${QUICK_WINS_EXTERNAL_SOURCE}" must match clientItemId "${op.clientItemId}"`,
-          });
-        }
-      }
-    }
-  }
-});
-
-export type QuickWinsFile = z.output<typeof quickWinsFileSchema>;
 type QuickWinsDateSpec = z.output<typeof dateSpecSchema>;
-
-const flattenZodIssues = (issues: readonly z.core.$ZodIssue[]): QuickWinsValidationError[] =>
-  issues.flatMap((issue): QuickWinsValidationError[] => {
-    if (issue.code === 'unrecognized_keys') {
-      return issue.keys.map((key) => ({
-        path: formatQuickWinsJsonPath([...issue.path, key]),
-        message: `Unknown field "${key}"`,
-      }));
-    }
-    if (issue.code === 'invalid_union') {
-      const nestedUnknown = issue.errors.flatMap((branch) =>
-        branch.flatMap((sub) => (sub.code === 'unrecognized_keys'
-          ? sub.keys.map((key) => ({
-              path: formatQuickWinsJsonPath([...issue.path, ...sub.path, key]),
-              message: `Unknown field "${key}"`,
-            }))
-          : [])));
-      if (nestedUnknown.length > 0) return nestedUnknown;
-    }
-    return [{ path: formatQuickWinsJsonPath(issue.path), message: issue.message }];
-  });
-
-export const parseQuickWinsFile = (raw: unknown): Result<QuickWinsFile, QuickWinsValidationError[]> => {
-  const parsed = quickWinsFileSchema.safeParse(raw);
-  if (parsed.success) return ok(parsed.data);
-  const combined = [...flattenZodIssues(parsed.error.issues), ...findRawCrossFieldIssues(raw)];
-  const seen = new Set<string>();
-  const unique: QuickWinsValidationError[] = [];
-  for (const issue of combined) {
-    const fingerprint = `${issue.path}\0${issue.message}`;
-    if (seen.has(fingerprint)) continue;
-    seen.add(fingerprint);
-    unique.push(issue);
-  }
-  return err(unique);
-};
 
 export interface QuickWinsExistingProject {
   id: string;
@@ -674,7 +330,7 @@ export const planQuickWinsImport = (
   const declaredProjectKeys = new Set(file.projects.map((project) => project.key.toUpperCase()));
 
   const resolveProjectRefTarget = (ref: string): { kind: 'live'; project: QuickWinsExistingProject } | { kind: 'planned'; key: string } | { kind: 'error'; message: string } => {
-    if (PUBLIC_PROJECT_ID.test(ref)) {
+    if (isPublicProjectId(ref)) {
       const found = projectsById.get(ref);
       if (!found) return { kind: 'error', message: `Project "${ref}" was not found` };
       if (found.archivedAt !== null) return { kind: 'error', message: `Project "${found.key}" (${found.id}) is archived` };
@@ -929,10 +585,12 @@ export const planQuickWinsImport = (
     (left, right) => left.ref.localeCompare(right.ref, 'en') || left.id.localeCompare(right.id, 'en'),
   );
   const tasksById = new Map(sortedTasks.map((task) => [task.id, task]));
+  const ownersByRef = new Map<string, string>();
   const tasksByExternalKey = new Map<string, QuickWinsExistingTask[]>();
   const tasksByProjectTitle = new Map<string, QuickWinsExistingTask[]>();
   for (const task of sortedTasks) {
     for (const ref of task.externalRefs) {
+      ownersByRef.set(JSON.stringify([ref.source, ref.id]), task.id);
       if (ref.source !== QUICK_WINS_EXTERNAL_SOURCE) continue;
       const list = tasksByExternalKey.get(ref.id) ?? [];
       list.push(task);
@@ -947,7 +605,7 @@ export const planQuickWinsImport = (
   const resolveTaskLabel = (
     ref: string,
   ): Result<{ kind: 'id'; id: string; norm: string } | { kind: 'plannedLabel'; normalizedName: string; norm: string }, string> => {
-    if (PUBLIC_LABEL_ID.test(ref)) {
+    if (isPublicLabelId(ref)) {
       const exact = labelsById.get(ref);
       return exact ? ok({ kind: 'id', id: exact.id, norm: quickWinsNameKey(exact.name) }) : err(`Label "${ref}" was not found`);
     }
@@ -1004,7 +662,7 @@ export const planQuickWinsImport = (
           projectIdentity = inboxProject.id;
           existingProjectId = inboxProject.id;
         }
-      } else if (PUBLIC_PROJECT_ID.test(op.input.projectId)) {
+      } else if (isPublicProjectId(op.input.projectId)) {
         const live = projectsById.get(op.input.projectId);
         if (live === undefined) {
           const message = `Project "${op.input.projectId}" was not found`;
@@ -1075,7 +733,7 @@ export const planQuickWinsImport = (
         if (existingProjectId !== null) {
           const projectStatuses = state.statuses.filter((status) => status.projectId === existingProjectId);
           let matchedStatus: QuickWinsExistingStatus | undefined;
-          if (PUBLIC_STATUS_ID.test(op.input.statusId)) {
+          if (isPublicStatusId(op.input.statusId)) {
             matchedStatus = projectStatuses.find((status) => status.id === op.input.statusId);
             if (!matchedStatus) {
               const message = `Status "${op.input.statusId}" was not found in project ${projectKey}`;
@@ -1115,7 +773,7 @@ export const planQuickWinsImport = (
             }
           }
         } else {
-          if (PUBLIC_STATUS_ID.test(op.input.statusId)) {
+          if (isPublicStatusId(op.input.statusId)) {
             const message = `Status ID "${op.input.statusId}" cannot belong to project ${projectKey} before the project is created`;
             entryErrors.push(message);
             invalidErrors.push({ path: statusPath, message });
@@ -1304,6 +962,19 @@ export const planQuickWinsImport = (
       }
 
       const matched = refMatch ?? markerTask;
+      const otherOwner = op.input.externalRefs.some((ref) => {
+        const owner = ownersByRef.get(JSON.stringify([ref.source, ref.id]));
+        return owner !== undefined && owner !== matched?.id;
+      });
+      if (otherOwner) {
+        const reason = 'An external reference already belongs to a different task';
+        pushEntry(resolved.bucketIndex, {
+          clientItemId: op.clientItemId, title: op.input.title, projectKey: resolved.projectKey,
+          batchIndex: bi, opIndex: oi, jsonPath, status: 'conflict', reasons: [reason],
+        });
+        conflictErrors.push({ path: jsonPath, message: reason });
+        continue;
+      }
       if (matched !== undefined) {
         const diffs: QuickWinsFieldDiff[] = [];
         const desiredProjectComparable = resolved.projectRef.kind === 'id' ? resolved.projectRef.id : `planned:project:${resolved.projectRef.key}`;

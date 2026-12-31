@@ -3,7 +3,7 @@ import {
   idempotencyKeySchema, projectCreateInputSchema, taskBulkEnvelopeSchema, taskBulkInputSchema,
 } from '@taskoid/contract';
 import {
-  appError, encodePublicId, err, internal, newLabelSchema, ok, parseQuickWinsFile, planQuickWinsImport,
+  appError, encodePublicId, err, internal, isClosedEpicState, newLabelSchema, ok, parseQuickWinsFile, planQuickWinsImport,
   QUICK_WINS_EXTERNAL_SOURCE, QUICK_WINS_KEY_PREFIX, quickWinsNameKey, quickWinsTaskSourceKey,
   isPublicLabelId, isPublicProjectId, isPublicStatusId, formatQuickWinsJsonPath, validation,
   type AppError, type ErrorCode, type QuickWinsBucketReport, type QuickWinsCounts, type QuickWinsEntryReport,
@@ -85,7 +85,7 @@ const dummyPublicId = (prefix: 'prj' | 'sts' | 'lbl', seed: string): string => {
   return encoded;
 };
 
-const validateAgainstContract = (file: QuickWinsFile): QuickWinsValidationError[] => {
+const validateAgainstContract = (file: QuickWinsFile, now: Date): QuickWinsValidationError[] => {
   const errors: QuickWinsValidationError[] = [];
 
   for (const [pi, project] of file.projects.entries()) {
@@ -103,7 +103,25 @@ const validateAgainstContract = (file: QuickWinsFile): QuickWinsValidationError[
     }
   }
 
+  const buckets = new Set(file.bucketLabels.map(quickWinsNameKey));
   for (const [bi, batch] of file.taskoidPayload.entries()) {
+    for (const [oi, { input }] of batch.ops.entries()) {
+      const issue = (field: string, message: string) => errors.push({
+        path: formatQuickWinsJsonPath(['taskoidPayload', bi, 'ops', oi, 'input', field]), message,
+      });
+      const namedBuckets = input.labelIds.filter((label) => buckets.has(quickWinsNameKey(label)));
+      if (namedBuckets.length > 1 || (namedBuckets.length === 0 && !input.labelIds.some(isPublicLabelId))) {
+        issue('labelIds', 'Expected exactly one bucket label');
+      }
+      if (input.completedAt !== undefined && (input.statusId === undefined || !input.allowTerminal || Date.parse(input.completedAt) > now.getTime())) {
+        issue('completedAt', 'Expected a past completion time, explicit completed status and allowTerminal');
+      }
+      if (input.parentId !== null && input.epicId !== undefined) issue('epicId', 'Subtasks inherit the root epic');
+      if (input.assigneeActorId !== null) issue('assigneeActorId', 'Quick wins cannot verify assignees; omit this field');
+      if (input.externalRefs.length === 100 && !input.externalRefs.some((ref) => ref.source === QUICK_WINS_EXTERNAL_SOURCE)) {
+        issue('externalRefs', 'Leave room for the quick-wins external reference');
+      }
+    }
     const candidate = {
       mode: batch.mode,
       ops: batch.ops.map((op) => ({
@@ -140,6 +158,7 @@ const validateAgainstContract = (file: QuickWinsFile): QuickWinsValidationError[
 
 const readAndValidateFile = async (
   filePath: string,
+  now: Date,
   readText: (path: string) => string | Promise<string>,
 ): Promise<Result<QuickWinsFile, AppError>> => {
   let text: string;
@@ -158,7 +177,7 @@ const readAndValidateFile = async (
   if (!parsed.ok) {
     return err(validation(formatValidationSummary('Invalid quick-wins file', parsed.error), { errors: parsed.error }));
   }
-  const contractErrors = validateAgainstContract(parsed.value);
+  const contractErrors = validateAgainstContract(parsed.value, now);
   if (contractErrors.length > 0) {
     return err(validation(formatValidationSummary('Invalid quick-wins file', contractErrors), { errors: contractErrors }));
   }
@@ -238,13 +257,12 @@ const loadPlan = async (
     }
     const detail = await api.getTask(listed.id);
     if (!detail.ok) {
-      if (detail.error.code === 'not_found') continue;
       return detail;
     }
     tasks.push(detail.value.task);
   }
 
-  return ok(planQuickWinsImport(file, {
+  const plan = planQuickWinsImport(file, {
     workspaceId: workspace.value.id,
     projects: projects.value.items,
     sections,
@@ -252,7 +270,28 @@ const loadPlan = async (
     labels: labels.value.items,
     tasks,
     markers: receiptData.markers,
-  }));
+  });
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  const checkedEpics = new Set<string>();
+  for (const op of plan.taskOperations) {
+    let parentId = op.baseInput.parentId;
+    let depth = 0;
+    while (parentId !== null) {
+      const parent = byId.get(parentId);
+      if (!parent || op.projectRef.kind !== 'id' || parent.projectId !== op.projectRef.id || ++depth > 4) {
+        return err(validation(`${op.clientItemId}: invalid parent task, project or depth`));
+      }
+      parentId = parent.parentId ?? null;
+    }
+    const epicId = op.baseInput.epicId;
+    if (epicId != null && !checkedEpics.has(epicId)) {
+      const epic = await api.getEpic(epicId);
+      if (!epic.ok) return epic;
+      if (isClosedEpicState(epic.value.state)) return err(appError('conflict', `${op.clientItemId}: epic is closed`));
+      checkedEpics.add(epicId);
+    }
+  }
+  return ok(plan);
 };
 
 interface ReportCounters {
@@ -297,16 +336,7 @@ const toReport = (plan: QuickWinsImportPlan, counters: ReportCounters): QuickWin
   },
 });
 
-const executeApply = async (
-  file: QuickWinsFile,
-  deps: QuickWinsImportDeps,
-): Promise<Result<QuickWinsImportReport, AppError>> => {
-  const data = deps.receipts.read();
-  const planApi = deps.apiFor('quick-wins:v1:plan');
-  const planResult = await loadPlan(file, data, planApi);
-  if (!planResult.ok) return planResult;
-  const plan = planResult.value;
-
+const planFailure = (plan: QuickWinsImportPlan, dryRun: boolean) => {
   const hasInvalid = plan.invalidErrors.length > 0
     || plan.totals.invalid > 0
     || plan.projects.counts.invalid > 0
@@ -314,7 +344,7 @@ const executeApply = async (
   if (hasInvalid) {
     return err(validation(
       formatValidationSummary('Quick wins import has invalid entries; nothing was written', plan.invalidErrors),
-      { errors: plan.invalidErrors, report: toReport(plan, zeroCounters(false, false)) },
+      { errors: plan.invalidErrors, report: toReport(plan, zeroCounters(dryRun, false)) },
     ));
   }
 
@@ -326,9 +356,24 @@ const executeApply = async (
     return err(appError(
       'conflict',
       formatValidationSummary('Quick wins import has unresolved conflicts; nothing was written', plan.conflictErrors),
-      { conflicts: plan.conflictErrors, report: toReport(plan, zeroCounters(false, false)) },
+      { conflicts: plan.conflictErrors, report: toReport(plan, zeroCounters(dryRun, false)) },
     ));
   }
+  return null;
+};
+
+const executeApply = async (
+  file: QuickWinsFile,
+  deps: QuickWinsImportDeps,
+): Promise<Result<QuickWinsImportReport, AppError>> => {
+  const data = deps.receipts.read();
+  const planApi = deps.apiFor('quick-wins:v1:plan');
+  const planResult = await loadPlan(file, data, planApi);
+  if (!planResult.ok) return planResult;
+  const plan = planResult.value;
+
+  const failure = planFailure(plan, false);
+  if (failure) return failure;
 
   const hasWork = plan.projects.operations.length > 0
     || plan.labels.operations.length > 0
@@ -485,7 +530,9 @@ const executeApply = async (
 
     const bulkPayload = taskBulkInputSchema.parse({ mode, ops: resolvedOps });
     const bulkEnvelope = taskBulkEnvelopeSchema.parse(bulkPayload);
-    const bulkKey = idempotencyKeySchema.parse(`${QUICK_WINS_KEY_PREFIX}bulk:${importDigest(JSON.stringify(bulkEnvelope))}`);
+    const digestKey = `${QUICK_WINS_KEY_PREFIX}bulk:${importDigest(JSON.stringify(bulkEnvelope))}`;
+    const attempt = data.attempts?.[digestKey] ?? 0;
+    const bulkKey = idempotencyKeySchema.parse(attempt === 0 ? digestKey : `${digestKey}:${String(attempt)}`);
 
     const stamp = now().toISOString();
     for (const op of ops) data.pending[op.sourceKey] = stamp;
@@ -496,6 +543,15 @@ const executeApply = async (
     if ('dryRun' in written.value) return err(internal('Taskoid returned a preview for an import bulk write'));
 
     const resultsById = new Map(written.value.results.map((item) => [item.clientItemId, item]));
+    if (written.value.mode !== mode || resultsById.size !== written.value.results.length || resultsById.size > ops.length
+      || written.value.results.some((item) => item.op !== 'create' || !ops.some((op) => op.clientItemId === item.clientItemId))) {
+      return err(internal('Bulk response did not match the submitted create operations'));
+    }
+    // Partial responses, even with no successes, are cached by idempotency key.
+    // Keep the key stable until every outcome is known.
+    if (resultsById.size === ops.length && written.value.results.some((item) => !item.ok)) {
+      data.attempts = { ...data.attempts, [digestKey]: attempt + 1 };
+    }
     for (const op of ops) {
       const result = resultsById.get(op.clientItemId);
       const entry = plan.buckets[op.bucketIndex]?.entries[op.entryIndex];
@@ -506,6 +562,12 @@ const executeApply = async (
         continue;
       }
       if (result.ok) {
+        if (!result.task.externalRefs.some((ref) => ref.source === QUICK_WINS_EXTERNAL_SOURCE && ref.id === op.clientItemId)) {
+          const message = 'Bulk returned a task without the requested quick-wins reference';
+          if (entry !== undefined) entry.applyError = { code: 'conflict', message };
+          failedOps.push({ batchIndex, clientItemId: op.clientItemId, code: 'conflict', message });
+          continue;
+        }
         data.markers[op.sourceKey] = result.task.id;
         data.pending = withoutKey(data.pending, op.sourceKey);
         if (entry !== undefined) {
@@ -546,13 +608,13 @@ export const runQuickWinsImport = async (
   deps: QuickWinsImportDeps,
 ): Promise<Result<QuickWinsImportReport, AppError>> => {
   const readText = deps.readText ?? readRegularFile;
-  const parsed = await readAndValidateFile(options.file, readText);
+  const parsed = await readAndValidateFile(options.file, deps.now?.() ?? new Date(), readText);
   if (!parsed.ok) return parsed;
   try {
     if (options.dryRun || !options.apply) {
       const planResult = await loadPlan(parsed.value, deps.receipts.read(), deps.apiFor('quick-wins:v1:preview'));
       if (!planResult.ok) return planResult;
-      return ok(toReport(planResult.value, zeroCounters(true, false)));
+      return planFailure(planResult.value, true) ?? ok(toReport(planResult.value, zeroCounters(true, false)));
     }
     return await deps.receipts.exclusive(() => executeApply(parsed.value, deps));
   } catch (error) {

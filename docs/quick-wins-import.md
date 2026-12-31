@@ -100,11 +100,19 @@ taskoid --dry-run import quick-wins path/to/quick-wins.json --apply
 }
 ```
 
+## Validation and recovery
+
+The file adapter (`packages/domain/src/quick-wins-file.ts`) is provisional. It rejects unknown fields and unresolved placeholder syntax. The CLI rejects non-null `assigneeActorId` values because the member directory does not expose live actor IDs. Omit the field for unassigned tasks. The importer checks parent depth and project, and checks that an explicitly linked epic is open, before writing.
+
+Preview uses the current OAuth access token without refreshing it or updating the profile. If it has expired, sign in separately. File-local errors return exit 2 without a request. Resolving public IDs, bucket membership by label ID, and other workspace state requires reads. An invalid live plan returns exit 2 and a conflict returns exit 6, including during preview. A concurrent change can still fail a write after earlier projects, labels or batches have committed; the import is not a single transaction.
+
+After an unknown outcome the same remaining payload reuses its key. A complete partial-mode response containing failures advances the saved attempt number, so fixing the cause permits a fresh request even if every operation failed. Keep the receipt file between attempts. Other external references must be unique in the input and must not belong to an unrelated task.
+
 ## Safety guarantees
 
 1. **Dry run by default:** Without `--apply` (or when global `--dry-run` is set), only `GET` requests are sent and nothing is written locally or remotely.
-2. **Validate before first request:** The entire file is validated with Zod and the `@taskoid/contract` bulk/project/label schemas before any HTTP request. One invalid entry or unknown field means zero requests, zero writes, exit code `2` (`validation`), and a list of all errors with JSON paths.
+2. **Validate before first request:** The entire file is validated with Zod and the `@taskoid/contract` bulk/project/label schemas before any HTTP request. One locally invalid entry or unknown field means zero requests, zero writes, exit code `2` (`validation`), and a list of all errors with JSON paths.
 3. **Idempotent deduplication & crash recovery:** Projects, labels, and tasks use deterministic `Idempotency-Key` headers, `externalRefs: [{ source: "quick-wins", id: "<clientItemId>" }]`, and atomic `0600` receipt + `.lock` storage under `~/.config/taskoid/quick-wins-import/` (reusing the Todoist importer's receipt store). Rerunning after interruption or a lost HTTP response finishes remaining work without duplicates.
 4. **Safe `mode: "partial"` error reporting:** When single operations inside a `partial` bulk batch fail, every succeeded task is persisted to receipts, every failed operation is reported with its batch index, `clientItemId`, error code, and message, the command exits with the failure's taxonomy code, and rerunning `--apply` skips all succeeded items and retries only what remains.
 5. **No silent overwrites:** Differing existing projects, labels, or tasks are reported as `changed` with per-field diffs and left untouched; the importer never sends `PATCH`, `PUT`, or `DELETE`.
-6. **Conflicts block `--apply`:** Unresolved conflicts (archived target project, unlinked existing task with the same title in the target project, duplicate titles in the same project within the file, or a previously imported entity that was deleted/trashed) exit with code `6` (`conflict`) and write nothing.
+6. **Conflicts block `--apply`:** Conflicts detected by the planner (archived target project, unlinked existing task with the same title in the target project, duplicate titles in the same project within the file, or a previously imported entity that was deleted/trashed) exit with code `6` (`conflict`) and write nothing.

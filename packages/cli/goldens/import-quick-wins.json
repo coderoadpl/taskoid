@@ -1,0 +1,196 @@
+{
+  "argv": [
+    "--json",
+    "import",
+    "quick-wins",
+    "{{quickWinsFixture}}"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "version": 1,
+      "dryRun": true,
+      "applied": false,
+      "workspaceId": "<wsp#1>",
+      "projects": {
+        "counts": {
+          "total": 3,
+          "create": 1,
+          "alreadyThere": 2,
+          "changed": 0,
+          "conflict": 0,
+          "invalid": 0,
+          "created": 0,
+          "recovered": 0
+        },
+        "items": [
+          {
+            "key": "WEB",
+            "name": "Website",
+            "jsonPath": "$.projects[0]",
+            "status": "alreadyThere",
+            "projectId": "<prj#2>"
+          },
+          {
+            "key": "OPS",
+            "name": "Operations",
+            "jsonPath": "$.projects[1]",
+            "status": "alreadyThere",
+            "projectId": "<prj#3>"
+          },
+          {
+            "key": "DOC",
+            "name": "Documentation",
+            "jsonPath": "$.projects[2]",
+            "status": "create"
+          }
+        ]
+      },
+      "labels": {
+        "counts": {
+          "total": 5,
+          "create": 5,
+          "alreadyThere": 0,
+          "changed": 0,
+          "conflict": 0,
+          "invalid": 0,
+          "created": 0,
+          "recovered": 0
+        },
+        "items": [
+          {
+            "name": "BUCKET_ALPHA",
+            "jsonPath": "$.labels[0]",
+            "status": "create"
+          },
+          {
+            "name": "BUCKET_BETA",
+            "jsonPath": "$.labels[1]",
+            "status": "create"
+          },
+          {
+            "name": "BUCKET_GAMMA",
+            "jsonPath": "$.labels[2]",
+            "status": "create"
+          },
+          {
+            "name": "BUCKET_DELTA",
+            "jsonPath": "$.labels[3]",
+            "status": "create"
+          },
+          {
+            "name": "flag-review",
+            "jsonPath": "$.labels[4]",
+            "status": "create"
+          }
+        ]
+      },
+      "buckets": [
+        {
+          "label": "BUCKET_ALPHA",
+          "labelId": null,
+          "counts": {
+            "total": 2,
+            "create": 2,
+            "alreadyThere": 0,
+            "changed": 0,
+            "conflict": 0,
+            "invalid": 0
+          },
+          "entries": [
+            {
+              "clientItemId": "qw-alpha-1",
+              "title": "Fix hero heading spacing",
+              "projectKey": "WEB",
+              "batchIndex": 0,
+              "opIndex": 0,
+              "jsonPath": "$.taskoidPayload[0].ops[0]",
+              "status": "create"
+            },
+            {
+              "clientItemId": "qw-alpha-2",
+              "title": "Check footer links",
+              "projectKey": "WEB",
+              "batchIndex": 0,
+              "opIndex": 1,
+              "jsonPath": "$.taskoidPayload[0].ops[1]",
+              "status": "create"
+            }
+          ]
+        },
+        {
+          "label": "BUCKET_BETA",
+          "labelId": null,
+          "counts": {
+            "total": 1,
+            "create": 1,
+            "alreadyThere": 0,
+            "changed": 0,
+            "conflict": 0,
+            "invalid": 0
+          },
+          "entries": [
+            {
+              "clientItemId": "qw-beta-1",
+              "title": "Document backup schedule",
+              "projectKey": "OPS",
+              "batchIndex": 1,
+              "opIndex": 0,
+              "jsonPath": "$.taskoidPayload[1].ops[0]",
+              "status": "create"
+            }
+          ]
+        },
+        {
+          "label": "BUCKET_GAMMA",
+          "labelId": null,
+          "counts": {
+            "total": 1,
+            "create": 1,
+            "alreadyThere": 0,
+            "changed": 0,
+            "conflict": 0,
+            "invalid": 0
+          },
+          "entries": [
+            {
+              "clientItemId": "qw-gamma-1",
+              "title": "Archive outdated drafts",
+              "projectKey": "DOC",
+              "batchIndex": 1,
+              "opIndex": 1,
+              "jsonPath": "$.taskoidPayload[1].ops[1]",
+              "status": "create"
+            }
+          ]
+        },
+        {
+          "label": "BUCKET_DELTA",
+          "labelId": null,
+          "counts": {
+            "total": 0,
+            "create": 0,
+            "alreadyThere": 0,
+            "changed": 0,
+            "conflict": 0,
+            "invalid": 0
+          },
+          "entries": []
+        }
+      ],
+      "unassigned": [],
+      "totals": {
+        "total": 4,
+        "create": 4,
+        "alreadyThere": 0,
+        "changed": 0,
+        "conflict": 0,
+        "invalid": 0,
+        "created": 0,
+        "recovered": 0,
+        "failed": 0
+      }
+    }
+  }
+}

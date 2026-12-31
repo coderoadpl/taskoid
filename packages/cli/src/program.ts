@@ -302,7 +302,7 @@ const oauthSessionFor = (
 
 const globalFetch: typeof fetch = (input, init) => fetch(input, init);
 
-const cliCtx = (requireBetterAuth = false, migrateConfig = true): CliCtx => {
+const cliCtx = (requireBetterAuth = false, migrateConfig = true, previewImport = false): CliCtx => {
   const config = loadConfig({ persistMigration: migrateConfig });
   const rawGlobals = program.opts<{ json: boolean }>();
   const globals = parseArgs(globalOptionsSchema, rawGlobals, rawGlobals.json);
@@ -321,12 +321,15 @@ const cliCtx = (requireBetterAuth = false, migrateConfig = true): CliCtx => {
   const host = hostHeaders(hostname());
   const attribution = native ? { writeAttribution: tailscaleWriteAttribution(globals, env, output, host['Taskoid-Host']) } : {};
   const oauth = oauthSessionFor(profile, origin, globalFetch);
+  const previewCredentials = previewImport && !native ? profile.oauth : null;
   const apiFor = (key: string, tenantOverride?: string | null) => {
     const activeTenant = tenantOverride ?? tenant;
     return createApiClient({
       baseUrl: resolved.apiUrl,
       ...attribution,
-      ...(oauth === null ? {} : { fetchImpl: oauthFetch(oauth, globalFetch) }),
+      ...(oauth === null ? {} : { fetchImpl: previewCredentials
+        ? bearerFetch(previewCredentials, globalFetch)
+        : oauthFetch(oauth, globalFetch) }),
       headers: () => ({
         'Idempotency-Key': key, 'Taskoid-Source': 'cli', ...(native ? {} : host),
         ...(!native && profile.token ? { authorization: `Bearer ${profile.token}` } : {}),
@@ -414,7 +417,8 @@ importCommand.command('quick-wins <file>')
     const output = program.opts<OutputMode>();
     const options = parseArgs(quickWinsImportOptionsSchema, raw, output);
     if (!options) return;
-    const ctx = cliCtx(false, false);
+    const preview = !options.apply || program.opts<{ dryRun: boolean }>().dryRun;
+    const ctx = cliCtx(false, false, preview);
     const receipts = fileQuickWinsImportReceipts(quickWinsReceiptFile(ctx.origin, ctx.tenant));
     emit(await runQuickWinsImport({ file, apply: options.apply, dryRun: ctx.dryRun }, { apiFor: ctx.apiFor, receipts }), ctx.output, renderQuickWinsImport);
   });

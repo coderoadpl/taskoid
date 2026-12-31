@@ -472,6 +472,76 @@ describe('runQuickWinsImport', () => {
     }
   });
 
+  it.each([
+    ['no bucket', { labelIds: ['flag-review'] }, 'labelIds'],
+    ['ambiguous bucket', { labelIds: ['BUCKET_ALPHA', 'BUCKET_BETA'] }, 'labelIds'],
+    ['future completion', { completedAt: '2032-01-01T00:00:00.000Z', statusId: 'Done', allowTerminal: true }, 'completedAt'],
+    ['unverifiable assignee', { assigneeActorId: pubId('act', 42) }, 'assigneeActorId'],
+    ['subtask epic', { parentId: pubId('tsk', 77), epicId: pubId('epc', 5) }, 'epicId'],
+    ['full external references', { externalRefs: Array.from({ length: 100 }, (_, i) => ({ source: 'other', id: String(i) })) }, 'externalRefs'],
+  ] as const)('rejects %s in the final batch before making any request', async (_label, fields, field) => {
+    const file = fixtureObject();
+    const op = file.taskoidPayload[1]?.ops[1];
+    if (!op) throw new Error('Bad fixture');
+    Object.assign(op.input, fields);
+    const server = createMockServer();
+    const receipts = memoryReceipts();
+    const result = await runQuickWinsImport({ file: fixturePath, apply: true, dryRun: false }, {
+      apiFor: server.apiFor, receipts, readText: () => JSON.stringify(file), now: () => new Date(at),
+    });
+    expect(result).toMatchObject({ ok: false, error: { code: 'validation', details: {
+      errors: expect.arrayContaining([expect.objectContaining({ path: `$.taskoidPayload[1].ops[1].input.${field}` })]),
+    } } });
+    expect(server.fetchImpl).not.toHaveBeenCalled();
+    expect(receipts.saveCount()).toBe(0);
+  });
+
+  it('rejects shared external identities within the file and against existing tasks', async () => {
+    const file = fixtureObject();
+    const first = file.taskoidPayload[0]?.ops[0];
+    const last = file.taskoidPayload[1]?.ops[1];
+    if (!first || !last) throw new Error('Bad fixture');
+    const ref = { source: 'other', id: 'foreign-1' };
+    first.input.externalRefs.push(ref);
+    last.input.externalRefs.push(ref);
+    const server = createMockServer({ initialTasks: [makeExistingWireTask({ title: 'Unrelated', externalRefs: [ref] })] });
+    const receipts = memoryReceipts();
+    const run = (apply: boolean) => runQuickWinsImport({ file: fixturePath, apply, dryRun: false }, {
+      apiFor: server.apiFor, receipts, readText: () => JSON.stringify(file),
+    });
+    expect(await run(true)).toMatchObject({ ok: false, error: { code: 'validation' } });
+    expect(server.fetchImpl).not.toHaveBeenCalled();
+    last.input.externalRefs.pop();
+    for (const apply of [false, true]) expect(await run(apply)).toMatchObject({ ok: false, error: { code: 'conflict' } });
+    expect(server.methodsSeen.every((method) => method === 'GET')).toBe(true);
+    expect(receipts.saveCount()).toBe(0);
+  });
+
+  it('rotates a cached all-failure key but preserves the key after an unknown outcome', async () => {
+    const file = fixtureObject();
+    file.taskoidPayload = file.taskoidPayload.slice(0, 1);
+    const batch = file.taskoidPayload[0];
+    if (!batch) throw new Error('Bad fixture');
+    batch.ops = batch.ops.slice(0, 1);
+    const server = createMockServer({
+      failBulkPostBeforeOn: 1,
+      failSingleBulkClientItemId: { id: 'qw-alpha-1', code: 'conflict', message: 'Unavailable item', once: true },
+    });
+    const receipts = memoryReceipts();
+    const run = () => runQuickWinsImport({ file: fixturePath, apply: true, dryRun: false }, {
+      apiFor: server.apiFor, receipts, readText: () => JSON.stringify(file),
+    });
+    expect(await run()).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    expect(await run()).toMatchObject({ ok: false, error: { code: 'conflict' } });
+    expect(await run()).toMatchObject({ ok: true, value: { totals: { created: 1 } } });
+    const keys = server.requestLog.filter((row) => row.path === API_PATHS.tasksBulk).map((row) => row.idempotencyKey);
+    expect(keys).toHaveLength(3);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[1]);
+    expect(server.tasks.size).toBe(1);
+  });
+
   it('creates missing projects, reads their statuses, creates labels, submits 2 bulk batches (50 + 19 scale supported), and makes a second run a GET-only no-op', async () => {
     const server = createMockServer();
     const receipts = memoryReceipts();
@@ -708,7 +778,7 @@ describe('runQuickWinsImport', () => {
 
     const vanished = createMockServer({ forbidNonGet: true, initialTasks: [makeExistingWireTask()], failGetTaskCode: 'not_found' });
     const vanishedRes = await runQuickWinsImport({ file: fixturePath, apply: false, dryRun: false }, { apiFor: vanished.apiFor, receipts: memoryReceipts() });
-    expect(vanishedRes.ok).toBe(true);
+    expect(vanishedRes).toMatchObject({ ok: false, error: { code: 'not_found' } });
 
     const errGet = createMockServer({ forbidNonGet: true, initialTasks: [makeExistingWireTask()], failGetTaskCode: 'unavailable' });
     const errGetRes = await runQuickWinsImport({ file: fixturePath, apply: false, dryRun: false }, { apiFor: errGet.apiFor, receipts: memoryReceipts() });
@@ -904,9 +974,22 @@ describe('taskoid import quick-wins CLI wiring', () => {
       });
       expect(dryServer.methodsSeen.every((method) => method === 'GET')).toBe(true);
 
+      const origin = 'https://mock.taskoid.test';
+      const config = join(dir, '.config', 'taskoid', 'config.json');
+      mkdirSync(join(dir, '.config', 'taskoid'), { recursive: true });
+      const credentials = JSON.stringify({ version: 2, currentOrigin: origin, profiles: {
+        [origin]: { token: null, tenant: 'acme', oauth: {
+          accessToken: 'tkat_example', refreshToken: 'tkrt_example', clientId: 'taskoid-cli',
+          expiresAt: '2000-01-01T00:00:00.000Z', issuer: origin, resource: origin, scopes: ['tasks:read'],
+          tokenEndpoint: `${origin}/oauth/token`, revocationEndpoint: null,
+        } },
+      } });
+      writeFileSync(config, credentials, { mode: 0o600 });
       const overrideServer = createMockServer({ forbidNonGet: true });
       await runCli(['--json', '--dry-run', 'import', 'quick-wins', fixturePath, '--apply'], overrideServer.fetchImpl);
       expect(process.exitCode).toBe(0);
+      expect(readFileSync(config, 'utf8')).toBe(credentials);
+      expect(new Headers(overrideServer.fetchImpl.mock.calls[0]?.[1]?.headers).get('authorization')).toBe('Bearer tkat_example');
       expect(overrideServer.methodsSeen.every((method) => method === 'GET')).toBe(true);
 
       const invalidPath = join(dir, 'bad.json');
@@ -915,6 +998,7 @@ describe('taskoid import quick-wins CLI wiring', () => {
       await runCli(['--json', 'import', 'quick-wins', invalidPath, '--apply'], invalidServer.fetchImpl);
       expect(process.exitCode).toBe(2);
       expect(invalidServer.fetchImpl).not.toHaveBeenCalled();
+      expect(logSpy).toHaveBeenCalledTimes(1);
       expect(problemSchema.parse(JSON.parse(String(logSpy.mock.calls[0]?.[0])))).toMatchObject({ code: 'validation' });
     } finally {
       vi.unstubAllGlobals();
