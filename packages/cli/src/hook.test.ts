@@ -157,6 +157,34 @@ const entryTexts = (harness: Harness): string[] =>
   readdirSync(join(harness.outboxDir, 'entries')).map((name) => readFileSync(join(harness.outboxDir, 'entries', name), 'utf8'));
 const scope = (nativeSessionId: string, workspace: string | null = 'acme', harness = 'claude-code'): HookStateScope => ({ origin: ORIGIN, workspace, harness, nativeSessionId });
 
+describe('a profile that sends through a broker', () => {
+  const brokerConfig: CliConfig = { ...config, profiles: { [ORIGIN]: { token: null, tenant: 'acme', transport: 'ztab:example-pool/taskoid' } } };
+
+  it.each([
+    ['the profile', { config: brokerConfig }],
+    ['the environment', { env: { TASKOID_TRANSPORT: 'ztab:example-pool/taskoid' } }],
+    ['an unreadable setting', { env: { TASKOID_TRANSPORT: 'typo' } }],
+  ])('records nothing and sends nothing directly when %s selects it', async (_name, extra) => {
+    const harness = setup();
+    const server = fakeServer();
+    expect(await hook(harness, 'claude-code', 'SessionStart', { session_id: 'br-1', source: 'startup' }, server.fetchImpl, extra))
+      .toMatchObject({ action: 'skipped', reason: 'transport', queued: false, output: null });
+    expect(server.requests).toEqual([]);
+  });
+
+  it('keeps entries queued earlier instead of flushing them directly', async () => {
+    const harness = setup();
+    await hook(harness, 'claude-code', 'SessionStart', { session_id: 'br-2', source: 'startup' }, downFetch);
+    harness.clock.now += 60_000;
+    const server = fakeServer();
+    const flush = (extra: Extra) => flushHookQueue({ outboxDir: harness.outboxDir, budgetMs: 1200 }, deps(harness, {}, server.fetchImpl, extra));
+    expect(await flush({ config: brokerConfig })).toEqual({ flushed: 0, dropped: 0 });
+    expect(server.requests).toEqual([]);
+    expect(entryTexts(harness)).toHaveLength(1);
+    expect(await flush({})).toEqual({ flushed: 1, dropped: 0 });
+  });
+});
+
 describe('runHook offline', () => {
   it('exits within the budget when the server hangs, keeps the entry private, and the next hook flushes it', async () => {
     const harness = setup();
