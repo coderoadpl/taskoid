@@ -20,6 +20,9 @@ const edges = async (locator: Locator) => {
 const expectGeometry = async (page: Page, inspector: Locator, viewport: Viewport) => {
   const width = await page.evaluate(() => document.documentElement.clientWidth);
   const left = viewport.mode === 'fullscreen' ? 0 : width - PANEL_WIDTH;
+  await inspector.evaluate(async (panel) => {
+    await Promise.all(panel.getAnimations().map((animation) => animation.finished));
+  });
   await expect.poll(() => edges(inspector)).toEqual({ left, right: width });
   if (viewport.mode !== 'docked') return;
   await expect.poll(async () => (await edges(page.getByRole('main')))?.right).toBeLessThanOrEqual(left);
@@ -177,6 +180,7 @@ const epicRowAndLocaleDates = (viewport: Viewport) => async ({ page, baseURL }: 
   await expect(chip).toBeVisible();
   await expect(row.getByRole('progressbar')).toBeVisible();
   await expect(row.getByRole('button', { name: 'Epic', exact: true })).toBeVisible();
+  await expectGeometry(page, inspector, viewport);
   const line = await centerY(term);
   for (const part of [chip, row.getByRole('progressbar'), row.getByRole('button', { name: 'Epic', exact: true })]) {
     expect(Math.abs((await centerY(part)) - line)).toBeLessThanOrEqual(3);
