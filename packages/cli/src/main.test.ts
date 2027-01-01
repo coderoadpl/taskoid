@@ -1,14 +1,15 @@
 import { taskCreateInputSchema } from '@taskoid/contract';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { toProblem } from '@taskoid/contract';
 import {
   afterAll,
   afterEach,
+  beforeAll,
   beforeEach,
   describe,
   expect,
@@ -26,6 +27,7 @@ import { appError, encodePublicId, err, ok, planTodoistImport, todoistSnapshotSc
 import pkg from '../package.json' with { type: 'json' };
 
 import type * as ConfigModule from './config.js';
+import type * as OAuthCredentialsModule from './oauth-credentials.js';
 import type * as TodoistReceiptsModule from './todoist-import-receipts.js';
 import type {
   CliConfig,
@@ -176,6 +178,8 @@ interface Hoisted {
   importReceipts: ReturnType<typeof TodoistReceiptsModule.fileTodoistImportReceipts> | null;
   authBaseUrl: string | null;
   onToken: ((token: string) => void) | null;
+  lockFile: (() => string) | null;
+  lockTimeoutMs: number | undefined;
   api: FakeApi;
   auth: FakeAuth;
 }
@@ -197,6 +201,8 @@ const h = vi.hoisted(
     importReceipts: null,
     authBaseUrl: null,
     onToken: null,
+    lockFile: null,
+    lockTimeoutMs: undefined,
     api: {
       listWorkLogs: vi.fn(), getWorkLog: vi.fn(), upsertWorkLog: vi.fn(), updateWorkLog: vi.fn(), linkWorkLogTask: vi.fn(), addWorkLogEvent: vi.fn(), routeWorkLog: vi.fn(),
       linkWorkLogThread: vi.fn(), listT3HostMappings: vi.fn(), mapT3Host: vi.fn(), unmapT3Host: vi.fn(),
@@ -270,8 +276,16 @@ const h = vi.hoisted(
   }),
 );
 
+vi.mock('./oauth-credentials.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof OAuthCredentialsModule>();
+  const withFileLock: typeof actual.withFileLock = (path, work, options) =>
+    actual.withFileLock(path, work, { ...options, ...(h.lockTimeoutMs === undefined ? {} : { timeoutMs: h.lockTimeoutMs, pollMs: 5 }) });
+  return { ...actual, withFileLock };
+});
+
 vi.mock('./config.js', async (importOriginal) => ({
   cliAuthModeSchema: (await importOriginal<typeof ConfigModule>()).cliAuthModeSchema,
+  configLockFile: (h.lockFile = (await importOriginal<typeof ConfigModule>()).configLockFile),
   apiOrigin: (apiUrl: string): string => new URL(apiUrl).origin,
   loadConfig: (): CliConfig => {
     if (h.loadError) throw h.loadError;
@@ -296,6 +310,7 @@ vi.mock('./config.js', async (importOriginal) => ({
     };
   },
   saveConfig: (config: CliConfig): void => {
+    if (!existsSync(lockFile())) throw new Error('the config was saved without the config lock');
     h.saved.push(config);
   },
   updateOriginProfile: (
@@ -350,7 +365,22 @@ vi.mock('./todoist-import-receipts.js', async (importOriginal) => ({
   }),
 }));
 
+const lockFile = (): string => {
+  if (h.lockFile === null) throw new Error('the config module is not loaded yet');
+  return h.lockFile();
+};
+
 const originalArgv = process.argv;
+const originalHome = process.env['HOME'];
+const testHome = mkdtempSync(join(tmpdir(), 'taskoid-main-home-'));
+beforeAll(() => {
+  process.env['HOME'] = testHome;
+});
+afterAll(() => {
+  if (originalHome === undefined) delete process.env['HOME'];
+  else process.env['HOME'] = originalHome;
+  rmSync(testHome, { recursive: true, force: true });
+});
 const originalApiUrlEnv = process.env['TASKOID_API_URL'];
 const originalTenantEnv = process.env['TASKOID_TENANT'];
 
@@ -395,6 +425,8 @@ beforeEach(() => {
   h.importReceipts = null;
   h.authBaseUrl = null;
   h.onToken = null;
+  h.lockTimeoutMs = undefined;
+  rmSync(join(testHome, '.config'), { recursive: true, force: true });
 
   for (const fn of [
     h.api.currentMe, h.api.workspace, h.api.updateWorkspace, h.api.commitEpicBatch,
@@ -1178,6 +1210,134 @@ describe('auth commands persist the session token', () => {
   });
 });
 
+describe('a config that changes while a command runs', () => {
+  const origin = 'http://localhost:46317';
+  const other = 'https://other.example';
+  const oauthFor = (issuer: string, name: string): NonNullable<CliProfile['oauth']> => ({
+    accessToken: `tkat_${name}`, refreshToken: `tkrt_${name}`, expiresAt: '2099-01-01T00:00:00.000Z', clientId: 'taskoid-cli',
+    issuer, resource: issuer, scopes: ['tasks:read'], tokenEndpoint: `${issuer}/oauth/token`, revocationEndpoint: null,
+  });
+  const before = (): CliConfig => ({
+    version: 2,
+    currentOrigin: origin,
+    profiles: {
+      [origin]: { token: 'old-token', tenant: 'acme' },
+      [other]: { token: null, tenant: 'beta', oauth: oauthFor(other, 'before') },
+    },
+  });
+  const rotatedElsewhere = (): CliProfile => ({ token: null, tenant: 'beta', oauth: oauthFor(other, 'rotated') });
+  const change = (profiles: CliConfig['profiles'], currentOrigin = origin): void => {
+    h.config = { version: 2, currentOrigin, profiles: { ...h.config.profiles, ...profiles } };
+  };
+  const membership = { tenant: { slug: 'gamma', name: 'Gamma' }, staffRole: 'owner' };
+
+  beforeEach(() => {
+    h.config = before();
+  });
+
+  it.each<[string, string[], () => void, CliProfile]>([
+    ['login', ['login', '--email', 'demo@x', '--password', 'pw'], () => h.auth.signIn.mockImplementation(() => {
+      change({ [other]: rotatedElsewhere() });
+      return Promise.resolve(ok({ token: 'new-token' }));
+    }), { token: 'new-token', tenant: 'acme' }],
+    ['register', ['register', '--name', 'Ada', '--email', 'ada@x', '--password', 'pw'], () => h.auth.signUp.mockImplementation(() => {
+      change({ [other]: rotatedElsewhere() });
+      return Promise.resolve(ok({ token: 'new-token' }));
+    }), { token: 'new-token', tenant: 'acme' }],
+    ['logout', ['logout'], () => h.auth.signOut.mockImplementation(() => {
+      change({ [other]: rotatedElsewhere() });
+      return Promise.resolve(ok(undefined));
+    }), { token: null, tenant: 'acme' }],
+    ['tenant switch', ['tenant', 'switch', 'gamma'], () => h.api.listTenants.mockImplementation(() => {
+      change({ [other]: rotatedElsewhere() });
+      return Promise.resolve(ok({ tenants: [membership] }));
+    }), { token: 'old-token', tenant: 'gamma' }],
+    ['account change-password', ['account', 'change-password', '--current-password', 'old-pass', '--new-password', 'new-pass'], () => h.auth.changePassword.mockImplementation(() => {
+      change({ [other]: rotatedElsewhere() });
+      h.onToken?.('new-token');
+      return Promise.resolve(ok(undefined));
+    }), { token: 'new-token', tenant: 'acme' }],
+  ])('%s keeps the tokens another process rotated in another profile', async (_name, argv, arrange, active) => {
+    arrange();
+    await run(...argv);
+    expect(process.exitCode).toBe(0);
+    expect(h.saved).toEqual([{ version: 2, currentOrigin: origin, profiles: { [origin]: active, [other]: rotatedElsewhere() } }]);
+  });
+
+  it('login keeps an origin selected by a parallel origin use', async () => {
+    h.auth.signIn.mockImplementation(() => {
+      change({}, other);
+      return Promise.resolve(ok({ token: 'new-token' }));
+    });
+    await run('login', '--email', 'demo@x', '--password', 'pw');
+    expect(h.saved.at(-1)).toMatchObject({ currentOrigin: other, profiles: { [origin]: { token: 'new-token' } } });
+  });
+
+  it('login replaces an OAuth sign-in that landed in the same profile meanwhile', async () => {
+    h.auth.signIn.mockImplementation(() => {
+      change({ [origin]: { token: null, tenant: 'acme', oauth: oauthFor(origin, 'parallel') } });
+      return Promise.resolve(ok({ token: 'new-token' }));
+    });
+    await run('login', '--email', 'demo@x', '--password', 'pw');
+    expect(h.saved.at(-1)?.profiles[origin]).toEqual({ token: 'new-token', tenant: 'acme', oauth: null });
+  });
+
+  it.each<[string, CliProfile]>([
+    ['session', { token: 'newer-token', tenant: 'acme' }],
+    ['OAuth', { token: null, tenant: 'acme', oauth: oauthFor(origin, 'newer') }],
+  ])('logout keeps a newer %s sign-in it did not revoke, and says so', async (_kind, newer) => {
+    h.auth.signOut.mockImplementation(() => {
+      change({ [origin]: newer });
+      return Promise.resolve(ok(undefined));
+    });
+    await run('--json', 'logout');
+    expect(h.saved).toEqual([]);
+    expect(soleJson()).toMatchObject({ ok: false, code: 'conflict', detail: expect.stringContaining('newer sign-in was kept') });
+  });
+
+  it('change-password keeps a newer sign-in instead of its rotated token', async () => {
+    h.auth.changePassword.mockImplementation(() => {
+      change({ [origin]: { token: 'newer-token', tenant: 'acme' } });
+      h.onToken?.('rotated-token');
+      return Promise.resolve(ok(undefined));
+    });
+    await run('account', 'change-password', '--current-password', 'old-pass', '--new-password', 'new-pass');
+    expect(h.saved).toEqual([]);
+    expect(process.exitCode).toBe(0);
+  });
+
+  describe('while another process holds the lock', () => {
+    const holdLock = (): void => {
+      h.lockTimeoutMs = 40;
+      const path = join(testHome, '.config', 'taskoid', 'oauth-refresh.lock');
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, 'another process');
+    };
+
+    it.each<[string, string[], () => void, string]>([
+      ['a session logout', ['logout'], () => undefined, 'config file was not changed'],
+      ['an API token logout', ['logout'], () => change({ [origin]: { token: `taskoid_pat_live_${'a'.repeat(24)}_${'b'.repeat(43)}`, tenant: 'acme' } }), 'config file was not changed'],
+      ['an OAuth logout', ['logout'], () => change({ [origin]: { token: null, tenant: 'acme', oauth: oauthFor(origin, 'held') } }), 'config file was not changed'],
+      ['a login', ['login', '--email', 'demo@x', '--password', 'pw'], () => undefined, 'config file was not changed'],
+      ['a registration', ['register', '--name', 'Ada', '--email', 'ada@x', '--password', 'pw'], () => undefined, 'The account was created'],
+      ['a tenant switch', ['tenant', 'switch', 'gamma'], () => h.api.listTenants.mockResolvedValue(ok({ tenants: [membership] })), 'config file was not changed'],
+      ['an origin selection', ['origin', 'use', other], () => undefined, 'config file was not changed'],
+      ['a password change', ['account', 'change-password', '--current-password', 'old-pass', '--new-password', 'new-pass'], () => h.auth.changePassword.mockImplementation(() => {
+        h.onToken?.('rotated-token');
+        return Promise.resolve(ok(undefined));
+      }), 'The password was changed'],
+    ])('%s stops after a bounded wait with one clear error', async (_name, argv, arrange, message) => {
+      arrange();
+      holdLock();
+      await run('--json', ...argv);
+      expect(soleJson()).toMatchObject({ ok: false, code: 'unavailable', detail: expect.stringContaining(message) });
+      expect(process.exitCode).toBe(8);
+      expect(h.saved).toEqual([]);
+      expect(readFileSync(lockFile(), 'utf8')).toBe('another process');
+    });
+  });
+});
+
 describe('account change-password', () => {
   it('forwards both passwords and emits one JSON success envelope', async () => {
     await run(
@@ -1365,14 +1525,17 @@ describe('global options feed the client and auth adapter', () => {
       'Idempotency-Key': expect.stringMatching(/^[0-9a-f-]{36}$/), 'Taskoid-Source': 'cli', 'Taskoid-Host': hostname(),});
   });
 
-  it('wires the adapter onToken callback to persist a freshly issued token', async () => {
-    h.config = singleProfile('http://cfg-url', null, null);
+  it('stores the token a password change puts in place of the used one', async () => {
+    h.config = singleProfile('http://cfg-url', 'used-token', null);
+    h.auth.changePassword.mockImplementation(() => {
+      h.onToken?.('rotated-token');
+      return Promise.resolve(ok(undefined));
+    });
 
-    await run('health');
-    h.onToken?.('adapter-token');
+    await run('account', 'change-password', '--current-password', 'old-pass', '--new-password', 'new-pass');
 
     expect(h.saved).toEqual([
-      singleProfile('http://cfg-url', 'adapter-token', null),
+      singleProfile('http://cfg-url', 'rotated-token', null),
     ]);
   });
 });

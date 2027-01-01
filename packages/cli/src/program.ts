@@ -10,7 +10,7 @@ import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { lstat, readFile, realpath } from 'node:fs/promises';
-import { join as joinPath, resolve as resolvePath } from 'node:path';
+import { resolve as resolvePath } from 'node:path';
 import { homedir, hostname } from 'node:os';
 import { Command, Option } from 'commander';
 import { z } from 'zod';
@@ -37,6 +37,7 @@ import {
 } from '@taskoid/contract';
 import {
   boardIdSchema,
+  appError,
   canonicalSlugSchema,
   domainAddInputSchema,
   err,
@@ -47,6 +48,7 @@ import {
   ok,
   todoistProjectMapSchema,
   unauthorized,
+  unavailable,
   validation,
   type AppError,
   type BoardId,
@@ -57,6 +59,7 @@ import {
 import {
   apiOrigin,
   cliAuthModeSchema,
+  configLockFile,
   loadConfig,
   readConfigQuietly,
   resolveCliConfig,
@@ -84,7 +87,7 @@ import { CLI_VERSION } from './version.js';
 import { runWrap } from './wrap.js';
 import { BROKER_BRIEF_TIMEOUT_MS, BROKER_PROBE_TIMEOUT_MS, createZtabFetch, NO_TRANSPORT, resolveTransport, TRANSPORT_ENV, transportSettingSchema } from './ztab-transport.js';
 import { ISSUED_TOKEN_WARNING, readApiTokenSecret, tokenCreateInput, tokenCreateOptionsSchema, type TokenCreateOptions, tokenListLines, tokenProjectRefs, tokenRevokeArgsSchema, tokenRotateInput, tokenRotateOptionsSchema } from './api-token-cli.js';
-import { withFileLock, type OAuthCredentialStore, type OAuthCredentials } from './oauth-credentials.js';
+import { FileLockTimeoutError, withFileLock, type OAuthCredentialStore, type OAuthCredentials } from './oauth-credentials.js';
 import { OAUTH_CLIENT_ID } from './oauth-credentials.js';
 import { authorizeOnDevice, sleep, type DeviceLoginDeps } from './oauth-device.js';
 import { authorizeInBrowser, grantCredentials, launchBrowser, runOAuthLogin, type OAuthGrant } from './oauth-login.js';
@@ -129,6 +132,8 @@ interface CliCtx {
   /** `ztab:<pool>/<secret>` when a broker sends the requests and holds the token. */
   transport: string | null;
   oauth: OAuthSession | null;
+  /** The session token the server sent in place of the one this command used, if it did. */
+  rotatedToken: () => string | null;
   tenant: string | null;
   output: OutputMode;
   dryRun: boolean;
@@ -283,7 +288,7 @@ const oauthStore = (origin: string): OAuthCredentialStore => ({
   write: (oauth) => {
     saveConfig(updateOriginProfile(loadConfig({ persistMigration: false }), origin, oauth === null ? { oauth: null, token: null } : { oauth }, false));
   },
-  withLock: (work, options) => withFileLock(joinPath(homedir(), '.config', 'taskoid', 'oauth-refresh.lock'), work, options),
+  withLock: (work, options) => withFileLock(configLockFile(), work, options),
 });
 
 const oauthSessionFor = (
@@ -363,10 +368,11 @@ const cliCtx = (requireBetterAuth = false, migrateConfig = true, sendsRequests =
     });
   };
   const api = apiFor(idempotencyKey);
+  let rotatedToken: string | null = null;
   const auth = createCliAuthAdapter(
     resolved.apiUrl,
-    (token) => {
-      saveConfig(updateOriginProfile(config, origin, { token }, originSource !== 'repo'));
+    (issued) => {
+      rotatedToken = issued;
     },
     () => token,
   );
@@ -384,6 +390,7 @@ const cliCtx = (requireBetterAuth = false, migrateConfig = true, sendsRequests =
     profile,
     transport,
     oauth,
+    rotatedToken: () => rotatedToken,
     tenant,
     output,
     dryRun: globals.dryRun,
@@ -434,12 +441,46 @@ program.command('import').description('Import data from another tool').command('
     emit(await runTodoistImport({ ...options, dryRun: ctx.dryRun }, { apiFor: ctx.apiFor, fetchImpl: fetch, receipts }), ctx.output, renderTodoistImport);
   });
 
-const saveActiveProfile = (ctx: CliCtx, patch: Partial<CliProfile>): void => {
-  const replacesOAuth = typeof patch.token === 'string' && (ctx.profile.oauth ?? null) !== null;
-  saveConfig(
-    updateOriginProfile(ctx.config, ctx.origin, replacesOAuth ? { ...patch, oauth: null } : patch, ctx.originSource !== 'repo'),
-  );
+const reportLockTimeout = async <T>(work: () => Promise<Result<T, AppError>>): Promise<Result<T, AppError>> => {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof FileLockTimeoutError) return err(unavailable(error.message));
+    throw error;
+  }
 };
+
+/**
+ * The config this command read at its start may be old by now: `taskoid mcp`
+ * rotates tokens and other commands edit other profiles. So each change is
+ * computed from the file as it is under the lock.
+ */
+const updateStoredConfig = (change: (stored: CliConfig) => Result<CliConfig, AppError>, signal?: AbortSignal): Promise<Result<void, AppError>> =>
+  reportLockTimeout(() => withFileLock(configLockFile(), () => {
+    const changed = change(loadConfig({ persistMigration: false }));
+    if (changed.ok) saveConfig(changed.value);
+    return Promise.resolve(changed.ok ? ok(undefined) : changed);
+  }, { signal }));
+
+/** A stored origin is selected already; selecting it again would undo a parallel `origin use`. */
+const selectsOrigin = (ctx: CliCtx): boolean => ctx.originSource === 'flag' || ctx.originSource === 'env';
+
+const saveActiveProfile = (ctx: CliCtx, patch: Partial<CliProfile>, signal?: AbortSignal): Promise<Result<void, AppError>> =>
+  updateStoredConfig((stored) => {
+    const replacesOAuth = typeof patch.token === 'string' && (stored.profiles[ctx.origin]?.oauth ?? null) !== null;
+    return ok(updateOriginProfile(stored, ctx.origin, replacesOAuth ? { ...patch, oauth: null } : patch, selectsOrigin(ctx)));
+  }, signal);
+
+/** Changes the token only while the profile still holds the credential this command used; a newer sign-in stays. */
+const replaceUsedToken = (ctx: CliCtx, token: string | null): Promise<Result<void, AppError>> =>
+  updateStoredConfig((stored) => {
+    const profile = stored.profiles[ctx.origin];
+    const unchanged = (profile?.token ?? null) === ctx.profile.token
+      && (profile?.oauth?.refreshToken ?? null) === (ctx.profile.oauth?.refreshToken ?? null);
+    return unchanged
+      ? ok(updateOriginProfile(stored, ctx.origin, { token }, selectsOrigin(ctx)))
+      : err(appError('conflict', `Another taskoid process changed the stored sign-in for ${ctx.origin} meanwhile, so that newer sign-in was kept`));
+  });
 
 const oauthLoginOptionsSchema = z.object({
   oauth: z.boolean().optional(),
@@ -522,13 +563,14 @@ const signalledFetch = (signal: AbortSignal | undefined): typeof fetch => signal
   : (input, init) => globalFetch(input, { ...init, signal });
 
 const completeOAuthLogin = async (ctx: CliCtx, credentials: OAuthCredentials, signal?: AbortSignal): Promise<void> => {
+  const cancelled = (): boolean => signal?.aborted === true;
   const api = createApiClient({
     baseUrl: ctx.apiUrl,
     fetchImpl: bearerFetch(credentials, signalledFetch(signal)),
     headers: () => ({ 'Taskoid-Source': 'cli', ...hostHeaders(hostname()) }),
   });
   const me = await api.me();
-  if (signal?.aborted === true) {
+  if (cancelled()) {
     await revokeOAuthCredentials(credentials, globalFetch);
     emit(err(unauthorized('The sign-in was cancelled; nothing was stored')), ctx.output, () => '');
     return;
@@ -538,7 +580,18 @@ const completeOAuthLogin = async (ctx: CliCtx, credentials: OAuthCredentials, si
     emit(me, ctx.output, () => '');
     return;
   }
-  saveActiveProfile(ctx, { token: null, tenant: me.value.tenant?.slug ?? null, oauth: credentials });
+  let stored = false;
+  try {
+    const saved = await saveActiveProfile(ctx, { token: null, tenant: me.value.tenant?.slug ?? null, oauth: credentials }, signal);
+    stored = saved.ok;
+    if (!saved.ok) emit(saved, ctx.output, () => '');
+  } catch (error) {
+    if (!cancelled()) throw error;
+    emit(err(unauthorized('The sign-in was cancelled; nothing was stored')), ctx.output, () => '');
+  } finally {
+    if (!stored) await revokeOAuthCredentials(credentials, globalFetch);
+  }
+  if (!stored) return;
   emit(
     ok({ signedIn: true, method: 'oauth', email: me.value.email, workspace: me.value.tenant?.slug ?? null, scopes: credentials.scopes, expiresAt: credentials.expiresAt }),
     ctx.output,
@@ -568,7 +621,11 @@ const loginWithApiToken = async (ctx: CliCtx, options: { token?: string | boolea
     emit(me, ctx.output, () => '');
     return;
   }
-  saveActiveProfile(ctx, { token: read.value.secret, tenant: me.value.tenant?.slug ?? null });
+  const saved = await saveActiveProfile(ctx, { token: read.value.secret, tenant: me.value.tenant?.slug ?? null });
+  if (!saved.ok) {
+    emit(saved, ctx.output, () => '');
+    return;
+  }
   emit(
     ok({ signedIn: true, email: me.value.email, workspace: me.value.tenant?.slug ?? null, tokenPrefix: read.value.prefix }),
     ctx.output,
@@ -602,7 +659,11 @@ program
     if (input === undefined) return;
     const result = await ctx.auth.signUp(input);
     if (result.ok && result.value.token) {
-      saveActiveProfile(ctx, { token: result.value.token });
+      const saved = await saveActiveProfile(ctx, { token: result.value.token });
+      if (!saved.ok) {
+        emit(err(unavailable(`The account was created, but the sign-in was not stored: ${saved.error.message}, with \`taskoid login\``)), ctx.output, () => '');
+        return;
+      }
     }
     emit(result, ctx.output, () => `registered and signed in as ${input.email}`);
   });
@@ -657,7 +718,11 @@ program
         emit(err(internal('Server did not return a session token')), ctx.output, () => '');
         return;
       }
-      saveActiveProfile(ctx, { token: result.value.token });
+      const saved = await saveActiveProfile(ctx, { token: result.value.token });
+      if (!saved.ok) {
+        emit(saved, ctx.output, () => '');
+        return;
+      }
     }
     emit(result, ctx.output, () => `signed in as ${input.email}`);
   });
@@ -696,7 +761,11 @@ program
       emit(err(internal('Magic link did not yield a session token')), ctx.output, () => '');
       return;
     }
-    saveActiveProfile(ctx, { token: followed.value.token });
+    const saved = await saveActiveProfile(ctx, { token: followed.value.token });
+    if (!saved.ok) {
+      emit(saved, ctx.output, () => '');
+      return;
+    }
     emit(ok({ signedIn: true, email: input.email }), ctx.output, () => `signed in as ${input.email} via magic link`);
   });
 
@@ -717,6 +786,14 @@ account
       newPassword: input.newPassword,
       revokeOtherSessions: input.signOutOtherSessions,
     });
+    const rotated = ctx.rotatedToken();
+    if (result.ok && rotated !== null) {
+      const saved = await replaceUsedToken(ctx, rotated);
+      if (!saved.ok && saved.error.code !== 'conflict') {
+        emit(err(unavailable(`The password was changed, but the new session was not stored: ${saved.error.message}, with \`taskoid login\` and the new password`)), ctx.output, () => '');
+        return;
+      }
+    }
     emit(
       result.ok
         ? ok({ changed: true, revokedOtherSessions: input.signOutOtherSessions })
@@ -758,21 +835,25 @@ program.command('logout').description('Drop the stored session, OAuth sign-in or
   const ctx = cliCtx(true);
   const oauthSession = ctx.oauth;
   if (oauthSession !== null && oauthSession.credentials() !== null) {
-    const revoked = await oauthSession.signOut();
-    emit(ok({ loggedOut: true, revoked }), ctx.output, (data) => data.revoked
+    const signedOut = await reportLockTimeout(async () => ok({ loggedOut: true, revoked: await oauthSession.signOut() }));
+    emit(signedOut, ctx.output, (data) => data.revoked
       ? 'signed out; the OAuth sign-in was revoked on the server'
       : 'signed out locally; the server did not confirm the OAuth revocation, so the grant lapses when its refresh token expires');
     return;
   }
   if (ctx.profile.token !== null && looksLikeApiToken(ctx.profile.token)) {
-    saveActiveProfile(ctx, { token: null });
-    emit(ok({ loggedOut: true }), ctx.output, () => 'signed out; the API token itself stays valid until you revoke it with `taskoid token revoke`');
+    const cleared = await replaceUsedToken(ctx, null);
+    emit(cleared.ok ? ok({ loggedOut: true }) : cleared, ctx.output, () => 'signed out; the API token itself stays valid until you revoke it with `taskoid token revoke`');
     return;
   }
   // Revoke the session server-side FIRST (the CLI is bearer-authenticated, so a
   // local-only clear leaves the session valid), then drop the stored token.
   const signedOut = await ctx.auth.signOut();
-  saveActiveProfile(ctx, { token: null });
+  const cleared = await replaceUsedToken(ctx, null);
+  if (!cleared.ok) {
+    emit(cleared, ctx.output, () => '');
+    return;
+  }
   emit(signedOut.ok ? ok({ loggedOut: true }) : signedOut, ctx.output, () => 'signed out');
 });
 
@@ -849,7 +930,14 @@ const createTokenFromSignIn = (ctx: CliCtx, options: TokenCreateOptions, project
   if (flags.save !== true) { emitIssued(ctx, issued); return; }
   const workspace = signal.aborted ? null : await savedWorkspace(ctx, issued.value.secret);
   if (signal.aborted) { emitIssued(ctx, ok({ ...issued.value, saved: false, workspace: null })); return; }
-  saveActiveProfile(ctx, { token: issued.value.secret, tenant: workspace });
+  const saved = await saveActiveProfile(ctx, { token: issued.value.secret, tenant: workspace }, signal)
+    .catch((error: unknown) => err(internal(error instanceof Error ? error.message : String(error))));
+  if (!saved.ok) {
+    emitIssued(ctx, ok({ ...issued.value, saved: false, workspace: null }));
+    console.error(`taskoid: warning: the new token was not stored as the credential for ${ctx.origin}: ${saved.error.message}`);
+    process.exitCode = EXIT_CODE_BY_ERROR_CODE[saved.error.code];
+    return;
+  }
   emitIssued(ctx, ok({ ...issued.value, saved: true, workspace }));
   if (!ctx.output.json) console.error(`Saved ${issued.value.token.displayPrefix} as the credential for ${ctx.origin}${workspace === null ? '' : ` @ ${workspace}`}`);
 });
@@ -995,7 +1083,11 @@ tenant
       );
       return;
     }
-    saveActiveProfile(ctx, { tenant: slug });
+    const saved = await saveActiveProfile(ctx, { tenant: slug });
+    if (!saved.ok) {
+      emit(saved, ctx.output, () => '');
+      return;
+    }
     emit(ok(membership), ctx.output, (m) => `active tenant: ${m.tenant.name} (${m.tenant.slug})`);
   });
 
@@ -1032,20 +1124,24 @@ origin
   .description('Select an API origin without making a network call')
   .option('--auth-mode <mode>', 'profile authentication: better-auth or tailscale-single-owner')
   .option('--transport <transport>', 'send every request through a local broker that holds the token: ztab:<pool>/<secret>, or none to connect directly')
-  .action((url: string, options: { authMode?: string; transport?: string }) => {
+  .action(async (url: string, options: { authMode?: string; transport?: string }) => {
     const ctx = cliCtx(false, true, false);
     const input = parseArgs(originUseArgsSchema, { url, ...options }, ctx.output);
     if (input === undefined) return;
     const selectedOrigin = apiOrigin(input.url);
     const mode = input.authMode === undefined ? {} : { authMode: input.authMode };
     const { transport } = input;
-    const stored = ctx.config.profiles[selectedOrigin];
-    if (transport !== undefined && transport !== NO_TRANSPORT && ((stored?.token ?? null) !== null || (stored?.oauth ?? null) !== null)) {
-      emit(err(validation(`This machine stores a credential for ${selectedOrigin}; run \`taskoid --origin ${selectedOrigin} logout\` before you select a transport that must not hold one`)), ctx.output, () => '');
+    const patch = { ...mode, ...(transport === undefined ? {} : { transport: transport === NO_TRANSPORT ? undefined : transport }) };
+    const saved = await updateStoredConfig((config) => {
+      const stored = config.profiles[selectedOrigin];
+      return transport !== undefined && transport !== NO_TRANSPORT && ((stored?.token ?? null) !== null || (stored?.oauth ?? null) !== null)
+        ? err(validation(`This machine stores a credential for ${selectedOrigin}; run \`taskoid --origin ${selectedOrigin} logout\` before you select a transport that must not hold one`))
+        : ok(updateOriginProfile(config, selectedOrigin, patch, true));
+    });
+    if (!saved.ok) {
+      emit(saved, ctx.output, () => '');
       return;
     }
-    const patch = { ...mode, ...(transport === undefined ? {} : { transport: transport === NO_TRANSPORT ? undefined : transport }) };
-    saveConfig(updateOriginProfile(ctx.config, selectedOrigin, patch, true));
     emit(ok({ origin: selectedOrigin, ...mode, ...(transport === undefined ? {} : { transport }) }), ctx.output,
       (data) => `active origin: ${data.origin}${data.authMode === undefined ? '' : ` (${data.authMode})`}${data.transport === undefined ? '' : ` through ${data.transport}`}`);
   });

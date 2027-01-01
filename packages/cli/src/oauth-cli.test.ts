@@ -1,11 +1,11 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
 import { oauthCredentialsSchema, type OAuthCredentials } from './oauth-credentials.js';
@@ -168,6 +168,122 @@ describe('taskoid login (OAuth)', { timeout: 60_000 }, () => {
   });
 });
 
+const gate = () => {
+  let open = (): void => undefined;
+  const closed = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { closed, open };
+};
+
+const grantFor = (target: MockOAuthServer): OAuthCredentials => ({
+  ...target.issueGrant(),
+  expiresAt: new Date(Date.now() + 600_000).toISOString(),
+  clientId: 'taskoid-cli',
+  issuer: target.origin,
+  resource: target.origin,
+  scopes: ['tasks:read', 'projects:read'],
+  tokenEndpoint: `${target.origin}/oauth/token`,
+  revocationEndpoint: `${target.origin}/oauth/revoke`,
+});
+
+const storedProfiles = () => z.object({ profiles: z.record(z.string(), profileSchema) }).parse(JSON.parse(readFileSync(configPath(), 'utf8'))).profiles;
+
+describe('a login next to a token refresh', { timeout: 60_000 }, () => {
+  it('stays on disk when it finishes while the refresh still holds the lock', async () => {
+    await boot();
+    const initial = storeOAuth();
+    server.expireAccessToken(initial.accessToken);
+    const meGate = gate();
+    const tokenGate = gate();
+    const preload = join(home, 'lock-wait-marker.mjs');
+    writeFileSync(preload, [
+      "import fs from 'node:fs';",
+      "import { syncBuiltinESMExports } from 'node:module';",
+      'const write = fs.writeFileSync;',
+      'fs.writeFileSync = function (path, ...rest) {',
+      '  try { return write.call(this, path, ...rest); }',
+      "  catch (error) { if (String(path).endsWith('oauth-refresh.lock') && error.code === 'EEXIST') process.stderr.write('lock-wait\\n'); throw error; }",
+      '};',
+      'syncBuiltinESMExports();',
+    ].join('\n'));
+    const waiting = gate();
+    const browser = actAsBrowser();
+
+    server.meGate = meGate.closed;
+    const login = cli(['--json', 'login', '--oauth', '--no-browser', '--scope', 'tasks:read'], (stderr) => {
+      browser(stderr);
+      if (stderr.includes('lock-wait')) waiting.open();
+    }, { preload });
+    await vi.waitFor(() => {
+      expect(server.seen.some((request) => request.path === '/api/me')).toBe(true);
+    }, { timeout: 30_000 });
+
+    server.meGate = null;
+    server.tokenGate = tokenGate.closed;
+    const refresh = cli(['--json', 'whoami']);
+    await vi.waitFor(() => {
+      expect(server.tokenRequests().some((request) => request.form.grant_type === 'refresh_token')).toBe(true);
+    }, { timeout: 30_000 });
+
+    meGate.open();
+    await Promise.race([login, waiting.closed]);
+    tokenGate.open();
+    const [loginRun, refreshRun] = await Promise.all([login, refresh]);
+
+    expect(loginRun.code).toBe(0);
+    expect(refreshRun.code).toBe(0);
+    const stored = storedProfile()?.oauth;
+    expect(stored?.scopes).toEqual(['tasks:read']);
+    expect(stored?.expiresAt).toBe(envelope(loginRun.stdout).data?.expiresAt);
+    expect(existsSync(join(configDir(), 'oauth-refresh.lock'))).toBe(false);
+    expect((await cli(['--json', 'whoami'])).code).toBe(0);
+  });
+
+  it('keeps the pair that another origin rotated after the login started', async () => {
+    const other = await startMockOAuthServer();
+    cleanups.push(() => other.close());
+    await boot();
+    const otherGrant = grantFor(other);
+    other.expireAccessToken(otherGrant.accessToken);
+    mkdirSync(configDir(), { recursive: true });
+    writeFileSync(configPath(), JSON.stringify({
+      version: 2, currentOrigin: other.origin, profiles: { [other.origin]: { token: null, tenant: 'beta', oauth: otherGrant } },
+    }), { mode: 0o600 });
+    const meGate = gate();
+    server.meGate = meGate.closed;
+    const login = cli(['--json', 'login', '--oauth', '--no-browser'], actAsBrowser());
+    await vi.waitFor(() => {
+      expect(server.seen.some((request) => request.path === '/api/me')).toBe(true);
+    }, { timeout: 30_000 });
+
+    expect((await cli(['--json', 'whoami'], undefined, { origin: other.origin })).code).toBe(0);
+    const rotated = storedProfiles()[other.origin];
+    expect(rotated?.oauth?.refreshToken).not.toBe(otherGrant.refreshToken);
+
+    meGate.open();
+    expect((await login).code).toBe(0);
+    expect(storedProfiles()[other.origin]).toEqual(rotated);
+    expect(storedProfile()?.oauth?.accessToken).toMatch(/^tkat_/);
+    expect((await cli(['--json', 'whoami'], undefined, { origin: other.origin })).code).toBe(0);
+  });
+
+  it('revokes the new grant when it cannot be stored', async () => {
+    await boot();
+    storeOAuth();
+    const before = readFileSync(configPath(), 'utf8');
+    chmodSync(configDir(), 0o500);
+    cleanups.push(() => {
+      chmodSync(configDir(), 0o700);
+    });
+    const run = await cli(['--json', 'login', '--oauth', '--no-browser'], actAsBrowser());
+    expect(run.code).not.toBe(0);
+    expect(run.stdout + run.stderr).not.toMatch(/tk(at|rt)_/);
+    expect(server.seen.filter((request) => request.path === '/oauth/revoke').map((request) => request.form.token_type_hint)).toEqual(['refresh_token', 'access_token']);
+    expect(readFileSync(configPath(), 'utf8')).toBe(before);
+  });
+});
+
 describe('an OAuth profile', { timeout: 60_000 }, () => {
   it('whoami refreshes an expired access token, persists the rotation and reports the expiry', async () => {
     await boot();
@@ -225,16 +341,6 @@ describe('an OAuth profile', { timeout: 60_000 }, () => {
     cleanups.push(() => other.close());
     await boot();
     server.revokeStatus = 500;
-    const grantFor = (target: MockOAuthServer): OAuthCredentials => ({
-      ...target.issueGrant(),
-      expiresAt: new Date(Date.now() + 600_000).toISOString(),
-      clientId: 'taskoid-cli',
-      issuer: target.origin,
-      resource: target.origin,
-      scopes: ['tasks:read'],
-      tokenEndpoint: `${target.origin}/oauth/token`,
-      revocationEndpoint: `${target.origin}/oauth/revoke`,
-    });
     const otherGrant = grantFor(other);
     mkdirSync(configDir(), { recursive: true });
     writeFileSync(configPath(), JSON.stringify({

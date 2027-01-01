@@ -2067,6 +2067,8 @@ Global flags: `--json`, `--origin`, `--workspace`, `--dry-run`, `--idempotency-k
 
 `taskoid brief`: human text output sanitizes invisible/control characters and stays `<= 4096` UTF-8 bytes including the trailing newline; `--json` bounds item counts with omitted counts and keeps raw text unchanged in `untrusted*` fields (marked by `untrustedDataNotice`). Hook authors wrapping `brief`, `status`, or `doctor`: if an OAuth refresh request is already in flight when the command hits its deadline (5 s for `brief`, 2 s for `status`/`doctor`), the command prints its result at the deadline and the process waits up to 10 s to save the rotated token pair and release the refresh lock before exiting. Killing the process early while that refresh is in flight loses the rotated pair and leaves the lock file behind: subsequent runs exit 8 (`unavailable`) while the lock is under 30 s old, and once the lock expires the next run sends the already-used refresh token and signs the user out. Allow at least 16 s before killing the process, or run it detached.
 
+Every command that changes `~/.config/taskoid/config.json` (`login`, `login-link`, `register`, `logout`, `account change-password`, `token create --save`, `workspace switch`, `origin use`) takes the same refresh lock, reads the file again under it and changes only its own profile. It waits up to 15 s for the lock, then exits 8 (`unavailable`) and leaves the file as it was.
+
 ### 24.7 MCP tool schemas (two normative examples; the rest follow the REST schemas)
 
 ```json

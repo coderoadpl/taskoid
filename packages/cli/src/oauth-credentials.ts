@@ -81,18 +81,43 @@ const tryAcquire = (path: string): boolean => {
   }
 };
 
+const LOCK_STALE_MS = 30_000;
+
+/** Another live process kept the lock for the whole bounded wait, so the work never ran. */
+export class FileLockTimeoutError extends Error {}
+
+/** One attempt, after removing a lock that outlived every live holder. */
+const acquireOnce = (path: string, staleMs: number): boolean => {
+  if (tryAcquire(path)) return true;
+  const age = lockAgeMs(path);
+  if (age === null || age <= staleMs) return false;
+  rmSync(path, { force: true });
+  return tryAcquire(path);
+};
+
+/** For synchronous callers that can skip their work: runs it only when the lock is free right now. */
+export const tryWithFileLockSync = (path: string, work: () => void): boolean => {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  if (!acquireOnce(path, LOCK_STALE_MS)) return false;
+  try {
+    work();
+    return true;
+  } finally {
+    rmSync(path, { force: true });
+  }
+};
+
 export const withFileLock = async <T>(path: string, work: () => Promise<T>, options: FileLockOptions = {}): Promise<T> => {
-  const { timeoutMs = 15_000, staleMs = 30_000, pollMs = 50, signal } = options;
+  const { timeoutMs = 15_000, staleMs = LOCK_STALE_MS, pollMs = 50, signal } = options;
   if (signal?.aborted) throw abortReason(signal);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const deadline = Date.now() + timeoutMs;
-  while (!tryAcquire(path)) {
-    const age = lockAgeMs(path);
-    if (age !== null && age > staleMs) {
-      rmSync(path, { force: true });
-      continue;
+  while (!acquireOnce(path, staleMs)) {
+    if (Date.now() >= deadline) {
+      throw new FileLockTimeoutError(
+        'Timed out waiting for another taskoid process that is updating the stored sign-in, so the config file was not changed; try again in 30 seconds',
+      );
     }
-    if (Date.now() >= deadline) throw new Error('Timed out waiting for another taskoid process to refresh the OAuth session');
     await sleep(pollMs, signal);
   }
   try {

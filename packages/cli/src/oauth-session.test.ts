@@ -818,6 +818,31 @@ describe('interrupted OAuth refresh safety', () => {
     expect(live3.credentials()).toEqual(freshOnDisk);
   });
 
+  it.each([
+    ['a granted refresh', false, 'login'],
+    ['a refused refresh', true, 'login'],
+    ['a granted refresh', false, 'sign-out'],
+  ] as const)('%s keeps what replaced the credentials after the lock went stale', async (_outcome, refused, replacement) => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    const newer: OAuthCredentials | null = replacement === 'sign-out'
+      ? null
+      : { ...initial, accessToken: 'tkat_newer_login', refreshToken: 'tkrt_newer_login', expiresAt: new Date(NOW + 600_000).toISOString() };
+    const { store, writes, current, replace } = memoryStore(initial);
+    const live = createOAuthSession({
+      initial, store, now: () => NOW,
+      fetchImpl: async (input, init) => {
+        const response = refused ? new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 }) : await fetch(input, init);
+        replace(newer);
+        return response;
+      },
+    });
+    expect(await live.ensureFresh()).toBe(newer === null ? 'signed_out' : 'refreshed');
+    expect(writes).toEqual([]);
+    expect(current()).toEqual(newer);
+    expect(live.credentials()).toEqual(newer);
+  });
+
   it('L1/M4: uses a dedicated clear-failure warning and uncleared signed-out message when invalid_grant cannot remove stored tokens', async () => {
     const server = await start();
     const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());

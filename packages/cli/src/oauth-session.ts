@@ -228,6 +228,17 @@ export const createOAuthSession = ({
     }
   };
 
+  /** A holder paused past the stale limit loses the lock, so a login can land while its token request is open. */
+  const adoptIfReplaced = (before: OAuthCredentials): RefreshOutcome | null => {
+    const latest = store.read();
+    if (latest?.refreshToken === before.refreshToken) return null;
+    current = latest;
+    pendingSave = false;
+    saveWarningPrinted = false;
+    clearFailed = false;
+    return latest === null ? 'signed_out' : 'refreshed';
+  };
+
   const rotate = (stale: string, signal?: AbortSignal): Promise<RefreshOutcome> => store.withLock(async () => {
     const stored = store.read();
     if (stored === null) {
@@ -265,6 +276,8 @@ export const createOAuthSession = ({
         return 'failed';
       }
       spentRefreshTokens.add(source.refreshToken);
+      const replaced = adoptIfReplaced(stored);
+      if (replaced !== null) return replaced;
       current = null;
       pendingSave = false;
       saveWarningPrinted = false;
@@ -278,6 +291,8 @@ export const createOAuthSession = ({
       return 'signed_out';
     }
     spentRefreshTokens.add(source.refreshToken);
+    const replaced = adoptIfReplaced(stored);
+    if (replaced !== null) return replaced;
     const rotated = credentialsFrom(granted.value, source, now());
     current = rotated;
     clearFailed = false;

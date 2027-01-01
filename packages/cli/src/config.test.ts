@@ -5,6 +5,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -22,6 +23,7 @@ import type {
 interface ConfigModule {
   DEFAULT_DEV_API_URL: string;
   apiOrigin: (apiUrl: string) => string;
+  configLockFile: () => string;
   isTaskoidRepo: (cwd: string) => boolean;
   loadConfig: () => CliConfig;
   resolveCliConfig: (input: ResolveCliConfigInput) => ResolvedCliConfig;
@@ -113,6 +115,25 @@ describe('loadConfig', () => {
     expect(error).toHaveBeenCalledExactlyOnceWith(
       'taskoid: migrated ~/.config/taskoid/config.json to per-origin profiles (https://example.com)',
     );
+  });
+
+  it('leaves the migration to a later command while another process holds the config lock', () => {
+    const legacy = JSON.stringify({ apiUrl: 'https://example.com', token: 'tok', tenant: null });
+    writeFileSync(configFile, legacy);
+    writeFileSync(config.configLockFile(), 'another process');
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    error.mockClear();
+
+    const migrated = v2('https://example.com', { 'https://example.com': { token: 'tok', tenant: null } });
+    expect(config.loadConfig()).toEqual(migrated);
+    expect(readFileSync(configFile, 'utf8')).toBe(legacy);
+    expect(error).not.toHaveBeenCalled();
+
+    const longAgo = new Date(Date.now() - 60_000);
+    utimesSync(config.configLockFile(), longAgo, longAgo);
+    expect(config.loadConfig()).toEqual(migrated);
+    expect(JSON.parse(readFileSync(configFile, 'utf8'))).toEqual(migrated);
+    expect(readdirSync(configDir)).toEqual(['config.json']);
   });
 
   it.each([

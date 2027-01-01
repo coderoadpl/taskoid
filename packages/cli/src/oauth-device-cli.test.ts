@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -250,6 +250,23 @@ describe('taskoid token create --self-issue', { timeout: 60_000 }, () => {
     expect(profile?.oauth ?? null).toBeNull();
     expect(readFileSync(configPath(), 'utf8')).not.toMatch(RAW_OAUTH_TOKEN);
     expect(statSync(configPath()).mode & 0o777).toBe(0o600);
+  });
+
+  it('--save prints the PAT it could not store, so the only copy of the secret is not lost', async () => {
+    await boot();
+    const before = storeSession();
+    chmodSync(configDir(), 0o500);
+    cleanups.push(() => {
+      chmodSync(configDir(), 0o700);
+    });
+    const run = await cli(['--json', 'token', 'create', '--self-issue', '--device', '--save', '--name', 'laptop', '--scope', 'tasks:read']);
+    expect(run.code).toBe(10);
+    const issued = issuedSchema.parse(JSON.parse(run.stdout));
+    expect(issued.data).toMatchObject({ saved: false, workspace: null });
+    expect(server.issuedPats()).toEqual([issued.data.secret]);
+    expect(run.stderr).toContain('was not stored as the credential');
+    expect(run.stderr).not.toContain(issued.data.secret);
+    expect(readFileSync(configPath(), 'utf8')).toBe(before);
   });
 
   it('a refused self-issue revokes the sign-in grant and leaves the profile untouched', async () => {
