@@ -13,7 +13,7 @@ import { z } from 'zod';
 
 import { DEFAULT_DEV_PORT } from '@taskoid/contract';
 
-import { oauthCredentialsSchema } from './oauth-credentials.js';
+import { oauthCredentialsSchema, tryWithFileLockSync } from './oauth-credentials.js';
 import { transportSchema } from './ztab-transport.js';
 
 export const DEFAULT_DEV_API_URL = `http://localhost:${String(DEFAULT_DEV_PORT)}`;
@@ -83,6 +83,9 @@ export interface ResolvedCliConfig {
 
 const configFile = join(homedir(), '.config', 'taskoid', 'config.json');
 
+/** Every read-modify-write of the config file holds this lock, and so does a token refresh from request to save. */
+export const configLockFile = (): string => join(homedir(), '.config', 'taskoid', 'oauth-refresh.lock');
+
 const emptyConfig = (): CliConfig => ({
   version: 2,
   currentOrigin: DEFAULT_DEV_API_URL,
@@ -127,14 +130,33 @@ const legacyProfiles = (legacy: z.output<typeof legacyConfigSchema>): CliConfig 
   });
 };
 
-const migrateLegacyConfig = (legacy: z.output<typeof legacyConfigSchema>, persist: boolean): CliConfig => {
+const readConfigText = (): string | null => {
+  try {
+    return readFileSync(configFile, 'utf8');
+  } catch (error) {
+    const parsed = z.object({ code: z.string().optional() }).safeParse(error);
+    if (parsed.success && parsed.data.code === 'ENOENT') return null;
+    throw new Error(
+      `taskoid: could not read ~/.config/taskoid/config.json: ${String(error)}`,
+    );
+  }
+};
+
+const migrateLegacyConfig = (legacy: z.output<typeof legacyConfigSchema>, text: string, persist: boolean): CliConfig => {
   const migrated = legacyProfiles(legacy);
   if (!persist) return migrated;
-  atomicWriteConfig(migrated);
-  console.error(
-    `taskoid: migrated ~/.config/taskoid/config.json to per-origin profiles (${migrated.currentOrigin})`,
-  );
-  return migrated;
+  let latest = migrated;
+  tryWithFileLockSync(configLockFile(), () => {
+    if (readConfigText() !== text) {
+      latest = loadConfig({ persistMigration: false });
+      return;
+    }
+    atomicWriteConfig(migrated);
+    console.error(
+      `taskoid: migrated ~/.config/taskoid/config.json to per-origin profiles (${migrated.currentOrigin})`,
+    );
+  });
+  return latest;
 };
 
 export const readConfigQuietly = (): CliConfig => {
@@ -150,16 +172,8 @@ export const readConfigQuietly = (): CliConfig => {
 };
 
 export const loadConfig = ({ persistMigration = true }: { persistMigration?: boolean } = {}): CliConfig => {
-  let text: string;
-  try {
-    text = readFileSync(configFile, 'utf8');
-  } catch (error) {
-    const parsed = z.object({ code: z.string().optional() }).safeParse(error);
-    if (parsed.success && parsed.data.code === 'ENOENT') return emptyConfig();
-    throw new Error(
-      `taskoid: could not read ~/.config/taskoid/config.json: ${String(error)}`,
-    );
-  }
+  const text = readConfigText();
+  if (text === null) return emptyConfig();
 
   let raw: unknown;
   try {
@@ -185,7 +199,7 @@ export const loadConfig = ({ persistMigration = true }: { persistMigration?: boo
   if (record.success && Object.hasOwn(record.data, 'profiles')) return emptyConfig();
 
   const legacy = legacyConfigSchema.safeParse(raw);
-  if (legacy.success) return migrateLegacyConfig(legacy.data, persistMigration);
+  if (legacy.success) return migrateLegacyConfig(legacy.data, text, persistMigration);
 
   throw new Error(
     `taskoid: invalid ~/.config/taskoid/config.json: ${current.error.issues

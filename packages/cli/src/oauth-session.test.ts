@@ -329,6 +329,19 @@ describe('withFileLock', () => {
     await expect(withFileLock(path, () => Promise.resolve('ran'), { timeoutMs: 50, pollMs: 10 })).rejects.toThrow('Timed out');
   });
 
+  it('leaves the lock of a successor that took over after the stale limit', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'taskoid-oauth-lock-'));
+    cleanups.push(() => {
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const path = join(dir, 'oauth.lock');
+    await withFileLock(path, () => {
+      writeFileSync(path, 'successor');
+      return Promise.resolve();
+    });
+    expect(readFileSync(path, 'utf8')).toBe('successor');
+  });
+
   it('aborts waiting on a live lock when signal fires without removing the other holder lock', async () => {
     const path = lockPath();
     mkdirSync(dirname(path), { recursive: true });
@@ -816,6 +829,128 @@ describe('interrupted OAuth refresh safety', () => {
     expect(await live3.refresh(initial3.accessToken)).toBe('refreshed');
     expect(server.tokenRequests().length).toBe(requestsBefore);
     expect(live3.credentials()).toEqual(freshOnDisk);
+  });
+
+  it.each([
+    ['a granted refresh', false, 'login'],
+    ['a refused refresh', true, 'login'],
+    ['a granted refresh', false, 'sign-out'],
+  ] as const)('%s keeps what replaced the credentials after the lock went stale', async (_outcome, refused, replacement) => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    const newer: OAuthCredentials | null = replacement === 'sign-out'
+      ? null
+      : { ...initial, accessToken: 'tkat_newer_login', refreshToken: 'tkrt_newer_login', expiresAt: new Date(NOW + 600_000).toISOString() };
+    const { store, writes, current, replace } = memoryStore(initial);
+    const live = createOAuthSession({
+      initial, store, now: () => NOW,
+      fetchImpl: async (input, init) => {
+        const response = refused ? new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 }) : await fetch(input, init);
+        replace(newer);
+        return response;
+      },
+    });
+    expect(await live.ensureFresh()).toBe(newer === null ? 'signed_out' : 'refreshed');
+    expect(writes).toEqual([]);
+    expect(current()).toEqual(newer);
+    expect(live.credentials()).toEqual(newer);
+  });
+
+  it('keeps the rotated pair in memory when the config file cannot be read after the refresh', async () => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    const { store } = memoryStore(initial);
+    let readable = true;
+    const warnings: string[] = [];
+    const fail = (): never => {
+      throw new Error('EACCES');
+    };
+    const live = createOAuthSession({
+      initial, now: () => NOW, onPersistError: (message) => warnings.push(message),
+      store: { ...store, read: () => readable ? store.read() : fail(), write: fail },
+      fetchImpl: async (input, init) => {
+        const response = await fetch(input, init);
+        readable = false;
+        return response;
+      },
+    });
+    expect(await live.ensureFresh()).toBe('refreshed');
+    expect(live.credentials()?.refreshToken).not.toBe(initial.refreshToken);
+    expect(warnings).toHaveLength(1);
+  });
+
+  it.each([['a newer login', true], ['a sign-out', false]])('an unsaved pair never overwrites %s that landed during a failed refresh', async (_what, signsIn) => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    const newer: OAuthCredentials | null = signsIn ? { ...initial, accessToken: 'tkat_newer_login', refreshToken: 'tkrt_newer_login' } : null;
+    const { store, writes, current, replace } = memoryStore(initial);
+    let writable = false;
+    let clock = NOW;
+    let replaced = false;
+    const live = createOAuthSession({
+      initial, now: () => clock, onPersistError: () => undefined,
+      store: { ...store, write: (next) => {
+        if (!writable) throw new Error('EACCES');
+        store.write(next);
+      } },
+      fetchImpl: (input, init) => {
+        if (!replaced && clock === NOW) return fetch(input, init);
+        replaced = true;
+        replace(newer);
+        return Promise.reject(new Error('offline'));
+      },
+    });
+    expect(await live.ensureFresh()).toBe('refreshed');
+    writable = true;
+    clock = NOW + 3_600_000;
+    expect(await live.ensureFresh()).toBe('failed');
+    expect(writes).toEqual([]);
+    expect(current()).toEqual(newer);
+  });
+
+  it('a refresh of an unsaved pair saves its result over the spent pair on disk', async () => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + 30_000).toISOString());
+    const { store, current, replace } = memoryStore(initial);
+    let writable = false;
+    let clock = NOW;
+    let unsaved: OAuthCredentials | null = null;
+    const live = createOAuthSession({
+      initial, now: () => clock, onPersistError: () => undefined,
+      store: { ...store, write: (next) => {
+        if (!writable) throw new Error('EACCES');
+        store.write(next);
+      } },
+      fetchImpl: async (input, init) => {
+        const response = await fetch(input, init);
+        if (unsaved !== null) replace(unsaved);
+        return response;
+      },
+    });
+    expect(await live.ensureFresh()).toBe('refreshed');
+    unsaved = live.credentials();
+    writable = true;
+    clock = NOW + 3_600_000;
+    expect(await live.ensureFresh()).toBe('refreshed');
+    expect(live.credentials()?.refreshToken).not.toBe(unsaved?.refreshToken);
+    expect(current()).toEqual(live.credentials());
+  });
+
+  it.each([['before', false], ['after', true]])('sign-out does not wipe a sign-in that landed %s it took the lock', async (_when, duringRevoke) => {
+    const server = await start();
+    const initial = credentialsFor(server);
+    const newer: OAuthCredentials = { ...initial, accessToken: 'tkat_newer_login', refreshToken: 'tkrt_newer_login' };
+    const { store, writes, replace } = memoryStore(initial);
+    const live = createOAuthSession({
+      initial, store, now: () => NOW,
+      fetchImpl: (input, init) => {
+        replace(newer);
+        return fetch(input, init);
+      },
+    });
+    if (!duringRevoke) replace(null);
+    expect(await live.signOut()).toBe(duringRevoke);
+    expect(writes).toEqual([]);
   });
 
   it('L1/M4: uses a dedicated clear-failure warning and uncleared signed-out message when invalid_grant cannot remove stored tokens', async () => {
