@@ -9,7 +9,6 @@ import pg from 'pg';
 
 import { API_PATHS, API_ROUTES, envelopeSchema, projectWireSchema, taskCreateOutputSchema } from '@taskoid/contract';
 
-import { CLI_BUNDLE } from '../scripts/cli-binary.js';
 import { resolveDatabaseUrl } from '../server/core/config.js';
 
 test.use({ viewport: { width: 1680, height: 900 } });
@@ -37,9 +36,11 @@ const createProject = async (page: Page, origin: string) => {
 };
 
 const cliSession = async (origin: string) => {
+  const bundle = process.env['TASKOID_E2E_CLI'];
+  if (bundle === undefined) throw new Error('e2e/global-setup.ts did not build the CLI bundle');
   const home = await mkdtemp(join(tmpdir(), 'taskoid-e2e-live-'));
   const cli = async (...args: string[]) => {
-    const { stdout } = await promisify(execFile)(process.execPath, [CLI_BUNDLE, '--json', '--api-url', origin, ...args], { env: { ...process.env, HOME: home } });
+    const { stdout } = await promisify(execFile)(process.execPath, [bundle, '--json', '--api-url', origin, ...args], { env: { ...process.env, HOME: home } });
     return JSON.parse(stdout);
   };
   await cli('login', '--email', 'demo@taskoid.test', '--password', 'demo-taskoid-1234');
@@ -102,11 +103,13 @@ test('live: a CLI write by the same account appears and plays its flash within 2
   const origin = new URL(baseURL ?? '').origin;
   await signIn(page);
   const project = await createProject(page, origin);
-  const stream = page.waitForResponse((response) => response.url().includes(API_PATHS.eventsStream) && page.url().includes(project.id));
-  await page.goto(`/app/tasks?project=${project.id}&view=board`);
+  const [stream] = await Promise.all([
+    page.waitForResponse((response) => response.url().includes(API_PATHS.eventsStream) && (response.request().headers()['referer'] ?? '').includes(project.id)),
+    page.goto(`/app/tasks?project=${project.id}&view=board`),
+  ]);
   await expect(page.getByRole('heading', { name: project.name, level: 1 })).toBeVisible();
   await expect(page.getByText('No tasks yet.')).toBeVisible();
-  expect((await stream).status()).toBe(200);
+  expect(stream.status()).toBe(200);
   await page.evaluate(() => Reflect.set(window, '__liveMarker', 'kept'));
   await watchFlashes(page);
 

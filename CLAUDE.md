@@ -88,7 +88,7 @@ rejected.)
   the s/p/d/l/a/m pickers with undo, Backspace/Delete with undo, the `?` cheat sheet, the typing/IME/modifier
   guard and both #35 sequences) and `palette.spec.ts` (⌘K/Ctrl+K: groups, kbd, arrows, Enter, focus return,
   project and task search, every command, the phone-width key hints, appearance and language, sign out) and
-  `live.spec.ts` (US-028: a card written from a second browser context shows up within 2 s over the live stream, and an
+  `live.spec.ts` (US-028: a card written through the CLI shows up within 2 s over the live stream, and an
   agent edit, inserted into `taskoid_e2e`'s audit log, pulses the card and the sidebar project count) and
   `oauth-connected-apps.spec.ts` (its own `OAUTH_SERVER=on` server on 29393: an unauthenticated authorize request
   goes to login with `returnTo`, back to consent, the issued access token works, the grant shows under Connected apps
