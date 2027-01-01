@@ -63,6 +63,7 @@ beforeEach(() => {
   mkdirSync(outsideRepo, { recursive: true });
   mkdirSync(repoChild, { recursive: true });
   rmSync(configFile, { force: true });
+  rmSync(config.configLockFile(), { force: true });
   writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'taskoid' }));
 });
 

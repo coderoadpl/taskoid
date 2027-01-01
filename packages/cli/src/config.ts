@@ -130,12 +130,24 @@ const legacyProfiles = (legacy: z.output<typeof legacyConfigSchema>): CliConfig 
   });
 };
 
+const readConfigText = (): string | null => {
+  try {
+    return readFileSync(configFile, 'utf8');
+  } catch (error) {
+    const parsed = z.object({ code: z.string().optional() }).safeParse(error);
+    if (parsed.success && parsed.data.code === 'ENOENT') return null;
+    throw new Error(
+      `taskoid: could not read ~/.config/taskoid/config.json: ${String(error)}`,
+    );
+  }
+};
+
 const migrateLegacyConfig = (legacy: z.output<typeof legacyConfigSchema>, text: string, persist: boolean): CliConfig => {
   const migrated = legacyProfiles(legacy);
   if (!persist) return migrated;
   let latest = migrated;
   tryWithFileLockSync(configLockFile(), () => {
-    if (readFileSync(configFile, 'utf8') !== text) {
+    if (readConfigText() !== text) {
       latest = loadConfig({ persistMigration: false });
       return;
     }
@@ -160,16 +172,8 @@ export const readConfigQuietly = (): CliConfig => {
 };
 
 export const loadConfig = ({ persistMigration = true }: { persistMigration?: boolean } = {}): CliConfig => {
-  let text: string;
-  try {
-    text = readFileSync(configFile, 'utf8');
-  } catch (error) {
-    const parsed = z.object({ code: z.string().optional() }).safeParse(error);
-    if (parsed.success && parsed.data.code === 'ENOENT') return emptyConfig();
-    throw new Error(
-      `taskoid: could not read ~/.config/taskoid/config.json: ${String(error)}`,
-    );
-  }
+  const text = readConfigText();
+  if (text === null) return emptyConfig();
 
   let raw: unknown;
   try {

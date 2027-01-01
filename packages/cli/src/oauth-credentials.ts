@@ -1,4 +1,5 @@
-import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 import { apiTokenScopeSchema } from '@taskoid/domain';
@@ -71,9 +72,9 @@ const lockAgeMs = (path: string): number | null => {
   }
 };
 
-const tryAcquire = (path: string): boolean => {
+const tryAcquire = (path: string, owner: string): boolean => {
   try {
-    writeFileSync(path, String(process.pid), { flag: 'wx', mode: 0o600 });
+    writeFileSync(path, owner, { flag: 'wx', mode: 0o600 });
     return true;
   } catch (error) {
     if (osCode(error) === 'EEXIST') return false;
@@ -87,23 +88,38 @@ const LOCK_STALE_MS = 30_000;
 export class FileLockTimeoutError extends Error {}
 
 /** One attempt, after removing a lock that outlived every live holder. */
-const acquireOnce = (path: string, staleMs: number): boolean => {
-  if (tryAcquire(path)) return true;
+const acquireOnce = (path: string, owner: string, staleMs: number): boolean => {
+  if (tryAcquire(path, owner)) return true;
   const age = lockAgeMs(path);
   if (age === null || age <= staleMs) return false;
   rmSync(path, { force: true });
-  return tryAcquire(path);
+  return tryAcquire(path, owner);
+};
+
+const newOwner = (): string => `${String(process.pid)} ${randomUUID()}`;
+
+/** A holder that outlived the stale limit may find the lock of its successor here and must leave it. */
+const release = (path: string, owner: string): void => {
+  let holder: string;
+  try {
+    holder = readFileSync(path, 'utf8');
+  } catch (error) {
+    if (osCode(error) === 'ENOENT') return;
+    throw error;
+  }
+  if (holder === owner) rmSync(path, { force: true });
 };
 
 /** For synchronous callers that can skip their work: runs it only when the lock is free right now. */
 export const tryWithFileLockSync = (path: string, work: () => void): boolean => {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  if (!acquireOnce(path, LOCK_STALE_MS)) return false;
+  const owner = newOwner();
+  if (!acquireOnce(path, owner, LOCK_STALE_MS)) return false;
   try {
     work();
     return true;
   } finally {
-    rmSync(path, { force: true });
+    release(path, owner);
   }
 };
 
@@ -112,7 +128,8 @@ export const withFileLock = async <T>(path: string, work: () => Promise<T>, opti
   if (signal?.aborted) throw abortReason(signal);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const deadline = Date.now() + timeoutMs;
-  while (!acquireOnce(path, staleMs)) {
+  const owner = newOwner();
+  while (!acquireOnce(path, owner, staleMs)) {
     if (Date.now() >= deadline) {
       throw new FileLockTimeoutError(
         'Timed out waiting for another taskoid process that is updating the stored sign-in, so the config file was not changed; try again in 30 seconds',
@@ -123,6 +140,6 @@ export const withFileLock = async <T>(path: string, work: () => Promise<T>, opti
   try {
     return await work();
   } finally {
-    rmSync(path, { force: true });
+    release(path, owner);
   }
 };

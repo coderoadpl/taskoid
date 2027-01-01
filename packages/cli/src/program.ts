@@ -441,12 +441,13 @@ program.command('import').description('Import data from another tool').command('
     emit(await runTodoistImport({ ...options, dryRun: ctx.dryRun }, { apiFor: ctx.apiFor, fetchImpl: fetch, receipts }), ctx.output, renderTodoistImport);
   });
 
-const reportLockTimeout = async <T>(work: () => Promise<Result<T, AppError>>): Promise<Result<T, AppError>> => {
+const reportConfigFailure = async <T>(work: () => Promise<Result<T, AppError>>, signal?: AbortSignal): Promise<Result<T, AppError>> => {
   try {
     return await work();
   } catch (error) {
     if (error instanceof FileLockTimeoutError) return err(unavailable(error.message));
-    throw error;
+    if (signal?.aborted === true) return err(unauthorized('The command was cancelled; nothing was stored'));
+    return err(internal(`Could not update ~/.config/taskoid/config.json: ${error instanceof Error ? error.message : String(error)}`));
   }
 };
 
@@ -456,11 +457,11 @@ const reportLockTimeout = async <T>(work: () => Promise<Result<T, AppError>>): P
  * computed from the file as it is under the lock.
  */
 const updateStoredConfig = (change: (stored: CliConfig) => Result<CliConfig, AppError>, signal?: AbortSignal): Promise<Result<void, AppError>> =>
-  reportLockTimeout(() => withFileLock(configLockFile(), () => {
+  reportConfigFailure(() => withFileLock(configLockFile(), () => {
     const changed = change(loadConfig({ persistMigration: false }));
     if (changed.ok) saveConfig(changed.value);
     return Promise.resolve(changed.ok ? ok(undefined) : changed);
-  }, { signal }));
+  }, { signal }), signal);
 
 /** A stored origin is selected already; selecting it again would undo a parallel `origin use`. */
 const selectsOrigin = (ctx: CliCtx): boolean => ctx.originSource === 'flag' || ctx.originSource === 'env';
@@ -471,15 +472,19 @@ const saveActiveProfile = (ctx: CliCtx, patch: Partial<CliProfile>, signal?: Abo
     return ok(updateOriginProfile(stored, ctx.origin, replacesOAuth ? { ...patch, oauth: null } : patch, selectsOrigin(ctx)));
   }, signal);
 
+const newerSignInKept = (ctx: CliCtx): AppError =>
+  appError('conflict', `Another taskoid process changed the stored sign-in for ${ctx.origin} meanwhile, so that newer sign-in was kept`);
+
+const holdsCredential = (profile: CliProfile | undefined): boolean => (profile?.token ?? null) !== null || (profile?.oauth ?? null) !== null;
+
 /** Changes the token only while the profile still holds the credential this command used; a newer sign-in stays. */
 const replaceUsedToken = (ctx: CliCtx, token: string | null): Promise<Result<void, AppError>> =>
   updateStoredConfig((stored) => {
     const profile = stored.profiles[ctx.origin];
     const unchanged = (profile?.token ?? null) === ctx.profile.token
       && (profile?.oauth?.refreshToken ?? null) === (ctx.profile.oauth?.refreshToken ?? null);
-    return unchanged
-      ? ok(updateOriginProfile(stored, ctx.origin, { token }, selectsOrigin(ctx)))
-      : err(appError('conflict', `Another taskoid process changed the stored sign-in for ${ctx.origin} meanwhile, so that newer sign-in was kept`));
+    if (unchanged) return ok(updateOriginProfile(stored, ctx.origin, { token }, selectsOrigin(ctx)));
+    return token === null && !holdsCredential(profile) ? ok(stored) : err(newerSignInKept(ctx));
   });
 
 const oauthLoginOptionsSchema = z.object({
@@ -536,7 +541,8 @@ const loginWithOAuth = async (ctx: CliCtx, options: z.output<typeof oauthLoginOp
     return true;
   }
   if (outcome.value.kind === 'dormant') return false;
-  await completeOAuthLogin(ctx, outcome.value.credentials);
+  const { credentials } = outcome.value;
+  await withInterrupt((signal) => completeOAuthLogin(ctx, credentials, signal));
   return true;
 };
 
@@ -563,14 +569,13 @@ const signalledFetch = (signal: AbortSignal | undefined): typeof fetch => signal
   : (input, init) => globalFetch(input, { ...init, signal });
 
 const completeOAuthLogin = async (ctx: CliCtx, credentials: OAuthCredentials, signal?: AbortSignal): Promise<void> => {
-  const cancelled = (): boolean => signal?.aborted === true;
   const api = createApiClient({
     baseUrl: ctx.apiUrl,
     fetchImpl: bearerFetch(credentials, signalledFetch(signal)),
     headers: () => ({ 'Taskoid-Source': 'cli', ...hostHeaders(hostname()) }),
   });
   const me = await api.me();
-  if (cancelled()) {
+  if (signal?.aborted === true) {
     await revokeOAuthCredentials(credentials, globalFetch);
     emit(err(unauthorized('The sign-in was cancelled; nothing was stored')), ctx.output, () => '');
     return;
@@ -580,18 +585,12 @@ const completeOAuthLogin = async (ctx: CliCtx, credentials: OAuthCredentials, si
     emit(me, ctx.output, () => '');
     return;
   }
-  let stored = false;
-  try {
-    const saved = await saveActiveProfile(ctx, { token: null, tenant: me.value.tenant?.slug ?? null, oauth: credentials }, signal);
-    stored = saved.ok;
-    if (!saved.ok) emit(saved, ctx.output, () => '');
-  } catch (error) {
-    if (!cancelled()) throw error;
-    emit(err(unauthorized('The sign-in was cancelled; nothing was stored')), ctx.output, () => '');
-  } finally {
-    if (!stored) await revokeOAuthCredentials(credentials, globalFetch);
+  const saved = await saveActiveProfile(ctx, { token: null, tenant: me.value.tenant?.slug ?? null, oauth: credentials }, signal);
+  if (!saved.ok) {
+    await revokeOAuthCredentials(credentials, globalFetch);
+    emit(saved, ctx.output, () => '');
+    return;
   }
-  if (!stored) return;
   emit(
     ok({ signedIn: true, method: 'oauth', email: me.value.email, workspace: me.value.tenant?.slug ?? null, scopes: credentials.scopes, expiresAt: credentials.expiresAt }),
     ctx.output,
@@ -661,7 +660,7 @@ program
     if (result.ok && result.value.token) {
       const saved = await saveActiveProfile(ctx, { token: result.value.token });
       if (!saved.ok) {
-        emit(err(unavailable(`The account was created, but the sign-in was not stored: ${saved.error.message}, with \`taskoid login\``)), ctx.output, () => '');
+        emit(err(appError(saved.error.code, `The account was created, but the sign-in was not stored; run \`taskoid login\`. ${saved.error.message}`)), ctx.output, () => '');
         return;
       }
     }
@@ -790,7 +789,7 @@ account
     if (result.ok && rotated !== null) {
       const saved = await replaceUsedToken(ctx, rotated);
       if (!saved.ok && saved.error.code !== 'conflict') {
-        emit(err(unavailable(`The password was changed, but the new session was not stored: ${saved.error.message}, with \`taskoid login\` and the new password`)), ctx.output, () => '');
+        emit(err(appError(saved.error.code, `The password was changed, but the new session was not stored; run \`taskoid login\` with the new password. ${saved.error.message}`)), ctx.output, () => '');
         return;
       }
     }
@@ -835,7 +834,12 @@ program.command('logout').description('Drop the stored session, OAuth sign-in or
   const ctx = cliCtx(true);
   const oauthSession = ctx.oauth;
   if (oauthSession !== null && oauthSession.credentials() !== null) {
-    const signedOut = await reportLockTimeout(async () => ok({ loggedOut: true, revoked: await oauthSession.signOut() }));
+    const signedOut = await reportConfigFailure(async () => {
+      const revoked = await oauthSession.signOut();
+      return holdsCredential(loadConfig({ persistMigration: false }).profiles[ctx.origin])
+        ? err(newerSignInKept(ctx))
+        : ok({ loggedOut: true, revoked });
+    });
     emit(signedOut, ctx.output, (data) => data.revoked
       ? 'signed out; the OAuth sign-in was revoked on the server'
       : 'signed out locally; the server did not confirm the OAuth revocation, so the grant lapses when its refresh token expires');
@@ -930,8 +934,7 @@ const createTokenFromSignIn = (ctx: CliCtx, options: TokenCreateOptions, project
   if (flags.save !== true) { emitIssued(ctx, issued); return; }
   const workspace = signal.aborted ? null : await savedWorkspace(ctx, issued.value.secret);
   if (signal.aborted) { emitIssued(ctx, ok({ ...issued.value, saved: false, workspace: null })); return; }
-  const saved = await saveActiveProfile(ctx, { token: issued.value.secret, tenant: workspace }, signal)
-    .catch((error: unknown) => err(internal(error instanceof Error ? error.message : String(error))));
+  const saved = await saveActiveProfile(ctx, { token: issued.value.secret, tenant: workspace }, signal);
   if (!saved.ok) {
     emitIssued(ctx, ok({ ...issued.value, saved: false, workspace: null }));
     console.error(`taskoid: warning: the new token was not stored as the credential for ${ctx.origin}: ${saved.error.message}`);

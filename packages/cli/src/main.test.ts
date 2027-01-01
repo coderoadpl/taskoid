@@ -22,7 +22,7 @@ import { z } from 'zod';
 
 import type * as ClientModule from '@taskoid/client';
 import type { ApiClientOptions } from '@taskoid/client';
-import { appError, encodePublicId, err, ok, planTodoistImport, todoistSnapshotSchema, type AppError, type Result } from '@taskoid/domain';
+import { appError, encodePublicId, err, formatApiToken, ok, planTodoistImport, todoistSnapshotSchema, type AppError, type Result } from '@taskoid/domain';
 
 import pkg from '../package.json' with { type: 'json' };
 
@@ -1229,6 +1229,7 @@ describe('a config that changes while a command runs', () => {
   const change = (profiles: CliConfig['profiles'], currentOrigin = origin): void => {
     h.config = { version: 2, currentOrigin, profiles: { ...h.config.profiles, ...profiles } };
   };
+  const apiToken = formatApiToken({ env: 'live', selector: 'a'.repeat(24), secret: 'b'.repeat(43) });
   const membership = { tenant: { slug: 'gamma', name: 'Gamma' }, staffRole: 'owner' };
 
   beforeEach(() => {
@@ -1295,6 +1296,15 @@ describe('a config that changes while a command runs', () => {
     expect(soleJson()).toMatchObject({ ok: false, code: 'conflict', detail: expect.stringContaining('newer sign-in was kept') });
   });
 
+  it('logout succeeds when a parallel logout already cleared the profile', async () => {
+    h.auth.signOut.mockImplementation(() => {
+      change({ [origin]: { token: null, tenant: 'acme' } });
+      return Promise.resolve(ok(undefined));
+    });
+    await run('--json', 'logout');
+    expect(soleJson()).toEqual({ ok: true, data: { loggedOut: true } });
+  });
+
   it('change-password keeps a newer sign-in instead of its rotated token', async () => {
     h.auth.changePassword.mockImplementation(() => {
       change({ [origin]: { token: 'newer-token', tenant: 'acme' } });
@@ -1316,9 +1326,10 @@ describe('a config that changes while a command runs', () => {
 
     it.each<[string, string[], () => void, string]>([
       ['a session logout', ['logout'], () => undefined, 'config file was not changed'],
-      ['an API token logout', ['logout'], () => change({ [origin]: { token: `taskoid_pat_live_${'a'.repeat(24)}_${'b'.repeat(43)}`, tenant: 'acme' } }), 'config file was not changed'],
+      ['an API token logout', ['logout'], () => change({ [origin]: { token: apiToken, tenant: 'acme' } }), 'config file was not changed'],
       ['an OAuth logout', ['logout'], () => change({ [origin]: { token: null, tenant: 'acme', oauth: oauthFor(origin, 'held') } }), 'config file was not changed'],
       ['a login', ['login', '--email', 'demo@x', '--password', 'pw'], () => undefined, 'config file was not changed'],
+      ['an API token login', ['login', '--token-env', 'TEST_API_TOKEN'], () => vi.stubEnv('TEST_API_TOKEN', apiToken), 'config file was not changed'],
       ['a registration', ['register', '--name', 'Ada', '--email', 'ada@x', '--password', 'pw'], () => undefined, 'The account was created'],
       ['a tenant switch', ['tenant', 'switch', 'gamma'], () => h.api.listTenants.mockResolvedValue(ok({ tenants: [membership] })), 'config file was not changed'],
       ['an origin selection', ['origin', 'use', other], () => undefined, 'config file was not changed'],

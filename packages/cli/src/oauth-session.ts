@@ -217,9 +217,11 @@ export const createOAuthSession = ({
     );
   };
 
-  const persistPendingUnderLock = (stored: OAuthCredentials, candidate: OAuthCredentials): void => {
-    if (!pendingSave || current !== candidate || !spentRefreshTokens.has(stored.refreshToken)) return;
+  const persistPendingUnderLock = (candidate: OAuthCredentials): void => {
+    if (!pendingSave || current !== candidate) return;
     try {
+      const latest = store.read();
+      if (latest === null || !spentRefreshTokens.has(latest.refreshToken)) return;
       store.write(candidate);
       pendingSave = false;
       saveWarningPrinted = false;
@@ -230,8 +232,13 @@ export const createOAuthSession = ({
 
   /** A holder paused past the stale limit loses the lock, so a login can land while its token request is open. */
   const adoptIfReplaced = (before: OAuthCredentials): RefreshOutcome | null => {
-    const latest = store.read();
-    if (latest?.refreshToken === before.refreshToken) return null;
+    let latest: OAuthCredentials | null;
+    try {
+      latest = store.read();
+    } catch {
+      return null;
+    }
+    if (latest !== null && (latest.refreshToken === before.refreshToken || spentRefreshTokens.has(latest.refreshToken))) return null;
     current = latest;
     pendingSave = false;
     saveWarningPrinted = false;
@@ -260,11 +267,11 @@ export const createOAuthSession = ({
       return 'refreshed';
     }
     if (signal?.aborted) {
-      persistPendingUnderLock(stored, source);
+      persistPendingUnderLock(source);
       return 'failed';
     }
     if (!sameOrigin(source.tokenEndpoint, source.issuer)) {
-      persistPendingUnderLock(stored, source);
+      persistPendingUnderLock(source);
       return 'failed';
     }
     const granted = await requestTokens(source.tokenEndpoint, {
@@ -272,7 +279,7 @@ export const createOAuthSession = ({
     }, fetchImpl);
     if (!granted.ok) {
       if (granted.error.kind !== 'invalid_grant') {
-        persistPendingUnderLock(stored, source);
+        persistPendingUnderLock(source);
         return 'failed';
       }
       spentRefreshTokens.add(source.refreshToken);
@@ -380,10 +387,11 @@ export const createOAuthSession = ({
       pendingSave = false;
       saveWarningPrinted = false;
       clearFailed = false;
+      if (stored === null) return false;
       try {
-        return stored === null ? false : await revokeOAuthCredentials(stored, fetchImpl);
+        return await revokeOAuthCredentials(stored, fetchImpl);
       } finally {
-        store.write(null);
+        if (store.read()?.refreshToken === stored.refreshToken) store.write(null);
       }
     }),
   };
