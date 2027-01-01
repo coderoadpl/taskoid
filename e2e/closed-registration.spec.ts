@@ -1,70 +1,39 @@
-import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
+import pg from 'pg';
 import { z } from 'zod';
 
-import { testDatabase } from '../scripts/test-database.js';
+import { databaseUrlFor } from '../scripts/test-database.js';
+import { resolveDatabaseUrl } from '../server/core/config.js';
 
 const rootDir = join(import.meta.dirname, '..');
-const tsx = join(rootDir, 'node_modules/.bin/tsx');
-const PORT = 29394;
-const BASE = `http://localhost:${PORT}`;
+const BASE = 'http://localhost:29394';
 const PASSWORD = 'closed-registration-e2e';
 const EMAIL = 'owner@taskoid.example';
-const database = testDatabase('taskoid_e2e_closed');
+const DATABASE_URL = databaseUrlFor(resolveDatabaseUrl(process.env), 'taskoid_e2e_closed');
 
-const closedEnv = {
-  ...process.env,
-  PORT: String(PORT),
-  DATABASE_URL: database.url,
-  APP_BASE_URL: BASE,
-  APP_BASE_DOMAIN: 'localhost',
-  WEB_DIST_DIR: join(rootDir, 'dist/web'),
-  AUTH_RATE_LIMIT: 'off',
-  SIGN_IN_POLICY: 'closed-registration',
-  TENANT_CREATION: 'closed',
-  EMAIL_TRANSPORT: 'none',
-  OAUTH_SERVER: 'on',
-  TOKEN_PEPPERS: '1:e2e-closed-pepper-at-least-32-characters',
-};
-
-let server: ChildProcess | undefined;
-
-const waitForHealth = async (): Promise<void> => {
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
-    if (await fetch(`${BASE}/api/health`).then((response) => response.ok, () => false)) return;
-    await delay(300);
-  }
-  throw new Error(`the closed-registration e2e server did not become ready on port ${PORT}`);
-};
-
-const ownerCommand = (name: string, args: readonly string[], env: Record<string, string> = {}): string => {
-  const result = spawnSync(tsx, [`server/adapters/db/${name}.ts`, ...args], { cwd: rootDir, env: { ...closedEnv, ...env }, encoding: 'utf8' });
-  if (result.status !== 0) throw new Error(`${name}: ${result.stderr}`);
+const passwordLink = (): string => {
+  const result = spawnSync(join(rootDir, 'node_modules/.bin/tsx'), ['server/adapters/db/password-link.ts', EMAIL], {
+    cwd: rootDir,
+    env: { ...process.env, DATABASE_URL, APP_BASE_URL: BASE, SIGN_IN_POLICY: 'closed-registration' },
+    encoding: 'utf8',
+  });
+  if (result.status !== 0) throw new Error(`password-link: ${result.stderr}`);
   return result.stdout.trim();
 };
 
 test.describe.configure({ timeout: 90_000 });
 
-test.beforeAll(async () => {
-  test.setTimeout(90_000);
-  await database.create();
-  ownerCommand('migrate', []);
-  ownerCommand('first-account', [], { FIRST_ACCOUNT_EMAIL: EMAIL, FIRST_ACCOUNT_NAME: 'Closed Owner', FIRST_ACCOUNT_HOST: 'localhost' });
-  server = spawn(tsx, ['server/app/entry.node.ts'], { cwd: rootDir, stdio: 'inherit', env: closedEnv });
-  await waitForHealth();
-});
-
-test.afterAll(async () => {
-  const child = server;
-  if (child !== undefined && child.exitCode === null) {
-    const exited = new Promise((resolve) => child.once('exit', resolve));
-    child.kill('SIGTERM');
-    await exited;
+// The server outlives a retry, so the account has to lose the password an earlier attempt set.
+test.beforeEach(async () => {
+  const client = new pg.Client({ connectionString: DATABASE_URL });
+  await client.connect();
+  try {
+    await client.query('DELETE FROM account WHERE user_id = (SELECT id FROM "user" WHERE email = $1)', [EMAIL]);
+  } finally {
+    await client.end();
   }
-  await database.drop();
 });
 
 test('the first account sets its password from the owner-run link, signs in and gives an agent a token', async ({ page, request }) => {
@@ -76,7 +45,7 @@ test('the first account sets its password from the owner-run link, signs in and 
   await expect(page.getByRole('button', { name: 'email me a sign-in link' })).toBeHidden();
   await expect(page.locator('a[href="/register"], a[href="/forgot-password"]')).toHaveCount(0);
 
-  const link = ownerCommand('password-link', [EMAIL]);
+  const link = passwordLink();
   const setPassword = async (): Promise<void> => {
     await page.goto('about:blank');
     await page.goto(link);

@@ -42,5 +42,17 @@ export default defineConfig({
       reuseExistingServer: !process.env['CI'],
       timeout: 240_000,
     },
+    {
+      command: 'tsx scripts/e2e-oauth-server.ts',
+      url: 'http://localhost:29393/api/health',
+      reuseExistingServer: !process.env['CI'],
+      timeout: 240_000,
+    },
+    {
+      command: 'tsx scripts/e2e-closed-server.ts',
+      url: 'http://localhost:29394/api/health',
+      reuseExistingServer: !process.env['CI'],
+      timeout: 240_000,
+    },
   ],
 });

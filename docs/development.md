@@ -421,13 +421,14 @@ completed and a blocked task and an active work log through the API, then checks
 the overview hierarchy, rollups, epic percentage, the inspector opening from
 "Needs attention" and the Open thread link at 1440 and 390 px, and the portfolio
 bar and phone cards without horizontal overflow.
-`oauth-connected-apps.spec.ts` boots its own server with `OAUTH_SERVER=on` on
-port 29393 against `taskoid_e2e`, follows an unauthenticated authorize request
-through login (`returnTo`) and consent, exchanges the code, then revokes the
-grant from Settings → Connected apps and checks the access token is refused.
+`oauth-connected-apps.spec.ts` uses `scripts/e2e-oauth-server.ts`, a server with
+`OAUTH_SERVER=on` on port 29393 against `taskoid_e2e` that Playwright boots before
+the first test. It follows an unauthenticated authorize request through login
+(`returnTo`) and consent, exchanges the code, then revokes the grant from
+Settings → Connected apps and checks the access token is refused.
 
 `together-sign-in.spec.ts` covers the Together sign-in (ADR-0022). Playwright
-boots a second server, `scripts/e2e-together-server.ts`, on port 29391 with its
+boots another server, `scripts/e2e-together-server.ts`, on port 29391 with its
 own `taskoid_e2e_together` database, the `TOGETHER_OIDC_*` block, the seeded
 demo owner linked through `db:link-owner`, and `scripts/mock-oidc-issuer.ts`
 listening on port 29392. The spec checks that the dormant harness shows no
@@ -436,8 +437,9 @@ denied and sees only its own id, and that a replayed callback URL fails even
 with the original binder cookie.
 
 `closed-registration.spec.ts` covers `SIGN_IN_POLICY=closed-registration` without
-mail (ADR-0023). It creates `taskoid_e2e_closed`, runs `db:first-account` with
-`FIRST_ACCOUNT_HOST` and boots its own server on port 29394. It checks that sign-up
+mail (ADR-0023). Before the first test Playwright runs `scripts/e2e-closed-server.ts`,
+which recreates `taskoid_e2e_closed`, runs `db:first-account` with
+`FIRST_ACCOUNT_HOST` and boots a server on port 29394. The spec checks that sign-up
 and mailed reset are gone, sets the password through the link of
 `db:password-link`, checks that the link does not work twice, signs in and creates
 an API token bound to an agent.
