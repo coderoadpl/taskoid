@@ -415,7 +415,9 @@ key hints wrapping at phone width.
 `live.spec.ts` covers US-028: a card created from a second browser context
 appears on an open board within 2 s, and an agent edit written straight into
 the `taskoid_e2e` audit log (there is no agent sign-in path yet) shows the
-amber agent pulse on the card and on the sidebar project count.
+amber agent pulse on the card and on the sidebar project count. The write goes
+through the CLI bundle that `e2e/global-setup.ts` builds before the first test,
+so a slow disk cannot spend the test timeout on loading the CLI sources.
 `overview-portfolio.spec.ts` seeds a pillar, a subproject, an epic with a
 completed and a blocked task and an active work log through the API, then checks
 the overview hierarchy, rollups, epic percentage, the inspector opening from

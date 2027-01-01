@@ -9,6 +9,7 @@ import pg from 'pg';
 
 import { API_PATHS, API_ROUTES, envelopeSchema, projectWireSchema, taskCreateOutputSchema } from '@taskoid/contract';
 
+import { CLI_BUNDLE } from '../scripts/cli-binary.js';
 import { resolveDatabaseUrl } from '../server/core/config.js';
 
 test.use({ viewport: { width: 1680, height: 900 } });
@@ -38,7 +39,7 @@ const createProject = async (page: Page, origin: string) => {
 const cliSession = async (origin: string) => {
   const home = await mkdtemp(join(tmpdir(), 'taskoid-e2e-live-'));
   const cli = async (...args: string[]) => {
-    const { stdout } = await promisify(execFile)(join(process.cwd(), 'node_modules/.bin/tsx'), ['packages/cli/src/main.ts', '--json', '--api-url', origin, ...args], { env: { ...process.env, HOME: home } });
+    const { stdout } = await promisify(execFile)(process.execPath, [CLI_BUNDLE, '--json', '--api-url', origin, ...args], { env: { ...process.env, HOME: home } });
     return JSON.parse(stdout);
   };
   await cli('login', '--email', 'demo@taskoid.test', '--password', 'demo-taskoid-1234');
@@ -87,7 +88,7 @@ const recordAgentEdit = async (taskId: string) => {
     const tenantId = owner.rows[0]?.tenant_id;
     if (tenantId === undefined) throw new Error('The task has no audit trail');
     const agentId = randomUUID();
-    await client.query("INSERT INTO actors(id,tenant_id,kind,display_name,agent_kind,host_label) VALUES($1,$2,'agent','Claude Code','claude-code','e2e')", [agentId, tenantId]);
+    await client.query("INSERT INTO actors(id,tenant_id,kind,display_name,agent_kind,host_label) VALUES($1,$2,'agent','Claude Code','claude-code',$3)", [agentId, tenantId, `e2e-${agentId}`]);
     await client.query(`WITH counter AS (UPDATE audit_counters SET seq = seq + 1 WHERE tenant_id = $1 RETURNING seq)
       INSERT INTO audit_events(id,tenant_id,seq,at,actor_user_id,actor_id,source,request_id,entity_type,entity_id,action,changes)
       SELECT $2, $1, counter.seq, now(), 'agent:e2e', $3, 'mcp', $4, 'task', $5, 'task.update', '{}'::jsonb FROM counter`,
@@ -101,7 +102,7 @@ test('live: a CLI write by the same account appears and plays its flash within 2
   const origin = new URL(baseURL ?? '').origin;
   await signIn(page);
   const project = await createProject(page, origin);
-  const stream = page.waitForResponse((response) => response.url().includes(API_PATHS.eventsStream));
+  const stream = page.waitForResponse((response) => response.url().includes(API_PATHS.eventsStream) && page.url().includes(project.id));
   await page.goto(`/app/tasks?project=${project.id}&view=board`);
   await expect(page.getByRole('heading', { name: project.name, level: 1 })).toBeVisible();
   await expect(page.getByText('No tasks yet.')).toBeVisible();
