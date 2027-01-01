@@ -84,6 +84,7 @@ export const bootServer = (env: NodeJS.ProcessEnv): void => {
     env: { ...process.env, ...env },
   });
   child.on('exit', (code) => process.exit(code ?? 0));
+  process.on('exit', () => child.kill('SIGTERM'));
   const forward = (signal: NodeJS.Signals): void => {
     child.kill(signal);
   };
