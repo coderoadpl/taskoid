@@ -54,6 +54,7 @@ const decode = (path: string, id: string, legacy: boolean): QueuedEntry | null =
     if (delivery.stage.kind === 'parent' && (fields.agentId === null || fields.parent === null)) return null;
     if ('parentId' in delivery.stage && (fields.agentId === null) !== (delivery.stage.parentId === null)) return null;
     if (delivery.pending !== null && (delivery.stage.kind !== 'plan' || delivery.pending.after.lastSequence !== fields.sequence)) return null;
+    if (delivery.stage.kind === 'plan' && delivery.stage.credential === undefined) delivery.parked = 'legacy';
     return { id, entry: { ...fields, version: 2 }, delivery };
   }
   // A crash during offline conversion can leave v2 bytes under the new suffix.

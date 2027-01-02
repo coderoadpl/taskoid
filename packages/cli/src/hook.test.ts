@@ -18,8 +18,8 @@ import { flushHookQueue, runHook, readProcessStdin, type HookDeps } from './hook
 import { diskRecord, inspectOutbox } from './hook-inventory.js';
 import { defaultOutboxDir, hookDestination, hookDigest, openHookOutbox, type HookStateScope } from './hook-outbox.js';
 
-vi.mock('node:fs', async (load) => {
-  const fs = await load<typeof import('node:fs')>();
+vi.mock(import('node:fs'), async (load) => {
+  const fs = await load();
   return { ...fs, fsyncSync: vi.fn(fs.fsyncSync) };
 });
 
@@ -261,8 +261,13 @@ describe('manual hook sync', { timeout: 30_000 }, () => {
         } catch (error) { reject(error); }
       });
     });
+    const losePut = () => {
+      h.clock.now = Date.now() - 10_000;
+      const lose: typeof fetch = (input, init) => init?.method === 'PUT' ? downFetch(input, init) : api.fetchImpl(input, init);
+      return flushHookQueue(request, deps(h, {}, lose, { config: cfg }));
+    };
     const close = () => { http.closeAllConnections(); http.close(); };
-    return { sync, close, origin, rotations: () => rotations, file, outbox: openHookOutbox(h.outboxDir), api };
+    return { sync, losePut, close, origin, rotations: () => rotations, file, outbox: openHookOutbox(h.outboxDir), api };
   };
 
   it('refreshes an expired grant under the config lock before delivering', async () => {
@@ -273,6 +278,30 @@ describe('manual hook sync', { timeout: 30_000 }, () => {
       expect(readFileSync(task.file, 'utf8').includes('tkrt_rotated')).toBe(true);
       expect(task.api.requests.map(({ method }) => method)).toEqual(['PUT', 'POST']);
       expect(task.outbox.list()).toHaveLength(0);
+    } finally { task.close(); }
+  });
+
+  it('does not repeat an ambiguous PUT with a rotated access token from the same grant', async () => {
+    const task = await setupSync(true);
+    try {
+      await task.losePut();
+      expect(task.outbox.list()[0]?.delivery.stage.kind).toBe('upsert');
+      expect(task.rotations()).toBe(0);
+      expect(await task.sync()).toBe(6);
+      expect(task.rotations()).toBe(1);
+      expect(task.api.requests).toEqual([]);
+      expect(task.outbox.list()[0]?.delivery.parked).toBe('uncertain');
+    } finally { task.close(); }
+  });
+
+  it('does not refresh or send an admitted plan under a replacement grant', async () => {
+    const task = await setupSync(true);
+    try {
+      writeFileSync(task.file, readFileSync(task.file, 'utf8').replace('tkrt_valid', 'tkrt_replacement'));
+      expect(await task.sync()).toBe(6);
+      expect(task.rotations()).toBe(0);
+      expect(task.api.requests).toEqual([]);
+      expect(task.outbox.list()[0]?.delivery.parked).toBe('scope');
     } finally { task.close(); }
   });
 
@@ -310,7 +339,7 @@ describe('independent hook deliveries', () => {
     const after = outbox.readState(queued.entry);
     outbox.checkpoint(queued, { ...queued.delivery, pending: { before: hookDigest(JSON.stringify(emptyHookSessionState())), after } });
     const sessions = statSync(join(h.outboxDir, 'sessions')).ino;
-    const { fsyncSync: sync } = await vi.importActual<typeof import('node:fs')>('node:fs');
+    const { fsyncSync: sync } = await vi.importActual<{ fsyncSync: typeof fsyncSync }>('node:fs');
     const barriers: string[] = [];
     let failing = true;
     vi.mocked(fsyncSync).mockImplementation((fd) => {
@@ -407,6 +436,19 @@ describe('independent hook deliveries', () => {
     await flushHookQueue({ ...request, replay }, deps(h, {}, server.fetchImpl, { config: next }));
     expect(server.requests).toEqual([]);
     expect(await flushHookQueue({ ...request, replay }, deps(h, {}, server.fetchImpl))).toMatchObject({ flushed: 1 });
+  });
+
+  it('retains older plans without admission evidence for explicit review', async () => {
+    const h = setup(join(root, 'absent'));
+    await admit(h, 'unbound');
+    const o = openHookOutbox(h.outboxDir);
+    const [queued] = o.list();
+    if (!queued) throw new Error('Missing admission');
+    o.checkpoint(queued, { ...queued.delivery, stage: { kind: 'plan' } });
+    const server = fakeServer();
+    await flushHookQueue({ outboxDir: h.outboxDir, budgetMs: 1200 }, deps(h, {}, server.fetchImpl));
+    expect(inspectOutbox(h.outboxDir)).toMatchObject({ parked: 1, items: [{ reason: 'legacy' }] });
+    expect(server.requests).toEqual([]);
   });
 
   it('starts HTTP before preparing every destination and rotates the first destination', async () => {
