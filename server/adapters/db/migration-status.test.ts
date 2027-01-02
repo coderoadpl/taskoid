@@ -84,6 +84,20 @@ describe('createMigrationStatusReader', () => {
     expect(await createMigrationStatusReader(db, 'drizzle', compiled)()).toEqual({ state: 'unknown', applied: 0, expected: 3 });
   });
 
+  it.each(['57014', '55P03', '08006', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT'] as const)('strict probes propagate wrapped %s rather than unknown readiness', async (code) => {
+    const failure = new Error('fixture wrapped failure', { cause: Object.assign(new Error('fixture driver failure'), { code }) });
+    vi.spyOn(db, 'execute').mockRejectedValue(failure);
+    await expect(createMigrationStatusReader(db, 'drizzle', compiled, true)()).rejects.toBe(failure);
+    expect(await createMigrationStatusReader(db, 'drizzle', compiled)()).toEqual({ state: 'unknown', applied: 0, expected: 3 });
+  });
+
+  it('strict probes propagate client read timeouts but retain ordinary unknown classification', async () => {
+    const failure = new Error('Query read timeout');
+    vi.spyOn(db, 'execute').mockRejectedValueOnce(failure).mockRejectedValueOnce(new Error('unsupported ledger'));
+    await expect(createMigrationStatusReader(db, 'drizzle', compiled, true)()).rejects.toBe(failure);
+    expect(await createMigrationStatusReader(db, 'drizzle', compiled, true)()).toEqual({ state: 'unknown', applied: 0, expected: 3 });
+  });
+
   it('reads the compiled journal by default', async () => {
     vi.spyOn(db, 'execute').mockResolvedValueOnce(result([{ present: false }]));
     const status = await createMigrationStatusReader(db, 'drizzle')();

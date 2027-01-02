@@ -8,6 +8,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import { loginLockPreload } from './testing/login-lock-preload.js';
+import { publicationPreload } from './testing/publication-preload.js';
 import { oauthCredentialsSchema, type OAuthCredentials } from './oauth-credentials.js';
 import { followAuthorizeRedirect, startMockOAuthServer, type MockOAuthServer } from './oauth-mock-server.js';
 
@@ -455,3 +457,40 @@ describe('an OAuth profile', { timeout: 60_000 }, () => {
     expect(run.stdout + run.stderr).not.toMatch(RAW_TOKEN);
   });
 });
+
+
+it.each(['directory', 'rename'] as const)('OAuth login preserves its visible grant after %s sync uncertainty', async (failure) => {
+  await boot();
+  storeOAuth();
+  const result = await cli(['--json', 'login', '--oauth', '--no-browser'], actAsBrowser(), {
+    preload: publicationPreload(join(home, 'publication-fault.mjs'), failure),
+  });
+  expect(result.code).toBe(10);
+  expect(z.object({ ok: z.boolean(), code: z.string(), details: z.record(z.string(), z.unknown()) }).loose().parse(JSON.parse(result.stdout))).toMatchObject({ ok: false, code: 'internal', details: {
+    publication: failure === 'directory' ? 'visible-uncertain' : 'unknown', durability: 'unconfirmed',
+  } });
+  const stored = storedProfile()?.oauth;
+  expect(stored).toBeTruthy();
+  expect(server.seen.filter((request) => request.path === '/oauth/revoke')).toEqual([]);
+  if (stored === undefined || stored === null) throw new Error('Missing visible sign-in');
+  expect((await fetch(`${server.origin}/api/me`, { headers: { authorization: `Bearer ${stored.accessToken}` } })).status).toBe(200);
+  expect(result.stdout + result.stderr).not.toMatch(RAW_TOKEN);
+}, 60_000);
+
+it('browser OAuth login save-lock timeout emits one unavailable problem and revokes its pair', async () => {
+  await boot();
+  storeOAuth();
+  const before = readFileSync(configPath(), 'utf8');
+  const lock = join(configDir(), 'oauth-refresh.lock');
+  writeFileSync(lock, 'fixture-holder');
+  const result = await cli(['--json', 'login', '--oauth', '--no-browser'], actAsBrowser(), {
+    preload: loginLockPreload(join(home, 'browser-lock-timeout.mjs'), true),
+  });
+  expect(result.code).toBe(8);
+  expect(z.object({ ok: z.literal(false), code: z.literal('unavailable') }).loose().parse(JSON.parse(result.stdout))).toMatchObject({ code: 'unavailable' });
+  expect(result.stderr).toContain('lock-wait');
+  expect(readFileSync(configPath(), 'utf8')).toBe(before);
+  expect(readFileSync(lock, 'utf8')).toBe('fixture-holder');
+  expect(server.seen.filter((request) => request.path === '/oauth/revoke').map((request) => request.form.token_type_hint)).toEqual(['refresh_token', 'access_token']);
+  expect(result.stdout + result.stderr).not.toMatch(RAW_TOKEN);
+}, 60_000);

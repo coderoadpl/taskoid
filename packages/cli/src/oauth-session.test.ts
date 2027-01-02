@@ -64,6 +64,27 @@ const me = async (call: typeof fetch, server: MockOAuthServer) => {
   return { status: response.status, body: await response.text() };
 };
 
+it.each([false, true])('a visible rotation retries only directory sync unless superseded=%s', async (superseded) => {
+  const server = await start();
+  const initial = credentialsFor(server);
+  const memory = memoryStore(initial);
+  const sync = vi.fn(() => undefined);
+  const write = vi.fn((value: OAuthCredentials | null) => {
+    memory.store.write(value);
+    throw new Error('fixture post-publication sync failure');
+  });
+  const store = { ...memory.store, write, sync };
+  const live = createOAuthSession({ initial, store, fetchImpl: fetch, now: () => NOW, onPersistError: () => undefined });
+  expect(await live.refresh(initial.accessToken)).toBe('refreshed');
+  const replacement = credentialsFor(server);
+  if (superseded) memory.replace(replacement);
+  await live.flushPendingSave();
+  expect(sync).toHaveBeenCalledTimes(superseded ? 0 : 1);
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(server.tokenRequests()).toHaveLength(1);
+  if (superseded) expect(live.credentials()).toEqual(replacement);
+});
+
 describe('oauthFetch', () => {
   it('sends the stored access token as a bearer', async () => {
     const server = await start();

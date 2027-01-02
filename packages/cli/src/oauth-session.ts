@@ -169,7 +169,7 @@ export interface OAuthSession {
 
 interface OAuthSessionInput {
   initial: OAuthCredentials;
-  store: OAuthCredentialStore;
+  store: OAuthCredentialStore & { sync?: () => void };
   fetchImpl: typeof fetch;
   now?: () => number;
   refreshSkewMs?: number;
@@ -334,6 +334,7 @@ export const createOAuthSession = ({
         return 'signed_out';
       }
       if (stored.refreshToken === candidate.refreshToken) {
+        store.sync?.();
         pendingSave = false;
         saveWarningPrinted = false;
         return 'fresh';

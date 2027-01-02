@@ -91,19 +91,37 @@ export const bootServer = (env: NodeJS.ProcessEnv): void => {
   process.on('SIGINT', () => forward('SIGINT'));
 };
 
-export const waitForHealth = async (port: number, timeoutMs = 20000): Promise<void> => {
-  const healthUrl = `http://localhost:${port}/api/health`;
+const healthRetry = (ms: number, signal: AbortSignal): Promise<void> => new Promise((resolve) => {
+  if (signal.aborted) { resolve(); return; }
+  const done = () => {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', done);
+    resolve();
+  };
+  const timer = setTimeout(done, ms);
+  signal.addEventListener('abort', done, { once: true });
+});
+
+export const waitForHealth = async (port: number, timeoutMs = 20_000): Promise<void> => {
+  const controller = new AbortController();
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(healthUrl);
-      if (response.ok) return;
-    } catch {
-      // not accepting connections yet
+  const timer = setTimeout(() => { controller.abort(); }, timeoutMs);
+  try {
+    while (!controller.signal.aborted) {
+      try {
+        const response = await fetch(`http://localhost:${String(port)}/api/health`, { signal: controller.signal });
+        if (response.ok && !controller.signal.aborted) return;
+      } catch {
+        if (controller.signal.aborted) break;
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await healthRetry(Math.min(300, remaining), controller.signal);
     }
-    await delay(300);
+    throw new SmokeFailure(`e2e server did not become ready within ${String(timeoutMs / 1000)}s on port ${String(port)}`);
+  } finally {
+    clearTimeout(timer);
   }
-  throw new SmokeFailure(`e2e server did not become ready within ${timeoutMs / 1000}s on port ${port}`);
 };
 
 export const runSetup = async (steps: () => Promise<void>): Promise<void> => {

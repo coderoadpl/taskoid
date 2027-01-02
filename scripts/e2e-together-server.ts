@@ -21,6 +21,7 @@ import {
 } from './e2e-stack.js';
 import { createMockOidcIssuer, readBody, serveFromIssuer, type MockOidcIssuer } from './mock-oidc-issuer.js';
 
+const START_TIMEOUT_MS = 60_000;
 const PORT = 29391;
 const ISSUER_PORT = 29392;
 const MAIN_E2E_PORT = 29390;
@@ -80,7 +81,7 @@ const startIssuer = async (): Promise<void> => {
 
 await runSetup(async () => {
   console.log('e2e-together: waiting for the main e2e server and its web bundle...');
-  await waitForHealth(MAIN_E2E_PORT, 180_000);
+  await waitForHealth(MAIN_E2E_PORT, 120_000);
   await setupDatabase(E2E_DB);
   await migrateAndSeed(databaseUrl);
   await registerLocalhostTenant(databaseUrl);
@@ -113,6 +114,6 @@ await runSetup(async () => {
     SIGN_IN_POLICY: 'open',
     ...block,
   });
-  await waitForHealth(PORT);
+  await waitForHealth(PORT, START_TIMEOUT_MS);
   console.log(`e2e-together: server ready on ${appBaseUrl}`);
 });

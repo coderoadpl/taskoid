@@ -10,7 +10,8 @@ import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { lstat, readFile, realpath } from 'node:fs/promises';
-import { resolve as resolvePath } from 'node:path';
+import { dirname, resolve as resolvePath } from 'node:path';
+import { FilePublicationError, syncDirectoryChain } from './safe-file.js';
 import { homedir, hostname } from 'node:os';
 import { Command, Option } from 'commander';
 import { z } from 'zod';
@@ -283,7 +284,8 @@ const resolveSettings = (config: CliConfig, globals: GlobalOptions, env: NodeJS.
   }));
 };
 
-const oauthStore = (origin: string): OAuthCredentialStore => ({
+const oauthStore = (origin: string): OAuthCredentialStore & { sync: () => void } => ({
+  sync: () => { syncDirectoryChain(dirname(configLockFile())); },
   read: () => loadConfig({ persistMigration: false }).profiles[origin]?.oauth ?? null,
   write: (oauth) => {
     saveConfig(updateOriginProfile(loadConfig({ persistMigration: false }), origin, oauth === null ? { oauth: null, token: null } : { oauth }, false));
@@ -445,6 +447,7 @@ const reportConfigFailure = async <T>(work: () => Promise<Result<T, AppError>>, 
   try {
     return await work();
   } catch (error) {
+    if (error instanceof FilePublicationError) return err(appError('internal', error.message, { publication: error.publication, durability: 'unconfirmed' }));
     if (error instanceof FileLockTimeoutError) return err(unavailable(error.message));
     if (signal?.aborted === true) return err(unauthorized('The command was cancelled; nothing was stored'));
     return err(internal(`Could not update ~/.config/taskoid/config.json: ${error instanceof Error ? error.message : String(error)}`));
@@ -568,6 +571,8 @@ const signalledFetch = (signal: AbortSignal | undefined): typeof fetch => signal
   ? globalFetch
   : (input, init) => globalFetch(input, { ...init, signal });
 
+const configPublication = (error: AppError) => z.object({ publication: z.enum(['unpublished', 'visible-uncertain', 'unknown']) }).safeParse(error.details).data?.publication;
+
 const completeOAuthLogin = async (ctx: CliCtx, credentials: OAuthCredentials, signal?: AbortSignal): Promise<void> => {
   const api = createApiClient({
     baseUrl: ctx.apiUrl,
@@ -587,7 +592,8 @@ const completeOAuthLogin = async (ctx: CliCtx, credentials: OAuthCredentials, si
   }
   const saved = await saveActiveProfile(ctx, { token: null, tenant: me.value.tenant?.slug ?? null, oauth: credentials }, signal);
   if (!saved.ok) {
-    await revokeOAuthCredentials(credentials, globalFetch);
+    const publication = configPublication(saved.error);
+    if (publication !== 'visible-uncertain' && publication !== 'unknown') await revokeOAuthCredentials(credentials, globalFetch);
     emit(saved, ctx.output, () => '');
     return;
   }
@@ -936,8 +942,13 @@ const createTokenFromSignIn = (ctx: CliCtx, options: TokenCreateOptions, project
   if (signal.aborted) { emitIssued(ctx, ok({ ...issued.value, saved: false, workspace: null })); return; }
   const saved = await saveActiveProfile(ctx, { token: issued.value.secret, tenant: workspace }, signal);
   if (!saved.ok) {
-    emitIssued(ctx, ok({ ...issued.value, saved: false, workspace: null }));
-    console.error(`taskoid: warning: the new token was not stored as the credential for ${ctx.origin}: ${saved.error.message}`);
+    const publication = configPublication(saved.error);
+    const visible = publication === 'visible-uncertain';
+    emitIssued(ctx, ok({ ...issued.value, saved: visible ? true : publication === 'unknown' ? null : false, workspace: visible ? workspace : null,
+      ...(publication === undefined || publication === 'unpublished' ? {} : { publication, durability: 'unconfirmed' as const }) }));
+    console.error(publication === 'visible-uncertain' || publication === 'unknown'
+      ? 'taskoid: warning: local durability is unconfirmed; check stored state before repeating issuance'
+      : `taskoid: warning: the new token was not stored as the credential for ${ctx.origin}: ${saved.error.message}`);
     process.exitCode = EXIT_CODE_BY_ERROR_CODE[saved.error.code];
     return;
   }

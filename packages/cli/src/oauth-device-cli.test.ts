@@ -10,6 +10,8 @@ import { apiTokenDisplayPrefix, encodePublicId, formatApiToken, notFound, parseA
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { loginLockPreload } from './testing/login-lock-preload.js';
+import { publicationPreload } from './testing/publication-preload.js';
 import { ISSUED_TOKEN_WARNING } from './api-token-cli.js';
 import { oauthCredentialsSchema } from './oauth-credentials.js';
 import { followAuthorizeRedirect, startMockOAuthServer, type MockOAuthServer } from './oauth-mock-server.js';
@@ -43,28 +45,38 @@ beforeEach(() => {
 const configDir = () => join(home, '.config', 'taskoid');
 const configPath = () => join(configDir(), 'config.json');
 
-const cli = (args: string[], onStderr: (text: string, child: ChildProcess) => void = () => undefined) =>
-  new Promise<{ code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }>((resolve, reject) => {
-    const child = spawn(process.execPath, ['--import', tsxLoader, join(rootDir, 'packages/cli/src/main.ts'), ...args], {
-      cwd: home,
-      env: { ...process.env, HOME: home, TASKOID_ORIGIN: server.origin, TASKOID_API_URL: undefined, TASKOID_WORKSPACE: undefined, TASKOID_TENANT: undefined },
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString('utf8');
-    });
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString('utf8');
-      onStderr(stderr, child);
-    });
-    child.on('error', reject);
-    child.on('close', (code, signal) => {
-      resolve({ code, signal, stdout, stderr });
-    });
-    child.stdin.end('');
+const cli = (
+  args: string[],
+  onStderr: (text: string, child: ChildProcess) => void = () => undefined,
+  options: { preload?: string } = {},
+) => {
+  const child = spawn(process.execPath, [
+    '--import', tsxLoader,
+    ...(options.preload === undefined ? [] : ['--import', pathToFileURL(options.preload).href]),
+    join(rootDir, 'packages/cli/src/main.ts'), ...args,
+  ], {
+    cwd: home,
+    env: { ...process.env, HOME: home, TASKOID_ORIGIN: server.origin, TASKOID_API_URL: undefined, TASKOID_WORKSPACE: undefined, TASKOID_TENANT: undefined, TASKOID_TRANSPORT: undefined },
+    stdio: ['pipe', 'pipe', 'pipe'],
   });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8'); });
+  child.stderr.on('data', (chunk: Buffer) => {
+    stderr += chunk.toString('utf8');
+    onStderr(stderr, child);
+  });
+  const done = new Promise<{ code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }>((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', (code, signal) => { resolve({ code, signal, stdout, stderr }); });
+  });
+  cleanups.push(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await done;
+  });
+  child.stdin.end('');
+  return done;
+};
 
 const actAsBrowser = () => {
   let opened = false;
@@ -451,3 +463,79 @@ describe('selfIssueToken over the typed client', () => {
       .toEqual({ code: 'unavailable', message: `Could not get an answer from ${API_URL}/api/v1/tokens/self-issue` });
   });
 });
+
+it.each([
+  ['browser', ['--no-browser']],
+  ['device', ['--device']],
+] as const)('self-issue --save preserves its sole output when the %s save lock times out', async (_kind, mode) => {
+  await boot();
+  server.deviceSteps = ['approve'];
+  const before = storeSession();
+  const lock = join(configDir(), 'oauth-refresh.lock');
+  const holder = 'fixture-other-owner';
+  writeFileSync(lock, holder);
+  const preload = loginLockPreload(join(home, 'expire-save-lock.mjs'), true);
+  const result = await cli([
+    '--json', 'token', 'create', '--self-issue', ...mode, '--save', '--name', 'fixture', '--scope', 'tasks:read',
+  ], actAsBrowser(), { preload });
+  expect(result.code).toBe(8);
+  expect(result.signal).toBeNull();
+  const issued = issuedSchema.parse(JSON.parse(result.stdout));
+  expect(issued.data).toMatchObject({ saved: false, workspace: null });
+  expect(result.stdout.split(issued.data.secret)).toHaveLength(2);
+  expect(result.stderr).toContain('lock-wait');
+  expect(result.stderr).toContain('was not stored as the credential');
+  expect(result.stderr).not.toContain(issued.data.secret);
+  expect(server.issuedPats()).toEqual([issued.data.secret]);
+  expect(server.seen.filter((request) => request.path === '/api/v1/tokens/self-issue')).toHaveLength(1);
+  expect(readFileSync(configPath(), 'utf8')).toBe(before);
+  expect(readFileSync(lock, 'utf8')).toBe(holder);
+  expect(storedProfile()?.oauth ?? null).toBeNull();
+  expect(revokedHints()).toEqual([]);
+  const spent = selfIssueBody()?.authorization;
+  if (spent === undefined) throw new Error('Fixture issued no one-shot authorization');
+  const checkSpent = await fetch(`${server.origin}/api/me`, { headers: { authorization: spent } });
+  expect(checkSpent.status).toBe(401);
+  await checkSpent.text();
+  expect(result.stdout + result.stderr).not.toMatch(RAW_OAUTH_TOKEN);
+}, 60_000);
+
+it.each(['directory', 'rename'] as const)('self-issue preserves its sole PAT output after %s sync uncertainty', async (failure) => {
+  await boot();
+  storeSession();
+  const result = await cli(['--json', 'token', 'create', '--self-issue', '--no-browser', '--save', '--name', 'fixture', '--scope', 'tasks:read'], actAsBrowser(), {
+    preload: publicationPreload(join(home, 'pat-publication-fault.mjs'), failure),
+  });
+  expect(result.code).toBe(10);
+  const issued = z.object({ ok: z.literal(true), data: z.object({ secret: z.string(), saved: z.boolean().nullable(), publication: z.string(), durability: z.literal('unconfirmed') }).loose() }).parse(JSON.parse(result.stdout));
+  expect(issued.data.saved).toBe(failure === 'directory' ? true : null);
+  expect(issued.data.publication).toBe(failure === 'directory' ? 'visible-uncertain' : 'unknown');
+  expect(storedProfile()?.token).toBe(issued.data.secret);
+  expect(result.stdout.split(issued.data.secret)).toHaveLength(2);
+  expect(result.stderr).not.toContain(issued.data.secret);
+  expect(server.issuedPats()).toEqual([issued.data.secret]);
+  expect(revokedHints()).toEqual([]);
+}, 60_000);
+
+it.each(['SIGINT', 'timeout'] as const)('device OAuth login at its save lock handles %s without changing the holder', async (outcome) => {
+  await boot();
+  server.deviceSteps = ['approve'];
+  const before = storeSession();
+  const lock = join(configDir(), 'oauth-refresh.lock');
+  writeFileSync(lock, 'fixture-holder');
+  let signalled = false;
+  const result = await cli(['--json', 'login', '--device'], (text, child) => {
+    if (outcome !== 'SIGINT' || signalled || !text.includes('lock-wait')) return;
+    signalled = true;
+    child.kill('SIGINT');
+  }, { preload: loginLockPreload(join(home, 'device-save-lock.mjs'), outcome === 'timeout') });
+  expect(result.code).toBe(outcome === 'SIGINT' ? 130 : 8);
+  expect(result.signal).toBeNull();
+  const problem = failureSchema.parse(JSON.parse(result.stdout));
+  expect(problem.code).toBe(outcome === 'SIGINT' ? 'unauthorized' : 'unavailable');
+  expect(result.stderr).toContain('lock-wait');
+  expect(readFileSync(configPath(), 'utf8')).toBe(before);
+  expect(readFileSync(lock, 'utf8')).toBe('fixture-holder');
+  expect(revokedHints()).toEqual(['refresh_token', 'access_token']);
+  expect(result.stdout + result.stderr).not.toMatch(RAW_OAUTH_TOKEN);
+}, 60_000);

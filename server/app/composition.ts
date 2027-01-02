@@ -282,7 +282,7 @@ export const selectSignInConfig = (env: Env): SignInConfig => ({
   together: readTogetherSettings(env) !== null,
 });
 
-export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort; peers?: TailnetPeerLookup } = {}): AppDeps => {
+export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort; peers?: TailnetPeerLookup; health?: HealthPort } = {}): AppDeps => {
   const tailscale = readTailscaleSettings(env);
   const db = overrides.db ?? createDb(env.DB_DRIVER, env.DATABASE_URL);
   const tenantDomains = createTenantDomainRepository(db);
@@ -389,7 +389,7 @@ export const createDeps = (env: Env, overrides: { db?: Db; email?: EmailPort; pe
     },
     tenants: createTenantRepository(db),
     tenantAccess: createTenantAccessReader(db),
-    health: createHealthPort(db, env.DATABASE_MIGRATIONS_SCHEMA),
+    health: overrides.health ?? createHealthPort(db, env.DATABASE_MIGRATIONS_SCHEMA),
     backfills: createBackfillRepository(db),
     backfillSecret: env.INTERNAL_BACKFILL_SECRET ?? null,
     ids, clock,
@@ -407,5 +407,6 @@ export interface NodeRuntime {
 
 export const createNodeRuntime = (env: Env): NodeRuntime => {
   const handle = createDbHandle(env.DB_DRIVER, env.DATABASE_URL);
-  return { deps: createDeps(env, { db: handle.db }), closeDb: handle.close };
+  const health = handle.health?.(env.DATABASE_MIGRATIONS_SCHEMA);
+  return { deps: createDeps(env, { db: handle.db, ...(health === undefined ? {} : { health }) }), closeDb: handle.close };
 };

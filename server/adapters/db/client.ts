@@ -1,17 +1,19 @@
 import { neon } from '@neondatabase/serverless';
 import { drizzle as drizzleNeonHttp } from 'drizzle-orm/neon-http';
 import { drizzle as drizzleNodePg } from 'drizzle-orm/node-postgres';
-import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
+import type { Db } from './db-type.js';
+export type { Db } from './db-type.js';
 import pg from 'pg';
 
 import * as schema from './schema.js';
+import type { HealthPort } from '#core/index.js';
+import { createNodeHealthProbe } from './health-probe.js';
 
 export type DbDriver = 'node-postgres' | 'neon-http';
 
-export type Db = PgDatabase<PgQueryResultHKT, typeof schema>;
-
 export interface DbHandle {
   db: Db;
+  health?: (migrationsSchema: string) => HealthPort;
   close: () => Promise<void>;
 }
 
@@ -92,10 +94,17 @@ export const createDbHandle = (
     case 'node-postgres': {
       const pool = createPgPool(connectionString, report);
       let closing: Promise<void> | null = null;
+      let probe: ReturnType<typeof createNodeHealthProbe> | undefined;
       return {
         db: drizzleNodePg(pool, { schema }),
+        health: (migrationsSchema) => {
+          probe ??= createNodeHealthProbe(connectionString, pool, migrationsSchema, report);
+          return probe.health;
+        },
         close: () => {
-          closing ??= pool.end();
+          closing ??= (async () => {
+            try { await probe?.close(); } finally { await pool.end(); }
+          })();
           return closing;
         },
       };
