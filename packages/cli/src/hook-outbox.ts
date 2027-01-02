@@ -6,12 +6,12 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import {
-  emptyHookSessionState, encodePublicId, decodePublicId, hookSessionStateSchema,
+  encodePublicId, decodePublicId, hookLogKey, withHookLogState,
   type HookOutboxEntry, type HookSessionState,
 } from '@taskoid/domain';
 import { z } from 'zod';
 
-import { diskRecord, hookDigest, initialDelivery, MAX_RECORD_BYTES, scanOutbox, type Delivery, type QueuedEntry } from './hook-inventory.js';
+import { digestSchema, diskRecord, hookDigest, initialDelivery, MAX_RECORD_BYTES, readSession, reloadEntry, scanOutbox, sessionFile, type Delivery, type QueuedEntry } from './hook-inventory.js';
 import { tryLocalMutex } from './local-mutex.js';
 import { assertRealDirectory } from './safe-file.js';
 
@@ -37,12 +37,18 @@ const destinationRecordSchema = z.object({
 });
 type DestinationRecord = z.infer<typeof destinationRecordSchema>;
 
+type Inventory = ReturnType<typeof scanOutbox>;
+
 export interface HookOutbox {
   installationId: string;
-  enqueue: (entry: HookOutboxEntry, aliases?: readonly string[], pending?: Delivery['pending']) => 'queued' | 'duplicate' | 'full';
+  enqueue: (entry: HookOutboxEntry, aliases?: readonly string[], pending?: Delivery['pending'], credential?: string, snapshot?: Inventory) => 'queued' | 'duplicate' | 'full';
   list: () => QueuedEntry[];
   checkpoint: (queued: QueuedEntry, next: Delivery) => void;
-  recover: () => QueuedEntry[];
+  recover: () => Inventory;
+  blocked: (scope: HookStateScope, snapshot: Inventory) => boolean;
+  reload: (queued: QueuedEntry) => QueuedEntry | null;
+  publish: (queued: QueuedEntry) => void;
+  rotate: (destinations: string[]) => string[];
   remove: (queued: QueuedEntry) => void;
   readState: (scope: HookStateScope) => HookSessionState;
   writeState: (scope: HookStateScope, state: HookSessionState) => void;
@@ -78,36 +84,38 @@ const readJson = (path: string): ReadOutcome => {
 };
 
 const syncDirectoryWhereSupported = (directory: string): void => {
-  let descriptor: number | undefined;
-  try {
-    descriptor = openSync(directory, 'r');
-    fsyncSync(descriptor);
-  } catch {
-    return;
-  } finally {
-    if (descriptor !== undefined) closeSync(descriptor);
-  }
+  const descriptor = openSync(directory, 'r');
+  try { fsyncSync(descriptor); } finally { closeSync(descriptor); }
 };
 
 const writePrivate = (directory: string, name: string, value: unknown, replace: boolean): boolean => {
   const temp = join(directory, `.${name}.${String(process.pid)}.${randomUUID()}.tmp`);
+  let owned = false;
   try {
     const descriptor = openSync(temp, 'wx', 0o600);
+    owned = true;
     try {
-      writeSync(descriptor, `${JSON.stringify(value)}\n`);
+      const bytes = Buffer.from(`${JSON.stringify(value)}\n`);
+      for (let offset = 0; offset < bytes.length;) {
+        const count = writeSync(descriptor, bytes, offset, bytes.length - offset, null);
+        if (!Number.isInteger(count) || count <= 0 || count > bytes.length - offset) throw new Error('Incomplete file write');
+        offset += count;
+      }
       fsyncSync(descriptor);
     } finally {
       closeSync(descriptor);
     }
     if (replace) renameSync(temp, join(directory, name));
-    else linkSync(temp, join(directory, name));
+    else {
+      try { linkSync(temp, join(directory, name)); } catch (error) {
+        if (hasCode(error, 'EEXIST')) return false;
+        throw error;
+      }
+    }
     syncDirectoryWhereSupported(directory);
     return true;
-  } catch (error) {
-    if (hasCode(error, 'EEXIST')) return false;
-    throw error;
   } finally {
-    rmSync(temp, { force: true });
+    if (owned) rmSync(temp, { force: true });
   }
 };
 
@@ -133,8 +141,7 @@ export const openHookOutbox = (root: string): HookOutbox => {
   const destinations = join(root, 'destinations');
   for (const directory of [root, entries, sessions, locks, destinations]) privateDir(directory);
   const installationId = readInstallationId(root);
-  const sessionFile = (scope: HookStateScope) =>
-    `${hookDigest([scope.origin, scope.workspace ?? '', installationId, scope.harness, scope.nativeSessionId].join('|'))}.json`;
+  const nameOf = (scope: HookStateScope) => sessionFile(scope, installationId);
   const destinationFile = (destination: string) => `${hookDigest(destination)}.json`;
 
   const tryLock = (name: string): (() => void) | null => {
@@ -155,26 +162,55 @@ export const openHookOutbox = (root: string): HookOutbox => {
     if (!writePrivate(entries, name, record, true)) throw new Error('Hook checkpoint failed');
     queued.delivery = next;
   };
-  const readState = (scope: HookStateScope): HookSessionState => {
-    const read = readJson(join(sessions, sessionFile(scope)));
-    if (read.kind === 'missing') return emptyHookSessionState();
-    if (read.kind !== 'value') throw new Error('Unreadable hook session');
-    return hookSessionStateSchema.parse(read.value);
-  };
+  const readState = (scope: HookStateScope) => readSession(root, nameOf(scope));
   const writeState = (scope: HookStateScope, state: HookSessionState) => {
-    if (!writePrivate(sessions, sessionFile(scope), state, true)) throw new Error('Hook session save failed');
+    if (!writePrivate(sessions, nameOf(scope), state, true)) throw new Error('Hook session save failed');
+  };
+  const publish = ({ entry, delivery: { stage } }: QueuedEntry, states?: Inventory['states']) => {
+    const name = nameOf(entry);
+    const parent = stage.kind === 'upsert' && stage.createdParent === true;
+    const workLogId = parent ? stage.parentId : 'logId' in stage ? stage.logId : null;
+    if (workLogId === null) return;
+    const state = states?.get(name) ?? readState(entry);
+    const key = hookLogKey(entry.threadId, parent ? null : entry.agentId);
+    if ((state.logs[key]?.workLogSequence ?? 0) >= entry.sequence) return;
+    const next = withHookLogState(state, key, { workLogId, workLogSequence: entry.sequence });
+    writeState(entry, next);
+    states?.set(name, next);
   };
   const recover = () => {
-    const records = list();
+    const snapshot = scanOutbox(root, true);
+    const { states, records, blocked } = snapshot;
+    // Finish admissions before publishing any recovered bindings: the pending digest covers the old state.
     for (const queued of records) {
+      const name = nameOf(queued.entry);
+      if (queued.entry.upsert['installationId'] !== installationId) blocked.add(name);
       const { pending } = queued.delivery;
-      if (pending === null) continue;
-      const current = hookDigest(JSON.stringify(readState(queued.entry)));
-      if (pending.before === current) writeState(queued.entry, pending.after);
-      else if (hookDigest(JSON.stringify(pending.after)) !== current) throw new Error('Hook session diverged');
-      checkpoint(queued, { ...queued.delivery, pending: null });
+      if (pending === null || blocked.has(name)) continue;
+      try {
+        if (pending.before === hookDigest(JSON.stringify(states.get(name)))) writeState(queued.entry, pending.after);
+        else syncDirectoryWhereSupported(sessions);
+        states.set(name, pending.after);
+        checkpoint(queued, { ...queued.delivery, pending: null });
+      } catch { blocked.add(name); }
     }
-    return records;
+    for (const queued of records) {
+      const name = nameOf(queued.entry);
+      if (blocked.has(name)) continue;
+      try { publish(queued, states); } catch { blocked.add(name); }
+    }
+    return snapshot;
+  };
+  const rotate = (destinations: string[]) => {
+    if (destinations.length < 2) return destinations;
+    const file = 'cursor.json';
+    const read = readJson(join(root, file));
+    const last = read.kind === 'value' ? digestSchema.safeParse(read.value).data : undefined;
+    const index = (destinations.findIndex((destination) => hookDigest(destination) === last) + 1) % destinations.length;
+    const ordered = destinations.slice(index).concat(destinations.slice(0, index));
+    const first = ordered[0];
+    if (first !== undefined) writePrivate(root, file, hookDigest(first), true);
+    return ordered;
   };
   const readDestination = (destination: string): DestinationRecord => {
     const read = readJson(join(destinations, destinationFile(destination)));
@@ -184,11 +220,11 @@ export const openHookOutbox = (root: string): HookOutbox => {
 
   return {
     installationId,
-    enqueue: (entry, aliases = [], pending = null) => {
-      const { ids, summary, free } = scanOutbox(root);
+    enqueue: (entry, aliases = [], pending = null, credential, snapshot) => {
+      const { ids, summary, free } = snapshot ?? scanOutbox(root);
       const id = hookDigest(entry.key);
       if (ids.has(id) || aliases.some((alias) => ids.has(hookDigest(alias)))) return 'duplicate';
-      const delivery = { ...initialDelivery(), pending };
+      const delivery = { ...initialDelivery(credential), pending };
       const queued = { id, entry, delivery };
       const record = diskRecord(queued);
       const bytes = Buffer.byteLength(JSON.stringify(record)) + 1;
@@ -199,9 +235,12 @@ export const openHookOutbox = (root: string): HookOutbox => {
         writeState(entry, pending.after);
         checkpoint(queued, { ...delivery, pending: null });
       }
+      snapshot?.records.push(queued);
       return 'queued';
     },
-    list, checkpoint, recover, readState, writeState,
+    list, checkpoint, recover, readState, writeState, publish, rotate,
+    reload: (queued) => reloadEntry(root, queued),
+    blocked: (scope, snapshot) => snapshot.blocked.has(nameOf(scope)),
     remove: ({ id, delivery }) => {
       if (delivery.stage.kind !== 'ack') throw new Error('Unconfirmed hook');
       rmSync(join(entries, `${id}.v3`));

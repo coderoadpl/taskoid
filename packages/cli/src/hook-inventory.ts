@@ -3,7 +3,7 @@ import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { workLogIdSchema } from '@taskoid/contract';
-import { canonicalSlugSchema, hookOutboxEntrySchema, hookSessionStateSchema, type HookOutboxEntry } from '@taskoid/domain';
+import { canonicalSlugSchema, emptyHookSessionState, hookOutboxEntrySchema, hookSessionStateSchema, type HookOutboxEntry, type HookSessionState } from '@taskoid/domain';
 import { z } from 'zod';
 
 import { osCode } from './safe-file.js';
@@ -19,9 +19,9 @@ const put = { attemptedAt: z.number().int(), credential: digestSchema };
 const target = { parentId: workLogIdSchema.nullable() };
 const confirmed = { ...target, logId: workLogIdSchema };
 const stageSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('plan') }),
+  z.strictObject({ kind: z.literal('plan'), credential: digestSchema.optional() }),
   z.strictObject({ kind: z.literal('parent'), ...put }),
-  z.strictObject({ kind: z.literal('upsert'), ...put, ...target }),
+  z.strictObject({ kind: z.literal('upsert'), ...put, ...target, createdParent: z.literal(true).optional() }),
   z.strictObject({ kind: z.literal('event'), ...confirmed }),
   z.strictObject({ kind: z.literal('ack'), ...confirmed }),
 ]);
@@ -34,7 +34,7 @@ const deliverySchema = z.strictObject({
   pending: z.strictObject({ before: digestSchema, after: hookSessionStateSchema }).nullable(),
 });
 export type Delivery = z.infer<typeof deliverySchema>;
-export const initialDelivery = (): Delivery => ({ stage: { kind: 'plan' }, binding: null, parked: null, status: null, failures: 0, pending: null });
+export const initialDelivery = (credential?: string): Delivery => ({ stage: { kind: 'plan', credential }, binding: null, parked: null, status: null, failures: 0, pending: null });
 export interface QueuedEntry { id: string; entry: HookOutboxEntry; delivery: Delivery }
 
 const payload = hookOutboxEntrySchema.strict().extend({
@@ -62,7 +62,49 @@ const decode = (path: string, id: string, legacy: boolean): QueuedEntry | null =
   return { id, entry, delivery: { ...initialDelivery(), parked: 'legacy' } };
 };
 
-export const scanOutbox = (root: string) => {
+type SessionScope = Pick<HookOutboxEntry, 'origin' | 'workspace' | 'nativeSessionId'> & { harness: string };
+export const sessionFile = (scope: SessionScope, installationId: string): string =>
+  `${hookDigest([scope.origin, scope.workspace ?? '', installationId, scope.harness, scope.nativeSessionId].join('|'))}.json`;
+
+export const readSession = (root: string, name: string): HookSessionState => {
+  const path = join(root, 'sessions', name);
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  if (info === undefined) return emptyHookSessionState();
+  if (!info.isFile()) throw new Error('Unreadable hook session');
+  return hookSessionStateSchema.parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(path))));
+};
+
+const sessionOf = (entry: HookOutboxEntry) => sessionFile(entry, String(entry.upsert['installationId']));
+const checkSessions = (root: string, records: QueuedEntry[]) => {
+  const states = new Map<string, HookSessionState>();
+  const blocked = new Set<string>();
+  for (const { entry, delivery: { pending } } of records) {
+    const name = sessionOf(entry);
+    if (blocked.has(name)) continue;
+    try {
+      const state = states.get(name) ?? readSession(root, name);
+      states.set(name, state);
+      if (pending === null) continue;
+      const current = hookDigest(JSON.stringify(state));
+      if (pending.before !== current && hookDigest(JSON.stringify(pending.after)) !== current) blocked.add(name);
+    } catch { blocked.add(name); }
+  }
+  return { states, blocked };
+};
+
+// Reload after acquiring the stripe: another process may have advanced or removed this item.
+export const reloadEntry = (root: string, queued: QueuedEntry): QueuedEntry | null => {
+  const path = join(root, 'entries', queued.id);
+  const current = lstatSync(`${path}.v3`, { throwIfNoEntry: false });
+  const legacy = lstatSync(`${path}.json`, { throwIfNoEntry: false });
+  const file = current ?? legacy;
+  if (file === undefined || !file.isFile() || file.size > MAX_RECORD_BYTES || (current && legacy)) return null;
+  const fresh = decode(`${path}.${legacy ? 'json' : 'v3'}`, queued.id, legacy !== undefined);
+  return fresh !== null && fresh.entry.key === queued.entry.key && fresh.entry.sequence === queued.entry.sequence
+    && sessionOf(fresh.entry) === sessionOf(queued.entry) && fresh.delivery.pending === null ? fresh : null;
+};
+
+export const scanOutbox = (root: string, sessions = false) => {
   const directory = join(root, 'entries');
   let names: string[];
   try {
@@ -92,15 +134,17 @@ export const scanOutbox = (root: string) => {
   records.sort((a, b) => a.entry.sequence - b.entry.sequence || a.id.localeCompare(b.id));
   const free = MAX_BYTES - bytes - TRANSITION_BYTES;
   const total = names.length;
-  const parked = records.filter(({ delivery }) => delivery.parked !== null).length;
-  const summary = { total, pending: records.length - parked, parked, blocked: total - records.length, limit: MAX_ENTRIES, full: total >= MAX_ENTRIES || free <= 0 };
-  return { records, summary, ids, free };
+  const { states, blocked } = checkSessions(root, sessions ? records : []);
+  const usable = records.filter(({ entry }) => !blocked.has(sessionOf(entry)));
+  const parked = usable.filter(({ delivery }) => delivery.parked !== null).length;
+  const summary = { total, pending: usable.length - parked, parked, blocked: total - usable.length, limit: MAX_ENTRIES, full: total >= MAX_ENTRIES || free <= 0 };
+  return { records, summary, ids, free, states, blocked };
 };
 
 export const inspectOutbox = (root: string) => {
-  const { records, summary } = scanOutbox(root);
+  const { records, summary, blocked } = scanOutbox(root, true);
   return { ...summary, items: records.map(({ id, entry, delivery }) => ({
-    id, createdAt: entry.createdAt, stage: delivery.stage.kind, reason: delivery.parked, status: delivery.status,
+    id, createdAt: entry.createdAt, stage: delivery.stage.kind, reason: blocked.has(sessionOf(entry)) ? 'session' : delivery.parked, status: delivery.status,
   })) };
 };
 

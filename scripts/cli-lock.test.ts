@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -14,11 +14,12 @@ const binary = join(dir, 'taskoid');
 const children = new Set<ChildProcess>();
 
 beforeAll(async () => {
-  // Pipe 3 is an independent witness at publication, stdin is its release barrier.
+  // Per-child pipes have no shared delivery order. Only the append log measures overlap.
   writeFileSync(barrier, `
     const fs = require('node:fs');
     const timers = require('node:timers/promises');
     const rename = fs.renameSync;
+    const record = (event) => fs.appendFileSync(process.env.WITNESS, event + process.pid + '\\n');
     if (process.argv.includes('https://delayed.test')) process.on('exit', () => fs.readSync(0, Buffer.alloc(1)));
     const sleep = timers.setTimeout;
     let waiting = false;
@@ -28,9 +29,11 @@ beforeAll(async () => {
     };
     fs.renameSync = function(from, to) {
       if (!String(to).endsWith('/config.json')) return rename(from, to);
+      record('E');
       fs.writeSync(3, 'E');
       if (fs.readSync(0, Buffer.alloc(1)) !== 1) throw Error('missing release');
       rename(from, to);
+      record('L');
       fs.writeSync(3, 'L');
     };
     require('node:module').syncBuiltinESMExports();
@@ -52,14 +55,25 @@ const latch = () => {
 const witness = (source: boolean) => {
   const home = mkdtempSync(join(dir, 'state #?%-'));
   const lock = join(home, '.config', 'taskoid', 'locks', 'oauth-refresh.lock.sqlite');
-  const active = new Set<ChildProcess>();
-  let peak = 0;
+  const log = join(home, 'witness');
+  const peak = () => {
+    const active = new Set<string>();
+    let high = 0;
+    for (const line of readFileSync(log, 'utf8').trim().split('\n')) {
+      const pid = line.slice(1);
+      if (line.startsWith('E')) active.add(pid);
+      else active.delete(pid);
+      high = Math.max(high, active.size);
+    }
+    expect(active.size).toBe(0);
+    return high;
+  };
   const launch = (label: string) => {
     const origin = `https://${label}.test`;
     const argv = ['--json', 'origin', 'use', origin];
     const child = spawn(source ? process.execPath : binary,
       source ? ['--import', 'tsx', resolve('packages/cli/src/main.ts'), ...argv] : argv, {
-        stdio: ['pipe', 'pipe', 'pipe', 'pipe'], env: { HOME: home, PATH: process.env['PATH'], NODE_OPTIONS: `--require=${barrier}` },
+        stdio: ['pipe', 'pipe', 'pipe', 'pipe'], env: { HOME: home, WITNESS: log, PATH: process.env['PATH'], NODE_OPTIONS: `--require=${barrier}` },
       });
     children.add(child);
     const waiting = latch();
@@ -73,18 +87,13 @@ const witness = (source: boolean) => {
     events.on('data', (data: Buffer) => {
       for (const message of data.toString()) {
         if (message === 'W') waiting.resolve();
-        if (message === 'E') {
-          active.add(child);
-          peak = Math.max(peak, active.size);
-          entered.resolve();
-        }
-        if (message === 'L') active.delete(child);
+        if (message === 'E') entered.resolve();
       }
     });
     const closed = new Promise<void>((done) => {
       child.once('close', () => {
         children.delete(child);
-        active.delete(child);
+        if (child.signalCode === 'SIGKILL') appendFileSync(log, `K${String(child.pid)}\n`);
         done();
       });
     });
@@ -104,7 +113,7 @@ const witness = (source: boolean) => {
     };
     return { child, finish, entered: () => until(entered.promise), waiting: () => until(waiting.promise) };
   };
-  return { launch, lock, peak: () => peak, profiles: () => Object.keys(z.object({ profiles: z.record(z.string(), z.unknown()) })
+  return { launch, lock, peak, profiles: () => Object.keys(z.object({ profiles: z.record(z.string(), z.unknown()) })
     .parse(JSON.parse(readFileSync(join(home, '.config', 'taskoid', 'config.json'), 'utf8'))).profiles).sort() };
 };
 

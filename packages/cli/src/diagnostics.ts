@@ -153,7 +153,7 @@ const authFix = (failure: ProbeFailure, authMode: AuthMode): string => {
 
 const outboxSummary = (dir: string) => {
   try {
-    return scanOutbox(dir).summary;
+    return scanOutbox(dir, true).summary;
   } catch {
     return null;
   }

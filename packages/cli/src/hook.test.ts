@@ -691,7 +691,8 @@ describe('runHook offline', () => {
     expect(server.requests).toHaveLength(0);
     const rotated: CliConfig = { ...config, profiles: { [ORIGIN]: { token: 'tok-2', tenant: 'acme' } } };
     const after = await hook(harness, 'codex', 'Interrupt', { session_id: 'au-3' }, server.fetchImpl, { config: rotated });
-    expect(after).toMatchObject({ flushed: 3, pending: 0 });
+    expect(after).toMatchObject({ flushed: 1, pending: 2 });
+    expect(inspectOutbox(harness.outboxDir)).toMatchObject({ parked: 2, items: [{ reason: 'scope' }, { reason: 'scope' }] });
     expect(server.requests.every((request) => request.headers['authorization'] === 'Bearer tok-2')).toBe(true);
   });
 

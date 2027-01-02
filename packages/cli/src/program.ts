@@ -2641,7 +2641,7 @@ program.command('sync').description('Flush eligible hooks or inspect and replay 
       }
       const replay = input.replay !== undefined && target.success ? { ...target.data, id: input.replay, confirmLog: input.confirmLog } : undefined;
       const result = await flushHookQueue({ outboxDir, budgetMs: 15_000, replay }, {
-        env: process.env, cwd: process.cwd(), hostname: hostname(), now: Date.now, loadConfig: readConfigQuietly,
+        env: process.env, cwd: process.cwd(), hostname: hostname(), now: Date.now, loadConfig: readConfigQuietly, oauthFor: oauthSessionFor,
       });
       const { items, ...summary } = inspectOutbox(outboxDir);
       const data = { flushed: result.flushed, ...summary };

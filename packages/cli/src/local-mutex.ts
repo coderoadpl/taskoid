@@ -11,7 +11,7 @@ import { osCode } from './safe-file.js';
 const active = new Map<string, DatabaseSync>();
 const busy = z.object({ code: z.literal('ERR_SQLITE_ERROR'), errcode: z.number().int() });
 const location = z.object({ name: z.literal('main'), file: z.string() });
-const backendError = () => new Error('taskoid: cannot acquire a private local SQLite lock; check the state directory and Node runtime');
+const backendError = () => new Error('taskoid: cannot acquire a private local SQLite lock; check the state directory and use Node 24.15.0 or a newer 24.x runtime');
 
 // A close of *any* raw descriptor to a POSIX-locked inode could drop this process's locks.
 const prepare = (path: string): string => {
@@ -42,7 +42,7 @@ export const tryLocalMutex = (path: string): (() => void) | null => {
     key = prepare(path);
     if (active.has(key)) return null;
     const [major, minor] = process.versions.node.split('.').map(Number);
-    if (major === 24 && (minor ?? 0) < 15) throw backendError();
+    if (major !== 24 || (minor ?? 0) < 15) throw backendError();
     const sqlite = process.getBuiltinModule('node:sqlite');
     if (sqlite === undefined) throw backendError();
     const uri = pathToFileURL(key);

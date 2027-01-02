@@ -2,7 +2,7 @@ import { toProblem } from '@taskoid/contract';
 import { apiTokenScopeSchema, err, ok, unauthorized, unavailable, type ApiTokenScope, type Result } from '@taskoid/domain';
 import { z } from 'zod';
 
-import { FileLockTimeoutError, sameOrigin, type OAuthCredentialStore, type OAuthCredentials } from './oauth-credentials.js';
+import { FileLockTimeoutError, grantFingerprint, sameOrigin, type OAuthCredentialStore, type OAuthCredentials } from './oauth-credentials.js';
 
 const accessTokenResponseSchema = z.object({
   access_token: z.string().startsWith('tkat_'),
@@ -299,7 +299,7 @@ export const createOAuthSession = ({
     spentRefreshTokens.add(source.refreshToken);
     const replaced = adoptIfReplaced(stored);
     if (replaced !== null) return replaced;
-    const rotated = credentialsFrom(granted.value, source, now());
+    const rotated = { ...credentialsFrom(granted.value, source, now()), grantFingerprint: grantFingerprint(source) };
     current = rotated;
     clearFailed = false;
     try {
