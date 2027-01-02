@@ -1,0 +1,151 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
+import { buildCliBinary } from './cli-binary.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'taskoid-lock-'));
+const barrier = join(dir, 'barrier.cjs');
+const binary = join(dir, 'taskoid');
+const children = new Set<ChildProcess>();
+
+beforeAll(async () => {
+  // Pipe 3 is an independent witness at publication, stdin is its release barrier.
+  writeFileSync(barrier, `
+    const fs = require('node:fs');
+    const timers = require('node:timers/promises');
+    const rename = fs.renameSync;
+    const sleep = timers.setTimeout;
+    let waiting = false;
+    timers.setTimeout = function(ms, ...args) {
+      if (!waiting && ms === 50) { waiting = true; fs.writeSync(3, 'W'); }
+      return sleep(ms, ...args);
+    };
+    fs.renameSync = function(from, to) {
+      if (!String(to).endsWith('/config.json')) return rename(from, to);
+      fs.writeSync(3, 'E');
+      if (fs.readSync(0, Buffer.alloc(1)) !== 1) throw Error('missing release');
+      rename(from, to);
+      fs.writeSync(3, 'L');
+    };
+    require('node:module').syncBuiltinESMExports();
+  `);
+  await buildCliBinary(binary);
+}, 120_000);
+
+afterAll(() => {
+  for (const child of children) child.kill('SIGKILL');
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const latch = () => {
+  let resolve: () => void = () => undefined;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+};
+
+const witness = (source: boolean) => {
+  const home = mkdtempSync(join(dir, 'state #?%-'));
+  const lock = join(home, '.config', 'taskoid', 'locks', 'oauth-refresh.lock.sqlite');
+  const active = new Set<ChildProcess>();
+  let peak = 0;
+  const launch = (label: string) => {
+    const origin = `https://${label}.test`;
+    const argv = ['--json', 'origin', 'use', origin];
+    const child = spawn(source ? process.execPath : binary,
+      source ? ['--import', 'tsx', resolve('packages/cli/src/main.ts'), ...argv] : argv, {
+        stdio: ['pipe', 'pipe', 'pipe', 'pipe'], env: { HOME: home, PATH: process.env['PATH'], NODE_OPTIONS: `--require=${barrier}` },
+      });
+    children.add(child);
+    const waiting = latch();
+    const entered = latch();
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (data: Buffer) => { out += data.toString(); });
+    child.stderr.on('data', (data: Buffer) => { err += data.toString(); });
+    const events = child.stdio[3];
+    if (!events) throw new Error('No witness pipe');
+    events.on('data', (data: Buffer) => {
+      for (const message of data.toString()) {
+        if (message === 'W') waiting.resolve();
+        if (message === 'E') {
+          active.add(child);
+          peak = Math.max(peak, active.size);
+          entered.resolve();
+        }
+        if (message === 'L') active.delete(child);
+      }
+    });
+    const closed = new Promise<void>((done) => {
+      child.once('close', () => {
+        children.delete(child);
+        active.delete(child);
+        done();
+      });
+    });
+    const until = (event: Promise<void>) => Promise.race([event, closed.then(() => { throw new Error(`premature exit: ${err} ${out}`); })]);
+    const finish = async (kill = false) => {
+      if (kill) child.kill('SIGKILL');
+      else child.stdin.end('!');
+      await closed;
+      expect(err).toBe('');
+      if (kill) {
+        expect(child.signalCode).toBe('SIGKILL');
+        expect(out).toBe('');
+      } else {
+        expect(child.exitCode).toBe(0);
+        expect(JSON.parse(out)).toEqual({ ok: true, data: { origin } });
+      }
+    };
+    return { child, finish, entered: () => until(entered.promise), waiting: () => until(waiting.promise) };
+  };
+  return { launch, lock, peak: () => peak, profiles: () => Object.keys(z.object({ profiles: z.record(z.string(), z.unknown()) })
+    .parse(JSON.parse(readFileSync(join(home, '.config', 'taskoid', 'config.json'), 'utf8'))).profiles).sort() };
+};
+
+for (const source of [true, false]) {
+  describe(source ? 'CLI source' : 'single-file CLI', { timeout: 45_000 }, () => {
+    it('releases after SIGKILL and excludes two concurrent waiters without replacing the inode', async () => {
+      const w = witness(source);
+      const holder = w.launch('holder');
+      await holder.entered();
+      const inode = statSync(w.lock).ino;
+      await holder.finish(true);
+      const next = w.launch('next');
+      await next.entered();
+      const a = w.launch('first');
+      const b = w.launch('second');
+      await Promise.all([a.waiting(), b.waiting()]);
+      await next.finish();
+      await Promise.race([a.entered(), b.entered()]);
+      await Promise.all([a.finish(), b.finish()]);
+      expect(w.peak()).toBe(1);
+      expect(statSync(w.lock).ino).toBe(inode);
+      expect(w.profiles()).toEqual(['https://first.test', 'https://next.test', 'https://second.test']);
+    });
+
+    it('never steals from a SIGSTOPped holder even after a waiter dies and mtime ages by a minute', async () => {
+      const w = witness(source);
+      const holder = w.launch('holder');
+      await holder.entered();
+      expect(holder.child.kill('SIGSTOP')).toBe(true);
+      const old = new Date(Date.now() - 60_000);
+      utimesSync(w.lock, old, old);
+      const waiter = w.launch('killed');
+      await waiter.waiting();
+      await waiter.finish(true);
+      const survivor = w.launch('survivor');
+      await survivor.waiting();
+      expect(holder.child.kill('SIGCONT')).toBe(true);
+      await holder.finish();
+      await survivor.entered();
+      await survivor.finish();
+      expect(w.peak()).toBe(1);
+      expect(w.profiles()).toEqual(['https://holder.test', 'https://survivor.test']);
+    });
+  });
+}

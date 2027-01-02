@@ -1,8 +1,8 @@
 import { toProblem } from '@taskoid/contract';
-import { apiTokenScopeSchema, err, ok, unauthorized, type ApiTokenScope, type Result } from '@taskoid/domain';
+import { apiTokenScopeSchema, err, ok, unauthorized, unavailable, type ApiTokenScope, type Result } from '@taskoid/domain';
 import { z } from 'zod';
 
-import { sameOrigin, type OAuthCredentialStore, type OAuthCredentials } from './oauth-credentials.js';
+import { FileLockTimeoutError, sameOrigin, type OAuthCredentialStore, type OAuthCredentials } from './oauth-credentials.js';
 
 const accessTokenResponseSchema = z.object({
   access_token: z.string().startsWith('tkat_'),
@@ -132,7 +132,7 @@ export const revokeOAuthCredentials = async (credentials: OAuthCredentials, fetc
   return refreshRevoked && accessRevoked;
 };
 
-type RefreshOutcome = 'refreshed' | 'signed_out' | 'failed';
+type RefreshOutcome = 'busy' | 'refreshed' | 'signed_out' | 'failed';
 
 const abortError = (signal: AbortSignal): Error =>
   signal.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted', 'AbortError');
@@ -230,7 +230,6 @@ export const createOAuthSession = ({
     }
   };
 
-  /** A holder paused past the stale limit loses the lock, so a login can land while its token request is open. */
   const adoptIfReplaced = (before: OAuthCredentials): RefreshOutcome | null => {
     let latest: OAuthCredentials | null;
     try {
@@ -363,7 +362,7 @@ export const createOAuthSession = ({
     if (inflight !== null) return raceWithSignal(inflight, signal);
     if (current.accessToken !== stale) return Promise.resolve('refreshed');
     if (signal?.aborted) return Promise.reject(abortError(signal));
-    const started = rotate(stale, signal).catch((): RefreshOutcome => 'failed').finally(() => {
+    const started = rotate(stale, signal).catch((error: unknown): RefreshOutcome => error instanceof FileLockTimeoutError ? 'busy' : 'failed').finally(() => {
       inflight = null;
     });
     inflight = started;
@@ -420,6 +419,13 @@ const localUnauthorized = (input: RequestInfo | URL, message: string): Response 
   { status: 401, headers: { 'content-type': 'application/problem+json' } },
 );
 
+const busyResponse = (input: RequestInfo | URL): Response => new Response(
+  JSON.stringify(toProblem(unavailable(new FileLockTimeoutError().message), {
+    instance: requestPath(input), requestId: `local-${Date.now().toString(36)}`,
+  })),
+  { status: 503, headers: { 'content-type': 'application/problem+json' } },
+);
+
 const signedOutResponse = (input: RequestInfo | URL, clearFailed: boolean): Response =>
   localUnauthorized(input, clearFailed ? OAUTH_SIGNED_OUT_UNCLEARED_MESSAGE : OAUTH_SIGNED_OUT_MESSAGE);
 
@@ -442,7 +448,7 @@ export const oauthFetch = (session: OAuthSession, inner: typeof fetch): typeof f
   const initial = session.credentials();
   if (initial !== null && !servesRequest(initial, input)) return localUnauthorized(input, OAUTH_FOREIGN_ORIGIN_MESSAGE);
   if (signal?.aborted) throw abortError(signal);
-  await session.ensureFresh(signal);
+  if (await session.ensureFresh(signal) === 'busy') return busyResponse(input);
   if (signal?.aborted) throw abortError(signal);
   const before = session.credentials();
   if (before === null) return signedOutResponse(input, session.signedOutClearFailed());
@@ -450,6 +456,7 @@ export const oauthFetch = (session: OAuthSession, inner: typeof fetch): typeof f
   if (first.status !== 401) return first;
   const outcome = await session.refresh(before.accessToken, signal);
   if (signal?.aborted) throw abortError(signal);
+  if (outcome === 'busy') return busyResponse(input);
   if (outcome === 'signed_out') return signedOutResponse(input, session.signedOutClearFailed());
   const after = session.credentials();
   if (after === null || after.accessToken === before.accessToken) return first;

@@ -1,27 +1,23 @@
 import { createApiClient, type ApiClient } from '@taskoid/client';
-import { TENANT_HEADER, workLogEventInputSchema, workLogUpsertInputSchema, type WorkLogWire } from '@taskoid/contract';
+import { TENANT_HEADER } from '@taskoid/contract';
 import {
-  canonicalSlugSchema, hookLogKey, isWellFormedText, hookOutput, hookPayloadDigest, hookPayloadSchema, normalizeHook, parseHookEvent, parseHookHarness, planHook,
-  rememberSentKey, renderHookContext, withHookLogState, type AppError, type ErrorCode, type HookOutboxEntry, type HookOutput, type HookRoute,
+  canonicalSlugSchema, hookLogKey, hookOutput, hookPayloadDigest, hookPayloadSchema, normalizeHook, parseHookEvent, parseHookHarness, planHook,
+  renderHookContext, type HookOutboxEntry, type HookOutput, type HookRoute,
 } from '@taskoid/domain';
 import type { Readable } from 'node:stream';
 
 import { z } from 'zod';
 
 import { apiOrigin, type CliConfig, type CliProfile } from './config.js';
+import { flushHookOutbox, type FlushCount, type Replay } from './hook-delivery.js';
 import { hostHeaders } from './host-label.js';
-import { hookDestination, hookDigest, openHookOutbox, type HookOutbox, type HookStateScope, type QueuedEntry } from './hook-outbox.js';
+import { hookDestination, hookDigest, openHookOutbox, type HookOutbox, type HookStateScope } from './hook-outbox.js';
 import { isDirectory, resolveRepoConfigBefore, type RepoResolution } from './repo-config.js';
 import { resolveTransport } from './ztab-transport.js';
 
 const HOOK_STDIN_TIMEOUT_MS = 400;
 const HOOK_GIT_TIMEOUT_MS = 500;
 const HOOK_STATE_LOCK_MS = 500;
-const HOOK_REQUEST_TIMEOUT_MS = 800;
-const HOOK_RECORD_GRACE_MS = 50;
-const BACKOFF_BASE_MS = 2000;
-const BACKOFF_MAX_MS = 300_000;
-
 type Env = Readonly<Record<string, string | undefined>>;
 
 export interface HookDeps {
@@ -58,13 +54,6 @@ export interface HookRunResult {
   pending: number;
   output: HookOutput | null;
 }
-
-const DEFER_ERRORS: ReadonlySet<ErrorCode> = new Set<ErrorCode>(['unauthorized', 'auth_required']);
-const RETRY_ERRORS: ReadonlySet<ErrorCode> = new Set<ErrorCode>(['rate_limited', 'unavailable', 'internal', 'quota_exceeded', 'idempotency_in_progress']);
-const statusOf = (error: AppError): number | undefined => {
-  const parsed = z.object({ status: z.number().int() }).safeParse(error);
-  return parsed.success ? parsed.data.status : undefined;
-};
 
 const originSchema = z.url().transform((url) => apiOrigin(url));
 const firstGiven = (...values: (string | null | undefined)[]): string | undefined =>
@@ -112,164 +101,6 @@ const parsePayload = (text: string): Record<string, unknown> => {
   }
 };
 
-const writtenWorkLog = (value: { workLog: WorkLogWire } | { dryRun: true; result: { workLog: WorkLogWire } }): WorkLogWire =>
-  'workLog' in value ? value.workLog : value.result.workLog;
-
-type SendOutcome = { kind: 'sent'; workLogId: string; parentWorkLogId: string | null } | { kind: 'dropped' | 'defer' | 'backoff' | 'halt' };
-
-interface FlushContext {
-  outbox: HookOutbox;
-  clientFor: (entry: HookOutboxEntry) => ApiClient;
-  fingerprintFor: (origin: string) => string;
-  usesBroker: (origin: string) => boolean;
-  deadline: number;
-  monotonic: () => number;
-  now: () => number;
-  signal: AbortSignal | undefined;
-}
-
-const scopeOf = (entry: HookOutboxEntry): HookStateScope =>
-  ({ origin: entry.origin, workspace: entry.workspace, harness: entry.harness, nativeSessionId: entry.nativeSessionId });
-const workLogIdentity = (entry: HookOutboxEntry): string =>
-  JSON.stringify([entry.origin, entry.workspace ?? '', entry.harness, entry.nativeSessionId, entry.threadId ?? '', entry.agentId ?? '']);
-
-const classify = (error: AppError, context: FlushContext): SendOutcome => {
-  if (context.signal?.aborted === true) return { kind: 'halt' };
-  if (DEFER_ERRORS.has(error.code)) return { kind: 'defer' };
-  const status = statusOf(error) ?? 0;
-  if (!RETRY_ERRORS.has(error.code) && status < 500 && status !== 429 && status !== 408) return { kind: 'dropped' };
-  return context.monotonic() >= context.deadline ? { kind: 'halt' } : { kind: 'backoff' };
-};
-
-const sendQueued = async ({ entry, id }: QueuedEntry, context: FlushContext, signal: AbortSignal): Promise<SendOutcome> => {
-  if (!isWellFormedText(entry.nativeSessionId)) return { kind: 'dropped' };
-  const api = context.clientFor(entry);
-  const upsert = workLogUpsertInputSchema.safeParse(entry.upsert);
-  if (!upsert.success) return { kind: 'dropped' };
-  const state = context.outbox.readState(scopeOf(entry));
-  let parentWorkLogId = entry.agentId === null ? null : state.logs[hookLogKey(entry.threadId, null)]?.workLogId ?? null;
-  if (entry.agentId !== null && parentWorkLogId === null && entry.parent !== null) {
-    const parentInput = workLogUpsertInputSchema.safeParse(entry.parent);
-    if (parentInput.success) {
-      const parent = await api.upsertWorkLog(entry.harness, entry.nativeSessionId, parentInput.data, { idempotencyKey: `${id}:parent`, signal });
-      if (parent.ok) parentWorkLogId = writtenWorkLog(parent.value).id;
-      else {
-        const outcome = classify(parent.error, context);
-        if (outcome.kind !== 'dropped') return outcome;
-      }
-    }
-  }
-  const input = parentWorkLogId === null ? upsert.data : { ...upsert.data, parentWorkLogId };
-  const saved = await api.upsertWorkLog(entry.harness, entry.nativeSessionId, input, {
-    idempotencyKey: `${id}:upsert${parentWorkLogId === null ? '' : ':child'}`, signal,
-  });
-  if (!saved.ok) return classify(saved.error, context);
-  const workLog = writtenWorkLog(saved.value);
-  if (entry.workLogEvent !== null) {
-    const event = workLogEventInputSchema.safeParse({ ...entry.workLogEvent, localSequence: entry.sequence });
-    if (!event.success) return { kind: 'dropped' };
-    const recorded = await api.addWorkLogEvent(workLog.id, event.data, { idempotencyKey: `${id}:event`, signal });
-    if (!recorded.ok) return classify(recorded.error, context);
-  }
-  return { kind: 'sent', workLogId: workLog.id, parentWorkLogId };
-};
-
-const sendEntry = async (queued: QueuedEntry, context: FlushContext, signal: AbortSignal): Promise<SendOutcome> => {
-  try {
-    return await sendQueued(queued, context, signal);
-  } catch (error) {
-    if (error instanceof URIError) return { kind: 'dropped' };
-    throw error;
-  }
-};
-
-const recordSent = async (queued: QueuedEntry, sent: { workLogId: string; parentWorkLogId: string | null }, context: FlushContext): Promise<boolean> => {
-  const { entry } = queued;
-  const scope = scopeOf(entry);
-  const recorded = await context.outbox.withStateLock(scope, Math.max(context.deadline, context.monotonic() + HOOK_RECORD_GRACE_MS), context.monotonic, () => {
-    let state = withHookLogState(context.outbox.readState(scope), hookLogKey(entry.threadId, entry.agentId), { workLogId: sent.workLogId });
-    if (sent.parentWorkLogId !== null) state = withHookLogState(state, hookLogKey(entry.threadId, null), { workLogId: sent.parentWorkLogId });
-    context.outbox.writeState(scope, rememberSentKey(state, entry.key));
-  }, context.signal);
-  return recorded !== null;
-};
-
-const groupBy = <T>(items: readonly T[], keyOf: (item: T) => string): Map<string, T[]> => {
-  const groups = new Map<string, T[]>();
-  for (const item of items) {
-    const key = keyOf(item);
-    groups.set(key, [...(groups.get(key) ?? []), item]);
-  }
-  return groups;
-};
-
-interface FlushCount { flushed: number; dropped: number }
-
-const isAborted = (signal: AbortSignal | undefined): boolean => signal?.aborted === true;
-
-const flushDestination = async (destination: string, items: readonly QueuedEntry[], context: FlushContext): Promise<FlushCount> => {
-  const count: FlushCount = { flushed: 0, dropped: 0 };
-  const origin = items[0]?.entry.origin;
-  if (origin === undefined || context.usesBroker(origin)) return count;
-  const record = context.outbox.readDestination(destination);
-  const fingerprint = context.fingerprintFor(origin);
-  if (record.authFingerprint === fingerprint) return count;
-  if (record.retryAt !== undefined && record.retryAt > context.now()) return count;
-  let healthy = record.authFingerprint === undefined && record.retryAt === undefined && record.failures === 0;
-  for (const group of groupBy(items, ({ entry }) => workLogIdentity(entry)).values()) {
-    const first = group[0];
-    if (first === undefined) continue;
-    const release = context.outbox.tryLock(`flush|${workLogIdentity(first.entry)}`);
-    if (release === null) continue;
-    try {
-      for (const queued of group) {
-        const remaining = context.deadline - context.monotonic();
-        if (remaining <= 0 || isAborted(context.signal)) return count;
-        const timeout = AbortSignal.timeout(Math.max(1, Math.floor(Math.min(remaining, HOOK_REQUEST_TIMEOUT_MS))));
-        let outcome: SendOutcome;
-        try {
-          outcome = await sendEntry(queued, context, context.signal === undefined ? timeout : AbortSignal.any([timeout, context.signal]));
-        } catch {
-          outcome = { kind: 'halt' };
-        }
-        if (isAborted(context.signal) && outcome.kind !== 'sent') return count;
-        switch (outcome.kind) {
-          case 'sent':
-            if (!await recordSent(queued, outcome, context)) return count;
-            context.outbox.remove(queued.id);
-            count.flushed += 1;
-            if (!healthy) context.outbox.writeDestination(destination, { failures: 0 });
-            healthy = true;
-            break;
-          case 'dropped':
-            context.outbox.remove(queued.id);
-            count.dropped += 1;
-            break;
-          case 'defer':
-            context.outbox.writeDestination(destination, { authFingerprint: fingerprint, failures: 0 });
-            return count;
-          case 'backoff': {
-            const failures = record.failures + 1;
-            context.outbox.writeDestination(destination, { failures, retryAt: context.now() + Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** Math.min(failures - 1, 16)) });
-            return count;
-          }
-          case 'halt':
-            return count;
-        }
-      }
-    } finally {
-      release();
-    }
-  }
-  return count;
-};
-
-const flushHookOutbox = async (context: FlushContext): Promise<FlushCount> => {
-  const byDestination = groupBy(context.outbox.list(), ({ entry }) => hookDestination(entry.origin, entry.workspace));
-  const counts = await Promise.all([...byDestination].map(([destination, items]) => flushDestination(destination, items, context)));
-  return counts.reduce((total, next) => ({ flushed: total.flushed + next.flushed, dropped: total.dropped + next.dropped }), { flushed: 0, dropped: 0 });
-};
-
 const STDIN_MAX_BYTES = 1024 * 1024;
 
 export const readProcessStdin = (timeoutMs: number, stdin: Readable & { isTTY?: boolean } = process.stdin): Promise<string> => {
@@ -310,19 +141,18 @@ const sendsThroughBroker = (profile: Pick<CliProfile, 'transport'>, env: Env): b
   return !transport.ok || transport.value !== null;
 };
 
-interface FlushTarget { outboxDir: string; deadline: number; signal?: AbortSignal | undefined }
+interface FlushTarget { outboxDir: string; deadline: number; signal?: AbortSignal | undefined; replay?: Replay | undefined }
 type FlushDeps = Pick<HookDeps, 'env' | 'hostname' | 'now' | 'monotonic' | 'fetchImpl'>;
 
 const flushWith = (outbox: HookOutbox, config: CliConfig, target: FlushTarget, deps: FlushDeps): Promise<FlushCount> => {
   const host = hostHeaders(deps.hostname)['Taskoid-Host'] ?? 'unknown';
   const clients = new Map<string, ApiClient>();
-  const clientFor = (entry: HookOutboxEntry): ApiClient => {
-    const cacheKey = `${hookDestination(entry.origin, entry.workspace)}|${entry.harness}|${entry.nativeSessionId}`;
+  const clientFor = (entry: HookOutboxEntry, tenant: string | null): ApiClient => {
+    const cacheKey = JSON.stringify([entry.origin, tenant, entry.harness, entry.nativeSessionId]);
     const known = clients.get(cacheKey);
     if (known !== undefined) return known;
     const profile = config.profiles[entry.origin] ?? { token: null, tenant: null };
     const native = profile.authMode === 'tailscale-single-owner';
-    const tenant = entry.workspace ?? profile.tenant;
     const bearer = profile.token ?? profile.oauth?.accessToken ?? null;
     const api = createApiClient({
       baseUrl: entry.origin,
@@ -341,24 +171,24 @@ const flushWith = (outbox: HookOutbox, config: CliConfig, target: FlushTarget, d
   };
   const fingerprintFor = (origin: string): string => {
     const profile = config.profiles[origin];
-    return hookDigest([origin, profile?.authMode ?? '', profile?.token ?? profile?.oauth?.accessToken ?? ''].join('|'));
+    return hookDigest(JSON.stringify([origin, profile?.authMode, profile?.authMode === 'tailscale-single-owner' ? host : profile?.token ?? profile?.oauth?.accessToken]));
   };
   const usesBroker = (origin: string): boolean => sendsThroughBroker(config.profiles[origin] ?? {}, deps.env);
   return flushHookOutbox({
-    outbox, clientFor, fingerprintFor, usesBroker, deadline: target.deadline, monotonic: deps.monotonic ?? (() => performance.now()), now: deps.now, signal: target.signal,
+    outbox, clientFor, fingerprintFor, usesBroker, replay: target.replay, deadline: target.deadline, monotonic: deps.monotonic ?? (() => performance.now()), now: deps.now, signal: target.signal,
   });
 };
 
-export const flushHookQueue = async (request: { outboxDir: string; budgetMs: number; signal?: AbortSignal | undefined }, deps: Omit<HookDeps, 'readStdin'>):
+export const flushHookQueue = async (request: { outboxDir: string; budgetMs: number; signal?: AbortSignal | undefined; replay?: Replay | undefined }, deps: Omit<HookDeps, 'readStdin'>):
   Promise<FlushCount> => {
   const monotonic = deps.monotonic ?? (() => performance.now());
   let config: CliConfig;
   try {
     config = deps.loadConfig();
   } catch {
-    return { flushed: 0, dropped: 0 };
+    return { flushed: 0, dropped: 0, failure: 'internal' };
   }
-  return flushWith(openHookOutbox(request.outboxDir), config, { outboxDir: request.outboxDir, deadline: monotonic() + request.budgetMs, signal: request.signal }, deps);
+  return flushWith(openHookOutbox(request.outboxDir), config, { outboxDir: request.outboxDir, deadline: monotonic() + request.budgetMs, signal: request.signal, replay: request.replay }, deps);
 };
 
 const result = (action: HookRunResult['action'], reason: HookSkipReason | null = null, output: HookOutput | null = null): HookRunResult =>
@@ -410,16 +240,17 @@ export const runHook = async (request: HookRequest, deps: HookDeps): Promise<Hoo
   const host = hostHeaders(deps.hostname)['Taskoid-Host'] ?? 'unknown';
   const outbox = openHookOutbox(request.outboxDir);
   const scope: HookStateScope = { origin: target.origin, workspace: target.workspace, harness, nativeSessionId: session.value.nativeSessionId };
-  const planned = await outbox.withStateLock(scope, Math.min(deadline, monotonic() + HOOK_STATE_LOCK_MS), monotonic, () => {
+  const planned = await outbox.withMetadata(Math.min(deadline, monotonic() + HOOK_STATE_LOCK_MS), monotonic, () => {
+    const records = outbox.recover();
     const state = outbox.readState(scope);
     const plan = planHook({
       session: session.value, route, state, nowMs: deps.now(), host, installationId: outbox.installationId,
       origin: target.origin, workspace: target.workspace, payloadDigest: hookPayloadDigest(payload),
-      pendingKeys: () => outbox.list().filter(({ entry }) => entry.origin === target.origin && entry.workspace === target.workspace
+      pendingKeys: () => records.filter(({ entry }) => entry.origin === target.origin && entry.workspace === target.workspace
         && entry.harness === harness && entry.nativeSessionId === session.value.nativeSessionId).map(({ entry }) => entry.key),
     });
-    const enqueued = plan.entry === null ? null : outbox.enqueue(plan.entry, plan.aliases);
-    if (enqueued !== 'full' && enqueued !== 'duplicate' && plan.state !== state) outbox.writeState(scope, plan.state);
+    const enqueued = plan.entry === null ? null : outbox.enqueue(plan.entry, plan.aliases, { before: hookDigest(JSON.stringify(state)), after: plan.state });
+    if (plan.entry === null && plan.state !== state) outbox.writeState(scope, plan.state);
     return { plan, enqueued };
   }, request.signal);
   if (planned === null) return result('skipped', 'busy');

@@ -1,0 +1,20 @@
+{
+  "argv": [
+    "--json",
+    "sync",
+    "--list"
+  ],
+  "exitCode": 0,
+  "stdout": {
+    "ok": true,
+    "data": {
+      "total": 0,
+      "pending": 0,
+      "parked": 0,
+      "blocked": 0,
+      "limit": 1000,
+      "full": false,
+      "items": []
+    }
+  }
+}

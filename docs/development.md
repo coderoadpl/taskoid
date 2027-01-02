@@ -339,6 +339,25 @@ and inserts the changelog marker without committing, tagging or pushing. The
 CLI reports its own manifest's version, and `doc-lint` fails when the two
 manifests disagree.
 
+## CLI state, lock cutover and hook recovery
+
+Use a private local state directory on one host (macOS or Linux, a standard Node 24.15+ build with `node:sqlite` and `unix-excl`). Do not share, sync or mount CLI state over the network. SQLite holds an uncommitted write transaction on a permanent file under `locks/`; the file holds no credentials or queued data. Never unlink, replace or open these sidecars with other tools while commands can run. Death releases the lock, not the file. A suspended command remains the owner. Config updates wait at most 15 seconds for admission (`unavailable`, exit 8); hooks defer within their own budget.
+
+**Upgrade together.** Drain writers, scheduled hooks and `wrap`, stop long-running `taskoid mcp` processes (including pending saves), then replace all launchers and restart them. A legacy `oauth-refresh.lock` or hook `locks/*.lock` blocks upgraded writers regardless of age. Preserve any abandoned legacy lock outside that namespace only during a verified offline cutover. Its absence cannot stop an old binary from starting later. Never mix versions on shared state: use separate homes, outboxes and independent sign-ins if necessary. Drain again before downgrading. Older flushers cannot see new `.v3` entries, but can still alter old records or config. No cleanup is needed after a crash of an upgraded client.
+
+`taskoid status` and `taskoid doctor` include local outbox counts even offline. `pending` in these counts includes delayed and authentication-deferred entries; `parked` needs attention, `blocked` means unreadable or unrecognized bytes. `hook --json` retains its destination-wide pending count (including parked records); retained work is not `dropped`. All commands below also accept `--outbox-dir <path>`; otherwise they use `TASKOID_OUTBOX_DIR`, then `$XDG_STATE_HOME/taskoid/outbox` (default `~/.local/state/taskoid/outbox`).
+
+```sh
+taskoid sync --list
+taskoid sync
+taskoid --origin https://example.test --workspace acme sync --replay <digest>
+taskoid --origin https://example.test --workspace acme sync --replay <digest> --confirm-log <wl_id>
+```
+
+Listing is local and read-only; it shows full digests, not payloads. Bare sync retries eligible work, not parked records. After correcting access or policy, replay one digest with the original origin and workspace. A confirmed PUT is never repeated: its saved WorkLog ID is used to post the original event, even after 24 hours. An unanswered PUT may be retried with the identical key and credential only before 24 hours. A retained receipt, clock reversal or uncertain old PUT is not proof of delivery. For an unknown target (including pre-upgrade `.json` entries), first independently verify the historical WorkLog ID and account. `--confirm-log` requires read access, verifies the installation, harness, thread/session and agent, then sends **only** the event. A matching current session alone cannot prove the historical ID. If unsure, leave the record parked. This does not resolve eventless updates with an unknown outcome.
+
+There is no background daemon or age eviction. After 12 transient failures at one stage the entry parks. Pending, parked, legacy and malformed files share 1,000 slots and a 64 MiB delivery budget (256 KiB record ceiling, with transition space reserved). New work that will not fit returns `skipped` / `outbox-full`, `queued: false`; earlier work is not evicted. Keep the directory private: entries include work metadata. Preserve unreadable bytes, restore access or repair from a verified backup offline. The guarantee starts with local publication; interruption before admission, disk failure, power loss and remote effects of already dispatched requests are not covered by process exclusion.
+
 ## Swift API fixtures
 
 Run `pnpm run db:up` then `pnpm run apple:fixtures:update` after an intentional
@@ -369,7 +388,7 @@ pnpm run smoke   # runtime gate: real server boots, CLI drives the full flow
   [ADR-0020](decisions/0020-native-clients.md)), `knip`, `doc-lint` (docs ↔ enforcer config, injected
   counts, release-version regions and manifest versions, env schema ↔ `.env.example`, dead links),
   vitest with coverage (`node`/`web`/`config`), and then the compiler/gate probes (`pnpm run test:probes`)
-  in a separate single-fork run without coverage across **<!--count:test-files-->351<!--/count--> test files**; coverage thresholds are
+  in a separate single-fork run without coverage across **<!--count:test-files-->353<!--/count--> test files**; coverage thresholds are
   a ratchet floor, so a regression fails the gate. Besides Node and pnpm,
   `check` needs GnuPG (`gpg`, `gpgconf`) and coreutils `sha256sum` on `PATH`:
   `scripts/backup-scripts.test.ts` runs the backup and restore scripts against

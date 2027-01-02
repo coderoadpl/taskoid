@@ -2,7 +2,7 @@ import { checkProjectScopedOverview, formatBrief, runBrief, sanitizeUntrustedTex
 import { taskCliUpdate } from './task-input.js';
 import { editCommentSchema, newCommentSchema, newLabelSchema, labelUpdateSchema } from '@taskoid/domain';
 import { tasksFilterSchema, trashQuerySchema, taskBulkEnvelopeSchema, epicCreateInputSchema, epicUpdateInputSchema, epicListQuerySchema, epicCloseInputSchema, quickAddInputSchema, type EpicWire, type QuickAddPreview } from '@taskoid/contract';
-import { t3HostMappingPutInputSchema, workLogEventInputSchema, workLogLinkTaskInputSchema, workLogLinkThreadInputSchema, workLogsQuerySchema, workLogUpdateInputSchema, workLogUpsertInputSchema, type WorkLogWire } from '@taskoid/contract';
+import { t3HostMappingPutInputSchema, workLogIdSchema, workLogEventInputSchema, workLogLinkTaskInputSchema, workLogLinkThreadInputSchema, workLogsQuerySchema, workLogUpdateInputSchema, workLogUpsertInputSchema, type WorkLogWire } from '@taskoid/contract';
 import { agentFeedQuerySchema, overviewQuerySchema, portfolioQuerySchema, type AgentFeedItem, type Overview, type Portfolio } from '@taskoid/contract';
 import { projectsListQuerySchema, projectChildrenQuerySchema, projectCreateInputSchema, projectUpdateInputSchema, statusCreateInputSchema, statusUpdateInputSchema, statusDeleteInputSchema, sectionCreateInputSchema, sectionUpdateInputSchema } from '@taskoid/contract';
 import { captureAntigravitySession, captureT3Thread, parseT3ThreadUrl, workspaceUpdateSchema } from '@taskoid/domain';
@@ -73,6 +73,8 @@ import {
 import { hostHeaders } from './host-label.js';
 import { collectStatus, doctorLines, doctorResult, runDoctor, statusLines, type AuthMode, type TokenExpiry } from './diagnostics.js';
 import { runHookInvocation } from './hook-entry.js';
+import { flushHookQueue } from './hook.js';
+import { digestSchema, inspectOutbox, outboxLine } from './hook-inventory.js';
 import { defaultOutboxDir } from './hook-outbox.js';
 import { HOOK_DEFAULT_BUDGET_MS, HOOK_INNER_ENV, superviseHookInvocation, type HookInvocation } from './hook-supervisor.js';
 import { describeOpen, localTrustedRoots, realDirectory, runOpen, type OpenExecutor } from './open-action.js';
@@ -1335,15 +1337,22 @@ project.command('restore <id>').description('Restore a deleted project from the 
   emit(await ctx.api.projectRestore(id, ctx.dryRun), ctx.output, (data) => 'dryRun' in data ? preview(data) : `restored: ${projectLine(data)}`);
 });
 
+const outboxOption = z.object({ outboxDir: z.string().min(1).optional() });
+const outboxPath = (path?: string): string => path === undefined ? defaultOutboxDir(process.env, homedir()) : resolvePath(path);
+
 const statusSet = program.command('status-set').alias('status')
   .description("A project's workflow statuses; bare `taskoid status` reports the current WorkLog, server reachability and last sync and never fails offline")
-  .action(async (_options: unknown, command: Command) => {
+  .option('--outbox-dir <path>', 'local hook outbox to inspect')
+  .action(async (options: unknown, command: Command) => {
     if (command.parent?.args[0] !== 'status') {
       command.help({ error: true });
       return;
     }
     const ctx = cliCtx();
+    const input = parseArgs(outboxOption, options, ctx.output);
+    if (input === undefined) return;
     emit(ok(await collectStatus({
+      outboxDir: outboxPath(input.outboxDir),
       api: ctx.api, origin: ctx.origin, workspace: ctx.tenant, resolution: resolveRepoConfig(process.cwd()), authMode: cliAuthMode(ctx), ...probeTimeout(ctx),
       env: process.env, host: hostHeaders(hostname())['Taskoid-Host'],
     })), ctx.output, statusLines);
@@ -2493,12 +2502,14 @@ const tokenExpiry = ({ profile, transport, oauth }: CliCtx): TokenExpiry => {
 };
 
 program.command('doctor').description('Check the origin, workspace, server, sign-in, token expiry and .taskoid.json; every failure names its fix')
+  .option('--outbox-dir <path>', 'local hook outbox to inspect')
   .option('--server', 'also assert full server readiness: database and migrations', false)
   .action(async (options: unknown) => {
     const ctx = cliCtx();
-    const input = parseArgs(z.object({ server: z.boolean() }), optionsRecord(options), ctx.output);
+    const input = parseArgs(outboxOption.extend({ server: z.boolean() }), optionsRecord(options), ctx.output);
     if (input === undefined) return;
     const report = await runDoctor({
+      outboxDir: outboxPath(input.outboxDir),
       api: ctx.api, origin: ctx.origin, originSource: ctx.originSource, workspace: ctx.tenant, resolution: resolveRepoConfig(process.cwd()),
       authMode: cliAuthMode(ctx), server: input.server, tokenExpiry: tokenExpiry(ctx), now: new Date(), ...probeTimeout(ctx),
     });
@@ -2595,6 +2606,51 @@ migrate.command('todoist-json [paths...]')
       projectMap: projectMap?.value,
       write: input.write && !globals.dryRun,
     })), output, migrationLines);
+  });
+
+const syncOptions = outboxOption.extend({ list: z.boolean().optional(), replay: digestSchema.optional(), confirmLog: workLogIdSchema.optional() });
+program.command('sync').description('Flush eligible hooks or inspect and replay local deliveries')
+  .option('--outbox-dir <path>', 'offline hook outbox directory')
+  .option('--list', 'list local digests and delivery stages without sending')
+  .option('--replay <digest>', 'retry one delivery; requires --origin and --workspace')
+  .option('--confirm-log <wl_id>', 'verify this WorkLog and deliver only the event; requires --replay')
+  .action(async (options: unknown) => {
+    const globals = parseArgs(globalOptionsSchema, program.opts(), program.opts<{ json: boolean }>().json);
+    if (globals === undefined) return;
+    const input = parseArgs(syncOptions, options, globals);
+    if (input === undefined) return;
+    const outboxDir = outboxPath(input.outboxDir);
+    if (globals.dryRun || (input.list === true && input.replay !== undefined) || (input.replay === undefined && input.confirmLog !== undefined)) {
+      emit(err(validation('Use sync --list for offline inspection, or --replay <digest> [--confirm-log <wl_id>]')), globals, () => '');
+      return;
+    }
+    if (input.replay === undefined && input.list !== true && (globals.origin || globals.workspace || globals.tenant || globals.apiUrl)) {
+      emit(err(validation('Bare sync flushes all eligible destinations. Use --replay <digest> with --origin and --workspace for one delivery.')), globals, () => '');
+      return;
+    }
+    try {
+      if (input.list === true) {
+        emit(ok(inspectOutbox(outboxDir)), globals, (data) => [outboxLine(data), ...data.items.map((item) =>
+          `${item.id} ${item.createdAt} ${item.stage} ${item.reason ?? 'pending'}${item.status === null ? '' : ` HTTP ${String(item.status)}`}`)].join('\n'));
+        return;
+      }
+      const target = z.object({ origin: z.url().transform(apiOrigin), workspace: canonicalSlugSchema }).safeParse(globals);
+      if (input.replay !== undefined && (!target.success || globals.apiUrl !== undefined || globals.tenant !== undefined)) {
+        emit(err(validation('Replay requires explicit --origin <url> and --workspace <slug>')), globals, () => '');
+        return;
+      }
+      const replay = input.replay !== undefined && target.success ? { ...target.data, id: input.replay, confirmLog: input.confirmLog } : undefined;
+      const result = await flushHookQueue({ outboxDir, budgetMs: 15_000, replay }, {
+        env: process.env, cwd: process.cwd(), hostname: hostname(), now: Date.now, loadConfig: readConfigQuietly,
+      });
+      const { items, ...summary } = inspectOutbox(outboxDir);
+      const data = { flushed: result.flushed, ...summary };
+      const failure = result.failure ?? (replay === undefined && (summary.blocked > 0 || items.some((item) => item.reason !== null)) ? 'conflict' : undefined);
+      if (failure !== undefined) emit(err(appError(failure, 'Hook delivery incomplete; inspect with `taskoid sync --list`', data)), globals, () => '');
+      else emit(ok(data), globals, (value) => `flushed ${String(value.flushed)}; ${outboxLine(value)}`);
+    } catch {
+      emit(err(internal('Cannot access the local hook outbox')), globals, () => '');
+    }
   });
 
 let hookSupervisorEnabled = false;

@@ -14,6 +14,7 @@ import { z } from 'zod';
 
 import type { CliConfig } from './config.js';
 import { flushHookQueue, runHook, readProcessStdin, type HookDeps } from './hook.js';
+import { inspectOutbox } from './hook-inventory.js';
 import { defaultOutboxDir, hookDestination, hookDigest, openHookOutbox, type HookStateScope } from './hook-outbox.js';
 
 const ORIGIN = 'http://taskoid.test';
@@ -38,11 +39,17 @@ const json = (status: number, value: unknown, contentType = 'application/json') 
 const fakeServer = () => {
   const requests: Recorded[] = [];
   const logs = new Map<string, string>();
+  const savedLogs = new Map<string, WorkLog>();
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     const headers = Object.fromEntries(new Headers(init?.headers).entries());
     const text = typeof init?.body === 'string' ? init.body : '{}';
     const body = bodySchema.parse(JSON.parse(text));
+    if (url.pathname === '/api/me') {
+      const slug = headers['x-tenant'] ?? 'acme';
+      return json(200, { ok: true, data: { userId: 'owner', email: 'owner@example.test', name: 'Owner', emailVerified: true,
+        tenant: { id: slug, slug, name: slug, memberId: null, staffRole: null } } });
+    }
     requests.push({ method: init?.method ?? 'GET', origin: url.origin, path: url.pathname, headers, body });
     const upsert = /^\/api\/v1\/worklogs\/by-session\/([^/]+)\/([^/]+)$/u.exec(url.pathname);
     if (upsert !== null) {
@@ -54,8 +61,15 @@ const fakeServer = () => {
       logs.set(key, id);
       const parent = typeof body['parentWorkLogId'] === 'string' ? body['parentWorkLogId'] : null;
       const parentUuid = parent === null ? null : [...logs.entries()].find(([, uuid]) => encodePublicId('wl', uuid) === parent)?.[1] ?? null;
-      return json(200, { ok: true, data: { workLog: workLogToWire(sampleLog(id, agentKind, nativeSessionId, agentId, parentUuid)) } });
+      const log = { ...sampleLog(id, agentKind, nativeSessionId, agentId, parentUuid),
+        installationId: decodePublicId('ins', z.string().parse(body['installationId'])),
+        nativeThreadId: z.string().nullish().parse(body['nativeThreadId']) ?? null,
+        localSequence: z.number().optional().parse(body['localSequence']) ?? 0 };
+      savedLogs.set(encodePublicId('wl', id) ?? '', log);
+      return json(200, { ok: true, data: { workLog: workLogToWire(log) } });
     }
+    const detail = savedLogs.get(url.pathname.split('/').at(-1) ?? '');
+    if (detail !== undefined) return json(200, { ok: true, data: { ...workLogToWire(detail), tasks: [], events: [], latestEventReceivedAt: null } });
     const event = /^\/api\/v1\/worklogs\/([^/]+)\/events$/u.exec(url.pathname);
     if (event !== null) {
       const uuid = [...logs.values()].find((candidate) => encodePublicId('wl', candidate) === event[1]) ?? randomUUID();
@@ -64,7 +78,7 @@ const fakeServer = () => {
         workLog: workLogToWire(sampleLog(uuid, 'claude-code', 's', null, null)),
         event: workLogEventToWire({
           id: randomUUID(), workLogId: uuid, eventName: z.string().parse(body['eventName']), sourceEventId: z.string().parse(body['sourceEventId']),
-          occurredAt: now, receivedAt: now, data: bodySchema.parse(body['data'] ?? {}),
+          occurredAt: z.string().parse(body['occurredAt']), receivedAt: now, data: bodySchema.parse(body['data'] ?? {}),
         }),
         duplicate: false,
       } });
@@ -185,6 +199,166 @@ describe('a profile that sends through a broker', () => {
   });
 });
 
+describe('delivery checkpoints', () => {
+  it.each([23, 24, 25])('resumes a confirmed PUT after %i hours without repeating it', async (hours) => {
+    const harness = setup();
+    const server = fakeServer();
+    let puts = 0;
+    const resumed: typeof fetch = (input, init) => {
+      if (init?.method === 'PUT' && ++puts > 1 && hours >= 24) return Promise.resolve(retained());
+      return server.fetchImpl(input, init);
+    };
+    const interrupt: typeof fetch = (input, init) => init?.method === 'POST' ? downFetch(input, init) : resumed(input, init);
+    const payload = { session_id: 'resume', source: 'startup' };
+    expect(await hook(harness, 'claude-code', 'SessionStart', payload, interrupt)).toMatchObject({ pending: 1 });
+    harness.clock.now += hours * 3_600_000;
+    expect(await hook(harness, 'claude-code', 'SessionStart', payload, resumed)).toMatchObject({ queued: false, pending: 0, flushed: 1, dropped: 0 });
+    expect(puts).toBe(1);
+    expect(server.requests.filter(({ method }) => method === 'POST')).toHaveLength(1);
+  });
+
+  const retained = () => json(409, toProblem({ code: 'conflict', message: 'no', details: { reason: 'idempotency_receipt_retained' } }, { instance: '/x', requestId: 'r' }), 'application/problem+json');
+
+  it.each([23, 24, 25])('keeps an unconfirmed PUT recoverable after %i hours', async (hours) => {
+    const harness = setup();
+    const server = fakeServer();
+    const lost: typeof fetch = async (input, init) => {
+      const answer = await server.fetchImpl(input, init);
+      if (init?.method === 'PUT') throw new TypeError('lost response');
+      return answer;
+    };
+    await hook(harness, 'claude-code', 'SessionStart', { session_id: 'lost', source: 'startup' }, lost);
+    harness.clock.now += hours * 3_600_000;
+    const resumed: typeof fetch = (input, init) => init?.method === 'PUT' && hours >= 24 ? Promise.resolve(retained()) : server.fetchImpl(input, init);
+    const result = await flushHookQueue({ outboxDir: harness.outboxDir, budgetMs: 1200 }, deps(harness, {}, resumed));
+    expect(result).toMatchObject({ flushed: hours < 24 ? 1 : 0, dropped: 0 });
+    expect(openHookOutbox(harness.outboxDir).list()).toHaveLength(hours < 24 ? 0 : 1);
+    expect(server.requests.filter(({ method }) => method === 'POST')).toHaveLength(hours < 24 ? 1 : 0);
+    if (hours < 24) return;
+    const inventory = inspectOutbox(harness.outboxDir);
+    expect(inventory).toMatchObject({ parked: 1, pending: 0, items: [{ stage: 'upsert', reason: 'uncertain' }] });
+    const id = inventory.items[0]?.id ?? '';
+    const confirmLog = encodePublicId('wl', server.logs.get('acme|claude-code|lost|') ?? '') ?? '';
+    const replay = (workspace: string) => flushHookQueue({ outboxDir: harness.outboxDir, budgetMs: 1200,
+      replay: { id, origin: ORIGIN, workspace, confirmLog } }, deps(harness, {}, server.fetchImpl));
+    expect(await replay('beta')).toMatchObject({ flushed: 0, failure: 'not_found' });
+    expect(await replay('acme')).toMatchObject({ flushed: 1 });
+    expect(await replay('acme')).toMatchObject({ flushed: 0, failure: 'not_found' });
+    expect(server.requests.map(({ method }) => method)).toEqual(['PUT', 'GET', 'POST']);
+    expect(server.requests.at(-1)?.headers['idempotency-key']).toBe(`${id}:event`);
+    expect(inspectOutbox(harness.outboxDir).total).toBe(0);
+  });
+
+  it('retains the confirmed ID if the budget ends just after PUT', async () => {
+    const harness = setup(join(root, 'absent'));
+    const server = fakeServer();
+    const stopAfterPut: typeof fetch = async (input, init) => {
+      const answer = await server.fetchImpl(input, init);
+      if (init?.method === 'PUT') harness.clock.monotonic += 1200;
+      return answer;
+    };
+    await hook(harness, 'claude-code', 'SessionStart', { session_id: 'stop', source: 'startup' }, stopAfterPut);
+    expect(inspectOutbox(harness.outboxDir)).toMatchObject({ pending: 1, items: [{ stage: 'event' }] });
+    expect(server.requests.map(({ method }) => method)).toEqual(['PUT']);
+    harness.clock.now += 25 * 3_600_000;
+    await flushHookQueue({ outboxDir: harness.outboxDir, budgetMs: 1200 }, deps(harness, {}, server.fetchImpl));
+    expect(server.requests.map(({ method }) => method)).toEqual(['PUT', 'POST']);
+    expect(inspectOutbox(harness.outboxDir).total).toBe(0);
+  });
+
+  it('refuses a preview or mismatched event response as proof of delivery', async () => {
+    for (const preview of [true, false]) {
+      const harness = setup(join(root, 'absent'));
+      const server = fakeServer();
+      const altered: typeof fetch = async (input, init) => {
+        const answer = await server.fetchImpl(input, init);
+        if (init?.method !== 'POST') return answer;
+        const { data } = z.object({ data: bodySchema }).parse(await answer.json());
+        const event = { ...bodySchema.parse(data['event']), sourceEventId: 'different' };
+        return json(200, { ok: true, data: preview ? { dryRun: true, result: data } : { ...data, event } });
+      };
+      await hook(harness, 'codex', 'Interrupt', { session_id: 'not-acknowledged' }, altered);
+      expect(inspectOutbox(harness.outboxDir)).toMatchObject({ total: 1, items: [{ stage: 'event' }] });
+    }
+  });
+
+  it('replays a rejected event only, after the operator corrects access', async () => {
+    const harness = setup();
+    const server = fakeServer();
+    const rejectEvent: typeof fetch = (input, init) => init?.method === 'POST' ? Promise.resolve(problem('forbidden')) : server.fetchImpl(input, init);
+    const payload = { session_id: 'private-name', source: 'startup' };
+    await hook(harness, 'claude-code', 'SessionStart', payload, rejectEvent);
+    const inventory = inspectOutbox(harness.outboxDir);
+    expect(JSON.stringify(inventory)).not.toContain('private-name');
+    expect(inventory).toMatchObject({ parked: 1, items: [{ stage: 'event', reason: 'rejected', status: 403 }] });
+    harness.clock.now += 35 * 86_400_000;
+    expect(await hook(harness, 'claude-code', 'SessionStart', payload, server.fetchImpl)).toMatchObject({ queued: false, pending: 1 });
+    const replay = { id: inventory.items[0]?.id ?? '', origin: ORIGIN, workspace: 'acme' };
+    expect(await flushHookQueue({ outboxDir: harness.outboxDir, budgetMs: 1200, replay }, deps(harness, {}, server.fetchImpl))).toMatchObject({ flushed: 1 });
+    expect(server.requests.map(({ method }) => method)).toEqual(['PUT', 'POST']);
+    expect(await hook(harness, 'claude-code', 'SessionStart', payload, server.fetchImpl)).toMatchObject({ queued: false, pending: 0 });
+  });
+
+  it('parks an actual retained receipt without retrying the PUT, even before local expiry', async () => {
+    const harness = setup();
+    const server = fakeServer();
+    const rejectPut: typeof fetch = (input, init) => init?.method === 'PUT' ? Promise.resolve(retained()) : server.fetchImpl(input, init);
+    await hook(harness, 'codex', 'Interrupt', { session_id: 'late' }, rejectPut);
+    const inventory = inspectOutbox(harness.outboxDir);
+    expect(inventory).toMatchObject({ parked: 1, items: [{ stage: 'upsert', reason: 'retained', status: 409 }] });
+    const replay = { id: inventory.items[0]?.id ?? '', origin: ORIGIN, workspace: 'acme' };
+    expect(await flushHookQueue({ outboxDir: harness.outboxDir, budgetMs: 1200, replay }, deps(harness, {}, server.fetchImpl))).toMatchObject({ failure: 'conflict' });
+    expect(server.requests).toEqual([]);
+    expect(inspectOutbox(harness.outboxDir)).toEqual(inventory);
+  });
+
+  it('retries a lost POST response with the same event identity and accepts the matching duplicate', async () => {
+    const harness = setup();
+    const server = fakeServer();
+    const events = new Map<string, Response>();
+    const lost: typeof fetch = async (input, init) => {
+      if (init?.method !== 'POST') return server.fetchImpl(input, init);
+      const key = new Headers(init.headers).get('idempotency-key') ?? '';
+      const prior = events.get(key);
+      if (prior === undefined) {
+        events.set(key, await server.fetchImpl(input, init));
+        throw new TypeError('lost event receipt');
+      }
+      const { data } = z.object({ data: bodySchema }).parse(await prior.json());
+      return json(200, { ok: true, data: { ...data, duplicate: true } });
+    };
+    const payload = { session_id: 'lost-event', source: 'startup' };
+    expect(await hook(harness, 'claude-code', 'SessionStart', payload, lost)).toMatchObject({ pending: 1 });
+    harness.clock.now += 25 * 3_600_000;
+    expect(await hook(harness, 'claude-code', 'SessionStart', payload, lost)).toMatchObject({ queued: false, flushed: 1, pending: 0 });
+    expect(events.size).toBe(1);
+    expect(server.requests.map(({ method }) => method)).toEqual(['PUT', 'POST']);
+  });
+
+  it('does not silently send an ambiguous mutation with a new credential', async () => {
+    const harness = setup();
+    const server = fakeServer();
+    const lost: typeof fetch = (input, init) => init?.method === 'PUT' ? downFetch(input, init) : server.fetchImpl(input, init);
+    await hook(harness, 'codex', 'Interrupt', { session_id: 'binding' }, lost);
+    harness.clock.now += 5000;
+    const replacement = { ...config, profiles: { [ORIGIN]: { token: 'different', tenant: 'acme' } } };
+    await flushHookQueue({ outboxDir: harness.outboxDir, budgetMs: 1200 }, deps(harness, {}, server.fetchImpl, { config: replacement }));
+    expect(inspectOutbox(harness.outboxDir)).toMatchObject({ parked: 1, items: [{ reason: 'uncertain' }] });
+    expect(server.requests).toEqual([]);
+  });
+
+  it.each([400, 403, 404, 409, 410, 412, 413, 422])('parks HTTP %i without discarding the payload', async (status) => {
+    const harness = setup();
+    const rejected = () => Promise.resolve(status === 409 ? retained() : new Response('', { status }));
+    const result = await hook(harness, 'codex', 'Interrupt', { session_id: 'park' }, rejected);
+    expect(result).toMatchObject({ queued: true, dropped: 0, pending: 1 });
+    const server = fakeServer();
+    await flushHookQueue({ outboxDir: harness.outboxDir, budgetMs: 1200 }, deps(harness, {}, server.fetchImpl));
+    expect(server.requests).toEqual([]);
+    expect(openHookOutbox(harness.outboxDir).list()).toHaveLength(1);
+  });
+});
+
 describe('runHook offline', () => {
   it('exits within the budget when the server hangs, keeps the entry private, and the next hook flushes it', async () => {
     const harness = setup();
@@ -251,11 +425,11 @@ describe('runHook offline', () => {
     expect(server.requests).toEqual([]);
   });
 
-  it('drops an entry the server rejects for good', async () => {
-    const harness = setup();
+  it('keeps a rejected entry parked', async () => {
     for (const code of ['conflict', 'forbidden', 'not_found'] as const) {
+      const harness = setup();
       const result = await hook(harness, 'codex', 'Interrupt', { session_id: `cx-${code}` }, () => Promise.resolve(problem(code)));
-      expect(result).toMatchObject({ queued: true, flushed: 0, dropped: 1, pending: 0 });
+      expect(result).toMatchObject({ queued: true, flushed: 0, dropped: 0, pending: 1 });
     }
   });
 
@@ -325,7 +499,7 @@ describe('runHook offline', () => {
     expect(openHookOutbox(harness.outboxDir).readDestination(hookDestination(ORIGIN, 'acme'))).toEqual({ failures: 1, retryAt: harness.clock.now + 2_000 });
   });
 
-  it('drops a queued entry with a lone surrogate and still flushes the next one for the same destination', async () => {
+  it('quarantines a queued entry with a lone surrogate and still flushes the next one for the same destination', async () => {
     const harness = setup();
     await hook(harness, 'codex', 'Interrupt', { session_id: 'ls-1' }, downFetch);
     const entries = join(harness.outboxDir, 'entries');
@@ -337,20 +511,20 @@ describe('runHook offline', () => {
     harness.clock.now += 3_000;
     const result = await hook(harness, 'codex', 'Interrupt', { session_id: 'ls-2' }, server.fetchImpl);
     expect(result).toMatchObject({ flushed: 2, pending: 0 });
-    expect(readdirSync(entries)).toEqual([]);
+    expect(readdirSync(entries)).toEqual(['corrupt.json']);
     expect(server.requests.some((request) => request.path.includes('%ED') || request.path.includes('%EF%BF%BD'))).toBe(false);
   });
 
-  it('flushes one WorkLog in order without waiting for another that is busy', async () => {
+  it('flushes another destination without waiting for a busy destination', async () => {
     const harness = setup();
     await hook(harness, 'claude-code', 'PostToolUse', { session_id: 'fa-1', tool_name: 'mcp__taskoid__task_get', tool_use_id: 'tu-1' }, downFetch);
     await hook(harness, 'claude-code', 'PostToolUse', { session_id: 'fa-1', tool_name: 'mcp__taskoid__task_get', tool_use_id: 'tu-2' }, downFetch);
     harness.clock.now += 3_000;
-    const release = openHookOutbox(harness.outboxDir).tryLock(`flush|${JSON.stringify([ORIGIN, 'acme', 'claude-code', 'fa-1', '', ''])}`);
+    const release = openHookOutbox(harness.outboxDir).tryLock(hookDestination(ORIGIN, 'acme'));
     expect(release).not.toBeNull();
     const server = fakeServer();
-    const other = await hook(harness, 'claude-code', 'Interrupt', { session_id: 'fa-2' }, server.fetchImpl);
-    expect(other).toMatchObject({ flushed: 1, pending: 2 });
+    const other = await hook(harness, 'claude-code', 'Interrupt', { session_id: 'fa-2' }, server.fetchImpl, { workspace: 'beta' });
+    expect(other).toMatchObject({ flushed: 1, pending: 0 });
     expect(server.requests.every((request) => request.path.includes('fa-2') || !request.path.includes('fa-1'))).toBe(true);
     release?.();
     const owner = await hook(harness, 'claude-code', 'PostToolUse', { session_id: 'fa-1', tool_name: 'mcp__taskoid__task_get', tool_use_id: 'tu-3' }, server.fetchImpl);
@@ -360,24 +534,67 @@ describe('runHook offline', () => {
     expect(events.slice(1)).toEqual(['hook:tool.receipt:e0:tool:tu-1', 'hook:tool.receipt:e0:tool:tu-2', 'hook:tool.receipt:e0:tool:tu-3']);
   });
 
-  it('refuses a new entry at the cap unless it can evict an auth-deferred one', async () => {
+  it('refuses admission at 1000 parked records without evicting even auth-deferred work', async () => {
     const harness = setup();
-    await hook(harness, 'codex', 'Interrupt', { session_id: 'cap-0' }, downFetch);
+    const denied = () => Promise.resolve(problem('forbidden'));
+    await hook(harness, 'codex', 'Interrupt', { session_id: 'cap-0' }, denied);
     const outbox = openHookOutbox(harness.outboxDir);
     const [seed] = outbox.list();
-    expect(seed).toBeDefined();
-    if (seed === undefined) return;
+    if (seed === undefined) throw new Error('Missing parked entry');
+    const entries = join(harness.outboxDir, 'entries');
+    const path = join(entries, `${seed.id}.v3`);
+    const original = readFileSync(path);
     for (let index = 1; index < 1000; index += 1) {
-      writeFileSync(join(harness.outboxDir, 'entries', `${String(index)}.json`), JSON.stringify({ ...seed.entry, key: `${seed.entry.key}#${String(index)}`, sequence: seed.entry.sequence + index }));
+      const key = `${seed.entry.key}#${String(index)}`;
+      writeFileSync(join(entries, `${hookDigest(key)}.v3`), JSON.stringify({ ...seed.entry, version: 3, delivery: seed.delivery, key }));
     }
-    expect(outbox.enqueue({ ...seed.entry, key: 'fresh' })).toBe('full');
-    const full = await hook(harness, 'codex', 'Interrupt', { session_id: 'cap-1' }, downFetch);
+    expect(inspectOutbox(harness.outboxDir)).toMatchObject({ parked: 1000, full: true, blocked: 0 });
+    outbox.writeDestination(hookDestination(ORIGIN, 'acme'), { authFingerprint: 'old-credential', failures: 0 });
+    expect(outbox.enqueue(seed.entry)).toBe('duplicate');
+    const full = await hook(harness, 'codex', 'Interrupt', { session_id: 'cap-1' }, denied);
     expect(full).toMatchObject({ action: 'skipped', reason: 'outbox-full', queued: false });
     expect(outbox.readState(scope('cap-1', 'acme', 'codex'))).toEqual(emptyHookSessionState());
-    outbox.writeDestination(hookDestination(ORIGIN, 'acme'), { authFingerprint: 'old-credential', failures: 0 });
-    expect(outbox.enqueue({ ...seed.entry, key: 'fresh' })).toBe('queued');
-    expect(readdirSync(join(harness.outboxDir, 'entries'))).toHaveLength(1000);
-    expect(outbox.list().some(({ entry }) => entry.key === 'fresh')).toBe(true);
+    expect(readFileSync(path)).toEqual(original);
+    expect(readdirSync(entries)).toHaveLength(1000);
+  }, 20_000);
+
+  it('reserves one remaining slot across concurrent sessions, including unreadable records', async () => {
+    const harness = setup();
+    const outbox = openHookOutbox(harness.outboxDir);
+    const entries = join(harness.outboxDir, 'entries');
+    for (let i = 0; i < 999; i++) writeFileSync(join(entries, `${String(i)}.json`), '{');
+    const results = await Promise.all(['one', 'two'].map((session_id) => hook(harness, 'codex', 'Interrupt', { session_id }, downFetch)));
+    expect(results.filter((item) => item.queued)).toHaveLength(1);
+    expect(results.filter((item) => item.reason === 'outbox-full')).toHaveLength(1);
+    expect(outbox.list()).toHaveLength(1);
+    expect(inspectOutbox(harness.outboxDir)).toMatchObject({ total: 1000, blocked: 999, full: true });
+  }, 20_000);
+
+  it('keeps a legacy file untouched until explicit event-only confirmation', async () => {
+    const harness = setup();
+    const server = fakeServer();
+    const lost: typeof fetch = async (input, init) => {
+      const response = await server.fetchImpl(input, init);
+      if (init?.method === 'PUT') throw new TypeError('lost');
+      return response;
+    };
+    await hook(harness, 'codex', 'Interrupt', { session_id: 'old' }, lost);
+    const [queued] = openHookOutbox(harness.outboxDir).list();
+    if (!queued) throw new Error('Missing hook');
+    const entries = join(harness.outboxDir, 'entries');
+    const legacy = join(entries, `${queued.id}.json`);
+    writeFileSync(legacy, JSON.stringify(queued.entry));
+    rmSync(join(entries, `${queued.id}.v3`));
+    harness.clock.now += 5000;
+    const request = { outboxDir: harness.outboxDir, budgetMs: 1200 };
+    await flushHookQueue(request, deps(harness, {}, server.fetchImpl));
+    expect(inspectOutbox(harness.outboxDir)).toMatchObject({ parked: 1, items: [{ reason: 'legacy' }] });
+    expect(readFileSync(legacy, 'utf8')).toBe(JSON.stringify(queued.entry));
+    const confirmLog = encodePublicId('wl', server.logs.get('acme|codex|old|') ?? '') ?? '';
+    const replay = { id: queued.id, origin: ORIGIN, workspace: 'acme', confirmLog };
+    expect(await flushHookQueue({ ...request, replay }, deps(harness, {}, server.fetchImpl))).toMatchObject({ flushed: 1 });
+    expect(readdirSync(entries)).toEqual([]);
+    expect(server.requests.map(({ method }) => method)).toEqual(['PUT', 'GET', 'POST']);
   });
 
   it('never queues a prompt, an error message or a secret', async () => {
@@ -394,8 +611,8 @@ describe('runHook offline', () => {
 });
 
 describe('runHook events', () => {
-  it('prints nothing on Stop, debounces it and dedupes a replay', async () => {
-    const harness = setup();
+  it('prints nothing on Stop and debounces it', async () => {
+    const harness = setup(join(root, 'absent'));
     const server = fakeServer();
     const first = await hook(harness, 'claude-code', 'Stop', { session_id: 'st-1' }, server.fetchImpl);
     expect(first).toMatchObject({ queued: true, flushed: 1, output: null });
@@ -406,8 +623,10 @@ describe('runHook events', () => {
     expect(active).toMatchObject({ queued: false, output: null });
     expect(server.requests).toHaveLength(1);
     expect(server.requests[0]?.body).not.toHaveProperty('state');
+  });
 
-    const offline = setup();
+  it('dedupes a replay before and after the flush', async () => {
+    const offline = setup(join(root, 'absent'));
     await hook(offline, 'codex', 'Interrupt', { session_id: 'rp-1', turn_id: 't-1' }, downFetch);
     const replay = await hook(offline, 'codex', 'Interrupt', { session_id: 'rp-1', turn_id: 't-1' }, downFetch);
     expect(replay).toMatchObject({ queued: false, pending: 1 });
@@ -567,11 +786,11 @@ describe('runHook across the dedupe key upgrade', () => {
     const legacy = legacyFor(harness.outboxDir, 'up-2');
     const queued = z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(join(entries, name), 'utf8')));
     rmSync(join(entries, name));
-    writeFileSync(join(entries, `${hookDigest(legacy)}.json`), JSON.stringify({ ...queued, key: legacy }), { mode: 0o600 });
+    writeFileSync(join(entries, `${hookDigest(legacy)}.v3`), JSON.stringify({ ...queued, key: legacy }), { mode: 0o600 });
     openHookOutbox(harness.outboxDir).writeState(scope('up-2'), emptyHookSessionState());
     expect(openHookOutbox(harness.outboxDir).list().map(({ entry }) => entry.key)).toEqual([legacy]);
     expect(await hook(harness, 'claude-code', 'PostToolUse', tool('up-2'), downFetch)).toMatchObject({ queued: false, pending: 1 });
-    expect(readdirSync(entries)).toEqual([`${hookDigest(legacy)}.json`]);
+    expect(readdirSync(entries)).toEqual([`${hookDigest(legacy)}.v3`]);
   });
 
   it('queues, lists intact and dedupes an event whose raw key would exceed 4096 characters', async () => {
@@ -606,7 +825,7 @@ describe('runHook across the dedupe key upgrade', () => {
     const name = readdirSync(entriesOf(harness)).find((candidate) => !before.has(candidate)) ?? '';
     const queued = z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(join(entriesOf(harness), name), 'utf8')));
     rmSync(join(entriesOf(harness), name));
-    writeFileSync(join(entriesOf(harness), `${hookDigest(legacy)}.json`), JSON.stringify({ ...queued, key: legacy }), { mode: 0o600 });
+    writeFileSync(join(entriesOf(harness), `${hookDigest(legacy)}.v3`), JSON.stringify({ ...queued, key: legacy }), { mode: 0o600 });
   };
   const eventsNamed = (server: ReturnType<typeof fakeServer>, name: string) =>
     server.requests.filter((request) => request.path.endsWith('/events') && request.body['eventName'] === name);
@@ -727,7 +946,7 @@ describe('runHook across the dedupe key upgrade', () => {
     const [name = ''] = readdirSync(entriesOf(harness));
     const queued = z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(join(entriesOf(harness), name), 'utf8')));
     rmSync(join(entriesOf(harness), name));
-    writeFileSync(join(entriesOf(harness), `${hookDigest(legacy)}.json`), JSON.stringify({ ...queued, key: legacy }), { mode: 0o600 });
+    writeFileSync(join(entriesOf(harness), `${hookDigest(legacy)}.v3`), JSON.stringify({ ...queued, key: legacy }), { mode: 0o600 });
     const preUpgrade = { ...emptyHookSessionState(), logs: { [hookLogKey('th-2', null)]: { epoch: 1 } } };
     outbox.writeState(scope('s', 'acme', 'codex'), preUpgrade);
     expect(await hook(harness, 'codex', 'SessionEnd', end, downFetch)).toMatchObject({ queued: false, pending: 1 });
@@ -746,18 +965,15 @@ describe('runHook across the dedupe key upgrade', () => {
     expect(openHookOutbox(harness.outboxDir).readState(scope('ev-1')).logs[hookLogKey(null, null)]).toMatchObject({ epoch: 1, closed: false });
   });
 
-  it('replaces a corrupt pre-upgrade entry at the alias path instead of dropping the event', async () => {
+  it('preserves unparseable bytes at the alias path for inspection', async () => {
     const harness = setup();
     const payload = { session_id: 'cr-1', tool_name: 'mcp__taskoid__task_get', tool_use_id: '漢'.repeat(500) };
     const legacy = legacyKeyOf(harness, 'cr-1', 'PostToolUse', payload.tool_use_id, 0);
     expect(legacy.length).toBeGreaterThan(4096);
     await queueAs(harness, 'PostToolUse', payload, legacy);
     openHookOutbox(harness.outboxDir).writeState(scope('cr-1'), emptyHookSessionState());
-    expect(await hook(harness, 'claude-code', 'PostToolUse', payload, downFetch)).toMatchObject({ queued: true, pending: 1 });
-    const listed = openHookOutbox(harness.outboxDir).list();
-    expect(listed).toHaveLength(1);
-    expect(listed[0]?.entry.key).toMatch(/^h:[0-9a-f]{64}$/u);
-    expect(readdirSync(entriesOf(harness))).toEqual([`${hookDigest(listed[0]?.entry.key ?? '')}.json`]);
+    expect(await hook(harness, 'claude-code', 'PostToolUse', payload, downFetch)).toMatchObject({ queued: false });
+    expect(readdirSync(entriesOf(harness))).toEqual([`${hookDigest(legacy)}.v3`]);
   });
 });
 
@@ -765,8 +981,7 @@ describe('runHook state and keying', () => {
   it('skips the hook when another process holds the session state too long', async () => {
     const harness = setup();
     const outbox = openHookOutbox(harness.outboxDir);
-    const sessionFile = `${hookDigest([ORIGIN, 'acme', outbox.installationId, 'claude-code', 'bz-1'].join('|'))}.json`;
-    const release = outbox.tryLock(`state|${sessionFile}`);
+    const release = outbox.tryLock('metadata');
     harness.clock.monotonicStep = 50;
     const busy = await hook(harness, 'claude-code', 'Interrupt', { session_id: 'bz-1' }, downFetch);
     expect(harness.clock.monotonic).toBeGreaterThanOrEqual(500);
@@ -931,12 +1146,12 @@ describe('outbox', () => {
     expect(defaultOutboxDir({}, '/home/u')).toBe('/home/u/.local/state/taskoid/outbox');
   });
 
-  it('discards a malformed entry and survives a corrupt session state', () => {
+  it('preserves a malformed entry and refuses to reset corrupt session state', () => {
     const outboxDir = join(fresh('corrupt'), 'outbox');
     const outbox = openHookOutbox(outboxDir);
     writeFileSync(join(outboxDir, 'entries', 'broken.json'), '{');
     expect(outbox.list()).toEqual([]);
-    expect(readdirSync(join(outboxDir, 'entries'))).toEqual([]);
+    expect(readdirSync(join(outboxDir, 'entries'))).toEqual(['broken.json']);
     const codex = scope('x', null, 'codex');
     outbox.writeState(codex, { ...emptyHookSessionState(), lastSequence: 5, sentKeys: ['k'] });
     expect(outbox.readState(codex)).toMatchObject({ lastSequence: 5, sentKeys: ['k'] });
@@ -944,7 +1159,7 @@ describe('outbox', () => {
     expect(statSync(join(outboxDir, 'sessions', stateFile)).mode & 0o777).toBe(0o600);
     expect(JSON.parse(readFileSync(join(outboxDir, 'sessions', stateFile), 'utf8'))).toMatchObject({ lastSequence: 5 });
     writeFileSync(join(outboxDir, 'sessions', stateFile), '{');
-    expect(outbox.readState(codex)).toEqual(emptyHookSessionState());
+    expect(() => outbox.readState(codex)).toThrow();
     expect(outbox.readState(scope('x', 'acme', 'codex'))).toEqual(emptyHookSessionState());
   });
 
@@ -964,17 +1179,15 @@ describe('outbox', () => {
     expect(outbox.list()).toHaveLength(1);
   });
 
-  it('keeps one stable installation id and replaces a corrupt one once', () => {
+  it('keeps one stable installation id and refuses to replace a corrupt one', () => {
     const outboxDir = join(fresh('installation'), 'outbox');
     const first = openHookOutbox(outboxDir).installationId;
     expect(decodePublicId('ins', first)).not.toBeNull();
     expect(openHookOutbox(outboxDir).installationId).toBe(first);
     expect(statSync(join(outboxDir, 'installation.json')).mode & 0o777).toBe(0o600);
     writeFileSync(join(outboxDir, 'installation.json'), '{');
-    const replaced = openHookOutbox(outboxDir).installationId;
-    expect(replaced).not.toBe(first);
-    expect(decodePublicId('ins', replaced)).not.toBeNull();
-    expect(openHookOutbox(outboxDir).installationId).toBe(replaced);
+    expect(() => openHookOutbox(outboxDir)).toThrow('Invalid hook installation');
+    expect(readFileSync(join(outboxDir, 'installation.json'), 'utf8')).toBe('{');
   });
 });
 

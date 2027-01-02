@@ -8,7 +8,7 @@ import { Writable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { workLogEventToWire, workLogToWire } from '@taskoid/contract';
-import type { WorkLog } from '@taskoid/domain';
+import { decodePublicId, type WorkLog } from '@taskoid/domain';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -139,6 +139,10 @@ const firstCallHangs = () => {
     }
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     const body = bodySchema.parse(JSON.parse(typeof init?.body === 'string' ? init.body : '{}'));
+    if (url.pathname === '/api/me') return answer({ ok: true, data: {
+      userId: 'owner', email: 'owner@example.test', name: 'Owner', emailVerified: true,
+      tenant: { id: 'acme', slug: 'acme', name: 'Acme', memberId: null, staffRole: null },
+    } });
     if (url.pathname.endsWith('/events')) {
       const eventName = z.string().parse(body['eventName']);
       events.push(eventName);
@@ -146,12 +150,14 @@ const firstCallHangs = () => {
         workLog: workLogToWire(sampleLog(logId, THREAD)),
         event: workLogEventToWire({
           id: randomUUID(), workLogId: logId, eventName, sourceEventId: z.string().parse(body['sourceEventId']),
-          occurredAt: '2026-12-07T10:00:00.000Z', receivedAt: '2026-12-07T10:00:00.000Z', data: bodySchema.parse(body['data'] ?? {}),
+          occurredAt: z.string().parse(body['occurredAt']), receivedAt: '2026-12-07T10:00:00.000Z', data: bodySchema.parse(body['data'] ?? {}),
         }),
         duplicate: false,
       } });
     }
-    return answer({ ok: true, data: { workLog: workLogToWire(sampleLog(logId, THREAD)) } });
+    return answer({ ok: true, data: { workLog: workLogToWire({ ...sampleLog(logId, THREAD),
+      installationId: decodePublicId('ins', z.string().parse(body['installationId'])), nativeThreadId: z.string().parse(body['nativeThreadId']),
+    }) } });
   };
   return { fetchImpl, events, aborted: () => firstAborted };
 };

@@ -15,6 +15,14 @@
     "requestId": "<request-id>",
     "retryable": false,
     "details": {
+      "outbox": {
+        "total": 0,
+        "pending": 0,
+        "parked": 0,
+        "blocked": 0,
+        "limit": 1000,
+        "full": false
+      },
       "healthy": false,
       "server": false,
       "origin": "<origin>",
@@ -56,6 +64,14 @@
           "id": "token-expiry",
           "status": "not_applicable",
           "message": "no stored token: run `taskoid login`",
+          "fix": null,
+          "code": null,
+          "httpStatus": null
+        },
+        {
+          "id": "outbox",
+          "status": "pass",
+          "message": "outbox: 0 pending, 0 parked, 0 unreadable (0/1000)",
           "fix": null,
           "code": null,
           "httpStatus": null

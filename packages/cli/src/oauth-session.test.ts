@@ -9,7 +9,7 @@ import { encodePublicId } from '@taskoid/domain';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-import { withFileLock, type OAuthCredentialStore, type OAuthCredentials } from './oauth-credentials.js';
+import { FileLockTimeoutError, tryWithFileLockSync, withFileLock, type OAuthCredentialStore, type OAuthCredentials } from './oauth-credentials.js';
 import { startMockOAuthServer, type MockOAuthServer } from './oauth-mock-server.js';
 import { bearerFetch, createOAuthSession, OAUTH_FOREIGN_ORIGIN_MESSAGE, OAUTH_SIGNED_OUT_MESSAGE, oauthFetch, revokeOAuthCredentials } from './oauth-session.js';
 
@@ -65,6 +65,18 @@ const me = async (call: typeof fetch, server: MockOAuthServer) => {
 };
 
 describe('oauthFetch', () => {
+  it.each([0, 600_000])('returns unavailable instead of using a stale token on lock timeout (%i ms to expiry)', async (expiresIn) => {
+    const server = await start();
+    const initial = credentialsFor(server, new Date(NOW + expiresIn).toISOString());
+    const { store } = memoryStore(initial);
+    const live = session(initial, { ...store, withLock: () => Promise.reject(new FileLockTimeoutError()) });
+    const inner = vi.fn(() => Promise.resolve(new Response('', { status: 401 })));
+    const result = await me(oauthFetch(live, inner), server);
+    expect(result.status).toBe(503);
+    expect(JSON.parse(result.body)).toMatchObject({ code: 'unavailable' });
+    expect(inner).toHaveBeenCalledTimes(expiresIn === 0 ? 0 : 1);
+  });
+
   it('sends the stored access token as a bearer', async () => {
     const server = await start();
     const initial = credentialsFor(server);
@@ -305,41 +317,28 @@ describe('withFileLock', () => {
     return join(dir, 'nested', 'oauth.lock');
   };
 
-  it('serialises work and removes the lock afterwards', async () => {
+  it('excludes a second caller while suspended across an await and releases on rejection', async () => {
     const path = lockPath();
-    const order: string[] = [];
-    const task = (name: string) => withFileLock(path, async () => {
-      order.push(`${name}:start`);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      order.push(`${name}:end`);
-    }, { pollMs: 5 });
-    await Promise.all([task('a'), task('b')]);
-    expect(order).toEqual(['a:start', 'a:end', 'b:start', 'b:end']);
-    expect(existsSync(path)).toBe(false);
+    let fail: () => void = () => { throw new Error('not admitted'); };
+    const holding = withFileLock(path, () => new Promise<void>((_resolve, reject) => {
+      fail = () => reject(new Error('interrupted'));
+    }));
+    expect(tryWithFileLockSync(path, () => undefined)).toBe(false);
+    await expect(withFileLock(path, () => Promise.resolve(), { timeoutMs: 0 })).rejects.toThrow('Timed out');
+    fail();
+    await expect(holding).rejects.toThrow('interrupted');
+    expect(tryWithFileLockSync(path, () => undefined)).toBe(true);
+    await expect(withFileLock(path, () => Promise.resolve('ran'), { timeoutMs: 0 })).resolves.toBe('ran');
   });
 
-  it('breaks a stale lock and times out on a live one', async () => {
+  it('never breaks an old-version lock by age', async () => {
     const path = lockPath();
-    await withFileLock(path, () => Promise.resolve(), {});
+    mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, '1');
     const old = new Date(Date.now() - 60_000);
     utimesSync(path, old, old);
-    await expect(withFileLock(path, () => Promise.resolve('ran'), { staleMs: 1_000 })).resolves.toBe('ran');
-    writeFileSync(path, '1');
-    await expect(withFileLock(path, () => Promise.resolve('ran'), { timeoutMs: 50, pollMs: 10 })).rejects.toThrow('Timed out');
-  });
-
-  it('leaves the lock of a successor that took over after the stale limit', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'taskoid-oauth-lock-'));
-    cleanups.push(() => {
-      rmSync(dir, { recursive: true, force: true });
-    });
-    const path = join(dir, 'oauth.lock');
-    await withFileLock(path, () => {
-      writeFileSync(path, 'successor');
-      return Promise.resolve();
-    });
-    expect(readFileSync(path, 'utf8')).toBe('successor');
+    await expect(withFileLock(path, () => Promise.resolve('ran'), { timeoutMs: 0 })).rejects.toThrow('Timed out');
+    expect(readFileSync(path, 'utf8')).toBe('1');
   });
 
   it('aborts waiting on a live lock when signal fires without removing the other holder lock', async () => {

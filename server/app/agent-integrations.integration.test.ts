@@ -127,7 +127,7 @@ const newOutbox = () => {
 const pendingOutboxEntries = (outboxDir: string): string[] => {
   const entriesDir = join(outboxDir, 'entries');
   if (!existsSync(entriesDir)) return [];
-  return readdirSync(entriesDir).filter((name) => name.endsWith('.json') && !name.startsWith('.'));
+  return readdirSync(entriesDir).filter((name) => (name.endsWith('.json') || name.endsWith('.v3')) && !name.startsWith('.'));
 };
 
 const hook = async (
