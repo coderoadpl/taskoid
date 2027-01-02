@@ -167,21 +167,28 @@ export const buildApp = (deps: AppDeps) => {
 
   app.get(API_PATHS.healthLive, (c) => respond(c.req, ok({ status: 'ok' as const, ...attestation })));
 
+  const sampleHealth = async () => {
+    if (deps.health.sample !== undefined) return deps.health.sample();
+    return await deps.health.pingDatabase()
+      ? { database: 'up' as const, migrations: await deps.health.migrationStatus() }
+      : { database: 'down' as const };
+  };
+
   app.get(API_PATHS.healthReady, async (c) => {
-    if (!(await deps.health.pingDatabase())) return respond(c.req, err(unavailable('Database is not reachable')));
-    const migrations = await deps.health.migrationStatus();
+    const sample = await sampleHealth();
+    if (sample.database === 'down') return respond(c.req, err(unavailable('Database is not reachable')));
+    const { migrations } = sample;
     return respond(c.req, migrations.state === 'pending'
       ? err(appError('unavailable', `Database schema is behind: ${String(migrations.applied)} of ${String(migrations.expected)} migrations applied`, { migrations }))
       : ok({ status: 'ok' as const, ...attestation, database: 'up' as const, migrations }));
   });
 
   app.get(API_PATHS.health, async (c) => {
-    const database = (await deps.health.pingDatabase()) ? ('up' as const) : ('down' as const);
+    const sample = await sampleHealth();
     return respond(c.req, ok({
       status: 'ok' as const,
       ...attestation,
-      database,
-      ...(database === 'up' ? { migrations: await deps.health.migrationStatus() } : {}),
+      ...sample,
     }));
   });
 

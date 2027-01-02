@@ -340,6 +340,20 @@ describe('buildApp routes', () => {
     if (!body.ok) expect(body.code).toBe('unavailable');
   });
 
+  it('uses the bounded sample for readiness and compatibility, while liveness remains independent', async () => {
+    const deps = baseDeps();
+    const sample = vi.fn(async () => ({ database: 'down' as const }));
+    deps.health = { ...deps.health, sample, pingDatabase: async () => { throw new Error('Legacy ping must not run'); } };
+    const app = buildApp(deps);
+    expect((await app.request(API_PATHS.healthReady)).status).toBe(503);
+    const compat = await app.request(API_PATHS.health);
+    expect(compat.status).toBe(200);
+    const body = looseEnvelopeSchema.parse(await compat.json());
+    expect(body.ok && healthOutputSchema.parse(body.data).database).toBe('down');
+    expect((await app.request(API_PATHS.healthLive)).status).toBe(200);
+    expect(sample).toHaveBeenCalledTimes(2);
+  });
+
   it('readiness is a 503 while migrations are pending and /api/health reports them at 200', async () => {
     const deps = baseDeps();
     const migrations = { state: 'pending' as const, applied: 29, expected: 31 };

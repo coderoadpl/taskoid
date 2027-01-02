@@ -312,6 +312,7 @@ export interface MigrationStatus {
 }
 
 export interface HealthPort {
+  sample?(): Promise<{ database: 'down' } | { database: 'up'; migrations: MigrationStatus }>;
   pingDatabase(): Promise<boolean>;
   migrationStatus(): Promise<MigrationStatus>;
 }

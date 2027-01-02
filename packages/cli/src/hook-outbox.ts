@@ -74,36 +74,38 @@ const readJson = (path: string): ReadOutcome => {
 };
 
 const syncDirectoryWhereSupported = (directory: string): void => {
-  let descriptor: number | undefined;
-  try {
-    descriptor = openSync(directory, 'r');
-    fsyncSync(descriptor);
-  } catch {
-    return;
-  } finally {
-    if (descriptor !== undefined) closeSync(descriptor);
-  }
+  const descriptor = openSync(directory, 'r');
+  try { fsyncSync(descriptor); } finally { closeSync(descriptor); }
 };
 
 const writePrivate = (directory: string, name: string, value: unknown, replace: boolean): boolean => {
   const temp = join(directory, `.${name}.${String(process.pid)}.${randomUUID()}.tmp`);
+  let owned = false;
   try {
     const descriptor = openSync(temp, 'wx', 0o600);
+    owned = true;
     try {
-      writeSync(descriptor, `${JSON.stringify(value)}\n`);
+      const bytes = Buffer.from(`${JSON.stringify(value)}\n`);
+      for (let offset = 0; offset < bytes.length;) {
+        const count = writeSync(descriptor, bytes, offset, bytes.length - offset, null);
+        if (!Number.isInteger(count) || count <= 0 || count > bytes.length - offset) throw new Error('Incomplete file write');
+        offset += count;
+      }
       fsyncSync(descriptor);
     } finally {
       closeSync(descriptor);
     }
     if (replace) renameSync(temp, join(directory, name));
-    else linkSync(temp, join(directory, name));
+    else {
+      try { linkSync(temp, join(directory, name)); } catch (error) {
+        if (hasCode(error, 'EEXIST')) return false;
+        throw error;
+      }
+    }
     syncDirectoryWhereSupported(directory);
     return true;
-  } catch (error) {
-    if (hasCode(error, 'EEXIST')) return false;
-    throw error;
   } finally {
-    rmSync(temp, { force: true });
+    if (owned) rmSync(temp, { force: true });
   }
 };
 

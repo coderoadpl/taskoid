@@ -20,6 +20,7 @@ import {
 // below the ephemeral ranges (Linux 32768+, macOS 49152+): an outbound socket
 // that drew it as a source port sits in TIME_WAIT for 60s and fails the bind (#68).
 const PORT = 29390;
+const START_TIMEOUT_MS = 60_000;
 const E2E_DB = 'taskoid_e2e';
 const mailpitApiUrl = resolveMailpitApiUrl(process.env);
 const e2eDatabaseUrl = databaseUrlFor(E2E_DB);
@@ -55,6 +56,6 @@ await runSetup(async () => {
     // behind the harness) — production keeps the limiter on.
     AUTH_RATE_LIMIT: 'off',
   });
-  await waitForHealth(PORT);
+  await waitForHealth(PORT, START_TIMEOUT_MS);
   console.log(`e2e: server ready on http://localhost:${PORT}`);
 });

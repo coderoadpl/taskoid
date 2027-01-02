@@ -1,13 +1,7 @@
-import {
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, parse, resolve } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { FilePublicationError, replacePrivateFile } from './safe-file.js';
 
 import { z } from 'zod';
 
@@ -95,20 +89,7 @@ const emptyConfig = (): CliConfig => ({
 export const apiOrigin = (apiUrl: string): string => new URL(apiUrl).origin;
 
 const atomicWriteConfig = (config: CliConfig): void => {
-  const configDir = dirname(configFile);
-  mkdirSync(configDir, { recursive: true, mode: 0o700 });
-  const tempFile = join(configDir, `.config.json.${String(process.pid)}.${randomUUID()}.tmp`);
-  try {
-    writeFileSync(tempFile, `${JSON.stringify(config, null, 2)}\n`, {
-      encoding: 'utf8',
-      flag: 'wx',
-      mode: 0o600,
-    });
-    renameSync(tempFile, configFile);
-  } catch (error) {
-    rmSync(tempFile, { force: true });
-    throw error;
-  }
+  replacePrivateFile(configFile, Buffer.from(`${JSON.stringify(config, null, 2)}\n`));
 };
 
 const legacyOrigin = (apiUrl: unknown): string => {
@@ -151,7 +132,10 @@ const migrateLegacyConfig = (legacy: z.output<typeof legacyConfigSchema>, text: 
       latest = loadConfig({ persistMigration: false });
       return;
     }
-    atomicWriteConfig(migrated);
+    try { atomicWriteConfig(migrated); } catch (error) {
+      if (error instanceof FilePublicationError) throw new Error(`taskoid: ${error.message}`);
+      throw error;
+    }
     console.error(
       `taskoid: migrated ~/.config/taskoid/config.json to per-origin profiles (${migrated.currentOrigin})`,
     );

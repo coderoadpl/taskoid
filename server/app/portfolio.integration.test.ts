@@ -1,4 +1,4 @@
-import { eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
@@ -126,6 +126,8 @@ beforeAll(async () => {
     { id: tenantId, slug: tenantId, publicId: workspaceId, name: 'Portfolio', createdAt: createdAt.toISOString(), timezone: 'Europe/Warsaw' },
     { id: 'foreign-tenant', slug: 'foreign-tenant', name: 'Foreign', createdAt: createdAt.toISOString() },
   ]);
+  // The tenant trigger timestamps its Inbox with the database clock, not the fixture clock.
+  await db.update(projects).set({ createdAt, updatedAt: createdAt }).where(and(eq(projects.tenantId, tenantId), eq(projects.isInbox, true)));
   await db.insert(projects).values([
     ...projectRows.map((n) => ({ id: projectId(n), tenantId, key: key(n), name: `Project ${n}`, createdAt, updatedAt: createdAt })),
     { id: projectId(30), tenantId, key: 'ARC', name: 'Archived', archivedAt: createdAt },

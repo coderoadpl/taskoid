@@ -1,11 +1,11 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { closeSync, mkdirSync, openSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { workspaceWireSchema } from '@taskoid/contract';
 import { appError, err, type AppError, type Result } from '@taskoid/domain';
 import { z } from 'zod';
-import { assertRealDirectory, readRegularFile, UnsafeFileError } from './safe-file.js';
+import { assertRealDirectory, readRegularFile, replacePrivateFile, UnsafeFileError } from './safe-file.js';
 
 export const importDigest = (value: string) => createHash('sha256').update(value).digest('hex');
 
@@ -54,9 +54,7 @@ export const fileTodoistImportReceipts = (path: string): TodoistImportReceipts =
   },
   save: (data) => {
     assertRealDirectory(dirname(path));
-    const temp = `${path}.${randomUUID()}.tmp`;
-    writeFileSync(temp, JSON.stringify(receiptSchema.parse(data)), { flag: 'wx', mode: 0o600, flush: true });
-    try { renameSync(temp, path); } finally { rmSync(temp, { force: true }); }
+    replacePrivateFile(path, Buffer.from(JSON.stringify(receiptSchema.parse(data))));
   },
   exclusive: async (run) => {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
