@@ -356,7 +356,17 @@ taskoid --origin https://example.test --workspace acme sync --replay <digest> --
 
 Listing is local and read-only; it shows full digests, not payloads. Bare sync retries eligible work, not parked records. Each pass recovers once, rotates its starting destination and serves up to four destinations at a time. Manual sync can refresh OAuth under the config lock during the identity check; background hooks do not refresh. Authentication deferral still returns exit 3 on repeated sync; a busy lock returns exit 8.
 
-New records bind to the local sign-in at admission. A different token or OAuth grant parks an unsent record with reason `scope`; restoring the original sign-in and replaying its digest is required. Rotating the same OAuth grant preserves this binding, not permission to repeat an ambiguous PUT. After correcting access or policy, replay one digest with the original origin and workspace.
+Hook sync never sends through ztab or falls back to a direct request. A skipped broker destination stays pending. If nothing else fails, sync still exits 0 and reports the skipped count, reason and action (`data.skipped` in JSON). Use an authorized direct profile for that destination before retrying.
+
+A plan admitted while signed out binds to the first sign-in for its origin and workspace. Otherwise, a replacement token or new OAuth grant parks an unsent plan with reason `scope`, even for the same account. `sync --list` and `doctor` show the scoped recovery command. Check the recipient and workspace with `whoami`; only if they are the intended recipient, substitute `data.userId` and the listed digest below:
+
+```sh
+taskoid --origin https://example.test --workspace acme --json whoami
+taskoid --origin https://example.test --workspace acme sync --replay <digest> --confirm-user <userId>
+taskoid sync
+```
+
+Replay checks the current server identity and releases only that digest. The final sync delivers the following events in order. A missing or mismatched recipient cannot authorize a change of sign-in (exit 6). `--confirm-user` requires explicit origin, workspace and digest. It cannot be combined with `--confirm-log` or applied after a PUT may have been sent (exit 2). Rotating the same OAuth grant preserves the admission binding, not permission to repeat an ambiguous PUT.
 
 A confirmed PUT is never repeated: its saved WorkLog ID is used to post the original event, even after 24 hours. Children can use that ID before the parent event succeeds. A newer confirmed sequence replaces a stale ID; an older acknowledgement cannot roll it back. An unanswered PUT may be retried with the identical key and credential only before 24 hours. A retained receipt, clock reversal or uncertain old PUT is not proof of delivery. For an unknown target (including pre-upgrade `.json` entries), first independently verify the historical WorkLog ID and account. `--confirm-log` requires read access, verifies the installation, harness, thread/session and agent, then sends **only** the event. A matching current session alone cannot prove the historical ID. If unsure, leave the record parked. This does not resolve eventless updates with an unknown outcome.
 

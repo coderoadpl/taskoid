@@ -206,7 +206,7 @@ describe('a profile that sends through a broker', () => {
 });
 
 describe('manual hook sync', { timeout: 30_000 }, () => {
-  const setupSync = async (mode: boolean | 'anonymous', recipient = 'owner') => {
+  const setupSync = async (mode: boolean | 'anonymous', recipient = 'owner', subagent = false) => {
     vi.useRealTimers();
     const h = setup(join(root, 'absent'));
     const api = fakeServer(recipient);
@@ -242,8 +242,8 @@ describe('manual hook sync', { timeout: 30_000 }, () => {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const file = join(dir, 'config.json');
     writeFileSync(file, JSON.stringify(cfg), { mode: 0o600 });
-    const request = { outboxDir: h.outboxDir, budgetMs: 1200, harness: 'claude-code', event: 'SessionStart', flush: false };
-    await runHook(request, deps(h, { session_id: 'sync', source: 'startup' }, downFetch, { config: cfg }));
+    const request = { outboxDir: h.outboxDir, budgetMs: 1200, harness: 'claude-code', event: subagent ? 'SubagentStart' : 'SessionStart', flush: false };
+    await runHook(request, deps(h, { session_id: 'sync', ...(subagent ? { agent_id: 'child' } : { source: 'startup' }) }, downFetch, { config: cfg }));
     const cli = (...args: string[]) => new Promise<{ code: number | null; body: unknown }>((done, reject) => {
       const child = spawn(process.execPath, ['--import', 'tsx', 'packages/cli/src/main.ts', '--json', ...args, '--outbox-dir', h.outboxDir], {
         env: { HOME: home, PATH: process.env['PATH'] }, stdio: ['ignore', 'pipe', 'pipe'],
@@ -347,14 +347,16 @@ describe('manual hook sync', { timeout: 30_000 }, () => {
       } finally { task.close(); }
     });
 
-    it('rejects recipient confirmation for a possibly dispatched PUT', async () => {
-      const task = await setupSync(false);
+    it.each(['parent', 'upsert'])('rejects recipient confirmation for a possibly dispatched %s PUT', async (stage) => {
+      const task = await setupSync(false, 'owner', stage === 'parent');
       try {
         await task.losePut();
         task.replace();
         const [before] = task.outbox.list();
-        expect(before?.delivery.stage.kind).toBe('upsert');
-        expect((await task.replay(before?.id ?? '', '--confirm-user', 'owner')).code).toBe(2);
+        expect(before?.delivery.stage.kind).toBe(stage);
+        expect(await task.replay(before?.id ?? '', '--confirm-user', 'owner')).toMatchObject({
+          code: 2, body: { code: 'validation', detail: expect.stringContaining('Hook delivery incomplete') },
+        });
         expect(task.outbox.list()).toEqual([before]);
         expect(task.api.requests).toEqual([]);
       } finally { task.close(); }
