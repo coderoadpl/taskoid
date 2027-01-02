@@ -12,11 +12,12 @@ const DAY = 86_400_000;
 const RETRY = new Set<ErrorCode>(['rate_limited', 'unavailable', 'internal', 'quota_exceeded', 'idempotency_in_progress']);
 const auth = new Set<ErrorCode>(['unauthorized', 'auth_required']);
 
-export interface Replay { id: string; origin: string; workspace: string; confirmLog?: string | undefined }
+export interface Replay { id: string; origin: string; workspace: string; confirmLog?: string | undefined; confirmUser?: string | undefined }
 interface Connection {
   clientFor: (entry: HookOutboxEntry, workspace: string | null, identify?: boolean) => ApiClient;
   canRefresh: boolean;
   admittedAs: () => string;
+  anonymous: string;
   fingerprint: () => string;
 }
 interface Context {
@@ -30,7 +31,7 @@ interface Context {
   signal: AbortSignal | undefined;
   replay?: Replay | undefined;
 }
-export interface FlushCount { flushed: number; dropped: number; failure?: ErrorCode }
+export interface FlushCount { flushed: number; dropped: number; failure?: ErrorCode; skippedBroker?: number }
 type Binding = NonNullable<Delivery['binding']>;
 type Outcome = 'sent' | 'halt' | 'defer' | 'backoff' | 'parked';
 const remaining = (c: Context) => c.signal?.aborted === true ? 0 : c.deadline - c.monotonic();
@@ -52,6 +53,9 @@ const publish = async (c: Context, queued: QueuedEntry, finish = false): Promise
   });
   return updated !== null;
 };
+
+const firstSignIn = ({ stage, binding }: Delivery, connection: Connection) =>
+  stage.kind === 'plan' && binding === null && stage.credential === connection.anonymous && connection.admittedAs() !== connection.anonymous;
 
 const send = async (queued: QueuedEntry, c: Context, connection: Connection, count: FlushCount,
   identify: () => ReturnType<ApiClient['me']>): Promise<Outcome> => {
@@ -76,10 +80,22 @@ const send = async (queued: QueuedEntry, c: Context, connection: Connection, cou
     save({ failures, status });
     return 'backoff';
   };
+  const refuse = (code: ErrorCode): Outcome => {
+    count.failure ??= code;
+    return 'parked';
+  };
+  const recipient = c.replay?.confirmUser;
   const initialStage = queued.delivery.stage;
+  if (recipient !== undefined && (initialStage.kind !== 'plan' || initialStage.credential === undefined
+    || queued.delivery.binding !== null || c.replay?.confirmLog !== undefined)) return refuse('validation');
   if (initialStage.kind === 'ack') return await publish(c, queued, true) ? 'sent' : 'halt';
-  const changed = () => initialStage.kind === 'plan' && initialStage.credential !== undefined && initialStage.credential !== connection.admittedAs();
-  if (changed()) return park('scope');
+  if (recipient === undefined && firstSignIn(queued.delivery, connection)) {
+    save({ stage: { kind: 'plan', credential: connection.admittedAs() }, parked: null, status: null });
+  }
+  const { stage: admitted } = queued.delivery;
+  const changed = () => recipient === undefined && admitted.kind === 'plan' && admitted.credential !== undefined && admitted.credential !== connection.admittedAs();
+  const mismatch = () => c.replay ? refuse('conflict') : park('scope');
+  if (changed()) return mismatch();
   const upsert = workLogUpsertInputSchema.safeParse(entry.upsert);
   const parent = workLogUpsertInputSchema.safeParse(entry.parent);
   const event = workLogEventInputSchema.safeParse({ ...entry.workLogEvent, localSequence: entry.sequence });
@@ -99,10 +115,10 @@ const send = async (queued: QueuedEntry, c: Context, connection: Connection, cou
     return 'parked';
   }
   const me = await identify();
-  if (!me.ok) return classify(me.error);
-  if (changed()) return park('scope');
+  if (!me.ok) return recipient === undefined ? classify(me.error) : refuse(me.error.code);
+  if (changed() || (recipient !== undefined && recipient !== me.value.userId)) return mismatch();
   const tenant = me.value.tenant;
-  if (tenant === null || (entry.workspace !== null && entry.workspace !== tenant.slug) || (c.replay !== undefined && tenant.slug !== c.replay.workspace)) return park('scope');
+  if (tenant === null || (entry.workspace !== null && entry.workspace !== tenant.slug) || (c.replay !== undefined && tenant.slug !== c.replay.workspace)) return mismatch();
   const binding: Binding = { tenant: hookDigest(tenant.id), user: hookDigest(me.value.userId), slug: tenant.slug };
   if (queued.delivery.binding !== null && !isDeepStrictEqual(queued.delivery.binding, binding)) return park('scope');
   const credential = connection.fingerprint();
@@ -163,7 +179,11 @@ const send = async (queued: QueuedEntry, c: Context, connection: Connection, cou
 const destinationOf = ({ entry }: QueuedEntry) => hookDestination(entry.origin, entry.workspace);
 const flushDestination = async (destination: string, items: QueuedEntry[], c: Context, count: FlushCount) => {
   const first = items[0]?.entry;
-  if (first === undefined || c.usesBroker(first.origin)) return;
+  if (first === undefined) return;
+  if (c.usesBroker(first.origin)) {
+    count.skippedBroker = (count.skippedBroker ?? 0) + items.length;
+    return;
+  }
   const release = c.outbox.tryLock(destination);
   if (release === null) {
     count.failure ??= 'unavailable';
@@ -195,7 +215,8 @@ const flushDestination = async (destination: string, items: QueuedEntry[], c: Co
       const mutation = queued.delivery.stage.kind !== 'event' && queued.delivery.stage.kind !== 'ack';
       const root = JSON.stringify([entry.harness, entry.threadId ?? entry.nativeSessionId, null]);
       if (mutation && (blocked.has(key) || blocked.has(root))) continue;
-      const outcome = queued.delivery.parked !== null && !c.replay ? 'parked' : await send(queued, c, connection, count, identify);
+      const retryAnonymous = queued.delivery.parked === 'scope' && firstSignIn(queued.delivery, connection);
+      const outcome = queued.delivery.parked !== null && !c.replay && !retryAnonymous ? 'parked' : await send(queued, c, connection, count, identify);
       switch (outcome) {
         case 'sent':
           count.flushed += 1;

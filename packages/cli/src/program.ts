@@ -2608,11 +2608,14 @@ migrate.command('todoist-json [paths...]')
     })), output, migrationLines);
   });
 
-const syncOptions = outboxOption.extend({ list: z.boolean().optional(), replay: digestSchema.optional(), confirmLog: workLogIdSchema.optional() });
+const syncOptions = outboxOption.extend({
+  list: z.boolean().optional(), replay: digestSchema.optional(), confirmLog: workLogIdSchema.optional(), confirmUser: z.string().min(1).optional(),
+});
 program.command('sync').description('Flush eligible hooks or inspect and replay local deliveries')
   .option('--outbox-dir <path>', 'offline hook outbox directory')
   .option('--list', 'list local digests and delivery stages without sending')
   .option('--replay <digest>', 'retry one delivery; requires --origin and --workspace')
+  .option('--confirm-user <userId>', 'confirm the recipient of a never-sent plan; requires scoped --replay')
   .option('--confirm-log <wl_id>', 'verify this WorkLog and deliver only the event; requires --replay')
   .action(async (options: unknown) => {
     const globals = parseArgs(globalOptionsSchema, program.opts(), program.opts<{ json: boolean }>().json);
@@ -2620,8 +2623,10 @@ program.command('sync').description('Flush eligible hooks or inspect and replay 
     const input = parseArgs(syncOptions, options, globals);
     if (input === undefined) return;
     const outboxDir = outboxPath(input.outboxDir);
-    if (globals.dryRun || (input.list === true && input.replay !== undefined) || (input.replay === undefined && input.confirmLog !== undefined)) {
-      emit(err(validation('Use sync --list for offline inspection, or --replay <digest> [--confirm-log <wl_id>]')), globals, () => '');
+    if (globals.dryRun || (input.list === true && input.replay !== undefined)
+      || (input.replay === undefined && (input.confirmLog !== undefined || input.confirmUser !== undefined))
+      || (input.confirmLog !== undefined && input.confirmUser !== undefined)) {
+      emit(err(validation('Use sync --list for offline inspection, or --replay <digest> [--confirm-user <userId> | --confirm-log <wl_id>]')), globals, () => '');
       return;
     }
     if (input.replay === undefined && input.list !== true && (globals.origin || globals.workspace || globals.tenant || globals.apiUrl)) {
@@ -2631,7 +2636,7 @@ program.command('sync').description('Flush eligible hooks or inspect and replay 
     try {
       if (input.list === true) {
         emit(ok(inspectOutbox(outboxDir)), globals, (data) => [outboxLine(data), ...data.items.map((item) =>
-          `${item.id} ${item.createdAt} ${item.stage} ${item.reason ?? 'pending'}${item.status === null ? '' : ` HTTP ${String(item.status)}`}`)].join('\n'));
+          `${item.id} ${item.createdAt} ${item.stage} ${item.reason ?? 'pending'}${item.status === null ? '' : ` HTTP ${String(item.status)}`}${item.next ? `\n  ${item.next}` : ''}`)].join('\n'));
         return;
       }
       const target = z.object({ origin: z.url().transform(apiOrigin), workspace: canonicalSlugSchema }).safeParse(globals);
@@ -2639,15 +2644,19 @@ program.command('sync').description('Flush eligible hooks or inspect and replay 
         emit(err(validation('Replay requires explicit --origin <url> and --workspace <slug>')), globals, () => '');
         return;
       }
-      const replay = input.replay !== undefined && target.success ? { ...target.data, id: input.replay, confirmLog: input.confirmLog } : undefined;
+      const replay = input.replay !== undefined && target.success ? { ...target.data, id: input.replay, confirmLog: input.confirmLog, confirmUser: input.confirmUser } : undefined;
       const result = await flushHookQueue({ outboxDir, budgetMs: 15_000, replay }, {
         env: process.env, cwd: process.cwd(), hostname: hostname(), now: Date.now, loadConfig: readConfigQuietly, oauthFor: oauthSessionFor,
       });
       const { items, ...summary } = inspectOutbox(outboxDir);
-      const data = { flushed: result.flushed, ...summary };
+      const skipped = result.skippedBroker === undefined ? undefined : {
+        count: result.skippedBroker, reason: 'broker', action: 'Hook sync cannot use ztab or an invalid transport. Use an authorized direct profile for the original destination and run `taskoid sync` again.',
+      };
+      const notice = skipped === undefined ? '' : ` Skipped ${String(skipped.count)}: ${skipped.action}`;
+      const data = { flushed: result.flushed, ...summary, ...(skipped ? { skipped } : {}) };
       const failure = result.failure ?? (replay === undefined && (summary.blocked > 0 || items.some((item) => item.reason !== null)) ? 'conflict' : undefined);
-      if (failure !== undefined) emit(err(appError(failure, 'Hook delivery incomplete; inspect with `taskoid sync --list`', data)), globals, () => '');
-      else emit(ok(data), globals, (value) => `flushed ${String(value.flushed)}; ${outboxLine(value)}`);
+      if (failure !== undefined) emit(err(appError(failure, 'Hook delivery incomplete; inspect with `taskoid sync --list`' + notice, data)), globals, () => '');
+      else emit(ok(data), globals, (value) => `flushed ${String(value.flushed)}; ${outboxLine(value)}${notice}`);
     } catch {
       emit(err(internal('Cannot access the local hook outbox')), globals, () => '');
     }

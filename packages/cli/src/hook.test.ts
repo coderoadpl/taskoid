@@ -198,7 +198,7 @@ describe('a profile that sends through a broker', () => {
     harness.clock.now += 60_000;
     const server = fakeServer();
     const flush = (extra: Extra) => flushHookQueue({ outboxDir: harness.outboxDir, budgetMs: 1200 }, deps(harness, {}, server.fetchImpl, extra));
-    expect(await flush({ config: brokerConfig })).toEqual({ flushed: 0, dropped: 0 });
+    expect(await flush({ config: brokerConfig })).toEqual({ flushed: 0, dropped: 0, skippedBroker: 1 });
     expect(server.requests).toEqual([]);
     expect(entryTexts(harness)).toHaveLength(1);
     expect(await flush({})).toEqual({ flushed: 1, dropped: 0 });

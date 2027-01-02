@@ -3,7 +3,7 @@ import type { healthOutputSchema, WorkLogsQuery, WorkLogWire } from '@taskoid/co
 import { appError, captureAntigravitySession, captureT3Thread, err, ok, type AppError, type ErrorCode, type Result } from '@taskoid/domain';
 import { z } from 'zod';
 
-import { outboxLine, scanOutbox } from './hook-inventory.js';
+import { inspectOutbox, outboxLine } from './hook-inventory.js';
 import type { RepoResolution } from './repo-config.js';
 
 const PROBE_TIMEOUT_MS = 2000;
@@ -151,13 +151,15 @@ const authFix = (failure: ProbeFailure, authMode: AuthMode): string => {
   }
 };
 
-const outboxSummary = (dir: string) => {
+const readOutbox = (dir: string) => {
   try {
-    return scanOutbox(dir, true).summary;
+    const { items, ...summary } = inspectOutbox(dir);
+    return { summary, fix: items.find((item) => item.next !== undefined)?.next };
   } catch {
-    return null;
+    return { summary: null };
   }
 };
+const outboxSummary = (dir: string) => readOutbox(dir).summary;
 
 interface DiagnosticsInput {
   outboxDir?: string;
@@ -392,12 +394,13 @@ const serverChecks = async (input: DoctorInput, timeoutMs: number): Promise<Doct
 export const runDoctor = async (input: DoctorInput): Promise<DoctorReport> => {
   const timeoutMs = input.timeoutMs ?? PROBE_TIMEOUT_MS;
   const checks = [configCheck(input), repoCheck(input), ...await serverChecks(input, timeoutMs), tokenExpiryCheck(input.tokenExpiry, input.now)];
-  const outbox = input.outboxDir === undefined ? undefined : outboxSummary(input.outboxDir);
+  const inventory = input.outboxDir === undefined ? undefined : readOutbox(input.outboxDir);
+  const outbox = inventory?.summary;
   if (outbox === null) checks.push(check('outbox', 'fail', 'Cannot read the hook outbox', 'check directory permissions', 'internal'));
   else if (outbox !== undefined) {
     const failed = outbox.parked > 0 || outbox.blocked > 0 || outbox.full;
     checks.push(check('outbox', failed ? 'fail' : outbox.pending > 0 ? 'warn' : 'pass', outboxLine(outbox),
-      outbox.total === 0 ? null : 'inspect with `taskoid sync --list`', failed ? 'conflict' : null));
+      outbox.total === 0 ? null : inventory?.fix ?? 'inspect with `taskoid sync --list`', failed ? 'conflict' : null));
   }
   return { ...(outbox === undefined ? {} : { outbox }), healthy: checks.every((entry) => entry.status !== 'fail'), server: input.server, origin: input.origin, workspace: input.workspace, checks };
 };

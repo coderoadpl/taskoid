@@ -179,7 +179,8 @@ const flushWith = (outbox: HookOutbox, config: CliConfig, target: FlushTarget, d
         }),
       });
     };
-    return { clientFor, fingerprint, admittedAs, canRefresh: session !== null };
+    const anonymous = admission(origin, { token: null, tenant: null }, host);
+    return { clientFor, fingerprint, admittedAs, anonymous, canRefresh: session !== null };
   };
   const usesBroker = (origin: string): boolean => sendsThroughBroker(config.profiles[origin] ?? {}, deps.env);
   return flushHookOutbox({

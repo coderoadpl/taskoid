@@ -142,11 +142,24 @@ export const scanOutbox = (root: string, sessions = false) => {
   return { records, summary, ids, free, states, blocked };
 };
 
+const shellArg = (value: string) => /^[a-zA-Z0-9_./:-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+const scopeFix = (root: string, { id, entry, delivery }: QueuedEntry) => {
+  const scope = `taskoid --origin ${shellArg(entry.origin)} --workspace ${shellArg(entry.workspace ?? delivery.binding?.slug ?? '<workspace>')}`;
+  const rebind = delivery.stage.kind === 'plan' && delivery.binding === null;
+  const replay = `${scope} sync --replay ${id}${rebind ? " --confirm-user '<userId>'" : ''} --outbox-dir ${shellArg(root)}`;
+  return rebind
+    ? `Verify the recipient with \`${scope} --json whoami\`. If correct, replace <userId> with data.userId in \`${replay}\`.`
+    : `Use the original account and workspace for \`${replay}\`.`;
+};
+
 export const inspectOutbox = (root: string) => {
   const { records, summary, blocked } = scanOutbox(root, true);
-  return { ...summary, items: records.map(({ id, entry, delivery }) => ({
-    id, createdAt: entry.createdAt, stage: delivery.stage.kind, reason: blocked.has(sessionOf(entry)) ? 'session' : delivery.parked, status: delivery.status,
-  })) };
+  return { ...summary, items: records.map((queued) => {
+    const { id, entry, delivery } = queued;
+    const reason = blocked.has(sessionOf(entry)) ? 'session' : delivery.parked;
+    return { id, createdAt: entry.createdAt, stage: delivery.stage.kind, reason, status: delivery.status,
+      ...(reason === 'scope' ? { next: scopeFix(root, queued) } : {}) };
+  }) };
 };
 
 export const outboxLine = (s: ReturnType<typeof scanOutbox>['summary']): string =>
