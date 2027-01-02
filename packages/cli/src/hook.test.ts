@@ -1,6 +1,7 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -14,7 +15,7 @@ import { z } from 'zod';
 
 import type { CliConfig } from './config.js';
 import { flushHookQueue, runHook, readProcessStdin, type HookDeps } from './hook.js';
-import { inspectOutbox } from './hook-inventory.js';
+import { diskRecord, inspectOutbox } from './hook-inventory.js';
 import { defaultOutboxDir, hookDestination, hookDigest, openHookOutbox, type HookStateScope } from './hook-outbox.js';
 
 const ORIGIN = 'http://taskoid.test';
@@ -72,7 +73,7 @@ const fakeServer = () => {
     if (detail !== undefined) return json(200, { ok: true, data: { ...workLogToWire(detail), tasks: [], events: [], latestEventReceivedAt: null } });
     const event = /^\/api\/v1\/worklogs\/([^/]+)\/events$/u.exec(url.pathname);
     if (event !== null) {
-      const uuid = [...logs.values()].find((candidate) => encodePublicId('wl', candidate) === event[1]) ?? randomUUID();
+      const uuid = savedLogs.get(event[1] ?? '')?.id ?? randomUUID();
       const now = '2026-12-07T10:00:00.000Z';
       return json(200, { ok: true, data: {
         workLog: workLogToWire(sampleLog(uuid, 'claude-code', 's', null, null)),
@@ -196,6 +197,208 @@ describe('a profile that sends through a broker', () => {
     expect(server.requests).toEqual([]);
     expect(entryTexts(harness)).toHaveLength(1);
     expect(await flush({})).toEqual({ flushed: 1, dropped: 0 });
+  });
+});
+
+describe('manual hook sync', { timeout: 30_000 }, () => {
+  const setupSync = async (oauth: boolean) => {
+    vi.useRealTimers();
+    const h = setup(join(root, 'absent'));
+    const api = fakeServer();
+    const home = fresh('sync');
+    let rotations = 0;
+    const http = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (b: Buffer) => { chunks.push(b); });
+      req.on('end', () => {
+        const path = req.url ?? '/';
+        const answer = async () => {
+          if (path === '/oauth/token') {
+            rotations++;
+            return json(200, { access_token: 'tkat_rotated', refresh_token: 'tkrt_rotated', token_type: 'Bearer', expires_in: 600 });
+          }
+          if (req.headers.authorization !== 'Bearer tkat_rotated') return problem('unauthorized');
+          return api.fetchImpl(`${origin}${path}`, { method: req.method ?? 'GET', body: Buffer.concat(chunks).toString() || '{}',
+            headers: { 'x-tenant': String(req.headers['x-tenant'] ?? '') } });
+        };
+        void answer().then(async (reply) => {
+          res.writeHead(reply.status, Object.fromEntries(reply.headers.entries())).end(await reply.text());
+        });
+      });
+    });
+    await new Promise<void>((ready) => { http.listen(0, '127.0.0.1', ready); });
+    const origin = `http://127.0.0.1:${String(z.object({ port: z.number() }).parse(http.address()).port)}`;
+    const profile = oauth ? { token: null, tenant: 'acme', oauth: {
+      accessToken: 'tkat_expired', refreshToken: 'tkrt_valid', expiresAt: '2020-01-01T00:00:00.000Z', clientId: 'taskoid-cli',
+      issuer: origin, resource: origin, scopes: ['worklogs:write' as const], tokenEndpoint: `${origin}/oauth/token`, revocationEndpoint: null,
+    } } : { token: 'unavailable', tenant: 'acme' };
+    const cfg: CliConfig = { ...config, currentOrigin: origin, profiles: { [origin]: profile } };
+    const dir = join(home, '.config', 'taskoid');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const file = join(dir, 'config.json');
+    writeFileSync(file, JSON.stringify(cfg), { mode: 0o600 });
+    const request = { outboxDir: h.outboxDir, budgetMs: 1200, harness: 'claude-code', event: 'SessionStart', flush: false };
+    await runHook(request, deps(h, { session_id: 'sync', source: 'startup' }, downFetch, { config: cfg }));
+    const sync = () => new Promise<number | null>((done, reject) => {
+      const child = spawn(process.execPath, ['--import', 'tsx', 'packages/cli/src/main.ts', '--json', 'sync', '--outbox-dir', h.outboxDir], {
+        env: { HOME: home, PATH: process.env['PATH'] }, stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let out = '';
+      let err = '';
+      child.stdout.on('data', (b: Buffer) => { out += b.toString(); });
+      child.stderr.on('data', (b: Buffer) => { err += b.toString(); });
+      child.on('error', reject);
+      child.on('close', (code) => {
+        try {
+          expect(err).toBe('');
+          expect(JSON.parse(out)).toMatchObject({ ok: code === 0 });
+          done(code);
+        } catch (error) { reject(error); }
+      });
+    });
+    const close = () => { http.closeAllConnections(); http.close(); };
+    return { sync, close, origin, rotations: () => rotations, file, outbox: openHookOutbox(h.outboxDir), api };
+  };
+
+  it('refreshes an expired grant under the config lock before delivering', async () => {
+    const task = await setupSync(true);
+    try {
+      expect(await task.sync()).toBe(0);
+      expect(task.rotations()).toBe(1);
+      expect(readFileSync(task.file, 'utf8').includes('tkrt_rotated')).toBe(true);
+      expect(task.api.requests.map(({ method }) => method)).toEqual(['PUT', 'POST']);
+      expect(task.outbox.list()).toHaveLength(0);
+    } finally { task.close(); }
+  });
+
+  it('keeps exit 3 on repeated auth deferral', async () => {
+    const task = await setupSync(false);
+    try {
+      expect(await task.sync()).toBe(3);
+      expect(await task.sync()).toBe(3);
+      expect(task.outbox.list()).toHaveLength(1);
+    } finally { task.close(); }
+  });
+
+  it('returns exit 8 while the delivery stripe is held', async () => {
+    const task = await setupSync(false);
+    const release = task.outbox.tryLock(hookDestination(task.origin, 'acme'));
+    try {
+      expect(release).not.toBeNull();
+      expect(await task.sync()).toBe(8);
+      expect(task.outbox.list()).toHaveLength(1);
+    } finally { release?.(); task.close(); }
+  });
+});
+
+describe('independent hook deliveries', () => {
+  const admit = (h: Harness, session: string, extra: Extra = {}) => runHook({
+    outboxDir: h.outboxDir, budgetMs: 1200, harness: 'claude-code', event: 'SessionStart', flush: false, origin: extra.origin,
+  }, deps(h, { session_id: session, source: 'startup' }, downFetch, extra));
+
+  it.each(['unreadable', 'diverged'])('isolates a %s pending session during recovery, admission and inspection', async (failure) => {
+    const h = setup(join(root, 'absent'));
+    await admit(h, 'damaged');
+    const o = openHookOutbox(h.outboxDir);
+    const [item] = o.list();
+    if (!item) throw new Error('Missing admission');
+    const after = o.readState(item.entry);
+    const other = 'http://other.test';
+    const cfg = { ...config, profiles: { ...config.profiles, [other]: { tenant: 'acme', token: 'other' } } };
+    const sessions = join(h.outboxDir, 'sessions');
+    const path = join(sessions, readdirSync(sessions)[0] ?? '');
+    await admit(h, 'healthy', { origin: other, config: cfg });
+    o.checkpoint(item, { ...item.delivery, pending: { before: hookDigest(JSON.stringify(emptyHookSessionState())), after } });
+    const damage = failure === 'unreadable' ? '{' : JSON.stringify({ ...after, lastSequence: after.lastSequence + 1 });
+    writeFileSync(path, damage);
+    const original = readFileSync(join(h.outboxDir, 'entries', `${item.id}.v3`));
+    const server = fakeServer();
+    const result = await flushHookQueue({ outboxDir: h.outboxDir, budgetMs: 1200 }, deps(h, {}, server.fetchImpl, { config: cfg }));
+    expect(result).toMatchObject({ flushed: 1, failure: 'internal' });
+    expect(server.requests.map(({ origin }) => origin)).toEqual([other, other]);
+    expect(inspectOutbox(h.outboxDir)).toMatchObject({ total: 1, blocked: 1, pending: 0, items: [{ reason: 'session' }] });
+    expect(await admit(h, 'unrelated')).toMatchObject({ queued: true });
+    expect(await admit(h, 'damaged')).toMatchObject({ action: 'skipped', queued: false });
+    expect(readFileSync(path, 'utf8')).toBe(damage);
+    expect(readFileSync(join(h.outboxDir, 'entries', `${item.id}.v3`))).toEqual(original);
+  });
+
+  it('uses the replacement WorkLog and never rolls it back on late acknowledgement', async () => {
+    const h = setup(join(root, 'absent'));
+    const server = fakeServer();
+    const o = openHookOutbox(h.outboxDir);
+    const session = scope('recreated');
+    const binding = () => o.readState(session).logs[hookLogKey(null, null)];
+    const payload = { session_id: 'recreated' };
+    await hook(h, 'claude-code', 'SessionStart', { ...payload, source: 'startup' }, server.fetchImpl);
+    const old = binding()?.workLogId;
+    const deny: typeof fetch = (input, init) => init?.method === 'POST' ? Promise.resolve(problem('forbidden')) : server.fetchImpl(input, init);
+    await hook(h, 'claude-code', 'PostToolUse', { ...payload, tool_name: 'mcp__taskoid__task_get', tool_use_id: 'call' }, deny);
+    const [delayed] = o.list();
+    if (!delayed) throw new Error('Missing delayed event');
+    server.logs.clear();
+    h.clock.now += 100;
+    await hook(h, 'claude-code', 'Interrupt', payload, server.fetchImpl);
+    const current = encodePublicId('wl', server.logs.get('acme|claude-code|recreated|') ?? '');
+    expect(current).not.toBe(old);
+    expect(binding()).toMatchObject({ workLogId: current, workLogSequence: h.clock.now });
+    const replay = { id: delayed.id, origin: ORIGIN, workspace: 'acme' };
+    expect(await flushHookQueue({ outboxDir: h.outboxDir, budgetMs: 1200, replay }, deps(h, {}, server.fetchImpl))).toMatchObject({ flushed: 1 });
+    expect(binding()?.workLogId).toBe(current);
+    await hook(h, 'claude-code', 'SubagentStart', { ...payload, agent_id: 'child' }, server.fetchImpl);
+    expect(server.requests.filter((r) => r.method === 'PUT').at(-1)?.body['parentWorkLogId']).toBe(current);
+  });
+
+  it('publishes the confirmed parent before its event is accepted', async () => {
+    const h = setup(join(root, 'absent'));
+    const server = fakeServer();
+    const deny: typeof fetch = (input, init) => init?.method === 'POST' ? Promise.resolve(problem('forbidden')) : server.fetchImpl(input, init);
+    await hook(h, 'claude-code', 'SessionStart', { session_id: 'parent', source: 'startup' }, deny);
+    const parent = encodePublicId('wl', server.logs.get('acme|claude-code|parent|') ?? '');
+    await hook(h, 'claude-code', 'SubagentStart', { session_id: 'parent', agent_id: 'child' }, server.fetchImpl);
+    expect(server.requests.filter((r) => r.method === 'PUT').map((r) => r.body['parentWorkLogId'])).toEqual([undefined, parent]);
+    expect(inspectOutbox(h.outboxDir)).toMatchObject({ total: 1, parked: 1 });
+  });
+
+  it('keeps unsent work on its admitted profile', async () => {
+    const h = setup(join(root, 'absent'));
+    await admit(h, 'bound');
+    const server = fakeServer();
+    const next = { ...config, profiles: { [ORIGIN]: { token: 'other', tenant: 'acme' } } };
+    const request = { outboxDir: h.outboxDir, budgetMs: 1200 };
+    expect(await flushHookQueue(request, deps(h, {}, server.fetchImpl, { config: next }))).toMatchObject({ flushed: 0, failure: 'conflict' });
+    const [item] = inspectOutbox(h.outboxDir).items;
+    expect(item).toMatchObject({ stage: 'plan', reason: 'scope' });
+    const replay = { id: item?.id ?? '', origin: ORIGIN, workspace: 'acme' };
+    await flushHookQueue({ ...request, replay }, deps(h, {}, server.fetchImpl, { config: next }));
+    expect(server.requests).toEqual([]);
+    expect(await flushHookQueue({ ...request, replay }, deps(h, {}, server.fetchImpl))).toMatchObject({ flushed: 1 });
+  });
+
+  it('starts HTTP before preparing every destination and rotates the first destination', async () => {
+    const h = setup(join(root, 'absent'));
+    await admit(h, 'fair');
+    const [seed] = openHookOutbox(h.outboxDir).list();
+    if (!seed) throw new Error('Missing seed');
+    for (let i = 1; i < 32; i++) {
+      const sequence = seed.entry.sequence + i;
+      const entry = { ...seed.entry, key: `entry-${String(i)}`, workspace: `w-${String(i)}`, sequence, upsert: { ...seed.entry.upsert, localSequence: sequence } };
+      const id = hookDigest(entry.key);
+      writeFileSync(join(h.outboxDir, 'entries', `${id}.v3`), JSON.stringify(diskRecord({ ...seed, entry, id })));
+    }
+    const first = async () => {
+      h.clock.monotonicStep = 40;
+      h.clock.now += 10_000;
+      const calls: (string | null)[] = [];
+      const fetchImpl: typeof fetch = async (_input, init) => {
+        calls.push(new Headers(init?.headers).get('x-tenant'));
+        return new Response('busy', { status: 503 });
+      };
+      await flushHookQueue({ outboxDir: h.outboxDir, budgetMs: 1000 }, deps(h, {}, fetchImpl));
+      expect(calls.length).toBeGreaterThan(0);
+      return calls[0];
+    };
+    expect(await first()).not.toBe(await first());
   });
 });
 

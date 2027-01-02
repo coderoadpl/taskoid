@@ -18,6 +18,14 @@ afterEach(() => {
 });
 
 describe('local mutex', () => {
+  it('names the required Node version on an unsupported runtime', () => {
+    const saved = process.versions.node;
+    Object.defineProperty(process.versions, 'node', { value: '24.14.0' });
+    try {
+      expect(() => tryLocalMutex(file)).toThrow('Node 24.15');
+    } finally { Object.defineProperty(process.versions, 'node', { value: saved }); }
+  });
+
   it('uses the intended private inode even with URI metacharacters, and release is idempotent', () => {
     const first = tryLocalMutex(file);
     expect(first).not.toBeNull();

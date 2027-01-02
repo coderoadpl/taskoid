@@ -19,6 +19,7 @@ beforeAll(async () => {
     const fs = require('node:fs');
     const timers = require('node:timers/promises');
     const rename = fs.renameSync;
+    if (process.argv.includes('https://delayed.test')) process.on('exit', () => fs.readSync(0, Buffer.alloc(1)));
     const sleep = timers.setTimeout;
     let waiting = false;
     timers.setTimeout = function(ms, ...args) {
@@ -107,8 +108,30 @@ const witness = (source: boolean) => {
     .parse(JSON.parse(readFileSync(join(home, '.config', 'taskoid', 'config.json'), 'utf8'))).profiles).sort() };
 };
 
+it('declares the lock runtime minimum for the workspace and packaged CLI', () => {
+  for (const file of ['package.json', 'packages/cli/package.json']) {
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ engines: { node: '>=24.15.0 <25' } });
+  }
+});
+
 for (const source of [true, false]) {
   describe(source ? 'CLI source' : 'single-file CLI', { timeout: 45_000 }, () => {
+    it('measures exclusion even when the previous leave callback is delayed', async () => {
+      const w = witness(source);
+      const first = w.launch('delayed');
+      await first.entered();
+      const pipe = first.child.stdio[3];
+      if (!pipe || !('pause' in pipe)) throw new Error('Missing witness channel');
+      pipe.pause();
+      const second = w.launch('following');
+      await second.waiting();
+      first.child.stdin.write('!');
+      await second.entered();
+      pipe.resume();
+      await Promise.all([first.finish(), second.finish()]);
+      expect(w.peak()).toBe(1);
+    });
+
     it('releases after SIGKILL and excludes two concurrent waiters without replacing the inode', async () => {
       const w = witness(source);
       const holder = w.launch('holder');
