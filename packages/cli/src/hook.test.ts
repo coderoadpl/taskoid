@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, fstatSync, fsyncSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,6 +17,11 @@ import type { CliConfig } from './config.js';
 import { flushHookQueue, runHook, readProcessStdin, type HookDeps } from './hook.js';
 import { diskRecord, inspectOutbox } from './hook-inventory.js';
 import { defaultOutboxDir, hookDestination, hookDigest, openHookOutbox, type HookStateScope } from './hook-outbox.js';
+
+vi.mock('node:fs', async (load) => {
+  const fs = await load<typeof import('node:fs')>();
+  return { ...fs, fsyncSync: vi.fn(fs.fsyncSync) };
+});
 
 const ORIGIN = 'http://taskoid.test';
 const PROJECT = encodePublicId('prj', '0193a5c2-7b1e-7000-8000-000000000001') ?? '';
@@ -295,6 +300,35 @@ describe('independent hook deliveries', () => {
   const admit = (h: Harness, session: string, extra: Extra = {}) => runHook({
     outboxDir: h.outboxDir, budgetMs: 1200, harness: 'claude-code', event: 'SessionStart', flush: false, origin: extra.origin,
   }, deps(h, { session_id: session, source: 'startup' }, downFetch, extra));
+
+  it('repeats the sessions directory barrier before clearing a visible pending admission', async () => {
+    const h = setup(join(root, 'absent'));
+    await admit(h, 'visible');
+    const outbox = openHookOutbox(h.outboxDir);
+    const [queued] = outbox.list();
+    if (!queued) throw new Error('Missing admission');
+    const after = outbox.readState(queued.entry);
+    outbox.checkpoint(queued, { ...queued.delivery, pending: { before: hookDigest(JSON.stringify(emptyHookSessionState())), after } });
+    const sessions = statSync(join(h.outboxDir, 'sessions')).ino;
+    const { fsyncSync: sync } = await vi.importActual<typeof import('node:fs')>('node:fs');
+    const barriers: string[] = [];
+    let failing = true;
+    vi.mocked(fsyncSync).mockImplementation((fd) => {
+      const stat = fstatSync(fd);
+      if (stat.isDirectory()) barriers.push(stat.ino === sessions ? 'sessions' : 'entries');
+      if (stat.ino === sessions && failing) throw new Error('session sync failed');
+      sync(fd);
+    });
+    try {
+      expect.soft(() => outbox.writeState(queued.entry, after)).toThrow('session sync failed');
+      outbox.recover();
+      expect.soft(outbox.list()[0]?.delivery.pending).toMatchObject({ after });
+      failing = false;
+      outbox.recover();
+      expect(outbox.list()[0]?.delivery.pending).toBeNull();
+      expect(barriers).toEqual(['sessions', 'sessions', 'sessions', 'entries']);
+    } finally { vi.mocked(fsyncSync).mockReset(); }
+  });
 
   it.each(['unreadable', 'diverged'])('isolates a %s pending session during recovery, admission and inspection', async (failure) => {
     const h = setup(join(root, 'absent'));
