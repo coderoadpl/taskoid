@@ -42,7 +42,7 @@ const sampleLog = (id: string, agentKind: WorkLog['agentKind'], nativeSessionId:
 const json = (status: number, value: unknown, contentType = 'application/json') =>
   new Response(JSON.stringify(value), { status, headers: { 'content-type': contentType } });
 
-const fakeServer = () => {
+const fakeServer = (userId = 'owner') => {
   const requests: Recorded[] = [];
   const logs = new Map<string, string>();
   const savedLogs = new Map<string, WorkLog>();
@@ -53,7 +53,7 @@ const fakeServer = () => {
     const body = bodySchema.parse(JSON.parse(text));
     if (url.pathname === '/api/me') {
       const slug = headers['x-tenant'] ?? 'acme';
-      return json(200, { ok: true, data: { userId: 'owner', email: 'owner@example.test', name: 'Owner', emailVerified: true,
+      return json(200, { ok: true, data: { userId, email: 'owner@example.test', name: 'Owner', emailVerified: true,
         tenant: { id: slug, slug, name: slug, memberId: null, staffRole: null } } });
     }
     requests.push({ method: init?.method ?? 'GET', origin: url.origin, path: url.pathname, headers, body });
@@ -206,10 +206,10 @@ describe('a profile that sends through a broker', () => {
 });
 
 describe('manual hook sync', { timeout: 30_000 }, () => {
-  const setupSync = async (oauth: boolean) => {
+  const setupSync = async (mode: boolean | 'anonymous', recipient = 'owner') => {
     vi.useRealTimers();
     const h = setup(join(root, 'absent'));
-    const api = fakeServer();
+    const api = fakeServer(recipient);
     const home = fresh('sync');
     let rotations = 0;
     const http = createServer((req, res) => {
@@ -233,10 +233,10 @@ describe('manual hook sync', { timeout: 30_000 }, () => {
     });
     await new Promise<void>((ready) => { http.listen(0, '127.0.0.1', ready); });
     const origin = `http://127.0.0.1:${String(z.object({ port: z.number() }).parse(http.address()).port)}`;
-    const profile = oauth ? { token: null, tenant: 'acme', oauth: {
+    const profile = mode === true ? { token: null, tenant: 'acme', oauth: {
       accessToken: 'tkat_expired', refreshToken: 'tkrt_valid', expiresAt: '2020-01-01T00:00:00.000Z', clientId: 'taskoid-cli',
       issuer: origin, resource: origin, scopes: ['worklogs:write' as const], tokenEndpoint: `${origin}/oauth/token`, revocationEndpoint: null,
-    } } : { token: 'unavailable', tenant: 'acme' };
+    } } : { token: mode === 'anonymous' ? null : 'unavailable', tenant: 'acme' };
     const cfg: CliConfig = { ...config, currentOrigin: origin, profiles: { [origin]: profile } };
     const dir = join(home, '.config', 'taskoid');
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -244,8 +244,8 @@ describe('manual hook sync', { timeout: 30_000 }, () => {
     writeFileSync(file, JSON.stringify(cfg), { mode: 0o600 });
     const request = { outboxDir: h.outboxDir, budgetMs: 1200, harness: 'claude-code', event: 'SessionStart', flush: false };
     await runHook(request, deps(h, { session_id: 'sync', source: 'startup' }, downFetch, { config: cfg }));
-    const sync = () => new Promise<number | null>((done, reject) => {
-      const child = spawn(process.execPath, ['--import', 'tsx', 'packages/cli/src/main.ts', '--json', 'sync', '--outbox-dir', h.outboxDir], {
+    const cli = (...args: string[]) => new Promise<{ code: number | null; body: unknown }>((done, reject) => {
+      const child = spawn(process.execPath, ['--import', 'tsx', 'packages/cli/src/main.ts', '--json', ...args, '--outbox-dir', h.outboxDir], {
         env: { HOME: home, PATH: process.env['PATH'] }, stdio: ['ignore', 'pipe', 'pipe'],
       });
       let out = '';
@@ -256,19 +256,121 @@ describe('manual hook sync', { timeout: 30_000 }, () => {
       child.on('close', (code) => {
         try {
           expect(err).toBe('');
-          expect(JSON.parse(out)).toMatchObject({ ok: code === 0 });
-          done(code);
+          const body: unknown = JSON.parse(out);
+          expect(body).toMatchObject({ ok: code === 0 });
+          done({ code, body });
         } catch (error) { reject(error); }
       });
     });
+    const sync = async () => (await cli('sync')).code;
+    const replay = (id: string, ...args: string[]) => cli('--origin', origin, '--workspace', 'acme', 'sync', '--replay', id, ...args);
+    const replace = (broker = false) => {
+      const next = mode === true && profile.oauth ? { ...profile, oauth: { ...profile.oauth, refreshToken: 'tkrt_other' } }
+        : { token: 'tkat_rotated', tenant: 'acme', ...(broker ? { transport: 'ztab:example-pool/taskoid' } : {}) };
+      const updated = { ...cfg, profiles: { [origin]: next } };
+      writeFileSync(file, JSON.stringify(updated));
+      return updated;
+    };
+    const follow = (updated: CliConfig) => runHook({ ...request, event: 'SessionEnd' },
+      deps(h, { session_id: 'sync', reason: 'exit' }, downFetch, { config: updated }));
     const losePut = () => {
       h.clock.now = Date.now() - 10_000;
       const lose: typeof fetch = (input, init) => init?.method === 'PUT' ? downFetch(input, init) : api.fetchImpl(input, init);
       return flushHookQueue(request, deps(h, {}, lose, { config: cfg }));
     };
     const close = () => { http.closeAllConnections(); http.close(); };
-    return { sync, losePut, close, origin, rotations: () => rotations, file, outbox: openHookOutbox(h.outboxDir), api };
+    return { cli, sync, replay, replace, follow, dir: h.outboxDir, losePut, close, origin, rotations: () => rotations, file, outbox: openHookOutbox(h.outboxDir), api };
   };
+
+  describe('plan release', () => {
+    it.each([false, true])('confirms a replacement sign-in before releasing later events in order (OAuth: %s)', async (oauth) => {
+      const task = await setupSync(oauth);
+      try {
+        const next = task.replace();
+        expect(await task.sync()).toBe(6);
+        const id = task.outbox.list()[0]?.id ?? '';
+        await task.follow(next);
+        expect(await task.sync()).toBe(6);
+        expect((await task.replay(id)).code).toBe(6);
+        expect(task.api.requests).toEqual([]);
+        expect(await task.replay(id, '--confirm-user', 'owner')).toMatchObject({ code: 0, body: { data: { flushed: 1, pending: 1 } } });
+        expect(await task.sync()).toBe(0);
+        expect(task.api.requests.filter((r) => r.method === 'POST').map((r) => r.body['eventName'])).toEqual(['session.started', 'session.ended']);
+        expect(task.outbox.list()).toHaveLength(0);
+      } finally { task.close(); }
+    });
+
+    it('binds a signed-out admission to the first sign-in at its destination', async () => {
+      const task = await setupSync('anonymous');
+      try {
+        expect(await task.sync()).toBe(3);
+        task.replace();
+        expect(await task.sync()).toBe(0);
+        expect(task.api.requests.map((r) => r.method)).toEqual(['PUT', 'POST']);
+        expect(task.outbox.list()).toHaveLength(0);
+      } finally { task.close(); }
+    });
+
+    it('leaves the plan untouched without the exact confirmed recipient and rejects unscoped confirmation', async () => {
+      const task = await setupSync(false, 'different-account');
+      try {
+        task.replace();
+        expect(await task.sync()).toBe(6);
+        const id = task.outbox.list()[0]?.id ?? '';
+        const record = () => readFileSync(join(task.dir, 'entries', `${id}.v3`));
+        const original = record();
+        expect((await task.replay(id)).code).toBe(6);
+        expect(await task.replay(id, '--confirm-user', 'owner')).toMatchObject({ code: 6, body: { code: 'conflict' } });
+        expect((await task.cli('sync', '--confirm-user', 'owner')).code).toBe(2);
+        expect((await task.cli('sync', '--replay', id, '--confirm-user', 'owner')).code).toBe(2);
+        expect(record()).toEqual(original);
+        expect(task.api.requests).toEqual([]);
+      } finally { task.close(); }
+    });
+
+    it('shows the scoped release command in the list and doctor without storing a recipient', async () => {
+      const task = await setupSync(false);
+      try {
+        task.replace();
+        expect(await task.sync()).toBe(6);
+        const id = task.outbox.list()[0]?.id ?? '';
+        const list = await task.cli('sync', '--list');
+        expect(list.code).toBe(0);
+        const next = z.object({ data: z.object({ items: z.tuple([z.object({ next: z.string() })]) }) }).parse(list.body).data.items[0].next;
+        expect(next).toContain(`taskoid --origin ${task.origin} --workspace acme`);
+        expect(next).toContain('--json whoami');
+        expect(next).toContain(`sync --replay ${id} --confirm-user`);
+        expect(next).toContain(task.dir);
+        const doctor = await task.cli('doctor');
+        expect(doctor.body).toMatchObject({ details: { checks: expect.arrayContaining([expect.objectContaining({ id: 'outbox', fix: next })]) } });
+        expect(task.api.requests).toEqual([]);
+      } finally { task.close(); }
+    });
+
+    it('rejects recipient confirmation for a possibly dispatched PUT', async () => {
+      const task = await setupSync(false);
+      try {
+        await task.losePut();
+        task.replace();
+        const [before] = task.outbox.list();
+        expect(before?.delivery.stage.kind).toBe('upsert');
+        expect((await task.replay(before?.id ?? '', '--confirm-user', 'owner')).code).toBe(2);
+        expect(task.outbox.list()).toEqual([before]);
+        expect(task.api.requests).toEqual([]);
+      } finally { task.close(); }
+    });
+
+    it('explains skipped ztab destinations while keeping the success code and pending record', async () => {
+      const task = await setupSync(false);
+      try {
+        task.replace(true);
+        expect(await task.cli('sync')).toMatchObject({ code: 0, body: { data: {
+          flushed: 0, pending: 1, skipped: { count: 1, reason: 'broker', action: expect.stringMatching(/ztab.*direct/u) },
+        } } });
+        expect(task.api.requests).toEqual([]);
+      } finally { task.close(); }
+    });
+  });
 
   it('refreshes an expired grant under the config lock before delivering', async () => {
     const task = await setupSync(true);
