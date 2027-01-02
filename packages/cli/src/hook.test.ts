@@ -876,11 +876,21 @@ describe('runHook offline', () => {
   });
 
   it('keeps an entry queued and backs off on a plain HTTP 408', async () => {
-    const harness = setup();
-    const first = await hook(harness, 'codex', 'Interrupt', { session_id: 'rt-1' }, () => Promise.resolve(new Response('timeout', { status: 408 })));
-    expect(first).toMatchObject({ queued: true, flushed: 0, dropped: 0, pending: 1 });
-    expect(entryTexts(harness)).toHaveLength(1);
-    expect(openHookOutbox(harness.outboxDir).readDestination(hookDestination(ORIGIN, 'acme'))).toEqual({ failures: 1, retryAt: harness.clock.now + 2_000 });
+    const harness = setup(join(root, 'absent'));
+    await vi.mocked(fsyncSync).withImplementation(() => undefined, async () => {
+      const first = await hook(harness, 'codex', 'Interrupt', { session_id: 'rt-1' }, () => Promise.resolve(new Response('timeout', { status: 408 })));
+      expect(first).toMatchObject({ queued: true, flushed: 0, dropped: 0, pending: 1 });
+      expect(entryTexts(harness)).toHaveLength(1);
+      expect(openHookOutbox(harness.outboxDir).readDestination(hookDestination(ORIGIN, 'acme'))).toEqual({ failures: 1, retryAt: harness.clock.now + 2_000 });
+      const server = fakeServer();
+      const flush = () => flushHookQueue({ outboxDir: harness.outboxDir, budgetMs: 1200 }, deps(harness, {}, server.fetchImpl));
+      harness.clock.now += 1_999;
+      expect(await flush()).toMatchObject({ flushed: 0, failure: 'unavailable' });
+      expect(server.requests).toEqual([]);
+      harness.clock.now += 1;
+      expect(await flush()).toMatchObject({ flushed: 1 });
+      expect(entryTexts(harness)).toHaveLength(0);
+    });
   });
 
   it('quarantines a queued entry with a lone surrogate and still flushes the next one for the same destination', async () => {
