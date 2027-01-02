@@ -8,6 +8,14 @@
   "stdout": {
     "ok": true,
     "data": {
+      "outbox": {
+        "total": 0,
+        "pending": 0,
+        "parked": 0,
+        "blocked": 0,
+        "limit": 1000,
+        "full": false
+      },
       "healthy": true,
       "server": true,
       "origin": "<origin>",
@@ -65,6 +73,14 @@
           "id": "token-expiry",
           "status": "not_applicable",
           "message": "the server exposes no expiry for this session token",
+          "fix": null,
+          "code": null,
+          "httpStatus": null
+        },
+        {
+          "id": "outbox",
+          "status": "pass",
+          "message": "outbox: 0 pending, 0 parked, 0 unreadable (0/1000)",
           "fix": null,
           "code": null,
           "httpStatus": null

@@ -17,6 +17,14 @@
         "status": "unmapped",
         "configPath": null
       },
+      "outbox": {
+        "total": 0,
+        "pending": 0,
+        "parked": 0,
+        "blocked": 0,
+        "limit": 1000,
+        "full": false
+      },
       "currentWorkLogId": null,
       "workLogSource": null,
       "lastSyncAt": null,

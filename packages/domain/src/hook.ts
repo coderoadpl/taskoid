@@ -339,7 +339,8 @@ export const checkedHookRoute = (route: HookRoute): HookRoute => {
 
 const LOGS_KEPT = 256;
 const hookLogStateSchema = z.object({
-  workLogId: z.string().optional(), lastStopAt: z.number().int().optional(), epoch: z.number().int().nonnegative(), closed: z.boolean().optional(),
+  workLogId: z.string().optional(), workLogSequence: z.number().int().positive().optional(),
+  lastStopAt: z.number().int().optional(), epoch: z.number().int().nonnegative(), closed: z.boolean().optional(),
   outcome: z.enum(['failed', 'interrupted']).optional(), rootSessionId: z.string().optional(), forkedFromThreadId: z.string().optional(),
   seenRunIds: z.array(z.string()).optional(),
 });

@@ -180,12 +180,12 @@ const gate = () => {
 const lockWaitMarker = (): string => {
   const preload = join(home, 'lock-wait-marker.mjs');
   writeFileSync(preload, [
-    "import fs from 'node:fs';",
+    "import timers from 'node:timers/promises';",
     "import { syncBuiltinESMExports } from 'node:module';",
-    'const write = fs.writeFileSync;',
-    'fs.writeFileSync = function (path, ...rest) {',
-    '  try { return write.call(this, path, ...rest); }',
-    "  catch (error) { if (String(path).endsWith('oauth-refresh.lock') && error.code === 'EEXIST') process.stderr.write('lock-wait\\n'); throw error; }",
+    'const sleep = timers.setTimeout;',
+    'timers.setTimeout = function (ms, ...rest) {',
+    "  if (ms === 50) process.stderr.write('lock-wait\\n');",
+    '  return sleep(ms, ...rest);',
     '};',
     'syncBuiltinESMExports();',
   ].join('\n'));

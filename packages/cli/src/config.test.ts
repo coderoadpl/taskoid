@@ -133,8 +133,11 @@ describe('loadConfig', () => {
     const longAgo = new Date(Date.now() - 60_000);
     utimesSync(config.configLockFile(), longAgo, longAgo);
     expect(config.loadConfig()).toEqual(migrated);
+    expect(readFileSync(configFile, 'utf8')).toBe(legacy);
+    rmSync(config.configLockFile());
+    expect(config.loadConfig()).toEqual(migrated);
     expect(JSON.parse(readFileSync(configFile, 'utf8'))).toEqual(migrated);
-    expect(readdirSync(configDir)).toEqual(['config.json']);
+    expect(readdirSync(configDir).sort()).toEqual(['config.json', 'locks']);
   });
 
   it.each([
@@ -212,7 +215,7 @@ describe('saveConfig', () => {
 
     expect(config.loadConfig()).toEqual(saved);
     expect(statSync(configFile).mode & 0o777).toBe(0o600);
-    expect(readdirSync(configDir)).toEqual(['config.json']);
+    expect(readdirSync(configDir).filter((name) => name !== 'locks')).toEqual(['config.json']);
   });
 
   it('updates one origin without clobbering another', () => {

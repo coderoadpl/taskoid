@@ -62,7 +62,7 @@
     "dr:acceptance": "tsx scripts/dr-acceptance.ts"
   },
   "engines": {
-    "node": "24.x",
+    "node": ">=24.15.0 <25",
     "pnpm": ">=10"
   },
   "packageManager": "pnpm@10.34.5",

@@ -1,6 +1,6 @@
 import { taskCreateInputSchema } from '@taskoid/contract';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -27,6 +27,7 @@ import { appError, encodePublicId, err, formatApiToken, ok, planTodoistImport, t
 import pkg from '../package.json' with { type: 'json' };
 
 import type * as ConfigModule from './config.js';
+import { tryWithFileLockSync } from './local-mutex.js';
 import type * as OAuthCredentialsModule from './oauth-credentials.js';
 import type * as TodoistReceiptsModule from './todoist-import-receipts.js';
 import type {
@@ -310,7 +311,7 @@ vi.mock('./config.js', async (importOriginal) => ({
     };
   },
   saveConfig: (config: CliConfig): void => {
-    if (!existsSync(lockFile())) throw new Error('the config was saved without the config lock');
+    if (tryWithFileLockSync(lockFile(), () => undefined)) throw new Error('the config was saved without the config lock');
     h.saved.push(config);
   },
   updateOriginProfile: (
@@ -2906,6 +2907,33 @@ describe('status, doctor and schema commands', () => {
       process.chdir(cwd);
     }
   };
+
+  it('inspects an outbox offline without modifying files and reports blocked entries in status and doctor', async () => {
+    const root = join(dir, 'queue');
+    const entries = join(root, 'entries');
+    mkdirSync(entries, { recursive: true });
+    const broken = join(entries, 'broken.json');
+    writeFileSync(broken, 'private bytes');
+    await inDirectory('--json', 'sync', '--list', '--outbox-dir', root);
+    expect(soleJson()).toMatchObject({ ok: true, data: { total: 1, blocked: 1, items: [] } });
+    expect(h.api.healthLive).not.toHaveBeenCalled();
+    expect(readFileSync(broken, 'utf8')).toBe('private bytes');
+    expect(() => readFileSync(join(root, 'installation.json'))).toThrow();
+    logSpy.mockClear();
+    await inDirectory('--json', 'status', '--outbox-dir', root);
+    expect(soleJson()).toMatchObject({ ok: true, data: { outbox: { pending: 0, parked: 0, blocked: 1 } } });
+    logSpy.mockClear();
+    await inDirectory('--json', 'doctor', '--outbox-dir', root);
+    expect(soleJson()).toMatchObject({ ok: false, code: 'conflict', details: { outbox: { blocked: 1 } } });
+    expect(process.exitCode).toBe(6);
+  });
+
+  it.each([['--list', '--replay', 'a'.repeat(64)], ['--replay', 'a'.repeat(64)], ['--replay', '../bad'], ['--confirm-log', 'wl_invalid']])(
+    'rejects unsafe sync arguments: %s', async (...args) => {
+      await inDirectory('--json', 'sync', ...args);
+      expect(soleJson()).toMatchObject({ ok: false, code: 'validation' });
+      expect(process.exitCode).toBe(2);
+    });
 
   it('status reports the server and the session WorkLog lookup and exits 0', async () => {
     await inDirectory('--json', 'status');

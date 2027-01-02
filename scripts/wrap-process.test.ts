@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
 import { workLogEventToWire, workLogToWire } from '@taskoid/contract';
-import type { WorkLog } from '@taskoid/domain';
+import { decodePublicId, type WorkLog } from '@taskoid/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -113,15 +113,22 @@ const slowAnswer = async (request: IncomingMessage, logId: string): Promise<unkn
   const text = await readBody(request);
   const body = bodySchema.parse(JSON.parse(text === '' ? '{}' : text));
   await new Promise((resolve) => { setTimeout(resolve, SLOW_RESPONSE_MS); });
+  const path = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
+  if (path === '/api/me') return { ok: true, data: {
+    userId: 'owner', email: 'owner@example.test', name: 'Owner', emailVerified: true,
+    tenant: { id: 'acme', slug: 'acme', name: 'Acme', memberId: null, staffRole: null },
+  } };
+  if (!path.endsWith('/events')) return { ok: true, data: { workLog: workLogToWire({ ...sampleLog(logId),
+    nativeThreadId: THREAD, installationId: decodePublicId('ins', z.string().parse(body['installationId'])),
+  }) } };
   const workLog = workLogToWire(sampleLog(logId));
-  if (!new URL(request.url ?? '/', 'http://127.0.0.1').pathname.endsWith('/events')) return { ok: true, data: { workLog } };
   const eventName = z.string().parse(body['eventName']);
   slowEvents.push(eventName);
   return { ok: true, data: {
     workLog,
     event: workLogEventToWire({
       id: randomUUID(), workLogId: logId, eventName, sourceEventId: z.string().parse(body['sourceEventId']),
-      occurredAt: '2026-12-07T10:00:00.000Z', receivedAt: '2026-12-07T10:00:00.000Z', data: bodySchema.parse(body['data'] ?? {}),
+      occurredAt: z.string().parse(body['occurredAt']), receivedAt: '2026-12-07T10:00:00.000Z', data: bodySchema.parse(body['data'] ?? {}),
     }),
     duplicate: false,
   } };

@@ -160,15 +160,12 @@ const migrateLegacyConfig = (legacy: z.output<typeof legacyConfigSchema>, text: 
 };
 
 export const readConfigQuietly = (): CliConfig => {
-  try {
-    const raw: unknown = JSON.parse(readFileSync(configFile, 'utf8'));
-    const current = cliConfigSchema.safeParse(raw);
-    if (current.success) return current.data;
-    const legacy = legacyConfigSchema.safeParse(raw);
-    return legacy.success ? legacyProfiles(legacy.data) : emptyConfig();
-  } catch {
-    return emptyConfig();
-  }
+  const text = readConfigText();
+  if (text === null) return emptyConfig();
+  const raw: unknown = JSON.parse(text);
+  const current = cliConfigSchema.safeParse(raw);
+  if (current.success) return current.data;
+  return legacyProfiles(legacyConfigSchema.parse(raw));
 };
 
 export const loadConfig = ({ persistMigration = true }: { persistMigration?: boolean } = {}): CliConfig => {

@@ -274,6 +274,8 @@ const SCENARIO: Step[] = [
   { name: 'worklog-link-thread--dry-run', home: 'owner', argv: ['--json', '--dry-run', 'worklog', 'link-thread', '{{claudeLog}}', T3_THREAD] },
   { name: 'worklog-link-thread--internal-uri', home: 'owner', argv: ['--json', 'worklog', 'link-thread', '{{claudeLog}}', 't3-thread://golden-env/golden-thread'] },
   { name: 'worklog-link-thread', home: 'owner', argv: ['--json', 'worklog', 'link-thread', '{{claudeLog}}', T3_THREAD] },
+  { name: 'sync', home: 'anon', argv: ['--json', 'sync', '--list'] },
+  { name: 'sync--confirm-user', home: 'anon', argv: ['--json', 'sync', '--confirm-user', 'owner'] },
   { name: 'status', home: 'owner', argv: ['--json', 'status'], env: { T3CODE_THREAD_ID: 'legacy-thread' } },
   { name: 'status--ambiguous', home: 'owner', argv: ['--json', 'status'], env: { T3CODE_THREAD_ID: 'golden-thread' } },
   { name: 'status--no-worklog', home: 'owner', argv: ['--json', 'status'], env: { T3CODE_THREAD_ID: 'golden-missing-thread' } },

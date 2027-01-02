@@ -3,6 +3,7 @@ import type { healthOutputSchema, WorkLogsQuery, WorkLogWire } from '@taskoid/co
 import { appError, captureAntigravitySession, captureT3Thread, err, ok, type AppError, type ErrorCode, type Result } from '@taskoid/domain';
 import { z } from 'zod';
 
+import { inspectOutbox, outboxLine } from './hook-inventory.js';
 import type { RepoResolution } from './repo-config.js';
 
 const PROBE_TIMEOUT_MS = 2000;
@@ -150,7 +151,18 @@ const authFix = (failure: ProbeFailure, authMode: AuthMode): string => {
   }
 };
 
+const readOutbox = (dir: string) => {
+  try {
+    const { items, ...summary } = inspectOutbox(dir);
+    return { summary, fix: items.find((item) => item.next !== undefined)?.next };
+  } catch {
+    return { summary: null };
+  }
+};
+const outboxSummary = (dir: string) => readOutbox(dir).summary;
+
 interface DiagnosticsInput {
+  outboxDir?: string;
   api: ApiClient;
   origin: string;
   workspace: string | null;
@@ -165,6 +177,7 @@ export interface StatusInput extends DiagnosticsInput {
 }
 
 export interface StatusReport {
+  outbox?: ReturnType<typeof outboxSummary>;
   currentWorkLogId: string | null;
   workLogSource: WorkLogSource | null;
   serverReachable: boolean;
@@ -232,7 +245,9 @@ export const collectStatus = async (input: StatusInput): Promise<StatusReport> =
     probe((signal) => input.api.health(signal), timeoutMs),
     probe((signal) => input.api.healthReady(signal), timeoutMs),
   ]);
-  const base = { origin: input.origin, workspace: input.workspace, route: input.resolution };
+  const base = { origin: input.origin, workspace: input.workspace, route: input.resolution,
+    ...(input.outboxDir === undefined ? {} : { outbox: outboxSummary(input.outboxDir) }) };
+  if (base.outbox === null) warnings.push('Cannot read the hook outbox');
   if (!live.ok) {
     return { ...base, currentWorkLogId: null, workLogSource: null, serverReachable: false, serverReady: null, database: null, lastSyncAt: null,
       warnings: [unreachableMessage(live.error, input.origin, timeoutMs), ...warnings] };
@@ -242,7 +257,7 @@ export const collectStatus = async (input: StatusInput): Promise<StatusReport> =
   return { ...base, ...current, serverReachable: true, serverReady: ready.ok, database: health.ok ? health.value.database : null, warnings };
 };
 
-type DoctorCheckId = 'config' | 'repo' | 'reachability' | 'readiness' | 'migrations' | 'auth' | 'token-expiry';
+type DoctorCheckId = 'outbox' | 'config' | 'repo' | 'reachability' | 'readiness' | 'migrations' | 'auth' | 'token-expiry';
 type DoctorCheckStatus = 'pass' | 'warn' | 'fail' | 'skip' | 'not_applicable';
 
 interface DoctorCheck {
@@ -264,6 +279,7 @@ export interface DoctorInput extends DiagnosticsInput {
 }
 
 export interface DoctorReport {
+  outbox?: ReturnType<typeof outboxSummary>;
   healthy: boolean;
   server: boolean;
   origin: string;
@@ -378,7 +394,15 @@ const serverChecks = async (input: DoctorInput, timeoutMs: number): Promise<Doct
 export const runDoctor = async (input: DoctorInput): Promise<DoctorReport> => {
   const timeoutMs = input.timeoutMs ?? PROBE_TIMEOUT_MS;
   const checks = [configCheck(input), repoCheck(input), ...await serverChecks(input, timeoutMs), tokenExpiryCheck(input.tokenExpiry, input.now)];
-  return { healthy: checks.every((entry) => entry.status !== 'fail'), server: input.server, origin: input.origin, workspace: input.workspace, checks };
+  const inventory = input.outboxDir === undefined ? undefined : readOutbox(input.outboxDir);
+  const outbox = inventory?.summary;
+  if (outbox === null) checks.push(check('outbox', 'fail', 'Cannot read the hook outbox', 'check directory permissions', 'internal'));
+  else if (outbox !== undefined) {
+    const failed = outbox.parked > 0 || outbox.blocked > 0 || outbox.full;
+    checks.push(check('outbox', failed ? 'fail' : outbox.pending > 0 ? 'warn' : 'pass', outboxLine(outbox),
+      outbox.total === 0 ? null : inventory?.fix ?? 'inspect with `taskoid sync --list`', failed ? 'conflict' : null));
+  }
+  return { ...(outbox === undefined ? {} : { outbox }), healthy: checks.every((entry) => entry.status !== 'fail'), server: input.server, origin: input.origin, workspace: input.workspace, checks };
 };
 
 export const doctorResult = (report: DoctorReport): Result<DoctorReport, AppError> => {
@@ -412,5 +436,6 @@ export const statusLines = (report: StatusReport): string => [
   `route ${report.route.status === 'project' ? `project ${report.route.projectId}` : report.route.status}`,
   `worklog ${report.currentWorkLogId ?? 'none'}${report.workLogSource === null ? '' : ` (${report.workLogSource})`}`,
   `last sync ${report.lastSyncAt ?? 'never'}`,
+  ...(report.outbox ? [outboxLine(report.outbox)] : []),
   ...report.warnings.map((warning) => `warning: ${warning}`),
 ].join('\n');
